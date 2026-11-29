@@ -1,0 +1,73 @@
+# NanoLang scenario for the full semantic C bridge (138 modules).
+# I execute commands only through std::process.run and write logs only through
+# std::fs. I never start simh, tmux or touch a disk image.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let BRIDGE: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/c_bridge/all"
+let CHECK: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/c_bridge/all/check.log"
+let LOG: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/c_bridge/all/scenario.log"
+let EXPECT: string = "RESULT: PASS 138\n"
+
+fn log_line(line: string) -> int {
+    let rc: int = (append LOG (+ line "\n"))
+    (print (+ line "\n"))
+    return rc
+}
+shadow log_line {
+    let p: string = (+ BRIDGE "/shadow_log_line.txt")
+    assert (== (write p "shadow-log") 0)
+    assert (== (read p) "shadow-log")
+}
+
+fn step(label: string, cmd: string) -> int {
+    let o = (run cmd)
+    let text: string = (+ label (+ " | exit=" (+ (int_to_string o.code)
+        (+ " | stdout=" (+ o.stdout (+ " | stderr=" o.stderr))))))
+    (log_line text)
+    return o.code
+}
+shadow step {
+    let ok = (run "true")
+    assert (== ok.code 0)
+    let bad = (run "false")
+    assert (== bad.code 1)
+}
+
+fn same(expected: string, actual: string) -> int {
+    if (== expected actual) { return 0 }
+    return 1
+}
+shadow same {
+    assert (== (same "abc" "abc") 0)
+    assert (== (same "abc" "abd") 1)
+}
+
+fn check_artifacts() -> int {
+    let cmd: string = (+ "python3 " (+ BRIDGE (+ "/verify_all.py --check > " CHECK)))
+    if (!= (step "integrity check" cmd) 0) { return 1 }
+    let text: string = (read CHECK)
+    (log_line (+ "check result=" text))
+    return (same EXPECT text)
+}
+shadow check_artifacts {
+    assert (== (same EXPECT EXPECT) 0)
+    assert (== (str_length EXPECT) 17)
+}
+
+fn main() -> int {
+    if (!= (mkdir_p BRIDGE) 0) { return 1 }
+    (write LOG "semantic C bridge all-138 scenario\n")
+    let rc: int = (check_artifacts)
+    if (!= rc 0) {
+        (log_line "RESULT: BLOCKED")
+        return 1
+    }
+    (log_line "RESULT: PASS")
+    return 0
+}
+shadow main {
+    assert (== (same EXPECT EXPECT) 0)
+}

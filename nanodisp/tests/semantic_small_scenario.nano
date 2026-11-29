@@ -1,0 +1,71 @@
+# Semantic-small scenario: compile and run five honest translations.
+# I use std/process for every command and std/fs for every observation.
+# I never touch .be, rvs.src, build products, disks, simh or tmux.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, mkdir_p, exists, read
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let NANO: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let SEM: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/semantic-small"
+let LOG: string = "SCENARIO.log"
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat { assert (== (cat "A" "B") "AB") }
+
+fn path(a: string, b: string) -> string { return (cat a (cat "/" b)) }
+shadow path { assert (str_contains (path "/x" "y") "/x/y") }
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p RES)
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ "CMD: " cmd) "\nEXIT: ")
+        (+ (int_to_string o.code) (+ "\nSTDOUT:\n" (+ o.stdout
+        (+ "\nSTDERR:\n" o.stderr)))))
+    (append (path RES name) (+ text "\n"))
+    (append (path RES LOG) (+ label (+ " exit=" (+ (int_to_string o.code) "\n"))))
+    (println (+ label (+ " exit=" (int_to_string o.code))))
+    return o.code
+}
+shadow step {
+    (mkdir_p RES)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn one(mod: string) -> int {
+    let src: string = (path (path SEM mod) (cat mod ".nano"))
+    let exe: string = (path RES (cat mod ".exe"))
+    let cc: int = (step (cat mod ":compile")
+        (cat "timeout 60s " (cat NANO (cat " " (cat src (cat " -o " exe)))))
+        (cat "compile_" (cat mod ".log")))
+    if (not (== cc 0)) { return cc }
+    let rc: int = (step (cat mod ":run") (cat "timeout 30s " exe) (cat "run_" (cat mod ".log")))
+    if (not (== rc 0)) { return rc }
+    return 0
+}
+shadow one {
+    (mkdir_p RES)
+    assert (exists "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic")
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    (write (path RES LOG) "semantic-small scenario\n")
+    let mut bad: int = 0
+    set bad (+ bad (one "tupr"))
+    set bad (+ bad (one "clock"))
+    set bad (+ bad (one "e60"))
+    set bad (+ bad (one "esuvvk"))
+    set bad (+ bad (one "benson"))
+    (append (path RES LOG)
+        (+ "TOTAL_FAILED=" (+ (int_to_string bad) "\n")))
+    (println (+ "TOTAL_FAILED=" (int_to_string bad)))
+    return bad
+}
+shadow main {
+    (mkdir_p RES)
+    (write (path RES LOG) "shadow main
+")
+    assert (exists (path RES LOG))
+}

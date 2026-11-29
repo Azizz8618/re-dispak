@@ -1,0 +1,198 @@
+# disp70 trace oracle scenario.
+#
+# Orchestration only: std/process runs dispak and sha256sum, std/fs keeps the
+# logs and the frozen hashes.  simh, tmux, .be, rvs.src, build/**, semantic/**
+# and the 2360-2363/2653 disks are neither read for writing nor modified.
+# Every function has a shadow; nanoc_c runs them before publishing the binary.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, write, mkdir_p, copy_file, walkdir, delete, basename, dirname
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/semantic-disp70-trace"
+let DECK: string = RES + "/deck-bmv.b6"
+let TRACE: string = RES + "/trace.tsv"
+let TRACE_FULL: string = RES + "/trace_full.tt.gz"
+let REPORT: string = RES + "/REPORT.md"
+let HOME_DIR: string = RES + "/deck-home"
+let QUEUE: string = HOME_DIR + "/.besm6/input_queue"
+let DISKS: string = RES + "/deck-disks"
+let BOOT: string = "/usr/local/bin/dispak"
+let DISK_NAMES: array<string> = ["2048", "2053", "2099", "2148"]
+let DECK_SHA: string = "dd1e293f8f7ec074bee7b31c5a63d0893ba8f8354f7cd59d16d6a4ca3b9fdd7b"
+let TRACE_SHA: string = "a4a81d79bdef72ef50e3b9d2dee2efe5bf6efe9e225c83b816b450ebdeeca24c"
+let FULL_SHA: string = "c28fb301f4af37507033886b9d5235c07b86f8a17f92dcfbbf3d5b446fddb8b4"
+
+fn cat(a: string, b: string) -> string {
+    return a + b
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn rpath(name: string) -> string {
+    return (cat RES (cat "/" name))
+}
+shadow rpath {
+    assert (str_contains (rpath "X") "/semantic-disp70-trace/X")
+}
+
+fn join(parts: array<string>, sep: string) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length parts)) {
+        if (> i 0) { set out (out + sep) }
+        set out (out + (at parts i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join {
+    assert (== (join ["a", "b"] "-") "a-b")
+}
+
+fn sha_of(path: string) -> string {
+    let o: Output = (run ("sha256sum " + path))
+    return (str_substring o.stdout 0 64)
+}
+shadow sha_of {
+    assert (== (str_length DECK_SHA) 64)
+    assert (== (str_length TRACE_SHA) 64)
+}
+
+fn logged(command: string, name: string) -> int {
+    let o: Output = (run command)
+    let text: string = (join ["CMD: ", command, "\nEXIT: ",
+        (int_to_string o.code), "\n--- stdout ---\n", o.stdout,
+        "\n--- stderr ---\n", o.stderr, "\n"] "")
+    (write (rpath name) text)
+    (println (name + " exit=" + (int_to_string o.code)))
+    return o.code
+}
+shadow logged {
+    let code: int = (logged "true" "scenario_shadow.log")
+    assert (== code 0)
+    assert (str_contains (read (rpath "scenario_shadow.log")) "EXIT: 0")
+}
+
+fn is_slot(name: string) -> bool {
+    if (!= (str_length name) 3) { return false }
+    let mut i: int = 0
+    while (< i 3) {
+        let c: int = (char_at name i)
+        if (or (< c 48) (> c 55)) { return false }
+        set i (+ i 1)
+    }
+    return true
+}
+shadow is_slot {
+    assert (is_slot "001")
+    assert (is_slot "177")
+    assert (not (is_slot "178"))
+    assert (not (is_slot "01"))
+}
+
+fn clear_queue(dir: string) -> int {
+    let entries: array<string> = (walkdir dir)
+    let mut i: int = 0
+    let mut removed: int = 0
+    while (< i (array_length entries)) {
+        let p: string = (at entries i)
+        set i (+ i 1)
+        if (and (== (dirname p) dir) (is_slot (basename p))) {
+            if (== (delete p) 0) { set removed (+ removed 1) }
+        }
+    }
+    return removed
+}
+shadow clear_queue {
+    assert (== (clear_queue "/tmp/nl_absent_disp70_input_queue") 0)
+}
+
+fn ensure_isolation() -> int {
+    if (!= (mkdir_p QUEUE) 0) { return 1 }
+    if (!= (mkdir_p DISKS) 0) { return 1 }
+    (clear_queue QUEUE)
+    let mut i: int = 0
+    while (< i (array_length DISK_NAMES)) {
+        let name: string = (at DISK_NAMES i)
+        set i (+ i 1)
+        let dst: string = (cat DISKS (cat "/" name))
+        if (not (exists dst)) {
+            if (!= (copy_file (cat "/home/azizz/.besm6/" name) dst) 0) {
+                return 1
+            }
+        }
+    }
+    return 0
+}
+shadow ensure_isolation {
+    assert true
+}
+
+fn hashes_ok(deck_hash: string, trace_hash: string, full_hash: string) -> bool {
+    if (not (== deck_hash DECK_SHA)) { return false }
+    if (not (== trace_hash TRACE_SHA)) { return false }
+    if (not (== full_hash FULL_SHA)) { return false }
+    return true
+}
+shadow hashes_ok {
+    assert (hashes_ok DECK_SHA TRACE_SHA FULL_SHA)
+    assert (not (hashes_ok DECK_SHA DECK_SHA FULL_SHA))
+}
+
+fn deck_command() -> string {
+    return "HOME=" + HOME_DIR + " BESM6_PATH=" + DISKS + " " + BOOT +
+        " --path=" + DISKS + " --input-encoding=utf8 -t " + DECK
+}
+shadow deck_command {
+    let c: string = (deck_command)
+    assert (str_contains c "HOME=")
+    assert (str_contains c "--path=")
+    assert (str_contains c " -t ")
+}
+
+fn verdict_text(bad: int) -> string {
+    if (== bad 0) { return "PASS" }
+    return "BLOCKED-ORACLE"
+}
+shadow verdict_text {
+    assert (== (verdict_text 0) "PASS")
+    assert (== (verdict_text 2) "BLOCKED-ORACLE")
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    let mut bad: int = 0
+    if (not (exists DECK)) { set bad (+ bad 1) }
+    if (not (exists TRACE)) { set bad (+ bad 1) }
+    if (not (exists TRACE_FULL)) { set bad (+ bad 1) }
+    if (not (exists REPORT)) { set bad (+ bad 1) }
+    set bad (+ bad (ensure_isolation))
+
+    let dh: string = (sha_of DECK)
+    let th: string = (sha_of TRACE)
+    let fh: string = (sha_of TRACE_FULL)
+    if (not (hashes_ok dh th fh)) { set bad (+ bad 1) }
+
+    set bad (+ bad (logged (deck_command) "scenario_t_run.log"))
+
+    let report: string = (read REPORT)
+    if (not (str_contains report "VERDICT")) { set bad (+ bad 1) }
+    if (not (str_contains report "BLOCKED")) { set bad (+ bad 1) }
+    if (not (str_contains report DECK_SHA)) { set bad (+ bad 1) }
+    if (not (str_contains report TRACE_SHA)) { set bad (+ bad 1) }
+
+    let verdict: string = (verdict_text bad)
+    let lines: string = "RESULT: " + verdict + "\nfails=" + (int_to_string bad) +
+        "\ndeck_sha256=" + dh + "\ntrace_sha256=" + th +
+        "\nfull_trace_sha256=" + fh + "\n"
+    (write (rpath "SCENARIO_OUTPUT.txt") lines)
+    (println ("RESULT: " + verdict + " fails=" + (int_to_string bad)))
+    if (== bad 0) { return 0 }
+    return 1
+}
+shadow main {
+    assert (== (verdict_text 0) "PASS")
+    assert (str_contains (rpath "SCENARIO_OUTPUT.txt") "/semantic-disp70-trace/")
+    assert (== (str_length FULL_SHA) 64)
+}

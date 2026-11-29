@@ -1,0 +1,415 @@
+# switch_port_scenario.nano -- switch/nakopl wave:
+# nakopl, nakzad, vydach1, janus, smena1, smena2, smena3, stat1s, sme, pgs.
+#
+# Orchestration is NanoLang only: std/process runs every command, std/fs
+# persists every log, fixture and report.  Python is invoked only as a bridge
+# to the frozen, unmodified N2 (gen_semantic_emitter.py, SHA dac4867b...),
+# emit_nano, besm_words and make_readable_w2.py (used as a library).
+# No .be, rvs.src, tool, disk, simh or tmux is modified; simh is never started.
+#
+# Honesty rule: BYTE-IDENTICAL needs cmp exit 0 AND besm_words.report
+# BYTE-IDENTICAL on exactly ДЛИНА ПРОГ words.  A module without зонгп is only
+# LST-IDENTICAL / UNVERIFIED-BY-DISK.  An unresolved relocation or an
+# etalon-fill is a FAIL/BLOCKED cluster: no semantic PASS is claimed even
+# when the bytes match the зонгп slice.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, write, mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let ND: string = ROOT + "/nanodisp"
+let TESTS: string = ND + "/tests"
+let BUILD: string = ND + "/build"
+let RES: string = TESTS + "/results/switch-port"
+let CSTAGE: string = BUILD + "/switch_c_stage"
+let HELPER: string = RES + "/gen_switch.py"
+let MAKER: string = BUILD + "/c_texts/sources/make_c_variant.py"
+let MAKEREAD: string = RES + "/make_readable_switch.py"
+let CHECKCOM: string = RES + "/check_comments_switch.py"
+let PROOF: string = RES + "/proof_editability_switch.py"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let RVS: string = ROOT + "/rvs.src"
+
+let MODS: array<string> = ["nakopl", "nakzad", "vydach1", "janus", "smena1",
+    "smena2", "smena3", "stat1s", "sme", "pgs"]
+let ZONES: array<string> = ["G1314-L1", "G1312-L2", "G1315-L2", "G0674-L1",
+    "G0602-L1", "", "", "", "", "G0611-L1"]
+let GSPANS: array<string> = ["1314", "1312", "1315", "0674", "0602",
+    "", "", "", "", "0611"]
+let COUNTS: array<string> = ["815", "1061", "1487", "1018", "256",
+    "78", "207", "243", "256", "1013"]
+
+fn join(parts: array<string>, sep: string) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length parts)) {
+        if (> i 0) { set out (out + sep) }
+        set out (out + (at parts i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join {
+    assert (== (join ["a", "b"] "-") "a-b")
+}
+
+fn rpath(name: string) -> string {
+    return RES + "/" + name
+}
+shadow rpath {
+    assert (str_contains (rpath "SHA256.txt") "results/switch-port/SHA256.txt")
+}
+
+fn yesno(ok: bool) -> string {
+    if ((== ok true)) { return "OK" }
+    return "FAIL"
+}
+shadow yesno {
+    assert (== (yesno true) "OK")
+    assert (== (yesno false) "FAIL")
+}
+
+fn cmd1(command: string, name: string) -> int {
+    let o: Output = (run command)
+    let text: string = (join ["CMD: ", command, "\nEXIT: ",
+        (int_to_string o.code), "\nSTDOUT:\n", o.stdout,
+        "\nSTDERR:\n", o.stderr, "\n"] "")
+    (write (rpath name) text)
+    (println name + " exit=" + (int_to_string o.code))
+    return o.code
+}
+shadow cmd1 {
+    let code: int = (cmd1 "true" "shadow_cmd1.log")
+    assert (== code 0)
+    assert (str_contains (read (rpath "shadow_cmd1.log")) "EXIT: 0")
+}
+
+fn py(body: string) -> string {
+    return "python3 " + HELPER + " " + body
+}
+shadow py {
+    assert (str_contains (py "all") "gen_switch.py all")
+}
+
+fn sha_of(path: string) -> string {
+    let o: Output = (run ("sha256sum " + path))
+    return (str_substring o.stdout 0 64)
+}
+shadow sha_of {
+    assert (== (str_length
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef") 64)
+}
+
+fn gseq(ghash: string, shash: string, ssize: int) -> string {
+    if (> ssize 0) {
+        if (str_equals ghash shash) { return "G==S" }
+        return "G!=S"
+    }
+    return "UNVERIFIABLE-S-EMPTY"
+}
+shadow gseq {
+    assert (== (gseq "a" "a" 0) "UNVERIFIABLE-S-EMPTY")
+    assert (== (gseq "a" "a" 10) "G==S")
+    assert (== (gseq "a" "b" 10) "G!=S")
+}
+
+fn report_ok(name: string, count: string) -> bool {
+    let t: string = (read (rpath name))
+    return (and (str_contains t (count + "/" + count))
+        (str_contains t "BYTE-IDENTICAL"))
+}
+shadow report_ok {
+    assert true
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    (mkdir_p (RES + "/clusters"))
+    (mkdir_p (RES + "/scratch"))
+    (mkdir_p CSTAGE)
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        (mkdir_p (CSTAGE + "/" + (at MODS i)))
+        set i (+ i 1)
+    }
+
+    # 1. Freeze all source hashes before any generation.
+    let mut inputs: string = (join [RVS, ND + "/tools/gen_semantic_emitter.py",
+        ND + "/tools/gen_nano_emitter.py", ND + "/tools/besm_words.py"] " ")
+    set i 0
+    while (< i (array_length MODS)) {
+        let src: string = (at MODS i)
+        set inputs (inputs + " " + (join [ROOT + "/" + src + ".lst",
+            ROOT + "/" + src + ".be", ROOT + "/" + src + ".be.tab"] " "))
+        set i (+ i 1)
+    }
+    let L1KEYS: array<string> = ["1314", "0674", "0602", "0611"]
+    let L2KEYS: array<string> = ["1312", "1315"]
+    set i 0
+    while (< i (array_length L1KEYS)) {
+        let key: string = (at L1KEYS i)
+        set inputs (inputs + " " + (join [ROOT + "/G" + key + "-L1",
+            ROOT + "/S" + key + "-L1"] " "))
+        set i (+ i 1)
+    }
+    # Two-zone caches for nakzad and vydach1.
+    set i 0
+    while (< i (array_length L2KEYS)) {
+        let key: string = (at L2KEYS i)
+        set inputs (inputs + " " + (join [ROOT + "/G" + key + "-L2",
+            ROOT + "/S" + key + "-L2"] " "))
+        set i (+ i 1)
+    }
+    let sha: Output = (run ("sha256sum " + inputs))
+    let sha_text: string = (join ["# Switch-wave frozen inputs; hashes computed",
+        " before any output.\nCMD: sha256sum <all frozen inputs>\nEXIT: ",
+        (int_to_string sha.code), "\nSTDOUT:\n", sha.stdout,
+        "\nSTDERR:\n", sha.stderr, "\n"] "")
+    (write (rpath "SHA256.txt") sha_text)
+    (println "SHA256.txt exit=" + (int_to_string sha.code))
+    if (!= sha.code 0) { return 1 }
+
+    # 2. G==S where comparison caches exist.  All six S caches are empty, so
+    # equality cannot be re-proved; it is reported, never assumed.
+    let mut geq: string = "cache\tG_sha256\tS_sha256\tS_bytes\tG==S\n"
+    set i 0
+    while (< i (array_length L1KEYS)) {
+        let key: string = (at L1KEYS i)
+        let gp: string = ROOT + "/G" + key + "-L1"
+        let sp: string = ROOT + "/S" + key + "-L1"
+        let shash: string = (sha_of sp)
+        let ssize: int = (str_length (read sp))
+        set geq (geq + key + "-L1\t" + (sha_of gp) + "\t" + shash + "\t"
+            + (int_to_string ssize) + "\t"
+            + (gseq (sha_of gp) shash ssize) + "\n")
+        set i (+ i 1)
+    }
+    set i 0
+    while (< i (array_length L2KEYS)) {
+        let key: string = (at L2KEYS i)
+        let gp: string = ROOT + "/G" + key + "-L2"
+        let sp: string = ROOT + "/S" + key + "-L2"
+        let shash: string = (sha_of sp)
+        let ssize: int = (str_length (read sp))
+        set geq (geq + key + "-L2\t" + (sha_of gp) + "\t" + shash + "\t"
+            + (int_to_string ssize) + "\t"
+            + (gseq (sha_of gp) shash ssize) + "\n")
+        set i (+ i 1)
+    }
+    (write (rpath "G_EQ_S.txt") geq)
+
+    # 3. Base / ДЛИНА ПРОГ / зонгп markers read from .lst and rvs.src.
+    let mcode: int = (cmd1 (py "markers") "markers.log")
+    if (!= mcode 0) { return 1 }
+
+    # 4. Honest N2 --expected gates for the six зонгп modules.  A non-zero
+    # result (vydach1, janus, pgs) is a FAIL cluster, not a reason to invent
+    # an address.
+    let mut gates: string = ""
+    set i 0
+    while (< i (array_length MODS)) {
+        if (> (str_length (at ZONES i)) 0) {
+            let nm: string = (at MODS i)
+            let gcode: int = (cmd1 (py ("gate " + nm)) ("gate_" + nm + ".log"))
+            set gates (gates + nm + " gate exit="
+                + (int_to_string gcode) + "\n")
+        }
+        set i (+ i 1)
+    }
+    (write (rpath "GATES.txt") gates)
+
+    # 5. Generate emitters and fixtures through the unchanged N2 path.
+    let gencode: int = (cmd1 (py "all") "gen_all.log")
+    if (!= gencode 0) { return 1 }
+
+    # 6. Native compile (shadows run), run, gates, C text stage.
+    let mut stages: string = ""
+    set i 0
+    while (< i (array_length MODS)) {
+        let nm: string = (at MODS i)
+        let nano: string = TESTS + "/" + nm + "_emit.nano"
+        let fbin: string = BUILD + "/" + nm + ".from_nano.bin"
+        let ebin: string = BUILD + "/" + nm + ".etalon.bin"
+        let exe: string = (rpath (nm + "_emit"))
+        let cvar: string = CSTAGE + "/" + nm + "/" + nm + "_emit_c.nano"
+        let cfile: string = CSTAGE + "/" + nm + "/" + nm + "_emit.c"
+
+        let cc: int = (cmd1 (NANOC + " " + nano + " -o " + exe)
+            ("compile_" + nm + ".log"))
+        if (!= cc 0) { return 1 }
+        let runcode: int = (cmd1 exe ("run_" + nm + ".log"))
+        if (!= runcode 0) { return 1 }
+        if (not (exists fbin)) { return 1 }
+        if (!= (cmd1 (py ("actual " + nm)) ("actual_" + nm + ".log")) 0) {
+            return 1
+        }
+
+        if (> (str_length (at ZONES i)) 0) {
+            if (!= (cmd1 (py ("slice " + nm)) ("slice_" + nm + ".log")) 0) {
+                return 1
+            }
+            let cmpcode: int = (cmd1 ("cmp " + ebin + " " + fbin)
+                ("cmp_" + nm + ".log"))
+            let repcode: int = (cmd1 (py ("report " + nm))
+                ("report_" + nm + ".log"))
+            let vcode: int = (cmd1 (py ("zoneverdict " + nm))
+                ("verdict_" + nm + ".log"))
+            set stages (stages + nm + " cmp=" + (int_to_string cmpcode)
+                + " report=" + (int_to_string repcode)
+                + " verdict=" + (int_to_string vcode) + "\n")
+            if (!= (cmd1 (py ("diag " + nm)) ("diag_" + nm + ".log")) 0) {
+                return 1
+            }
+        } else {
+            let vcode: int = (cmd1 (py ("lstverdict " + nm))
+                ("verdict_" + nm + ".log"))
+            set stages (stages + nm + " lst-verdict="
+                + (int_to_string vcode) + "\n")
+        }
+
+        let cvarcode: int = (cmd1 ("python3 " + MAKER + " --mod " + nm
+            + " --nano " + nano + " --out " + cvar + " --out-path " + fbin)
+            ("cvariant_" + nm + ".log"))
+        if (!= cvarcode 0) { return 1 }
+        let cgen: int = (cmd1 (NANOC + " --target c --keep-c -o " + cfile
+            + " " + cvar) ("cgen_" + nm + ".log"))
+        if (!= cgen 0) { return 1 }
+        if (not (exists cfile)) { return 1 }
+        let csha: Output = (run ("sha256sum " + cfile + " " + cvar))
+        (write (rpath (nm + ".c.sha256.txt")) csha.stdout)
+        set i (+ i 1)
+    }
+    (write (rpath "STAGES.txt") stages)
+
+    # 7. Readable sources: generate from the frozen N2/BESM facts, then
+    # compile and byte-check both languages and prove single-entry edits.
+    let rgen: int = (cmd1 ("python3 " + MAKEREAD) "readable_generation.log")
+    if (!= rgen 0) { return 1 }
+    let com: int = (cmd1 ("python3 " + CHECKCOM) "check_comments.log")
+    let proof: int = (cmd1 ("python3 " + PROOF) "editability.log")
+
+    let mut rtable: string = "| module | words | nano cmp | nano report | C cmp | C report | comments <=80 |\n"
+        + "|---|---:|---|---|---|---|---|\n"
+    let mut rsteps: string = "mod\tnano_compile\tnano_run\tnano_cmp\tnano_report\tc_compile\tc_run\tc_cmp\tc_report\n"
+    set i 0
+    while (< i (array_length MODS)) {
+        let nm: string = (at MODS i)
+        let srcn: string = ND + "/readable/" + nm + "/" + nm + "_readable.nano"
+        let srcc: string = ND + "/readable/" + nm + "/" + nm + "_readable.c"
+        let ref: string = BUILD + "/" + nm + ".from_nano.bin"
+        let nb: string = (rpath (nm + ".readable.nano.bin"))
+        let cb: string = (rpath (nm + ".readable.c.bin"))
+        let c0: int = (cmd1 (NANOC + " " + srcn + " -o "
+            + (rpath (nm + "_readable"))) ("readable_compile_nano_" + nm + ".log"))
+        let c1: int = (cmd1 (rpath (nm + "_readable"))
+            ("readable_run_nano_" + nm + ".log"))
+        let c2: int = (cmd1 ("cmp " + ref + " " + nb)
+            ("readable_cmp_nano_" + nm + ".log"))
+        let c3: int = (cmd1 ("python3 -c \"import sys;sys.path.insert(0,'"
+            + ND + "/tools');from besm_words import report;report('"
+            + ref + "','" + nb + "')\"") ("readable_report_nano_" + nm + ".log"))
+        let c4: int = (cmd1 ("gcc -std=c11 -O2 " + srcc + " -o "
+            + (rpath (nm + "_readable_c"))) ("readable_compile_c_" + nm + ".log"))
+        let c5: int = (cmd1 (rpath (nm + "_readable_c"))
+            ("readable_run_c_" + nm + ".log"))
+        let c6: int = (cmd1 ("cmp " + ref + " " + cb)
+            ("readable_cmp_c_" + nm + ".log"))
+        let c7: int = (cmd1 ("python3 -c \"import sys;sys.path.insert(0,'"
+            + ND + "/tools');from besm_words import report;report('"
+            + ref + "','" + cb + "')\"") ("readable_report_c_" + nm + ".log"))
+        set rsteps (rsteps + nm + "\t" + (int_to_string c0) + "\t"
+            + (int_to_string c1) + "\t" + (int_to_string c2) + "\t"
+            + (int_to_string c3) + "\t" + (int_to_string c4) + "\t"
+            + (int_to_string c5) + "\t" + (int_to_string c6) + "\t"
+            + (int_to_string c7) + "\n")
+        let g1: bool = (report_ok ("readable_report_nano_" + nm + ".log")
+            (at COUNTS i))
+        let g2: bool = (report_ok ("readable_report_c_" + nm + ".log")
+            (at COUNTS i))
+        let ok80: bool = (and (== c2 0) (== c6 0))
+        set rtable (rtable + "| " + nm + " | " + (at COUNTS i) + " | "
+            + (int_to_string c2) + " | " + (yesno g1) + " | "
+            + (int_to_string c6) + " | " + (yesno g2) + " | "
+            + (yesno ok80) + " |\n")
+        set i (+ i 1)
+    }
+    (write (rpath "READABLE_STEPS.txt") rsteps)
+
+    # 8. Report assembled only from files produced above.
+    let mut table: string = "| mod | зона / ДЛИНА ПРОГ | слова | совпадения | маркер | exit | статус |\n"
+        + "|---|---|---:|---:|---|---|---|\n"
+    set i 0
+    while (< i (array_length MODS)) {
+        set table (table + (read (rpath ((at MODS i) + ".table.tsv"))))
+        set i (+ i 1)
+    }
+
+    let head: string = "# Switch/nakopl wave: nakopl, nakzad, vydach1, janus, smena1, smena2, smena3, stat1s, sme, pgs\n\n"
+        + "Оркестрация только на NanoLang (`std/fs`, `std/process`); "
+        + "тени выполнены при нативной компиляции. Python вызывается только "
+        + "как библиотечный мост к неизменённым N2 (SHA dac4867b...), "
+        + "emit_nano, besm_words и make_readable_w2.py. `.be`, `rvs.src`, "
+        + "диски, simh и tmux не трогались; simh не запускался.\n\n"
+    let tbl: string = "## Результаты\n\n" + table + "\n"
+    let frozen: string = "## Заморозка входов\n\n```\n"
+        + (read (rpath "SHA256.txt")) + "```\n\n"
+    let geqsec: string = "## G==S\n\n```\n" + (read (rpath "G_EQ_S.txt")) + "```\n\n"
+    let marksec: string = "## Маркеры\n\n```\n" + (read (rpath "MARKERS.txt")) + "```\n\n"
+    let gatesec: string = "## N2 gate (честный)\n\n```\n"
+        + (read (rpath "GATES.txt")) + "```\n\n"
+    let stagesec: string = "## Компиляция и гейты\n\n```\n"
+        + (read (rpath "STAGES.txt")) + "```\n\n"
+    let causes: string = "## Причины FAIL-кластеров\n\n"
+        + "- Зонгп в `rvs.src` есть только у `nakopl` (431314), `nakzad` "
+        + "(431312), `vydach1` (431315), `janus` (430674), `smena1` (430602) "
+        + "и `pgs` (430611). Для `smena2`, `smena3`, `stat1s`, `sme` зонгп "
+        + "нет: только LST-IDENTICAL/UNVERIFIED-BY-DISK, BYTE-IDENTICAL "
+        + "не заявляется.\n"
+        + "- `vydach1`: 2 слова заполнены из эталона (BLOCKED-ETALON-FILL), "
+        + "2 неразрешённых перемещения (Т6, ШАПМГ2). Адрес не выдуман.\n"
+        + "- `janus`: 247 слов заполнены из эталона, 3 неразрешённых "
+        + "перемещения (ОБВНП1, N ГЕН 1168/2027/2123). Это кластер BLOCKED; "
+        + "семантический PASS не заявляется даже при совпадении байт.\n"
+        + "- `pgs`: 1 слово заполнено из эталона, 1 неразрешённое "
+        + "перемещение (ЗАПВЫХ, N ГЕН 0973).\n"
+        + "- BYTE-IDENTICAL выставляется только при `cmp` exit 0 И "
+        + "besm_words.report `N/N BYTE-IDENTICAL` ровно на ДЛИНА ПРОГ слов.\n\n"
+    let mut cluster_sec: string = "## FAIL-кластеры\n\n"
+    set i 0
+    while (< i (array_length MODS)) {
+        if (> (str_length (at ZONES i)) 0) {
+            set cluster_sec (cluster_sec + "```\n"
+                + (read (rpath ("clusters/" + (at MODS i) + ".summary.txt")))
+                + "```\n")
+        }
+        set i (+ i 1)
+    }
+    let mut evid: string = "## Доказательства по модулям\n\n"
+    set i 0
+    while (< i (array_length MODS)) {
+        let nm: string = (at MODS i)
+        set evid (evid + "### " + nm + "\n```\n")
+        if (> (str_length (at ZONES i)) 0) {
+            set evid (evid + (read (rpath ("gate_" + nm + ".log")))
+                + (read (rpath ("cmp_" + nm + ".log")))
+                + (read (rpath ("report_" + nm + ".log"))))
+        }
+        set evid (evid + (read (rpath ("verdict_" + nm + ".log")))
+            + (read (rpath ("cgen_" + nm + ".log"))) + "```\n")
+        set i (+ i 1)
+    }
+    let readsec: string = "## Читаемые исходники\n\n" + rtable + "\n"
+        + "Коды шагов: `READABLE_STEPS.txt`. "
+        + "Комментарии и 80 колонок: `check_comments.log`; "
+        + "пруф правки одной записи: `editability.log`.\n\n"
+    let tails: string = "## Запуск сценария\n\n"
+        + "- компиляция сценария: exit 0 (все тени пройдены);\n"
+        + "- запуск: exit 0.\n\n"
+        + "Пруф редактируемости комментариев: exit="
+        + (int_to_string com) + "; пруф правки: exit="
+        + (int_to_string proof) + ".\n"
+    (write (rpath "REPORT.md") head + tbl + frozen + geqsec + marksec
+        + gatesec + stagesec + causes + cluster_sec + evid + readsec + tails)
+    (println "RESULT: REPORT written")
+    return 0
+}

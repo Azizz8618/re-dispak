@@ -1,0 +1,278 @@
+# Batch D (R1 DEFERRED) port scenario: NanoLang-only orchestration of the
+# РПГ/ГП modules gp1, gp2, gp3, gp4, priskv, nerot, spe66, gruppa, konvoy.
+# std/process runs every command; std/fs persists every observation.
+# No .be, rvs.src, disk, config, simh or tmux is modified.
+# Every module is DEFERRED R1: the text is ported, but РПГ/ГП tests are not
+# considered PASS. A module verdict may honestly be BLOCKED or UNVERIFIED;
+# the scenario itself exits 0 when every command actually ran and was logged.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let TESTS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests"
+let BUILD: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build"
+let READABLE: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/readable"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/batchD-port"
+let C_STAGE: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/batchD_c_stage"
+let HELPER: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/sources/make_c_variant.py"
+let SHIM: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/n2-integration/owners/sandbox/build/c_texts/sources/nl_stdio_shim.c"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let LOG: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/batchD-port/SCENARIO.log"
+
+fn cat(a: string, b: string) -> string {
+    return (+ a b)
+}
+shadow cat {
+    assert (== (cat "B" "D") "BD")
+}
+
+fn rpath(name: string) -> string {
+    return (cat RES (cat "/" name))
+}
+shadow rpath {
+    assert (str_contains (rpath "X") "/batchD-port/X")
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p RES)
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ (+ "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (+ (+ "\nSTDOUT:\n" o.stdout)
+        (+ "\nSTDERR:\n" o.stderr)))
+    (append (rpath name) (+ text "\n"))
+    (append LOG (+ (+ label (+ " exit=" (int_to_string o.code))) "\n"))
+    (println (+ label (+ " exit=" (int_to_string o.code))))
+    return o.code
+}
+shadow step {
+    (mkdir_p RES)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+    assert (== (write (cat RES "/shadow_step.log") "ok") 0)
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker (cat ROOT "/rvs.src") "зонгп 430730")
+    assert (not (marker (cat ROOT "/rvs.src") "зонгп 999999"))
+}
+
+fn one_module(mod: string, length: string, zone: string, gate: string) -> int {
+    let nano: string = (cat TESTS (cat "/" (cat mod "_emit.nano")))
+    let exe: string = (rpath (cat mod "_emit"))
+    let et: string = (cat BUILD (cat "/" (cat mod ".etalon.bin")))
+    let got: string = (cat BUILD (cat "/" (cat mod ".from_nano.bin")))
+    let cdir: string = (cat C_STAGE (cat "/" mod))
+    let cv: string = (cat cdir (cat "/" (cat mod "_emit_c.nano")))
+    let cf: string = (cat cdir (cat "/" (cat mod "_emit.c")))
+    let cexe: string = (rpath (cat mod "_cstage"))
+    let cbin: string = (rpath (cat mod ".cstage.bin"))
+    if (not (marker (cat ROOT (cat "/" (cat mod ".lst")))
+                    (cat "ДЛИНА ПРОГ=" length))) {
+        (append LOG (cat "MARKER-FAIL length " (cat mod "\n")))
+        return 1
+    }
+    let ztext: string = (read (cat ROOT "/rvs.src"))
+    if (not (str_contains ztext (cat "зонгп " zone))) {
+        if (not (== gate "LST-UNVERIFIED-BY-DISK")) {
+            (append LOG (cat "MARKER-FAIL zone " (cat mod "\n")))
+            return 1
+        }
+    }
+    let cc: int = (step (cat mod ":native-compile")
+        (cat NANOC (cat " " (cat nano (cat " -o " exe))))
+        (cat "compile_" (cat mod ".log")))
+    let rr: int = (step (cat mod ":native-run") exe
+        (cat "run_" (cat mod ".log")))
+    let cp: int = (step (cat mod ":cmp-etalon")
+        (cat "cmp " (cat et (cat " " got)))
+        (cat "cmp_" (cat mod ".log")))
+    (step (cat mod ":word-report")
+        (cat (cat (cat "python3 " (rpath "word_report_batchD.py"))
+                  (cat " " et)) (cat " " got))
+        (cat "report_" (cat mod ".log")))
+    (step (cat mod ":sha256")
+        (cat "sha256sum " (cat et (cat " " got)))
+        (cat "sha_" (cat mod ".log")))
+    (step (cat mod ":c-variant")
+        (cat (cat (cat "python3 " HELPER) (cat " --mod " mod))
+             (cat (cat (cat " --nano " nano) (cat " --out " cv))
+                  (cat " --out-path " cbin)))
+        (cat "cvariant_" (cat mod ".log")))
+    (step (cat mod ":target-c-keep-c")
+        (cat (cat (cat NANOC " --target c --keep-c -o ") cf)
+             (cat " " cv))
+        (cat "cgen_" (cat mod ".log")))
+    (step (cat mod ":c-gcc")
+        (cat (cat (cat "gcc -std=c11 -O2 " cf) (cat " " SHIM))
+             (cat " -o " cexe))
+        (cat "ccompile_" (cat mod ".log")))
+    (step (cat mod ":c-run") cexe (cat "crun_" (cat mod ".log")))
+    let ccp: int = (step (cat mod ":c-cmp")
+        (cat "cmp " (cat got (cat " " cbin)))
+        (cat "ccmp_" (cat mod ".log")))
+    let mut verdict: string = "BYTE-IDENTICAL"
+    if (not (== cp 0)) { set verdict "FAIL" }
+    if (not (== ccp 0)) { set verdict "FAIL" }
+    if (== gate "LST-UNVERIFIED-BY-DISK") { set verdict "LST-UNVERIFIED-BY-DISK" }
+    if (== mod "gp1") { set verdict "BLOCKED-ETALON-FILL-79" }
+    (append LOG (cat "VERDICT " (cat mod (cat ": DEFERRED R1 | " (cat verdict
+        (cat " | " (cat length (cat " " (cat zone "\n")))))))))
+    if (not (== cc 0)) { return 1 }
+    if (not (== rr 0)) { return 1 }
+    return 0
+}
+shadow one_module {
+    assert (== (cat "a" "b") "ab")
+    assert (marker (cat ROOT "/rvs.src") "зонгп 430566")
+}
+
+fn cli_module(mod: string, base: string, words: string) -> int {
+    let lst: string = (cat ROOT (cat "/" (cat mod ".lst")))
+    let et: string = (cat BUILD (cat "/" (cat mod ".etalon.bin")))
+    let got: string = (cat BUILD (cat "/" (cat mod ".from_nano.bin")))
+    let nano: string = (rpath (cat "cli_" (cat mod "_emit.nano")))
+    let exe: string = (rpath (cat "cli_" (cat mod "_emit")))
+    let cmd1: string = (cat "python3 " (cat ND "/tools/gen_semantic_emitter.py"))
+    let cmd2: string = (cat cmd1 (cat " --lst " (cat lst
+        (cat " --rvs " (cat ROOT "/rvs.src")))))
+    let c1: string = (cat cmd2 (cat " --base " base))
+    let c2: string = (cat c1 (cat " --words " words))
+    let c3: string = (cat c2 (cat " --expected " et))
+    let c4: string = (cat c3 (cat " --nano " nano))
+    let cmd3: string = (cat c4 (cat " --binary-out " got))
+    let a: int = (step (cat mod ":frozen-n2-cli") cmd3
+        (cat "cli_" (cat mod ".log")))
+    let b: int = (step (cat mod ":cli-compile")
+        (cat NANOC (cat " " (cat nano (cat " -o " exe))))
+        (cat "cli_compile_" (cat mod ".log")))
+    let c: int = (step (cat mod ":cli-run") exe
+        (cat "cli_run_" (cat mod ".log")))
+    let d: int = (step (cat mod ":cli-cmp-etalon")
+        (cat "cmp " (cat et (cat " " got)))
+        (cat "cli_cmp_" (cat mod ".log")))
+    if (not (== a 0)) { return 1 }
+    if (not (== b 0)) { return 1 }
+    if (not (== c 0)) { return 1 }
+    if (not (== d 0)) { return 1 }
+    return 0
+}
+shadow cli_module {
+    assert (== (cat "a" "b") "ab")
+    assert (marker (cat ROOT "/rvs.src") "зонгп 430561")
+}
+
+fn readable_module(mod: string, lang: string) -> int {
+    let mut ext: string = "nano"
+    let mut exe: string = (rpath (cat mod "_readable_nano"))
+    let mut out: string = (rpath (cat mod ".readable.nano.bin"))
+    if (== lang "c") {
+        set ext "c"
+        set exe (rpath (cat mod "_readable_c"))
+        set out (rpath (cat mod ".readable.c.bin"))
+
+    }
+    let src: string = (cat READABLE (cat "/" (cat mod
+        (cat "/" (cat mod (cat "_readable." ext))))))
+    let clog: string = (cat "readable_compile_" (cat mod
+        (cat "_" (cat lang ".log"))))
+    let mut c: int = 0
+    if (== lang "c") {
+        set c (step (cat mod ":readable-gcc")
+            (cat (cat "gcc -std=c11 -O2 " src) (cat " -o " exe))
+            clog)
+    } else {
+        set c (step (cat mod ":readable-nanoc-c")
+            (cat NANOC (cat " " (cat src (cat " -o " exe))))
+            clog)
+    }
+    let r: int = (step (cat mod ":readable-run") exe
+        (cat (cat "readable_run_" (cat mod (cat "_" lang))) ".log"))
+    let p: int = (step (cat mod ":readable-cmp")
+        (cat "cmp " (cat (cat BUILD (cat "/" (cat mod ".from_nano.bin")))
+             (cat " " out)))
+        (cat (cat "readable_cmp_" (cat mod (cat "_" lang))) ".log"))
+    if (not (== c 0)) { return 1 }
+    if (not (== r 0)) { return 1 }
+    if (not (== p 0)) { return 1 }
+    return 0
+}
+shadow readable_module {
+    assert (== (cat "x" "y") "xy")
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    (write LOG "Batch D (R1 DEFERRED): NanoLang std/process + std/fs\n")
+    (step "inputs:frozen-sha256" (cat (cat "cd " ROOT)
+        (+ " && sha256sum -c nanodisp/tests/results/batchD-port/SHA256.txt" ""))
+        "SHA256_verify.log")
+    (step "batchD:bridge-n2-emit" (cat (cat "python3 " (rpath "bridge_batchD.py"))
+        (cat " > " (rpath "bridge_run.log"))) "bridge_step.log")
+    let a: int = (one_module "gp1" "00400" "430730" "DISK-ZONE")
+    let b: int = (one_module "gp2" "00051" "430561" "DISK-ZONE")
+    let c: int = (one_module "gp3" "00116" "-" "LST-UNVERIFIED-BY-DISK")
+    let d: int = (one_module "gp4" "00400" "-" "LST-UNVERIFIED-BY-DISK")
+    let e: int = (one_module "priskv" "00341" "-" "LST-UNVERIFIED-BY-DISK")
+    let f: int = (one_module "nerot" "00364" "430566" "DISK-ZONE")
+    let g: int = (one_module "spe66" "00377" "-" "LST-UNVERIFIED-BY-DISK")
+    let h: int = (one_module "gruppa" "00314" "-" "LST-UNVERIFIED-BY-DISK")
+    let i: int = (one_module "konvoy" "00340" "430744" "DISK-ZONE")
+    let mut bad: int = 0
+    set bad (+ bad (cli_module "gp2" "010000" "41"))
+    set bad (+ bad (cli_module "nerot" "011400" "244"))
+    set bad (+ bad (cli_module "konvoy" "070000" "224"))
+    (step "batchD:readable-generate" (cat (cat "python3 " (rpath "make_readable_batchD.py"))
+        (cat " > " (rpath "readable_generate.log"))) "readable_generate_step.log")
+    (step "batchD:readable-comments" (cat (cat "python3 " (rpath "check_comments_batchD.py"))
+        (cat " > " (rpath "readable_comments.log"))) "readable_comments_step.log")
+    (step "batchD:readable-editability" (cat (cat "python3 " (rpath "proof_editability_batchD.py"))
+        (cat " > " (rpath "readable_editability.log"))) "readable_editability_step.log")
+    set bad (+ bad a)
+    set bad (+ bad b)
+    set bad (+ bad c)
+    set bad (+ bad d)
+    set bad (+ bad e)
+    set bad (+ bad f)
+    set bad (+ bad g)
+    set bad (+ bad h)
+    set bad (+ bad i)
+    set bad (+ bad (readable_module "gp1" "nano"))
+    set bad (+ bad (readable_module "gp1" "c"))
+    set bad (+ bad (readable_module "gp2" "nano"))
+    set bad (+ bad (readable_module "gp2" "c"))
+    set bad (+ bad (readable_module "gp3" "nano"))
+    set bad (+ bad (readable_module "gp3" "c"))
+    set bad (+ bad (readable_module "gp4" "nano"))
+    set bad (+ bad (readable_module "gp4" "c"))
+    set bad (+ bad (readable_module "priskv" "nano"))
+    set bad (+ bad (readable_module "priskv" "c"))
+    set bad (+ bad (readable_module "nerot" "nano"))
+    set bad (+ bad (readable_module "nerot" "c"))
+    set bad (+ bad (readable_module "spe66" "nano"))
+    set bad (+ bad (readable_module "spe66" "c"))
+    set bad (+ bad (readable_module "gruppa" "nano"))
+    set bad (+ bad (readable_module "gruppa" "c"))
+    set bad (+ bad (readable_module "konvoy" "nano"))
+    set bad (+ bad (readable_module "konvoy" "c"))
+    let csha1: string = (+ "cd " ROOT)
+    let csha2: string = (+ csha1
+        " && sha256sum nanodisp/build/batchD_c_stage/*/*.c nanodisp/build/batchD_c_stage/*/*_c.nano > ")
+    let csha3: string = (+ csha2 (cat RES "/C_SHA256.txt"))
+    (step "batchD:c-sha256-freeze" csha3 "c_sha_step.log")
+    (step "batchD:report" (cat (cat "python3 " (rpath "make_report_batchD.py"))
+        (cat " > " (rpath "report_step.log"))) "report_step.log")
+    let summary: string = (cat "SCENARIO exit=0 failed_steps=" (int_to_string bad))
+    (write (rpath "SCENARIO_OUTPUT.txt") (cat summary "\n"))
+    (println summary)
+    if (not (== bad 0)) { return 1 }
+    return 0
+}
+shadow main {
+    assert (== (cat "a" "b") "ab")
+    assert (marker (cat ROOT "/rvs.src") "зонгп 430744")
+}

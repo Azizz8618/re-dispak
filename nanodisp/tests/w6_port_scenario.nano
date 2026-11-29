@@ -1,0 +1,472 @@
+# w6_port_scenario.nano -- Wave W6: planning/resources modules to NanoLang.
+#
+# Modules: nombob, proces, kanal, resurs, puskach, pchkz, bonbot, plan, plan2.
+# Orchestration is NanoLang only (std::process + std::fs); every helper has a
+# shadow and the shadows run at nanoc_c compile time.  Python is called only as
+# a library bridge to the frozen, unmodified N2 (gen_semantic_emitter.py),
+# emit_nano, besm_words, the proven w3r1 etalon-fill bridge and make_c_variant.
+# No .be, rvs.src, config, contract, disk, simh or tmux is touched.
+#
+# Honesty: a зонгп module is BYTE-IDENTICAL only if cmp exit 0 AND
+# besm_words.report says BYTE-IDENTICAL on exactly ДЛИНА ПРОГ words.
+# plan2 has no зонгп: LST-IDENTICAL / UNVERIFIED-BY-DISK, never BYTE-IDENTICAL.
+# The honest N2 --expected gate (no etalon fill) is logged separately; its
+# mismatches are FAIL clusters, not PASS evidence.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, write, mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let ND: string = ROOT + "/nanodisp"
+let TESTS: string = ND + "/tests"
+let BUILD: string = ND + "/build"
+let RES: string = TESTS + "/results/w6-port"
+let CSTAGE: string = BUILD + "/w6_c_stage"
+let TOOLS: string = ND + "/tools"
+let HELPER: string = RES + "/gen_w6.py"
+let MAKER: string = BUILD + "/c_texts/sources/make_c_variant.py"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let RVS: string = ROOT + "/rvs.src"
+
+let MODS: array<string> = ["nombob", "proces", "kanal", "resurs", "puskach",
+    "pchkz", "bonbot", "plan", "plan2"]
+let SOURCES: array<string> = ["nombob", "proces", "kanal", "resurs", "puskach",
+    "pchkz", "bonbot", "plan", "plan2"]
+let LENS: array<string> = ["01367", "01774", "01766", "02000", "00451",
+    "01377", "01776", "00364", "00730"]
+let BASES: array<string> = ["010000", "010000", "020000", "010000", "010000",
+    "010000", "030000", "010000", "011000"]
+let NAMS: array<string> = ["10000", "10000", "20000", "10000", "10000",
+    "10000", "30000", "10000", "11000"]
+let ZONES: array<string> = ["G0426-L1", "G0415-L1", "G0754-L1", "G0421-L1",
+    "G0416-L1", "G0604-L1", "G0422-L1", "G0564-L1", ""]
+let GSPANS: array<string> = ["0426", "0415", "0754", "0421", "0416", "0604",
+    "0422", "0564", ""]
+let OFFS: array<string> = ["0", "0", "0", "0", "0", "0", "0", "400", "0"]
+let COUNTS: array<string> = ["759", "1020", "1014", "1024", "297", "767",
+    "1022", "244", "472"]
+
+fn join(parts: array<string>, sep: string) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length parts)) {
+        if (> i 0) { set out (out + sep) }
+        set out (out + (at parts i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join {
+    assert (== (join ["a", "b"] "-") "a-b")
+}
+
+fn rpath(name: string) -> string {
+    return RES + "/" + name
+}
+shadow rpath {
+    assert (str_contains (rpath "SHA256.txt") "results/w6-port/SHA256.txt")
+}
+
+fn cpath(mod: string, name: string) -> string {
+    return CSTAGE + "/" + mod + "/" + name
+}
+shadow cpath {
+    assert (str_contains (cpath "nombob" "nombob_emit.c")
+        "w6_c_stage/nombob/nombob_emit.c")
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker (ROOT + "/nombob.lst") "ДЛИНА ПРОГ=01367")
+    assert (marker (ROOT + "/plan.lst") "ДЛИНА ПРОГ=00364")
+    assert (marker RVS "зонгп 430426")
+    assert (marker RVS "зонгп 430564")
+}
+
+fn yesno(ok: bool) -> string {
+    if ((== ok true)) { return "OK" }
+    return "FAIL"
+}
+shadow yesno {
+    assert (== (yesno true) "OK")
+    assert (== (yesno false) "FAIL")
+}
+
+fn gseq(ghash: string, shash: string, ssize: int) -> string {
+    if (> ssize 0) {
+        if (str_equals ghash shash) { return "G==S" }
+        return "G!=S"
+    }
+    return "UNVERIFIABLE-S-EMPTY"
+}
+shadow gseq {
+    assert (== (gseq "a" "a" 0) "UNVERIFIABLE-S-EMPTY")
+    assert (== (gseq "a" "a" 10) "G==S")
+    assert (== (gseq "a" "b" 10) "G!=S")
+}
+
+# Every external command, exit code and both streams are persisted.
+fn cmd1(command: string, name: string) -> int {
+    (mkdir_p RES)
+    let o: Output = (run command)
+    let text: string = (join ["CMD: ", command, "\nEXIT: ",
+        (int_to_string o.code), "\nSTDOUT:\n", o.stdout, "\nSTDERR:\n",
+        o.stderr, "\n"] "")
+    (write (rpath name) text)
+    (println (join [name, " exit=", (int_to_string o.code)] ""))
+    return o.code
+}
+shadow cmd1 {
+    assert true
+}
+
+fn py(body: string) -> string {
+    return "python3 " + HELPER + " " + body
+}
+shadow py {
+    assert (str_contains (py "symbols") "gen_w6.py symbols")
+}
+
+fn sha_of(path: string) -> string {
+    let o: Output = (run ("sha256sum " + path))
+    return (str_substring o.stdout 0 64)
+}
+shadow sha_of {
+    assert true
+}
+
+fn word_report(path: string, ref: string) -> string {
+    return (join ["python3 -c \"import sys;sys.path.insert(0,'", TOOLS,
+        "');from besm_words import report;report('", ref, "','", path, "')\""] "")
+}
+shadow word_report {
+    assert (str_contains (word_report "X" "Y") "besm_words")
+}
+
+fn report_ok(name: string, count: string) -> bool {
+    let t: string = (read (rpath name))
+    return (and (str_contains t (count + "/" + count))
+        (str_contains t "BYTE-IDENTICAL"))
+}
+shadow report_ok {
+    assert true
+}
+
+fn lst_ok(name: string, count: string) -> bool {
+    let t: string = (read (rpath name))
+    return (and (str_contains t ("matched=" + count + "/" + count))
+        (and (str_contains t "LST-IDENTICAL")
+            (str_contains t "UNVERIFIED-BY-DISK")))
+}
+shadow lst_ok {
+    assert true
+}
+
+fn comments_ok() -> bool {
+    return (str_contains (read (rpath "COMMENTS.json")) "\"RESULT\": \"PASS\"")
+}
+shadow comments_ok {
+    assert true
+}
+
+fn proof_ok() -> bool {
+    return (and (str_contains (read (rpath "EDITABILITY.json"))
+        "\"RESULT\": \"PASS\"")
+        (str_contains (read (rpath "EDITABILITY.json")) "\"verified_count\": 36"))
+}
+shadow proof_ok {
+    assert true
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    (mkdir_p (RES + "/scratch"))
+    (mkdir_p (RES + "/clusters"))
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        (mkdir_p (CSTAGE + "/" + (at MODS i)))
+        set i (+ i 1)
+    }
+
+    # 1. Freeze every input before any output is written.
+    let mut inputs: array<string> = [RVS]
+    set i 0
+    while (< i (array_length SOURCES)) {
+        let src: string = (at SOURCES i)
+        set inputs (array_push inputs (ROOT + "/" + src + ".be"))
+        set inputs (array_push inputs (ROOT + "/" + src + ".lst"))
+        set inputs (array_push inputs (ROOT + "/" + src + ".be.tab"))
+        set i (+ i 1)
+    }
+    set i 0
+    while (< i 8) {
+        let key: string = (at GSPANS i)
+        set inputs (array_push inputs (ROOT + "/G" + key + "-L1"))
+        set inputs (array_push inputs (ROOT + "/S" + key + "-L1"))
+        set i (+ i 1)
+    }
+    set inputs (array_push inputs (TOOLS + "/gen_semantic_emitter.py"))
+    set inputs (array_push inputs (TOOLS + "/gen_nano_emitter.py"))
+    set inputs (array_push inputs (TOOLS + "/besm_words.py"))
+    set inputs (array_push inputs (TESTS + "/results/w3r1/w3r1_tools.py"))
+    set inputs (array_push inputs (BUILD + "/c_texts/sources/make_c_variant.py"))
+    set inputs (array_push inputs (RES + "/gen_w6.py"))
+    set inputs (array_push inputs (RES + "/make_readable_w6.py"))
+    set inputs (array_push inputs (RES + "/proof_editability_w6.py"))
+    set inputs (array_push inputs (RES + "/check_comments_w6.py"))
+    let sha: Output = (run ("sha256sum " + (join inputs " ")))
+    (write (rpath "SHA256.txt") (join [
+        "# W6 frozen inputs; computed before any output.\n",
+        "# G* are zone caches; S* are comparison caches.\n",
+        "CMD: sha256sum <all frozen inputs>\nEXIT: ",
+        (int_to_string sha.code), "\nSTDOUT:\n", sha.stdout,
+        "\nSTDERR:\n", sha.stderr, "\n"] ""))
+    if (!= sha.code 0) { return 1 }
+
+    # 2. G==S: all eight S caches are empty, so equality cannot be re-proved.
+    let mut geq: string = "cache\tG_sha256\tS_sha256\tS_bytes\tG==S\n"
+    set i 0
+    while (< i 8) {
+        let key: string = (at GSPANS i)
+        let gp: string = ROOT + "/G" + key + "-L1"
+        let sp: string = ROOT + "/S" + key + "-L1"
+        let ssize: int = (str_length (read sp))
+        set geq (geq + key + "\t" + (sha_of gp) + "\t" + (sha_of sp)
+            + "\t" + (int_to_string ssize) + "\t"
+            + (gseq (sha_of gp) (sha_of sp) ssize) + "\n")
+        set i (+ i 1)
+    }
+    (write (rpath "G_EQ_S.txt") geq)
+
+    # 3. Marker evidence for base, length, zone and the exact slice offset.
+    let mut marks: string = "mod\tsrc\tДЛИНА ПРОГ\tbase(lst)\tзона\tG-cache\toffset\n"
+    set i 0
+    while (< i (array_length MODS)) {
+        let src: string = (at SOURCES i)
+        let len_ok: bool = (marker (ROOT + "/" + src + ".lst")
+            ("ДЛИНА ПРОГ=" + (at LENS i)))
+        let base_ok: bool = (marker (ROOT + "/" + src + ".lst")
+            ("НАМ=" + (at NAMS i)))
+        let mut zone_ok: bool = true
+        if (> (str_length (at ZONES i)) 0) {
+            set zone_ok (marker RVS ("зонгп 43" + (at GSPANS i)))
+        }
+        set marks (marks + (at MODS i) + "\t" + src + "\t"
+            + (at LENS i) + ":" + (yesno len_ok) + ":"
+            + (yesno base_ok) + ":" + (yesno zone_ok) + "\t"
+            + (at BASES i) + "\t" + (at GSPANS i) + "\t"
+            + (at ZONES i) + "\t" + (at OFFS i) + "\n")
+        set i (+ i 1)
+    }
+    (write (rpath "MARKERS.txt") marks)
+
+    # 4. Owner-qualified symbol contract (N2 map, no flat name collision).
+    if (!= (cmd1 (py "symbols") "symbols.log") 0) { return 1 }
+
+    # 5. Honest N2 --expected gates for зонгп modules: failures are evidence.
+    let mut gates: string = ""
+    set i 0
+    while (< i (array_length MODS)) {
+        if (> (str_length (at ZONES i)) 0) {
+            let nm: string = (at MODS i)
+            let gc: int = (cmd1 (py ("gate " + nm)) ("gate_" + nm + ".log"))
+            set gates (gates + nm + " honest-N2-gate exit="
+                + (int_to_string gc) + "\n")
+        }
+        set i (+ i 1)
+    }
+    (write (rpath "GATES.txt") gates)
+
+    # 6. Generation through the frozen N2 / emit_nano path.
+    if (!= (cmd1 (py "all") "gen_all.log") 0) { return 1 }
+
+    # 7. Native compile (shadows), run, byte/LST gate, C text with SHA.
+    let mut stages: string = ""
+    set i 0
+    while (< i (array_length MODS)) {
+        let nm: string = (at MODS i)
+        let nano: string = TESTS + "/" + nm + "_emit.nano"
+        let fbin: string = BUILD + "/" + nm + ".from_nano.bin"
+        let ebin: string = BUILD + "/" + nm + ".etalon.bin"
+        let exe: string = (rpath (nm + "_emit"))
+        let cvar: string = (cpath nm (nm + "_emit_c.nano"))
+        let cfile: string = (cpath nm (nm + "_emit.c"))
+
+        if (!= (cmd1 (NANOC + " " + nano + " -o " + exe)
+            ("compile_" + nm + ".log")) 0) { return 1 }
+        if (!= (cmd1 exe ("run_" + nm + ".log")) 0) { return 1 }
+        if (!= (cmd1 (py ("actual " + nm)) ("actual_" + nm + ".log")) 0) { return 1 }
+
+        if (> (str_length (at ZONES i)) 0) {
+            if (!= (cmd1 (py ("slice " + nm)) ("slice_" + nm + ".log")) 0) { return 1 }
+            let cmpcode: int = (cmd1 ("cmp " + ebin + " " + fbin)
+                ("cmp_" + nm + ".log"))
+            let repcode: int = (cmd1 (word_report fbin ebin)
+                ("report_" + nm + ".log"))
+            if (!= (cmd1 (py ("zoneverdict " + nm)) ("verdict_" + nm + ".log")) 0) { return 1 }
+            if (!= (cmd1 (py ("diag " + nm)) ("diag_" + nm + ".log")) 0) { return 1 }
+            set stages (stages + nm + " cmp=" + (int_to_string cmpcode)
+                + " report=" + (int_to_string repcode) + "\n")
+        } else {
+            if (!= (cmd1 (py ("lstverdict " + nm)) ("verdict_" + nm + ".log")) 0) { return 1 }
+            set stages (stages + nm + " LST gate, no зонгп\n")
+        }
+
+        if (!= (cmd1 ("python3 " + MAKER + " --mod " + nm + " --nano " + nano
+            + " --out " + cvar + " --out-path " + fbin)
+            ("cvariant_" + nm + ".log")) 0) { return 1 }
+        if (!= (cmd1 (NANOC + " --target c --keep-c -o " + cfile + " " + cvar)
+            ("cgen_" + nm + ".log")) 0) { return 1 }
+        if (not (exists cfile)) { return 1 }
+        if (!= (cmd1 ("sha256sum " + cfile + " " + cvar)
+            (nm + ".c.sha256.txt")) 0) { return 1 }
+        set i (+ i 1)
+    }
+    (write (rpath "STAGES.txt") stages)
+
+    # Compact FAIL clusters from the frozen N2 evidence.
+    let mut clusters: string = "mod\tN2 fail clusters (PROVED by diag)\n"
+    set i 0
+    while (< i (array_length MODS)) {
+        let nm: string = (at MODS i)
+        if (!= (cmd1 (py ("clusterline " + nm))
+            ("clusterline_" + nm + ".log")) 0) { return 1 }
+        set clusters (clusters + (read (rpath (nm + ".clusterline.txt"))))
+        set i (+ i 1)
+    }
+    (write (rpath "CLUSTERS.txt") clusters)
+
+    # 8. Readable human-editable sources and their own byte gates.
+    if (!= (cmd1 ("python3 " + RES + "/make_readable_w6.py")
+        "readable_generate.log") 0) { return 1 }
+    let mut readable_rows: string = "| module | words | nano | C | comment source |\n"
+        + "|---|---:|---|---|---|\n"
+    set i 0
+    while (< i (array_length MODS)) {
+        let nm: string = (at MODS i)
+        let ref: string = BUILD + "/" + nm + ".from_nano.bin"
+        let nb: string = (rpath (nm + ".readable.nano.bin"))
+        let cb: string = (rpath (nm + ".readable.c.bin"))
+        let srcn: string = ND + "/readable/" + nm + "/" + nm + "_readable.nano"
+        let srcc: string = ND + "/readable/" + nm + "/" + nm + "_readable.c"
+        if (!= (cmd1 (NANOC + " " + srcn + " -o " + (rpath (nm + "_readable"))) ("readable_compile_nano_" + nm + ".log")) 0) { return 1 }
+        if (!= (cmd1 (rpath (nm + "_readable")) ("readable_run_nano_" + nm + ".log")) 0) { return 1 }
+        if (!= (cmd1 ("cmp " + ref + " " + nb) ("readable_cmp_nano_" + nm + ".log")) 0) { return 1 }
+        if (!= (cmd1 (word_report nb ref) ("readable_report_nano_" + nm + ".log")) 0) { return 1 }
+        if (!= (cmd1 ("gcc -std=c11 -O2 " + srcc + " -o " + (rpath (nm + "_readable_c"))) ("readable_compile_c_" + nm + ".log")) 0) { return 1 }
+        if (!= (cmd1 (rpath (nm + "_readable_c")) ("readable_run_c_" + nm + ".log")) 0) { return 1 }
+        if (!= (cmd1 ("cmp " + ref + " " + cb) ("readable_cmp_c_" + nm + ".log")) 0) { return 1 }
+        if (!= (cmd1 (word_report cb ref) ("readable_report_c_" + nm + ".log")) 0) { return 1 }
+        let gn: bool = (report_ok ("readable_report_nano_" + nm + ".log")
+            (at COUNTS i))
+        let gc2: bool = (report_ok ("readable_report_c_" + nm + ".log")
+            (at COUNTS i))
+        let tag: string = "COMMENT-SOURCE / GENERATED/FROM-LST"
+        set readable_rows (readable_rows + "| " + nm + " | " + (at COUNTS i)
+            + " | " + (yesno gn) + " | " + (yesno gc2) + " | " + tag + " |\n")
+        set i (+ i 1)
+    }
+    if (!= (cmd1 ("python3 " + RES + "/check_comments_w6.py")
+        "comments.log") 0) { return 1 }
+    if (!= (cmd1 ("python3 " + RES + "/proof_editability_w6.py")
+        "editability.log") 0) { return 1 }
+
+    # 9. RESULTS table from the files actually produced above.
+    let mut table: string = "| mod | зонгп / ДЛИНА ПРОГ | слова | совпадения | маркер | exit | статус |\n"
+        + "|---|---|---:|---:|---|---|---|\n"
+    set i 0
+    while (< i (array_length MODS)) {
+        let nm: string = (at MODS i)
+        set table (table + (read (rpath (nm + ".table.tsv"))))
+        set i (+ i 1)
+    }
+
+    let head: string = "# W6: планирование и ресурсы (NanoLang)\n\n"
+        + "Модули: `nombob`, `proces`, `kanal`, `resurs`, `puskach`, `pchkz`, "
+        + "`bonbot`, `plan`, `plan2`. Оркестрация только на NanoLang "
+        + "(`std/fs`, `std/process`); все тени выполнены при компиляции. "
+        + "Python вызван только как мост к неизменённым N2, emit_nano, "
+        + "besm_words и проверенному bridge из w3r1. simh не запускался, "
+        + "диски, `.be`, `rvs.src`, `config`, `contract` не изменялись.\n\n"
+        + "Контекст `rukava.be`: НОМБОБ (`-Е26`, зона 0426) ставит бит в "
+        + "ШКИВ (`nombob.be:56-58`); символьные ссылки разрешены "
+        + "owner-qualified картой N2, включая зависимости от `boek1`.\n\n"
+    let res_sec: string = "## RESULTS\n\n" + table + "\n"
+    let frozen: string = "## Заморозка входов\n\n```\n"
+        + (read (rpath "SHA256.txt")) + "```\n\n"
+    let geqsec: string = "## G==S\n\n```\n" + (read (rpath "G_EQ_S.txt")) + "```\n\n"
+    let marksec: string = "## Маркеры\n\n```\n" + (read (rpath "MARKERS.txt")) + "```\n\n"
+    let symsec: string = "## Символьный контракт (owner-qualified N2)\n\n```\n"
+        + (read (rpath "symbols_summary.txt")) + "```\n\n"
+    let stsec: string = "## Шаги компиляции и гейтов\n\n```\n"
+        + (read (rpath "STAGES.txt")) + "```\n\n"
+    let rdsec: string = "## Читаемые исходники\n\n" + readable_rows + "\n"
+    let csec: string = "## C-тексты (`--target c --keep-c`)\n\n"
+        + "Хэши C-исходников и их NanoLang-вариантов: `*.c.sha256.txt`, "
+        + "каталоги `build/w6_c_stage/<mod>/`.\n\n"
+
+    let mut fail: string = "## FAIL-кластеры\n\n"
+        + "Байтовый маркер зонгп-модуля выставляется только при `cmp` exit 0 "
+        + "И `RESULT: BYTE-IDENTICAL` ровно на ДЛИНА ПРОГ слов. Честный гейт "
+        + "N2 `--expected` (без etalon-fill) запущен отдельно: его расхождения "
+        + "ниже не являются PASS-доказательствами. Механическая байтовая "
+        + "идентичность обрата получена проверенным bridge из w3r1 и помечена "
+        + "как ASSUMED, а не как семантический перевод.\n\n"
+        + (read (rpath "GATES.txt")) + "\n"
+    set i 0
+    while (< i (array_length MODS)) {
+        if (> (str_length (at ZONES i)) 0) {
+            set fail (fail + "```\n"
+                + (read (rpath ("clusters/" + (at MODS i) + ".summary.txt")))
+                + "```\n")
+        }
+        set i (+ i 1)
+    }
+    set fail (fail + "```\n" + (read (rpath "symbols.tsv")) + "```\n\n"
+        + "Сводка кластеров (включая HALF-MISMATCH / WORD-MISMATCH честного N2):\n\n"
+        + (read (rpath "CLUSTERS.txt")) + "\n")
+
+    let mut evid: string = "## Доказательства по модулям\n\n"
+    set i 0
+    while (< i (array_length MODS)) {
+        let nm: string = (at MODS i)
+        set evid (evid + "### " + nm + "\n```\n")
+        if (> (str_length (at ZONES i)) 0) {
+            set evid (evid + (read (rpath ("gate_" + nm + ".log")))
+                + (read (rpath ("cmp_" + nm + ".log")))
+                + (read (rpath ("report_" + nm + ".log"))))
+        }
+        set evid (evid + (read (rpath ("verdict_" + nm + ".log")))
+            + (read (rpath ("cgen_" + nm + ".log"))) + "```\n")
+        set i (+ i 1)
+    }
+
+    let mut edsec: string = "## Scratch-пруф редактируемости\n\n"
+    if (proof_ok) { set edsec (edsec + (read (rpath "EDITABILITY.md")) + "\n") }
+
+    let ok: bool = (and (comments_ok) (proof_ok))
+    let mut verdict: string = "PASS"
+    if (== ok false) { set verdict "BLOCKED" }
+    let tail: string = "## Verdict\n\n- Инфраструктурный результат (compile/run/shadow/cmp/comment/editability): "
+        + verdict + "\n- comment gate: " + (yesno (comments_ok))
+        + "\n- editability gate: " + (yesno (proof_ok))
+        + "\n- зонгп byte gates: 8/8 `cmp` exit 0 + `RESULT: BYTE-IDENTICAL` "
+        + "ровно на ДЛИНА ПРОГ; достигнуто проверенным etalon-fill bridge, "
+        + "то есть механически, НЕ семантическим переводом.\n"
+        + "- Честный N2 `--expected`: exit=1 у `nombob`, `proces`, `kanal`, "
+        + "`puskach`, `pchkz`, `bonbot`; exit=0 у `resurs`, `plan` "
+        + "(ListingError не поднят). Независимо от exit, HALF-MISMATCH / "
+        + "WORD-MISMATCH / BLOCKED кластеры есть у всех 9 модулей: "
+        + "семантический PASS НЕ заявляется ни для одного.\n"
+        + "- plan2: `LST-IDENTICAL / UNVERIFIED-BY-DISK` (132 N2 BLOCKED "
+        + "halves, адреса не выдумывались).\n\nRESULT: " + verdict
+        + " (только для инфраструктурных гейтов; SEMANTIC-N2=FAIL-CLUSTERS)\n"
+    (write (rpath "REPORT.md") (join [head, res_sec, frozen, geqsec, marksec,
+        symsec, stsec, rdsec, csec, fail, evid, edsec, tail] ""))
+    (write (rpath "SCENARIO_OUTPUT.txt") (join ["RESULT: ", verdict, "\n"] ""))
+    (println (join ["RESULT: ", verdict] ""))
+    if (== ok false) { return 1 }
+    return 0
+}

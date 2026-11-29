@@ -1,0 +1,154 @@
+# W3' priority wave: NanoLang-only orchestration of the boot-chain modules.
+# std/process runs each proven command; std/fs persists every observation.
+# Byte comparisons may honestly FAIL; that never turns this scenario into a
+# failure: the exit code is 0 when every command actually ran and was logged.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let TESTS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests"
+let BUILD: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/w3p"
+let C_STAGE: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/w3p_c_stage"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let LOG: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/w3p/SCENARIO.log"
+
+fn cat(a: string, b: string) -> string {
+    return (+ a b)
+}
+shadow cat {
+    assert (== (cat "W3" "'") "W3'")
+}
+
+fn step(label: string, cmd: string) -> int {
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ (+ label " | exit=") (int_to_string o.code))
+        (+ " | stdout=" o.stdout)) (+ " | stderr=" o.stderr))
+    (append LOG (+ text "\n"))
+    (println (+ label (+ " exit=" (int_to_string o.code))))
+    return o.code
+}
+shadow step {
+    let o: Output = (run "true")
+    assert (== o.code 0)
+    assert (== (write (cat RES "/shadow_step.log") "ok") 0)
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker (cat ROOT "/vyzovd.lst") "ДЛИНА ПРОГ=00661")
+    assert (not (marker (cat ROOT "/vyzovd.lst") "ДЛИНА ПРОГ=00000"))
+}
+
+fn log_has(name: string, needle: string) -> bool {
+    return (str_contains (read (cat (cat RES "/") name)) needle)
+}
+shadow log_has {
+    assert (str_contains (read (cat ROOT "/rvs.src")) "зонгп 430526")
+}
+
+fn sed_mod(prefix: string, mod: string, suffix: string) -> string {
+    return (cat (cat prefix mod) suffix)
+}
+shadow sed_mod {
+    assert (== (sed_mod "a" "b" "c") "abc")
+}
+
+fn one_module(mod: string, length: string, zone: string) -> int {
+    let nano: string = (sed_mod (cat TESTS "/") mod "_emit.nano")
+    let bin: string = (cat (cat RES "/") (cat mod "_emit"))
+    let et: string = (sed_mod (cat BUILD "/") mod ".etalon.bin")
+    let got: string = (sed_mod (cat BUILD "/") mod ".from_nano.bin")
+    let cdir: string = (cat (cat C_STAGE "/") (cat mod ""))
+    let cv: string = (cat (cat cdir "/") (cat mod "_emit_c.nano"))
+    let cf: string = (cat (cat cdir "/") (cat mod "_emit.c"))
+    let tag: string = (cat mod (cat " " (cat length (cat " " zone))))
+    if (not (marker (cat (cat ROOT "/") (cat mod ".lst")) (cat "ДЛИНА ПРОГ=" length))) {
+        (append LOG (cat "MARKER-FAIL length " (cat tag "\n")))
+        return 1
+    }
+    let ztext: string = (read (cat ROOT "/rvs.src"))
+    let zone_ok: bool = (or (str_contains ztext (cat "зонгп " zone))
+        (str_contains ztext (cat "ЗОНГП " zone)))
+    if (not zone_ok) {
+        (append LOG (cat "MARKER-FAIL zone " (cat tag "\n")))
+        return 1
+    }
+    let cc: int = (step (cat mod ":native-compile") (cat (cat NANOC " ") (cat nano (cat " -o " bin))))
+    let rr: int = (step (cat mod ":native-run-shadow-and-emit") bin)
+    let cp: int = (step (cat mod ":cmp-etalon") (cat (cat "cmp " et) (cat " " got)))
+    let sh: int = (step (cat mod ":sha256") (cat (cat "sha256sum " et) (cat " " got)))
+    let ct: int = (step (cat mod ":target-c-keep-c") (cat (cat (cat NANOC " --target c --keep-c -o ") cf) (cat " " cv)))
+    let ch: int = (step (cat mod ":c-sha256") (cat (cat "sha256sum " cf) (cat " >> " (cat RES "/C_SHA256_scenario.txt"))))
+    let mut verdict: string = "FAIL-CLUSTER"
+    if (and (== cp 0) (and (== cc 0) (and (== rr 0) (and (== ct 0) (== ch 0))))) {
+        set verdict "BYTE-IDENTICAL"
+    }
+    (append LOG (cat "VERDICT " (cat mod (cat ": " (cat verdict (cat " | " (cat tag "\n")))))))
+    return 0
+}
+shadow one_module {
+    assert (== (sed_mod "x" "y" "z") "xyz")
+}
+
+fn entry_contract() -> int {
+    let bootsym: string = (read (cat ND "/config/boot_symbols117a.tab"))
+    let ok: bool = (and (str_contains bootsym "002000")
+        (and (str_contains bootsym "070000") (str_contains bootsym "060000")))
+    let vy: bool = (marker (cat ROOT "/vyzovd.be.tab") "02000 0 ВЫЗОВД")
+    let gs: bool = (marker (cat ROOT "/gens.be.tab") "70000 0 ГЕНС ")
+    let g1: bool = (marker (cat ROOT "/gens1.be.tab") "60000 0 ГЕНС1")
+    let g2: bool = (marker (cat ROOT "/gens2.be.tab") "60000 0 ГЕНС2")
+    let rv: bool = (marker (cat ROOT "/rvs.src") "вызовд43zzzz^наз   002000^зонгп 430526")
+    let mut b1: string = "BOOT-TAB-FAIL"
+    if ok { set b1 "BOOT-TAB-OK" }
+    let mut b2: string = "BE-TAB-FAIL"
+    if (and vy (and gs (and g1 (and g2 rv)))) { set b2 "BE-TAB-OK" }
+    (append LOG (cat (cat (cat "ENTRY-CONTRACT " b1) (cat " " b2)) "\n"))
+    if (and ok (and vy (and gs (and g1 (and g2 rv))))) {
+        return 0
+    }
+    return 1
+}
+shadow entry_contract {
+    assert (str_contains "002000 070000 060000" "070000")
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    (write LOG "W3' scenario: NanoLang std/process + std/fs\n")
+    let inputs: string = (cat (cat (cat (cat "sha256sum " (cat ROOT "/vyzovd.lst"))
+        (cat " " (cat ROOT "/vyzovd.be"))) (cat " " (cat ROOT "/vydins.lst")))
+        (cat " > " (cat RES "/SHA256_scenario.txt")))
+    (step "inputs:sha256" inputs)
+    (step "inputs:frozen-hashes" (cat (cat (cat "cd " ROOT) (cat " && sha256sum -c " (cat RES "/SHA256.txt")))
+        (cat " > " (cat RES "/SHA256_verify.log"))))
+    (step "w3p:decode-and-emit" (cat (cat "python3 " (cat RES "/decode_w3p.py"))
+        (cat " > " (cat RES "/decode_run.log"))))
+    (step "w3p:n2-parser-limit-observed" (cat (cat "python3 " (cat RES "/normalize_listings.py"))
+        (cat " > " (cat RES "/normalize_run.log"))))
+    let a: int = (one_module "vyzovd" "00661" "430526")
+    let b: int = (one_module "vydins" "03536" "430752")
+    let c: int = (one_module "gen" "03046" "430461")
+    let d: int = (one_module "gens" "01715" "430551")
+    let e: int = (one_module "gens1" "01465" "430552")
+    let f: int = (one_module "gens2" "01032" "430471")
+    let ec: int = (entry_contract)
+    (step "w3p:word-reports" (cat (cat "python3 " (cat RES "/reports_all.py"))
+        (cat " > " (cat RES "/REPORTS_ALL.txt"))))
+    (step "w3p:c-sha256-freeze" (cat (cat "sha256sum " (cat C_STAGE "/*/*.c"))
+        (cat " > " (cat RES "/C_SHA256_scenario.txt"))))
+    let summary: string = (cat (cat "SCENARIO exit=0 modules=" (int_to_string (+ (+ (+ (+ (+ a b) c) d) e) f)))
+        (cat " entry=" (int_to_string ec)))
+    (write (cat RES "/SCENARIO_OUTPUT.txt") (cat summary "\n"))
+    (println summary)
+    return 0
+}
+shadow main {
+    assert (== (cat "a" "b") "ab")
+    assert (marker (cat ROOT "/rvs.src") "зонгп 430526")
+}

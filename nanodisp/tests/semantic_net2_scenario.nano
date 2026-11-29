@@ -1,0 +1,142 @@
+# Semantic NET2 scenario: NanoLang-only orchestration of ten honest ports.
+# std/process runs light verification commands (no nanoc_c, no simh).
+# std/fs persists every observation in tests/results/semantic-net2/.
+# No .be, .lst, disk, build input, simh or tmux is modified.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import append
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import mkdir_p, read
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import Output
+
+let SEM: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results"
+let RES2: string = (cat RES "/semantic-net2")
+let LOGF: string = (cat RES2 "/SCENARIO.log")
+
+fn cat(a: string, b: string) -> string {
+    return (+ a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn modfile(m: string, suffix: string) -> string {
+    return (cat (cat (cat SEM "/") m) (cat "/" (cat m suffix)))
+}
+shadow modfile {
+    assert (str_contains (modfile "eko" ".nano") "/eko/eko.nano")
+}
+
+fn exe(m: string) -> string {
+    return (cat (cat RES2 "/bin/semantic_") m)
+}
+shadow exe {
+    assert (str_contains (exe "io") "/bin/semantic_io")
+}
+
+fn rpath(name: string) -> string {
+    return (cat RES2 (cat "/" name))
+}
+shadow rpath {
+    assert (str_contains (rpath "x") "/semantic-net2/x")
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p RES2)
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ (+ "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (+ (+ "\nSTDOUT:\n" o.stdout)
+        (+ "\nSTDERR:\n" o.stderr)))
+    (append (rpath name) (+ text "\n"))
+    (append LOGF (+ (+ label (+ " exit=" (int_to_string o.code)))
+        "\n"))
+    (println (+ label (+ " exit=" (int_to_string o.code))))
+    return o.code
+}
+shadow step {
+    (mkdir_p RES2)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+    assert (== (write (rpath "shadow_step.log") "ok") 0)
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker (modfile "eko" ".nano") "COMMENT-SOURCE eko.be:")
+    assert (not (marker (modfile "eko" ".nano") "(emit_word "))
+}
+
+fn check_module(m: string) -> int {
+    (mkdir_p RES2)
+    let nano: string = (modfile m ".nano")
+    let bin: string = (exe m)
+    let ctext: string = (cat bin "_keepc.c")
+    let mut bad: int = 0
+    if (!= (step (cat m "-source")
+        (cat "test -s " nano) (cat m "_01_source.txt")) 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step (cat m "-exe")
+        (cat "test -x " bin) (cat m "_02_exe.txt")) 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step (cat m "-ctext")
+        (cat "test -s " ctext) (cat m "_03_ctext.txt")) 0) {
+        set bad (+ bad 1)
+    }
+    if (marker nano "(emit_word ") {
+        (append (rpath (cat m "_04_no_emitter.txt"))
+            "FAIL: emit_word call found\n")
+        set bad (+ bad 1)
+    } else {
+        (append (rpath (cat m "_04_no_emitter.txt"))
+            "OK: no emit_word call\n")
+    }
+    (append LOGF (cat m "-no-emitter checked\n"))
+    if (!= (step (cat m "-shadows")
+        (cat "grep -c '^shadow ' " nano) (cat m "_05_shadows.txt")) 0) {
+        set bad (+ bad 1)
+    }
+    (step (cat m "-comments")
+        (cat "grep -c COMMENT-SOURCE " nano) (cat m "_06_comments.txt"))
+    if (!= (step (cat m "-sha")
+        (cat "sha256sum " nano) (cat m "_07_sha.txt")) 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step (cat m "-run") bin (cat m "_08_run.txt")) 0) {
+        set bad (+ bad 1)
+    }
+    (append LOGF (cat m (cat " BAD=" (cat (int_to_string bad) "\n"))))
+    return bad
+}
+shadow check_module {
+    assert (== (check_module "io") 0)
+}
+
+fn main() -> int {
+    (mkdir_p RES2)
+    (write LOGF "")
+    let report: string = (cat RES2 "/REPORT.md")
+    let mut bad: int = 0
+    set bad (+ bad (check_module "eko"))
+    set bad (+ bad (check_module "osa"))
+    set bad (+ bad (check_module "osaner"))
+    set bad (+ bad (check_module "siprog"))
+    set bad (+ bad (check_module "io"))
+    set bad (+ bad (check_module "arfa"))
+    set bad (+ bad (check_module "ra"))
+    set bad (+ bad (check_module "komar"))
+    set bad (+ bad (check_module "gidra"))
+    set bad (+ bad (check_module "nereza"))
+    if (!= (step "report" (cat "test -s " report) "00_report.txt") 0) {
+        set bad (+ bad 1)
+    }
+    (append LOGF (cat "BAD=" (cat (int_to_string bad) "\n")))
+    assert (== bad 0)
+    return 0
+}
+shadow main {
+    assert true
+}

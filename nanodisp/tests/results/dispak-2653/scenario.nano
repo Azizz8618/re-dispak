@@ -1,0 +1,169 @@
+# dispak 2653 gate verification: std/fs keeps evidence, std/process runs checks.
+# Only scratch paths and nanodisp/tests/results/dispak-2653/** are written.
+# Canonical disks 2052/2053/2222/2360-2363/2654, .be, rvs.src, semantic/**,
+# simh and tmux are read-only here. simh is never started.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let S: string = "/tmp/.private/azizz/opencode/dispak2653"
+let LOGS: string = "/tmp/.private/azizz/opencode/dispak2653/logs"
+let SC: string = "/tmp/.private/azizz/opencode/dispak2653/logs/SCENARIO.log"
+let OUT: string = "/tmp/.private/azizz/opencode/dispak2653/logs/SCENARIO_OUTPUT.txt"
+let SHA: string = "a16e28eaba34558655517360f2f21f8b53c0fd5f96c542adc8e8a8c8f1173653"
+let DISKS: string = "/tmp/.private/azizz/opencode/dispak2653/disks/2053"
+let ENVH: string = "/tmp/.private/azizz/opencode/dispak2653/ENV"
+let PATHS: string = "/tmp/.private/azizz/opencode/dispak2653/disks:/usr/local/share/besm6"
+
+fn cat(a: string, b: string) -> string {
+    return (+ a b)
+}
+shadow cat {
+    assert (== (cat "A" "B") "AB")
+}
+
+fn logpath(name: string) -> string {
+    return (cat LOGS (cat "/" name))
+}
+shadow logpath {
+    assert (str_contains (logpath "SCENARIO.log") "/dispak2653/logs/SCENARIO.log")
+}
+
+fn diskpath(name: string) -> string {
+    return (cat S (cat "/" (cat name "/2053")))
+}
+shadow diskpath {
+    assert (str_contains (diskpath "madlen") "/dispak2653/madlen/2053")
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p LOGS)
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ (+ "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (+ (+ "\nSTDOUT:\n" o.stdout)
+        (+ "\nSTDERR:\n" o.stderr)))
+    (append (logpath name) (+ text "\n"))
+    (append SC (+ (+ label (+ " exit=" (int_to_string o.code))) "\n"))
+    (println (+ label (+ " exit=" (int_to_string o.code))))
+    if (== o.code 0) { return 0 }
+    return 1
+}
+shadow step {
+    (mkdir_p LOGS)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+    assert (== (write (logpath "shadow_step.log") "ok") 0)
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (exists DISKS)
+    assert (marker "/home/azizz/Yandex.Disk/re-dispak/rvs.src" "зонгп 430625")
+    assert (not (marker DISKS "NO SUCH MARKER"))
+}
+
+fn no_marker(path: string, needle: string) -> bool {
+    return (not (str_contains (read path) needle))
+}
+shadow no_marker {
+    assert (no_marker "/home/azizz/Yandex.Disk/re-dispak/rvs.src" "ЗАГЛУШКА-2653")
+}
+
+fn main() -> int {
+    (mkdir_p LOGS)
+    (write SC "dispak2653 gate scenario\n")
+    let mut bad: int = 0
+
+    let mut disklist: string = DISKS
+    set disklist (+ disklist (cat " " (diskpath "pprog01")))
+    set disklist (+ disklist (cat " " (diskpath "madlen")))
+    set disklist (+ disklist (cat " " (diskpath "bemsh-standalone")))
+    set disklist (+ disklist (cat " " (diskpath "autocode-itm")))
+    set disklist (+ disklist (cat " " (diskpath "algol-besm6")))
+    set disklist (+ disklist (cat " " (diskpath "fortran-dubna")))
+
+    set bad (+ bad (step "disk:hash-all-substitutes"
+        (cat "sha256sum " disklist) "cmd_sha_all.log"))
+
+    let mut cmd: string = "test \"$(sha256sum "
+    set cmd (+ cmd disklist)
+    set cmd (+ cmd " | grep -c ")
+    set cmd (+ cmd SHA)
+    set cmd (+ cmd ")\" -eq 7")
+    set bad (+ bad (step "disk:verify-exact-sha" cmd "cmd_sha_check.log"))
+
+    let mut tr: string = "cd "
+    set tr (+ tr S)
+    set tr (+ tr "/translate && env HOME=")
+    set tr (+ tr ENVH)
+    set tr (+ tr " BESM6_PATH=")
+    set tr (+ tr PATHS)
+    set tr (+ tr " /usr/local/bin/dispak -p --path=")
+    set tr (+ tr PATHS)
+    set tr (+ tr " /home/azizz/Yandex.Disk/re-dispak/kachka.be.b6")
+    set bad (+ bad (step "translate:kachka-2653" tr "cmd_translate_kachka.log"))
+
+    let mut bt: string = "cd "
+    set bt (+ bt S)
+    set bt (+ bt "/pprog01 && env HOME=")
+    set bt (+ bt ENVH)
+    set bt (+ bt " BESM6_PATH=")
+    set bt (+ bt PATHS)
+    set bt (+ bt " python3 run-test.py")
+    set bad (+ bad (step "batch:pprog01-2653" bt "cmd_batch_pprog01.log"))
+
+    if (not (marker (logpath "cmd_sha_check.log") "EXIT: 0")) {
+        (append SC "MARKER-FAIL sha-check\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (logpath "cmd_translate_kachka.log") "ОШИБОК=0000")) {
+        (append SC "MARKER-FAIL translate-errors\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (logpath "translate_vektor.log") "ОШИБОК=0000")) {
+        (append SC "MARKER-FAIL vektor-errors\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (logpath "byte_identity.log") "POC PASS")) {
+        (append SC "MARKER-FAIL byte-pass\n")
+        set bad (+ bad 1)
+    }
+    if (not (no_marker (logpath "batch_pprog01.log") "FATAL")) {
+        (append SC "MARKER-FAIL batch-fatal\n")
+        set bad (+ bad 1)
+    }
+    if (not (no_marker (logpath "batch_madlen.log") "FATAL")) {
+        (append SC "MARKER-FAIL madlen-fatal\n")
+        set bad (+ bad 1)
+    }
+    if (not (no_marker (logpath "batch_bemsh-standalone.log") "FATAL")) {
+        (append SC "MARKER-FAIL bemsh-fatal\n")
+        set bad (+ bad 1)
+    }
+    if (not (no_marker (logpath "batch_autocode-itm.log") "FATAL")) {
+        (append SC "MARKER-FAIL autocode-fatal\n")
+        set bad (+ bad 1)
+    }
+    if (not (no_marker (logpath "batch_algol-besm6.log") "FATAL")) {
+        (append SC "MARKER-FAIL algol-fatal\n")
+        set bad (+ bad 1)
+    }
+    if (not (no_marker (logpath "batch_fortran-dubna.log") "FATAL")) {
+        (append SC "MARKER-FAIL fortran-fatal\n")
+        set bad (+ bad 1)
+    }
+
+    let summary: string = (cat "SCENARIO exit=0 failed_steps=" (int_to_string bad))
+    (write OUT (+ summary "\n"))
+    (println summary)
+    if (not (== bad 0)) { return 1 }
+    return 0
+}
+shadow main {
+    assert (== (cat "a" "b") "ab")
+    assert (exists DISKS)
+    assert (marker (logpath "shadow_step.log") "ok")
+    assert (str_contains (logpath "x.log") "/dispak2653/logs/x.log")
+}

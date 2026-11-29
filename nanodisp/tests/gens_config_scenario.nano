@@ -1,0 +1,253 @@
+# gens_config_scenario.nano -- read-only NanoLang verification of the
+# configuration field 71740..71777 derived from GENS/GENS1/GENS2.
+# std::fs reads the frozen table and its cited sources; std::process runs
+# sha256sum/awk/grep checks. No file is written by this scenario: the only
+# permitted artifacts are config117a.tab, this scenario and REPORT.md.
+# Every function has a shadow block; nanoc_c executes them before output.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import read, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let CFG: string = ROOT + "/nanodisp/config/config117a.tab"
+let GEN: string = ROOT + "/gens.be"
+let GEN1: string = ROOT + "/gens1.be"
+let GEN2: string = ROOT + "/gens2.be"
+let TAB: string = ROOT + "/gens.be.tab"
+let LST: string = ROOT + "/gens.lst"
+let RUKA: string = ROOT + "/rukava.be"
+let RUK1: string = ROOT + "/rukav1.be"
+let PLAN: string = ROOT + "/nanodisp/docs/PORT_PLAN.md"
+
+let ADDRS: array<string> = ["71740", "71741", "71742", "71743", "71744", "71745",
+    "71746", "71747", "71750", "71751", "71752", "71753", "71754", "71755",
+    "71756", "71757", "71760", "71761", "71762", "71763", "71764", "71765",
+    "71766", "71767", "71770", "71771", "71772", "71773", "71774", "71775",
+    "71776", "71777"]
+
+let STATUSES: array<string> = ["PROVED", "DERIVED-FROM-GENS", "ASSUMED", "BLOCKED"]
+let WANT_COUNTS: array<int> = [3, 13, 4, 12]
+
+fn cat(a: string, b: string) -> string {
+    return (str_concat a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn has(hay: string, needle: string) -> bool {
+    return (str_contains hay needle)
+}
+shadow has {
+    assert (has "abc" "b")
+    assert (not (has "abc" "xy"))
+}
+
+fn line_end(text: string, pos: int) -> int {
+    let n: int = (str_length text)
+    let mut i: int = pos
+    while (and (< i n) (!= (char_at text i) 10)) {
+        set i (+ i 1)
+    }
+    return i
+}
+shadow line_end {
+    assert (== (line_end "abc\ndef" 0) 3)
+    assert (== (line_end "abc\ndef" 4) 7)
+}
+
+fn field(line: string, idx: int) -> string {
+    let n: int = (str_length line)
+    let mut i: int = 0
+    let mut cur: int = 0
+    let mut start: int = 0
+    while (< i n) {
+        if (== (char_at line i) 9) {
+            if (== cur idx) { return (str_substring line start (- i start)) }
+            set cur (+ cur 1)
+            set start (+ i 1)
+        }
+        set i (+ i 1)
+    }
+    if (== cur idx) { return (str_substring line start (- n start)) }
+    return ""
+}
+shadow field {
+    assert (== (field "a\tb\tc" 0) "a")
+    assert (== (field "a\tb\tc" 2) "c")
+    assert (== (field "a\tb\tc" 3) "")
+}
+
+fn count_occ(s: string, needle: string) -> int {
+    let n: int = (str_length needle)
+    let mut out: int = 0
+    let mut pos: int = 0
+    while (< pos (str_length s)) {
+        let p: int = (str_index_of (str_substring s pos (str_length s)) needle)
+        if (< p 0) { return out }
+        set out (+ out 1)
+        set pos (+ pos (+ p n))
+    }
+    return out
+}
+shadow count_occ {
+    assert (== (count_occ "a\tb\tc" "\t") 2)
+    assert (== (count_occ "abc" "xy") 0)
+}
+
+fn sha256_of(path: string) -> string {
+    let o: Output = (run ("sha256sum " + path))
+    if (!= o.code 0) { return "" }
+    return (str_substring o.stdout 0 64)
+}
+shadow sha256_of {
+    assert (== (str_length "0123456789abcdef0123456789abcdef") 32)
+}
+
+fn run_cmd(label: string, cmd: string) -> int {
+    let o: Output = (run cmd)
+    println (cat label (cat " | exit=" (cat (int_to_string o.code) (cat " | out=" (str_trim o.stdout)))))
+    return o.code
+}
+shadow run_cmd {
+    assert (== (str_trim " 17 \n") "17")
+    assert (== (int_to_string 0) "0")
+}
+
+fn verify_rows(text: string) -> string {
+    if (not (has text "STATUS DERIVED-FROM-GENS")) { return "ROWS FAIL header" }
+    if (has text "STATUS UNVERIFIED") { return "ROWS FAIL unverified" }
+    if (not (has text "BLOCKED is bit-scoped")) { return "ROWS FAIL scope" }
+    let mut rows: int = 0
+    let mut bad: int = 0
+    let mut pos: int = 0
+    let total: int = (str_length text)
+    while (< pos total) {
+        let end: int = (line_end text pos)
+        let line: string = (str_substring text pos (- end pos))
+        set pos (+ end 1)
+        if (and (> (str_length line) 0) (!= (char_at line 0) 35)) {
+            set rows (+ rows 1)
+            if (!= (count_occ line "\t") 4) { set bad (+ bad 1) }
+            if (>= rows 1) {
+                if (<= rows 32) {
+                    let want: string = (at ADDRS (- rows 1))
+                    if (not (str_equals (field line 0) want)) { set bad (+ bad 1) }
+                }
+            }
+            let st: string = (field line 4)
+            let mut found: bool = false
+            let mut k: int = 0
+            while (< k (array_length STATUSES)) {
+                if (str_equals st (at STATUSES k)) { set found true }
+                set k (+ k 1)
+            }
+            if (not found) { set bad (+ bad 1) }
+            if (not (has (field line 3) ":")) { set bad (+ bad 1) }
+            if (== (str_length (field line 2)) 0) { set bad (+ bad 1) }
+        }
+    }
+    if (!= rows 32) { set bad (+ bad 1) }
+    let mut k2: int = 0
+    while (< k2 (array_length STATUSES)) {
+        let word: string = (at STATUSES k2)
+        let mut got: int = 0
+        let mut p2: int = 0
+        while (< p2 total) {
+            let e2: int = (line_end text p2)
+            let l2: string = (str_substring text p2 (- e2 p2))
+            set p2 (+ e2 1)
+            if (and (> (str_length l2) 0) (!= (char_at l2 0) 35)) {
+                if (str_equals (field l2 4) word) { set got (+ got 1) }
+            }
+        }
+        if (!= got (at WANT_COUNTS k2)) { set bad (+ bad 1) }
+        set k2 (+ k2 1)
+    }
+    return (cat "ROWS n=" (cat (int_to_string rows) (cat " BAD=" (int_to_string bad))))
+}
+shadow verify_rows {
+    assert (== (count_occ "a\tb\tc\td\te" "\t") 4)
+    assert (== (field "71740\tNМЛ\tx\ty\tBLOCKED" 4) "BLOCKED")
+    assert (== (array_length ADDRS) 32)
+}
+
+fn verify_sources() -> string {
+    let gen: string = (read GEN)
+    let gen1: string = (read GEN1)
+    let gen2: string = (read GEN2)
+    let tab: string = (read TAB)
+    let lst: string = (read LST)
+    let ruka: string = (read RUKA)
+    let ruk1: string = (read RUK1)
+    let plan: string = (read PLAN)
+    let mut bad: int = 0
+    if (not (has gen "ЭКВ     '71740'")) { set bad (+ bad 1) }
+    if (not (has gen "ЭКВ     '71777'")) { set bad (+ bad 1) }
+    if (not (has gen "ШКУСТР  ЭКВ     '71767'")) { set bad (+ bad 1) }
+    if (not (has gen "ШКСВ    ЭКВ     '71772'")) { set bad (+ bad 1) }
+    if (not (has gen "ТРАКТЫ  ЭКВ     '71755'")) { set bad (+ bad 1) }
+    if (not (has gen "РАСПП   ЭКВ     '71751'")) { set bad (+ bad 1) }
+    if (not (has lst "ШКУСТР ЭКВ   ’71767’")) { set bad (+ bad 1) }
+    if (not (has tab "71772 0 ШКСВ")) { set bad (+ bad 1) }
+    if (not (has tab "71767 0 ШКУСТР entry ГЕНС")) { set bad (+ bad 1) }
+    if (not (has gen1 "ЗП      НОМРД")) { set bad (+ bad 1) }
+    if (not (has gen1 "зп      РАСПП")) { set bad (+ bad 1) }
+    if (not (has gen1 "ЗП      КГОД")) { set bad (+ bad 1) }
+    if (not (has gen1 "ШЗПРИМ = ШКУСТР | ШКОПТ")) { set bad (+ bad 1) }
+    if (not (has gen2 "∧ОТЛ    УСТВ    1")) { set bad (+ bad 1) }
+    if (not (has gen2 "(&ОТЛ).ОТЛ1")) { set bad (+ bad 1) }
+    if (not (has gen2 "ЗП      ШКСВН")) { set bad (+ bad 1) }
+    if (not (has ruka "СТРУКТУРА ВХОДНОЙ ИНФ")) { set bad (+ bad 1) }
+    if (not (has ruka "'72000'")) { set bad (+ bad 1) }
+    if (not (has ruka "'72037'")) { set bad (+ bad 1) }
+    if (not (has ruka "В ОС-117/А - ДЛЯ СИСТЕМЫ КАДОПАМ-ДКС")) { set bad (+ bad 1) }
+    if (not (has ruka "34-48Р.=ЗНАЧ.(МИН=32,МАКС=512)")) { set bad (+ bad 1) }
+    if (not (has ruk1 "НОМЕР МАШИНЫ ДОЛЖЕН БЫТЬ РАВЕН")) { set bad (+ bad 1) }
+    if (not (has ruk1 "В ВЕРСИИ 117А")) { set bad (+ bad 1) }
+    if (not (has ruk1 "ОБЯЗАТЕЛЬНОЕ ЗНАЧЕНИЕ")) { set bad (+ bad 1) }
+    if (not (has plan "117/А ОТ 06.12.1988")) { set bad (+ bad 1) }
+    return (cat "SOURCES BAD=" (int_to_string bad))
+}
+shadow verify_sources {
+    assert (has "a b" "b")
+    assert (not (has "a b" "c"))
+}
+
+fn main() -> int {
+    if (not (exists CFG)) { return 1 }
+    let h_cfg: string = (sha256_of CFG)
+    let h_gen: string = (sha256_of GEN)
+    let h_gen1: string = (sha256_of GEN1)
+    let h_gen2: string = (sha256_of GEN2)
+    if (== (str_length h_cfg) 0) { return 2 }
+    println (cat "SHA256 config117a.tab " h_cfg)
+    println (cat "SHA256 gens.be        " h_gen)
+    println (cat "SHA256 gens1.be       " h_gen1)
+    println (cat "SHA256 gens2.be       " h_gen2)
+    let e1: int = (run_cmd "sha256sum config117a.tab" ("sha256sum " + CFG))
+    let e2: int = (run_cmd "rows=32 fields=5" ("awk -F'\t' '!/^#/ && NF {print NF}' " + CFG + " | sort -u | tr -d '\\n'"))
+    let e3: int = (run_cmd "status counts" ("awk -F'\t' '!/^#/ && NF {c[$5]++} END{for(k in c) print k,c[k]}' " + CFG + " | sort"))
+    let e4: int = (run_cmd "ЭКВ address lines" ("grep -c \"'717\" " + GEN))
+    if (!= e1 0) { return 3 }
+    if (!= e2 0) { return 4 }
+    if (!= e3 0) { return 5 }
+    if (!= e4 0) { return 6 }
+    let rows: string = (verify_rows (read CFG))
+    let src: string = (verify_sources)
+    println rows
+    println src
+    let rows_ok: bool = (str_equals rows "ROWS n=32 BAD=0")
+    let src_ok: bool = (str_equals src "SOURCES BAD=0")
+    if (and rows_ok src_ok) {
+        println "GENS-CONFIG PASS: 32 cells, GENS-derived formulas, bit-scoped BLOCKED"
+        return 0
+    }
+    println "GENS-CONFIG BLOCKED: row/source verification failed"
+    return 7
+}
+shadow main {
+    assert (== (array_length ADDRS) 32)
+    assert (== (array_length STATUSES) 4)
+    assert (has "ROWS n=32 BAD=0" "BAD=0")
+}

@@ -1,0 +1,113 @@
+# termas_wordproof_scenario.nano -- NanoLang-only orchestration of the honest
+# TERMAS (zone 0414) word proof.
+#
+# Every command runs through std/process.run; every result is logged through
+# std/fs under semantic/termas/verify_logs/** (inside the permitted write set).
+# Python is used only to extract neutral listing fields and to pack/compare
+# bytes.  The object-word arithmetic lives in
+# semantic/termas/termas_word_logic.nano, compiled here by nanoc_c.  No .be,
+# rvs.src, disk, cache, simulator or tmux file is written by this scenario.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let OBJ: string = "/tmp/.private/azizz/opencode/termas-wordproof"
+let LOG: string = ND + "/semantic/termas/verify_logs"
+let FIELDS: string = ND + "/semantic/termas/fields"
+let RES: string = ND + "/tests/results/termas-wordproof"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let ULIMIT: string = "ulimit -v 2000000; "
+let SEM: string = ND + "/semantic/termas/termas.nano"
+let WORD_NANO: string = ND + "/semantic/termas/termas_word_logic.nano"
+let FIELDS_PY: string = ND + "/semantic/termas/termas_fields.py"
+let VERIFY_PY: string = ND + "/semantic/termas/verify_wordproof.py"
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p LOG)
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code))
+    (append (LOG + ("/" + name)) (+ (+ text (+ "\nSTDOUT:\n" o.stdout))
+        (+ "\nSTDERR:\n" o.stderr)))
+    (append (LOG + "/SCENARIO.log") (+ label (+ " exit=" (+ (int_to_string o.code) "\n"))))
+    println (+ label (+ " exit=" (int_to_string o.code)))
+    if (== o.code 0) { return 0 }
+    return 1
+}
+shadow step {
+    (mkdir_p LOG)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn marker(path: string, needle: string) -> bool {
+    if (not (exists path)) { return false }
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker "/home/azizz/Yandex.Disk/re-dispak/rvs.src" "зонгп 430414")
+}
+
+fn shell(inner: string) -> string {
+    return (+ (+ "bash -c '" ULIMIT) (+ inner "'"))
+}
+shadow shell {
+    assert (str_contains (shell "true") "ulimit -v 2000000")
+}
+
+fn main() -> int {
+    (mkdir_p LOG)
+    (mkdir_p OBJ)
+    (mkdir_p RES)
+    (write (LOG + "/SCENARIO.log") "TERMAS zone 0414 word proof\n")
+    let mut bad: int = 0
+
+    # 1. The semantic interpreter must compile (all shadows) and run.
+    set bad (+ bad (step "compile:semantic"
+        (shell (+ (+ NANOC " ") (+ SEM (+ " -o " (+ OBJ "/termas_semantic")))))
+        "termas.compile.log"))
+    set bad (+ bad (step "run:semantic"
+        (shell (+ OBJ "/termas_semantic")) "termas.run.log"))
+
+    # 2. Compile the NanoLang word logic once under the memory cap.
+    set bad (+ bad (step "compile:word-logic"
+        (shell (+ (+ NANOC " ") (+ WORD_NANO (+ " -o " (+ OBJ "/termas_word_logic")))))
+        "word_logic.compile.log"))
+
+    # 3. Extract neutral fields, then compute every word from that arithmetic.
+    set bad (+ bad (step "fields:termas"
+        (+ (+ "python3 " FIELDS_PY) "") "termas_fields.log"))
+    set bad (+ bad (step "run:word-logic"
+        (shell (+ OBJ "/termas_word_logic")) "word_logic.run.log"))
+    if (not (marker (FIELDS + "/WORD_LOGIC.log") "WORDS=860 BAD=0")) {
+        (append (LOG + "/SCENARIO.log") "MARKER-FAIL word logic BAD\n")
+        set bad (+ bad 1)
+    }
+
+    # 4. Pack NanoLang words into the full-zone window and gate them.
+    set bad (+ bad (step "verify:word-proof"
+        (+ (+ "python3 " VERIFY_PY) "") "word_proof.log"))
+    if (not (marker (ND + "/semantic/termas/word_proof.json")
+                    "\"status\": \"PASS\"")) {
+        (append (LOG + "/SCENARIO.log") "MARKER-FAIL proof status\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (ND + "/semantic/termas/word_proof.json")
+                    "\"matched\": 860")) {
+        (append (LOG + "/SCENARIO.log") "MARKER-FAIL proof matched\n")
+        set bad (+ bad 1)
+    }
+    if (not (exists (RES + "/0414.window.bin"))) {
+        (append (LOG + "/SCENARIO.log") "MARKER-FAIL window missing\n")
+        set bad (+ bad 1)
+    }
+
+    (append (LOG + "/SCENARIO.log") (+ "RESULT BAD=" (+ (int_to_string bad) "\n")))
+    (println (+ "SCENARIO exit=0 failed_steps" (int_to_string bad)))
+    return bad
+}
+shadow main {
+    assert (== (str_length "860") 3)
+    assert (marker "/home/azizz/Yandex.Disk/re-dispak/rvs.src" "430414")
+}

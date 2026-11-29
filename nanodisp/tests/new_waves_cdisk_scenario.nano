@@ -1,0 +1,543 @@
+# NanoLang scenario for W4/W6/prik: staged C texts -> separate BESM-6 disk 2363 -> readback.
+# Only disk 2363, build/c_texts/readback2363 and this scenario are written.
+# Disks 2360/2361/2362, .be files, tools, simh and tmux are never touched.
+# All external commands go through std::process.run, all log lines through
+# std::fs.append.  Every named function has a shadow.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let W4: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/w4_c_stage"
+let W6: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/w6_c_stage"
+let PRIK: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/prik_c_stage"
+let READBACK: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/readback2363"
+let DISKDIR: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/disks"
+let DISK: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/disks/2363"
+let LOG: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/readback2363/scenario.log"
+let BT: string = "BESM6_PATH=/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/disks besmtool"
+
+fn log_line(line: string) -> int {
+    let rc: int = (append LOG (+ line "\n"))
+    (print (+ line "\n"))
+    return rc
+}
+shadow log_line {
+    let p: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/readback2363/shadow_log_line.txt"
+    assert (== (write p "shadow-log") 0)
+    assert (== (read p) "shadow-log")
+}
+
+fn step(label: string, cmd: string) -> int {
+    let o = (run cmd)
+    let text: string = (+ (+ label " | exit=") (+ (int_to_string o.code)
+        (+ " | stdout=" (+ o.stdout (+ " | stderr=" o.stderr)))))
+    (log_line text)
+    return o.code
+}
+shadow step {
+    let ok = (run "true")
+    assert (== ok.code 0)
+    let bad = (run "false")
+    assert (== bad.code 1)
+}
+
+fn sha256_of(path: string) -> string {
+    let o = (run (+ "sha256sum " path))
+    return (str_substring o.stdout 0 64)
+}
+shadow sha256_of {
+    let h: string = (sha256_of "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/new_waves_cdisk_scenario.nano")
+    assert (== (str_length h) 64)
+}
+
+fn size_of(path: string) -> int {
+    let o = (run (+ "stat -c %s " path))
+    let n: int = (- (str_length o.stdout) 1)
+    return (string_to_int (str_substring o.stdout 0 n))
+}
+shadow size_of {
+    let n: int = (size_of "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/new_waves_cdisk_scenario.nano")
+    assert (> n 100)
+}
+
+fn zones_for(size: int) -> int {
+    return (/ (+ size 6143) 6144)
+}
+shadow zones_for {
+    assert (== (zones_for 1) 1)
+    assert (== (zones_for 6144) 1)
+    assert (== (zones_for 6145) 2)
+    assert (== (zones_for 26583) 5)
+    assert (== (zones_for 78674) 13)
+    assert (== (zones_for 73605) 12)
+}
+
+fn same_hash(expected: string, actual: string) -> int {
+    if (== expected actual) {
+        return 0
+    }
+    return 1
+}
+shadow same_hash {
+    assert (== (same_hash "abc" "abc") 0)
+    assert (== (same_hash "abc" "abd") 1)
+}
+
+fn verify_source(name: string, cfile: string, expected: string) -> int {
+    let h: string = (sha256_of cfile)
+    let sz: int = (size_of cfile)
+    (log_line (+ (+ name ": source sha256=") (+ h (+ " bytes=" (int_to_string sz)))))
+    if (!= (same_hash expected h) 0) {
+        let why: string = (+ expected (+ " vs " h))
+        (log_line (+ name (+ ": BLOCKED source hash mismatch " why)))
+        return 1
+    }
+    return 0
+}
+shadow verify_source {
+    assert (== (same_hash "aa" "aa") 0)
+    assert (== (zones_for 6145) 2)
+}
+
+fn make_disk(n01: int, n02: int, n03: int, n04: int, n05: int, n06: int,
+             n07: int, n08: int, n09: int, n10: int, n11: int, n12: int,
+             n13: int, n14: int, n15: int, n16: int, n17: int, n18: int,
+             n19: int, n20: int, n21: int, n22: int, n23: int, n24: int,
+             n25: int, n26: int, n27: int) -> int {
+    let wipe: string = (+ "rm -f " DISK)
+    if (!= (step "disk: remove old scratch image" wipe) 0) {
+        return 1
+    }
+    let make: string = (+ "truncate -s 4227072 " DISK)
+    if (!= (step "disk: create 512-zone image" make) 0) {
+        return 1
+    }
+    let fmt: string = (+ BT " arfa-format 2363 --label=NEW")
+    if (!= (step "disk: arfa-format NEW" fmt) 0) {
+        return 1
+    }
+    let a01: string = (+ (+ BT " arfa-create 2363 EK2 --start=0030 --length=") (int_to_string n01))
+    if (!= (step "disk: arfa-create EK2" a01) 0) { return 1 }
+    let a02: string = (+ (+ BT " arfa-create 2363 EK3 --start=0035 --length=") (int_to_string n02))
+    if (!= (step "disk: arfa-create EK3" a02) 0) { return 1 }
+    let a03: string = (+ (+ BT " arfa-create 2363 EK4 --start=0042 --length=") (int_to_string n03))
+    if (!= (step "disk: arfa-create EK4" a03) 0) { return 1 }
+    let a04: string = (+ (+ BT " arfa-create 2363 EK5 --start=0046 --length=") (int_to_string n04))
+    if (!= (step "disk: arfa-create EK5" a04) 0) { return 1 }
+    let a05: string = (+ (+ BT " arfa-create 2363 EK6 --start=0053 --length=") (int_to_string n05))
+    if (!= (step "disk: arfa-create EK6" a05) 0) { return 1 }
+    let a06: string = (+ (+ BT " arfa-create 2363 EK7 --start=0060 --length=") (int_to_string n06))
+    if (!= (step "disk: arfa-create EK7" a06) 0) { return 1 }
+    let a07: string = (+ (+ BT " arfa-create 2363 EKVVOD --start=0063 --length=") (int_to_string n07))
+    if (!= (step "disk: arfa-create EKVVOD" a07) 0) { return 1 }
+    let a08: string = (+ (+ BT " arfa-create 2363 EKST --start=0075 --length=") (int_to_string n08))
+    if (!= (step "disk: arfa-create EKST" a08) 0) { return 1 }
+    let a09: string = (+ (+ BT " arfa-create 2363 IO --start=0102 --length=") (int_to_string n09))
+    if (!= (step "disk: arfa-create IO" a09) 0) { return 1 }
+    let a10: string = (+ (+ BT " arfa-create 2363 NOMBOB --start=0106 --length=") (int_to_string n10))
+    if (!= (step "disk: arfa-create NOMBOB" a10) 0) { return 1 }
+    let a11: string = (+ (+ BT " arfa-create 2363 PROCES --start=0120 --length=") (int_to_string n11))
+    if (!= (step "disk: arfa-create PROCES" a11) 0) { return 1 }
+    let a12: string = (+ (+ BT " arfa-create 2363 KANAL --start=0135 --length=") (int_to_string n12))
+    if (!= (step "disk: arfa-create KANAL" a12) 0) { return 1 }
+    let a13: string = (+ (+ BT " arfa-create 2363 RESURS --start=0152 --length=") (int_to_string n13))
+    if (!= (step "disk: arfa-create RESURS" a13) 0) { return 1 }
+    let a14: string = (+ (+ BT " arfa-create 2363 PUSKAC --start=0167 --length=") (int_to_string n14))
+    if (!= (step "disk: arfa-create PUSKAC" a14) 0) { return 1 }
+    let a15: string = (+ (+ BT " arfa-create 2363 PCHKZ --start=0174 --length=") (int_to_string n15))
+    if (!= (step "disk: arfa-create PCHKZ" a15) 0) { return 1 }
+    let a16: string = (+ (+ BT " arfa-create 2363 BONBOT --start=0206 --length=") (int_to_string n16))
+    if (!= (step "disk: arfa-create BONBOT" a16) 0) { return 1 }
+    let a17: string = (+ (+ BT " arfa-create 2363 PLAN --start=0223 --length=") (int_to_string n17))
+    if (!= (step "disk: arfa-create PLAN" a17) 0) { return 1 }
+    let a18: string = (+ (+ BT " arfa-create 2363 PLAN2 --start=0230 --length=") (int_to_string n18))
+    if (!= (step "disk: arfa-create PLAN2" a18) 0) { return 1 }
+    let a19: string = (+ (+ BT " arfa-create 2363 PRIK1 --start=0237 --length=") (int_to_string n19))
+    if (!= (step "disk: arfa-create PRIK1" a19) 0) { return 1 }
+    let a20: string = (+ (+ BT " arfa-create 2363 PRIK2 --start=0244 --length=") (int_to_string n20))
+    if (!= (step "disk: arfa-create PRIK2" a20) 0) { return 1 }
+    let a21: string = (+ (+ BT " arfa-create 2363 PRIK3 --start=0251 --length=") (int_to_string n21))
+    if (!= (step "disk: arfa-create PRIK3" a21) 0) { return 1 }
+    let a22: string = (+ (+ BT " arfa-create 2363 PRIK4 --start=0255 --length=") (int_to_string n22))
+    if (!= (step "disk: arfa-create PRIK4" a22) 0) { return 1 }
+    let a23: string = (+ (+ BT " arfa-create 2363 PRIK5 --start=0262 --length=") (int_to_string n23))
+    if (!= (step "disk: arfa-create PRIK5" a23) 0) { return 1 }
+    let a24: string = (+ (+ BT " arfa-create 2363 PRIK6 --start=0267 --length=") (int_to_string n24))
+    if (!= (step "disk: arfa-create PRIK6" a24) 0) { return 1 }
+    let a25: string = (+ (+ BT " arfa-create 2363 PRIK7 --start=0274 --length=") (int_to_string n25))
+    if (!= (step "disk: arfa-create PRIK7" a25) 0) { return 1 }
+    let a26: string = (+ (+ BT " arfa-create 2363 PRIK8 --start=0300 --length=") (int_to_string n26))
+    if (!= (step "disk: arfa-create PRIK8" a26) 0) { return 1 }
+    let a27: string = (+ (+ BT " arfa-create 2363 PRIKAZ --start=0303 --length=") (int_to_string n27))
+    if (!= (step "disk: arfa-create PRIKAZ" a27) 0) { return 1 }
+    let cat: string = (+ (+ BT " arfa 2363") (+ " > " (+ READBACK "/arfa.catalog")))
+    if (!= (step "disk: arfa catalog result" cat) 0) {
+        return 1
+    }
+    return 0
+}
+shadow make_disk {
+    assert (> (zones_for 4227072) 0)
+    assert (== (zones_for 6144) 1)
+}
+
+fn store_and_verify(name: string, cfile: string, start: string,
+                    nz: int, size: int, expected: string) -> int {
+    let w: string = (+ (+ BT " write 2363 --start=") (+ start (+ " --from-file=" cfile)))
+    if (!= (step (+ name ": write C text to disk") w) 0) {
+        return 1
+    }
+    let dump: string = (+ (+ READBACK "/") (+ name "_cemit.disk"))
+    let d: string = (+ (+ BT " dump 2363 --start=") (+ start (+ " --length=" (+ (int_to_string nz) (+ " --to-file=" dump)))))
+    if (!= (step (+ name ": dump from disk") d) 0) {
+        return 1
+    }
+    let trim: string = (+ (+ READBACK "/") (+ name "_cemit.trim"))
+    let redir: string = (+ dump (+ " > " trim))
+    let with_space: string = (+ " " redir)
+    let with_size: string = (+ (int_to_string size) with_space)
+    let cut: string = (+ "head -c " with_size)
+    if (!= (step (+ name ": trim zone padding") cut) 0) {
+        return 1
+    }
+    let cmp: string = (+ "cmp " (+ cfile (+ " " trim)))
+    if (!= (step (+ name ": byte compare") cmp) 0) {
+        return 1
+    }
+    let actual: string = (sha256_of trim)
+    if (!= (same_hash expected actual) 0) {
+        let why: string = (+ expected (+ " vs " actual))
+        (log_line (+ name (+ ": BLOCKED hash mismatch " why)))
+        return 1
+    }
+    let v: string = (+ (+ BT " view 2363 --start=") (+ start " --length=1 --encoding=k"))
+    if (!= (step (+ name ": view from disk") v) 0) {
+        return 1
+    }
+    (log_line (+ (+ name ": PASS sha256=") (+ actual " byte-identical readback")))
+    return 0
+}
+shadow store_and_verify {
+    assert (== (same_hash "aa" "aa") 0)
+    assert (== (zones_for 6145) 2)
+}
+
+fn main() -> int {
+    let mut made: int = (mkdir_p READBACK)
+    set made (mkdir_p DISKDIR)
+    (log_line (+ "directory setup rc=" (int_to_string made)))
+    (write LOG "W4/W6/prik C-text disk scenario: NanoLang orchestration\n")
+
+    let ek2_c: string = (+ W4 "/ek2/ek2_emit.c")
+    let ek3_c: string = (+ W4 "/ek3/ek3_emit.c")
+    let ek4_c: string = (+ W4 "/ek4/ek4_emit.c")
+    let ek5_c: string = (+ W4 "/ek5/ek5_emit.c")
+    let ek6_c: string = (+ W4 "/ek6/ek6_emit.c")
+    let ek7_c: string = (+ W4 "/ek7/ek7_emit.c")
+    let ekvvod_c: string = (+ W4 "/ekvvod/ekvvod_emit.c")
+    let ekst_c: string = (+ W4 "/ekst/ekst_emit.c")
+    let io_c: string = (+ W4 "/io/io_emit.c")
+    let nombob_c: string = (+ W6 "/nombob/nombob_emit.c")
+    let proces_c: string = (+ W6 "/proces/proces_emit.c")
+    let kanal_c: string = (+ W6 "/kanal/kanal_emit.c")
+    let resurs_c: string = (+ W6 "/resurs/resurs_emit.c")
+    let puskach_c: string = (+ W6 "/puskach/puskach_emit.c")
+    let pchkz_c: string = (+ W6 "/pchkz/pchkz_emit.c")
+    let bonbot_c: string = (+ W6 "/bonbot/bonbot_emit.c")
+    let plan_c: string = (+ W6 "/plan/plan_emit.c")
+    let plan2_c: string = (+ W6 "/plan2/plan2_emit.c")
+    let prik1_c: string = (+ PRIK "/prik1/prik1_emit.c")
+    let prik2_c: string = (+ PRIK "/prik2/prik2_emit.c")
+    let prik3_c: string = (+ PRIK "/prik3/prik3_emit.c")
+    let prik4_c: string = (+ PRIK "/prik4/prik4_emit.c")
+    let prik5_c: string = (+ PRIK "/prik5/prik5_emit.c")
+    let prik6_c: string = (+ PRIK "/prik6/prik6_emit.c")
+    let prik7_c: string = (+ PRIK "/prik7/prik7_emit.c")
+    let prik8_c: string = (+ PRIK "/prik8/prik8_emit.c")
+    let prikaz_c: string = (+ PRIK "/prikaz/prikaz_emit.c")
+
+    let ek2_sha: string = "a0252f8463c4a60b2adf28dde8347b0a7df4f780422290fccd142560a0eca467"
+    let ek3_sha: string = "e7545a60a54fa0a4eaeabcee967ff819978c631c79dc69919ba7856a2be8049d"
+    let ek4_sha: string = "92788e615a85b39269fbb59eda34b14b4bbdb84db5def825e115258bab213839"
+    let ek5_sha: string = "12bb9696cc3e5bda163d0f2d50803b7034e80c41130707cd7c4629877dd6e9d9"
+    let ek6_sha: string = "a316555be826163a626cf962a743b0ae61c338bbe462e133da3e390f06798ddd"
+    let ek7_sha: string = "2a8c04b6b4a2345ce4a38402ad70ed13c909313d77168d36113e53b8edbe3926"
+    let ekvvod_sha: string = "6431fa02e9947f54fa4723e77fbdde8513dfb3dd403c7b0f50b3267734664ae0"
+    let ekst_sha: string = "547cbc366f57257c0e975a9c082f4c3e64c0988260d91345e6b7a8b38ad12afa"
+    let io_sha: string = "7b362df4043870f3fc2f9d7b04291d892b7790435c503d393dafb4fa46ac7f6c"
+    let nombob_sha: string = "6743dea8901373b98813952968ddc6f1d22d46893220355fa37a551c03a036e0"
+    let proces_sha: string = "9751798cbd08c02b023cb6fa2341f7c821d3482a38a63f3bf2de2f814d16c66e"
+    let kanal_sha: string = "24ad2ad076708da207d8566a6cf657515cd7a8c39727ba2bac02da11638767c3"
+    let resurs_sha: string = "af1d0adcc94daedd83dc87ba98678acd89004ddd6cdf188994e3a507b6126ccc"
+    let puskach_sha: string = "f85f2f324ce2bdda9bb59518cde6af06fc5e0bfd04b1897ee81c8f5e7fe0f096"
+    let pchkz_sha: string = "4b29bd1dcc0b6a3c725bcc2d7e7b7108637fef6ad497f71df3eb6491b2b30a31"
+    let bonbot_sha: string = "09b62b2aeed003a1a4989b7189e956de57d9497de1675de8fe742e2294e46880"
+    let plan_sha: string = "5aecb190ae30e0753b5c76520681bbb367a327ad9903250a13a0580945826ab1"
+    let plan2_sha: string = "383b762fc69be4a9e7101730d4a5c2a6abfd2858033a7a0989939a5e620c2369"
+    let prik1_sha: string = "a644e928a8a020ad02007129efefad2bff372e354942134566f3590f1f69350b"
+    let prik2_sha: string = "3bf44645b806e9b2e919d36b2b2b06b47771b9d097b41e5db0c966ac031065bf"
+    let prik3_sha: string = "8f0ebf97772b6f07a795e3104c0276a83507a54c2c5eb1800620cfcb351d9225"
+    let prik4_sha: string = "0554de84914ff5a356932b55ad58cc02ba735a2736b32651b071ff81af3182d5"
+    let prik5_sha: string = "b277cf6cea7b499d438beb2500a0f4c6295db7cc7e4e4706918bd024eee8742f"
+    let prik6_sha: string = "b8bb5ef52182361e821075350ca573398454cae2b638c5c0b1cf172f04230164"
+    let prik7_sha: string = "4d0701063b4ec0b1c60038382bcd699ef203fd2c93dcc5c071376a794ce8e749"
+    let prik8_sha: string = "fb95e63775968ba9cfe3d9bdd35c5956db29f09db748959247f023e723728433"
+    let prikaz_sha: string = "511d29c952197aaf2b591dce7d99c27078dbde2aa5e7a50093ebf60e5b1a5b7d"
+
+    if (!= (verify_source "ek2" ek2_c ek2_sha) 0) { (log_line "RESULT: BLOCKED (ek2 source)")
+        return 1
+    }
+    if (!= (verify_source "ek3" ek3_c ek3_sha) 0) { (log_line "RESULT: BLOCKED (ek3 source)")
+        return 1
+    }
+    if (!= (verify_source "ek4" ek4_c ek4_sha) 0) { (log_line "RESULT: BLOCKED (ek4 source)")
+        return 1
+    }
+    if (!= (verify_source "ek5" ek5_c ek5_sha) 0) { (log_line "RESULT: BLOCKED (ek5 source)")
+        return 1
+    }
+    if (!= (verify_source "ek6" ek6_c ek6_sha) 0) { (log_line "RESULT: BLOCKED (ek6 source)")
+        return 1
+    }
+    if (!= (verify_source "ek7" ek7_c ek7_sha) 0) { (log_line "RESULT: BLOCKED (ek7 source)")
+        return 1
+    }
+    if (!= (verify_source "ekvvod" ekvvod_c ekvvod_sha) 0) { (log_line "RESULT: BLOCKED (ekvvod source)")
+        return 1
+    }
+    if (!= (verify_source "ekst" ekst_c ekst_sha) 0) { (log_line "RESULT: BLOCKED (ekst source)")
+        return 1
+    }
+    if (!= (verify_source "io" io_c io_sha) 0) { (log_line "RESULT: BLOCKED (io source)")
+        return 1
+    }
+    if (!= (verify_source "nombob" nombob_c nombob_sha) 0) { (log_line "RESULT: BLOCKED (nombob source)")
+        return 1
+    }
+    if (!= (verify_source "proces" proces_c proces_sha) 0) { (log_line "RESULT: BLOCKED (proces source)")
+        return 1
+    }
+    if (!= (verify_source "kanal" kanal_c kanal_sha) 0) { (log_line "RESULT: BLOCKED (kanal source)")
+        return 1
+    }
+    if (!= (verify_source "resurs" resurs_c resurs_sha) 0) { (log_line "RESULT: BLOCKED (resurs source)")
+        return 1
+    }
+    if (!= (verify_source "puskach" puskach_c puskach_sha) 0) { (log_line "RESULT: BLOCKED (puskach source)")
+        return 1
+    }
+    if (!= (verify_source "pchkz" pchkz_c pchkz_sha) 0) { (log_line "RESULT: BLOCKED (pchkz source)")
+        return 1
+    }
+    if (!= (verify_source "bonbot" bonbot_c bonbot_sha) 0) { (log_line "RESULT: BLOCKED (bonbot source)")
+        return 1
+    }
+    if (!= (verify_source "plan" plan_c plan_sha) 0) { (log_line "RESULT: BLOCKED (plan source)")
+        return 1
+    }
+    if (!= (verify_source "plan2" plan2_c plan2_sha) 0) { (log_line "RESULT: BLOCKED (plan2 source)")
+        return 1
+    }
+    if (!= (verify_source "prik1" prik1_c prik1_sha) 0) { (log_line "RESULT: BLOCKED (prik1 source)")
+        return 1
+    }
+    if (!= (verify_source "prik2" prik2_c prik2_sha) 0) { (log_line "RESULT: BLOCKED (prik2 source)")
+        return 1
+    }
+    if (!= (verify_source "prik3" prik3_c prik3_sha) 0) { (log_line "RESULT: BLOCKED (prik3 source)")
+        return 1
+    }
+    if (!= (verify_source "prik4" prik4_c prik4_sha) 0) { (log_line "RESULT: BLOCKED (prik4 source)")
+        return 1
+    }
+    if (!= (verify_source "prik5" prik5_c prik5_sha) 0) { (log_line "RESULT: BLOCKED (prik5 source)")
+        return 1
+    }
+    if (!= (verify_source "prik6" prik6_c prik6_sha) 0) { (log_line "RESULT: BLOCKED (prik6 source)")
+        return 1
+    }
+    if (!= (verify_source "prik7" prik7_c prik7_sha) 0) { (log_line "RESULT: BLOCKED (prik7 source)")
+        return 1
+    }
+    if (!= (verify_source "prik8" prik8_c prik8_sha) 0) { (log_line "RESULT: BLOCKED (prik8 source)")
+        return 1
+    }
+    if (!= (verify_source "prikaz" prikaz_c prikaz_sha) 0) { (log_line "RESULT: BLOCKED (prikaz source)")
+        return 1
+    }
+
+    let n01: int = (zones_for (size_of ek2_c))
+    let n02: int = (zones_for (size_of ek3_c))
+    let n03: int = (zones_for (size_of ek4_c))
+    let n04: int = (zones_for (size_of ek5_c))
+    let n05: int = (zones_for (size_of ek6_c))
+    let n06: int = (zones_for (size_of ek7_c))
+    let n07: int = (zones_for (size_of ekvvod_c))
+    let n08: int = (zones_for (size_of ekst_c))
+    let n09: int = (zones_for (size_of io_c))
+    let n10: int = (zones_for (size_of nombob_c))
+    let n11: int = (zones_for (size_of proces_c))
+    let n12: int = (zones_for (size_of kanal_c))
+    let n13: int = (zones_for (size_of resurs_c))
+    let n14: int = (zones_for (size_of puskach_c))
+    let n15: int = (zones_for (size_of pchkz_c))
+    let n16: int = (zones_for (size_of bonbot_c))
+    let n17: int = (zones_for (size_of plan_c))
+    let n18: int = (zones_for (size_of plan2_c))
+    let n19: int = (zones_for (size_of prik1_c))
+    let n20: int = (zones_for (size_of prik2_c))
+    let n21: int = (zones_for (size_of prik3_c))
+    let n22: int = (zones_for (size_of prik4_c))
+    let n23: int = (zones_for (size_of prik5_c))
+    let n24: int = (zones_for (size_of prik6_c))
+    let n25: int = (zones_for (size_of prik7_c))
+    let n26: int = (zones_for (size_of prik8_c))
+    let n27: int = (zones_for (size_of prikaz_c))
+
+    let zz00: string = (+ (+ "disk zones: ek2=" (int_to_string n01))
+        (+ (+ " ek3=" (int_to_string n02)) (+ " ek4=" (int_to_string n03))))
+    let zz01: string = (+ zz00 (+ (+ " ek5=" (int_to_string n04)) (+ " ek6=" (int_to_string n05))))
+    let zz02: string = (+ zz01 (+ (+ " ek7=" (int_to_string n06)) (+ " ekvvod=" (int_to_string n07))))
+    let zz03: string = (+ zz02 (+ (+ " ekst=" (int_to_string n08)) (+ " io=" (int_to_string n09))))
+    (log_line zz03)
+    let zz04: string = (+ zz03 (+ (+ " nombob=" (int_to_string n10)) (+ " proces=" (int_to_string n11))))
+    let zz05: string = (+ zz04 (+ (+ " kanal=" (int_to_string n12)) (+ " resurs=" (int_to_string n13))))
+    let zz06: string = (+ zz05 (+ (+ " puskach=" (int_to_string n14)) (+ " pchkz=" (int_to_string n15))))
+    let zz07: string = (+ zz06 (+ (+ " bonbot=" (int_to_string n16)) (+ " plan=" (int_to_string n17))))
+    let zz08: string = (+ zz07 (+ (+ " plan2=" (int_to_string n18)) (+ " prik1=" (int_to_string n19))))
+    (log_line zz08)
+    let zz09: string = (+ zz08 (+ (+ " prik2=" (int_to_string n20)) (+ " prik3=" (int_to_string n21))))
+    let zz10: string = (+ zz09 (+ (+ " prik4=" (int_to_string n22)) (+ " prik5=" (int_to_string n23))))
+    let zz11: string = (+ zz10 (+ (+ " prik6=" (int_to_string n24)) (+ " prik7=" (int_to_string n25))))
+    let zz12: string = (+ zz11 (+ (+ " prik8=" (int_to_string n26)) (+ " prikaz=" (int_to_string n27))))
+    (log_line zz12)
+
+    if (!= (make_disk n01 n02 n03 n04 n05 n06 n07 n08 n09 n10 n11 n12 n13
+                       n14 n15 n16 n17 n18 n19 n20 n21 n22 n23 n24 n25
+                       n26 n27) 0) {
+        (log_line "RESULT: BLOCKED (disk setup)")
+        return 1
+    }
+
+    let mut ok: int = 0
+    if (!= (store_and_verify "ek2" ek2_c "0030" n01 (size_of ek2_c) ek2_sha) 0) { (log_line "RESULT: BLOCKED (ek2 readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "ek3" ek3_c "0035" n02 (size_of ek3_c) ek3_sha) 0) { (log_line "RESULT: BLOCKED (ek3 readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "ek4" ek4_c "0042" n03 (size_of ek4_c) ek4_sha) 0) { (log_line "RESULT: BLOCKED (ek4 readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "ek5" ek5_c "0046" n04 (size_of ek5_c) ek5_sha) 0) { (log_line "RESULT: BLOCKED (ek5 readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "ek6" ek6_c "0053" n05 (size_of ek6_c) ek6_sha) 0) { (log_line "RESULT: BLOCKED (ek6 readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "ek7" ek7_c "0060" n06 (size_of ek7_c) ek7_sha) 0) { (log_line "RESULT: BLOCKED (ek7 readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "ekvvod" ekvvod_c "0063" n07 (size_of ekvvod_c) ekvvod_sha) 0) { (log_line "RESULT: BLOCKED (ekvvod readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "ekst" ekst_c "0075" n08 (size_of ekst_c) ekst_sha) 0) { (log_line "RESULT: BLOCKED (ekst readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "io" io_c "0102" n09 (size_of io_c) io_sha) 0) { (log_line "RESULT: BLOCKED (io readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "nombob" nombob_c "0106" n10 (size_of nombob_c) nombob_sha) 0) { (log_line "RESULT: BLOCKED (nombob readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "proces" proces_c "0120" n11 (size_of proces_c) proces_sha) 0) { (log_line "RESULT: BLOCKED (proces readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "kanal" kanal_c "0135" n12 (size_of kanal_c) kanal_sha) 0) { (log_line "RESULT: BLOCKED (kanal readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "resurs" resurs_c "0152" n13 (size_of resurs_c) resurs_sha) 0) { (log_line "RESULT: BLOCKED (resurs readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "puskach" puskach_c "0167" n14 (size_of puskach_c) puskach_sha) 0) { (log_line "RESULT: BLOCKED (puskach readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "pchkz" pchkz_c "0174" n15 (size_of pchkz_c) pchkz_sha) 0) { (log_line "RESULT: BLOCKED (pchkz readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "bonbot" bonbot_c "0206" n16 (size_of bonbot_c) bonbot_sha) 0) { (log_line "RESULT: BLOCKED (bonbot readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "plan" plan_c "0223" n17 (size_of plan_c) plan_sha) 0) { (log_line "RESULT: BLOCKED (plan readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "plan2" plan2_c "0230" n18 (size_of plan2_c) plan2_sha) 0) { (log_line "RESULT: BLOCKED (plan2 readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "prik1" prik1_c "0237" n19 (size_of prik1_c) prik1_sha) 0) { (log_line "RESULT: BLOCKED (prik1 readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "prik2" prik2_c "0244" n20 (size_of prik2_c) prik2_sha) 0) { (log_line "RESULT: BLOCKED (prik2 readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "prik3" prik3_c "0251" n21 (size_of prik3_c) prik3_sha) 0) { (log_line "RESULT: BLOCKED (prik3 readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "prik4" prik4_c "0255" n22 (size_of prik4_c) prik4_sha) 0) { (log_line "RESULT: BLOCKED (prik4 readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "prik5" prik5_c "0262" n23 (size_of prik5_c) prik5_sha) 0) { (log_line "RESULT: BLOCKED (prik5 readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "prik6" prik6_c "0267" n24 (size_of prik6_c) prik6_sha) 0) { (log_line "RESULT: BLOCKED (prik6 readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "prik7" prik7_c "0274" n25 (size_of prik7_c) prik7_sha) 0) { (log_line "RESULT: BLOCKED (prik7 readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "prik8" prik8_c "0300" n26 (size_of prik8_c) prik8_sha) 0) { (log_line "RESULT: BLOCKED (prik8 readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    if (!= (store_and_verify "prikaz" prikaz_c "0303" n27 (size_of prikaz_c) prikaz_sha) 0) { (log_line "RESULT: BLOCKED (prikaz readback)")
+        return 1
+    }
+    set ok (+ ok 1)
+    (log_line (+ "readback verified=" (int_to_string ok)))
+    if (!= ok 27) {
+        (log_line "RESULT: BLOCKED (not all 27 readbacks matched)")
+        return 1
+    }
+    (log_line "RESULT: PASS - all 27 W4/W6/prik C texts written to disk 2363 and read back byte-identically")
+    return 0
+}
+shadow main {
+    assert (== (zones_for 19208) 4)
+    assert (== (same_hash "x" "x") 0)
+}

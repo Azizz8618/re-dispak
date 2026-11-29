@@ -1,0 +1,140 @@
+# Semantic svc2 scenario: NanoLang-only orchestration of the honest ports.
+# std/process runs only light verification commands (no nanoc_c, no simh).
+# std/fs persists every observation in tests/results/semantic-svc2/.
+# No .be, .lst, disk, build input, simh or tmux is modified.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import append
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import mkdir_p, read
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import Output
+
+let SEM: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results"
+let RES2: string = (cat RES "/semantic-svc2")
+let LOGF: string = (cat RES2 "/SCENARIO.log")
+
+fn cat(a: string, b: string) -> string {
+    return (+ a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+let MODS: array<string> = ["gnus", "khlam", "pechat", "avmd", "esml",
+    "consul", "kz", "bop2", "stat2s", "termas"]
+
+fn src(m: string) -> string {
+    return (cat (cat SEM (cat "/" m)) (cat "/" (cat m ".nano")))
+}
+shadow src {
+    assert (str_contains (src "bop2") "/semantic/bop2/bop2.nano")
+}
+
+fn exe(m: string) -> string {
+    return (cat RES2 (cat "/bin/" m))
+}
+shadow exe {
+    assert (str_contains (exe "bop2") "/semantic-svc2/bin/bop2")
+}
+
+fn ctext(m: string) -> string {
+    return (cat RES2 (cat "/bin/" (cat m ".c")))
+}
+shadow ctext {
+    assert (str_contains (ctext "bop2") "bop2.c")
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ (+ "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (+ (+ "\nSTDOUT:\n" o.stdout)
+        (+ "\nSTDERR:\n" o.stderr)))
+    (append (cat RES2 (cat "/" name)) (+ text "\n"))
+    (append LOGF (+ (+ label (+ " exit=" (int_to_string o.code)))
+        "\n"))
+    (println (+ label (+ " exit=" (int_to_string o.code))))
+    return o.code
+}
+shadow step {
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker (src "bop2") "This is a semantic translation")
+    assert (not (marker (src "bop2") "(emit_word "))
+}
+
+fn check_module(m: string) -> int {
+    let mut bad: int = 0
+    if (!= (step (cat m "-source")
+        (cat "test -s " (src m)) (cat m "_01_source.txt")) 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step (cat m "-exe")
+        (cat "test -x " (exe m)) (cat m "_02_exe.txt")) 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step (cat m "-ctext")
+        (cat "test -s " (ctext m)) (cat m "_03_ctext.txt")) 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step (cat m "-no-emitter")
+        (cat "grep -L emit_word " (src m))
+        (cat m "_04_no_emitter.txt")) 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step (cat m "-shadows")
+        (cat "grep -c '^shadow ' " (src m))
+        (cat m "_05_shadows.txt")) 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step (cat m "-comments")
+        (cat "grep -c COMMENT-SOURCE " (src m))
+        (cat m "_06_comments.txt")) 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step (cat m "-mapping")
+        (cat "test -s " (cat (cat SEM (cat "/" m)) "/mapping_full.tsv"))
+        (cat m "_07_mapping.txt")) 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step (cat m "-sha")
+        (cat "sha256sum " (src m)) (cat m "_08_sha.txt")) 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step (cat m "-width")
+        (cat "awk 'length($0)>80{c++} END{exit (c>0)}' " (src m))
+        (cat m "_09_width.txt")) 0) {
+        set bad (+ bad 1)
+    }
+    return bad
+}
+shadow check_module {
+    assert (== (array_length MODS) 10)
+    assert (str_contains (src "bop2") "bop2.nano")
+}
+
+fn main() -> int {
+    (mkdir_p RES2)
+    (write LOGF "")
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        set bad (+ bad (check_module (at MODS i)))
+        set i (+ i 1)
+    }
+    if (!= (step "report" (cat "test -s " (cat RES2 "/REPORT.md"))
+            "09_report.txt") 0) {
+        set bad (+ bad 1)
+    }
+    (append LOGF (cat "BAD=" (cat (int_to_string bad) "\n")))
+    assert (== bad 0)
+    return 0
+}
+shadow main {
+    assert true
+}

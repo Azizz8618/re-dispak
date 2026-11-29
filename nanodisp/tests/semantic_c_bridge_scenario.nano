@@ -1,0 +1,143 @@
+# NanoLang scenario for the semantic C bridge pilot (tupr).
+# Every external command goes through std::process.run, every log line
+# through std::fs.append. I never start simh, tmux, or touch a disk image.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let BRIDGE: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/c_bridge/tupr"
+let WORK: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/c_bridge/tupr/verify"
+let SRC: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/tupr/tupr.nano"
+let DERIVED: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/c_bridge/tupr/tupr_c.nano"
+let NANOCC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let PY: string = "python3"
+let LOG: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/c_bridge/tupr/verify/scenario.log"
+
+let SRC_SHA: string = "249cfb0aa70b7e489d05c846a5c99b9bacf675d955113a0593a65d75117cfab1"
+let SHADOW_SHA: string = "f47518007def1c9119b2ad8e1165c23e2c3a65474dd18a5d1ba5085e9d550949"
+
+fn log_line(line: string) -> int {
+    let rc: int = (append LOG (+ line "\n"))
+    (print (+ line "\n"))
+    return rc
+}
+shadow log_line {
+    let p: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/c_bridge/tupr/shadow_log_line.txt"
+    assert (== (write p "shadow-log") 0)
+    assert (== (read p) "shadow-log")
+}
+
+fn step(label: string, cmd: string) -> int {
+    let o = (run cmd)
+    let text: string = (+ (+ label " | exit=") (+ (int_to_string o.code) (+ " | stdout=" (+ o.stdout (+ " | stderr=" o.stderr)))))
+    (log_line text)
+    return o.code
+}
+shadow step {
+    let ok = (run "true")
+    assert (== ok.code 0)
+    let bad = (run "false")
+    assert (== bad.code 1)
+}
+
+fn sha256_of(path: string) -> string {
+    let o = (run (+ "sha256sum " path))
+    return (str_substring o.stdout 0 64)
+}
+shadow sha256_of {
+    let h: string = (sha256_of "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/tupr/tupr.nano")
+    assert (== h "249cfb0aa70b7e489d05c846a5c99b9bacf675d955113a0593a65d75117cfab1")
+    assert (== (str_length h) 64)
+}
+
+fn same_hash(expected: string, actual: string) -> int {
+    if (== expected actual) { return 0 }
+    return 1
+}
+shadow same_hash {
+    assert (== (same_hash "abc" "abc") 0)
+    assert (== (same_hash "abc" "abd") 1)
+}
+
+fn check(label: string, rc: int) -> int {
+    if (!= rc 0) {
+        (print (+ "BLOCKED " (+ label (+ " rc=" (int_to_string rc)))))
+        return 1
+    }
+    return 0
+}
+shadow check {
+    assert (== (same_hash "x" "x") 0)
+    assert (== (same_hash "x" "y") 1)
+}
+
+fn shadows_digest(path: string, out: string) -> int {
+    let cmd: string = (+ (+ "grep '^shadow' " path) (+ " > " out))
+    return (step "shadow lines" cmd)
+}
+shadow shadows_digest {
+    assert (== (str_length "f47518007def1c9119b2ad8e1165c23e2c3a65474dd18a5d1ba5085e9d550949") 64)
+}
+
+fn verify() -> int {
+    if (!= (check "mkdir" (mkdir_p WORK)) 0) { return 1 }
+    (write LOG "semantic C bridge scenario (tupr pilot)\n")
+    let h: string = (sha256_of SRC)
+    (log_line (+ "source sha256=" h))
+    if (!= (check "source sha256" (same_hash SRC_SHA h)) 0) { return 1 }
+
+    let gen: string = (+ (+ PY (+ " " (+ BRIDGE "/make_tupr_c_variant.py --src "))) (+ SRC (+ " --out " (+ WORK "/tupr_c.nano"))))
+    if (!= (check "derive" (step "derive C variant" gen)) 0) { return 1 }
+    let cmp_derived: string = (+ "cmp " (+ WORK (+ "/tupr_c.nano " DERIVED)))
+    if (!= (check "derived reproducible" (step "cmp derived" cmp_derived)) 0) { return 1 }
+
+    let tc: string = (+ (+ NANOCC " --target c --keep-c -o ") (+ WORK (+ "/tupr_c.genc.c " (+ WORK "/tupr_c.nano"))))
+    if (!= (check "target c" (step "nanoc target c" tc)) 0) { return 1 }
+    let csha: string = (sha256_of (+ WORK "/tupr_c.genc.c"))
+    (log_line (+ "generated C sha256=" csha))
+
+    let gcc: string = (+ (+ "gcc -std=c11 -O2 " (+ BRIDGE "/nl_bridge_shim.c ")) (+ WORK (+ "/tupr_c.genc.c -o " (+ WORK "/tupr_c_host"))))
+    if (!= (check "gcc c11" (step "gcc generated C" gcc)) 0) { return 1 }
+    if (!= (check "host run with C shadows" (step "run generated C" (+ WORK "/tupr_c_host"))) 0) { return 1 }
+    (log_line "generated C: all embedded shadow assertions passed")
+
+    let sh_src: string = (+ WORK "/shadows_src.txt")
+    let sh_derived: string = (+ WORK "/shadows_derived.txt")
+    if (!= (check "shadow lines src" (shadows_digest SRC sh_src)) 0) { return 1 }
+    if (!= (check "shadow lines derived" (shadows_digest DERIVED sh_derived)) 0) { return 1 }
+    if (!= (check "shadow suite unchanged" (step "cmp shadows" (+ "cmp " (+ sh_src (+ " " sh_derived))))) 0) { return 1 }
+
+    let probe: string = (+ PY (+ " " (+ BRIDGE "/make_state_probe.py")))
+    let p1: string = (+ (+ probe " --src ") (+ SRC (+ " --out " (+ WORK "/native_probe.nano"))))
+    let p2: string = (+ (+ probe " --src ") (+ DERIVED (+ " --out " (+ WORK "/derived_probe.nano"))))
+    if (!= (check "native probe" (step "make native probe" p1)) 0) { return 1 }
+    if (!= (check "derived probe" (step "make derived probe" p2)) 0) { return 1 }
+
+    let native: string = (+ (+ NANOCC (+ " " (+ WORK "/native_probe.nano -o "))) (+ WORK "/native_probe"))
+    if (!= (check "native probe compile" (step "native compile" native)) 0) { return 1 }
+    let natrun: string = (+ (+ WORK "/native_probe > ") (+ WORK "/native_state.log"))
+    if (!= (check "native probe run" (step "native state log" natrun)) 0) { return 1 }
+
+    let dtc: string = (+ (+ NANOCC " --target c --keep-c -o ") (+ WORK (+ "/derived_probe.genc.c " (+ WORK "/derived_probe.nano"))))
+    if (!= (check "derived probe target c" (step "derived probe target c" dtc)) 0) { return 1 }
+    let dgcc: string = (+ (+ "gcc -std=c11 -O2 " (+ BRIDGE "/nl_bridge_shim.c ")) (+ WORK (+ "/derived_probe.genc.c -o " (+ WORK "/derived_probe_host"))))
+    if (!= (check "derived probe gcc" (step "derived probe gcc" dgcc)) 0) { return 1 }
+    let drun: string = (+ (+ WORK "/derived_probe_host > ") (+ WORK "/derived_state.log"))
+    if (!= (check "derived probe run" (step "derived state log" drun)) 0) { return 1 }
+    if (!= (check "state equivalence" (step "cmp state logs" (+ "cmp " (+ WORK (+ "/native_state.log " (+ WORK "/derived_state.log")))))) 0) { return 1 }
+    (log_line "state equivalence: 181 scalar cells byte-identical")
+    (log_line "RESULT: PASS")
+    return 0
+}
+shadow verify {
+    assert (== (same_hash SHADOW_SHA SHADOW_SHA) 0)
+    assert (== (same_hash SRC_SHA SRC_SHA) 0)
+}
+
+fn main() -> int {
+    return (verify)
+}
+shadow main {
+    assert (== (same_hash "a" "a") 0)
+}

@@ -1,0 +1,111 @@
+# Semantic finala scenario: NanoLang-only orchestration of ten honest ports.
+# std/fs persists every observation under tests/results/semantic-finala/.
+# std/process runs only light verification commands: no nanoc_c, no simh.
+# No .be, .lst, disk, build input, simh or tmux is modified.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import append
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import mkdir_p, read
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let SEM: string = ROOT + "/semantic"
+let RES: string = ROOT + "/tests/results/semantic-finala"
+let LOG: string = RES + "/SCENARIO.log"
+let REPORT: string = RES + "/REPORT.md"
+let MODS: array<string> = ["rezarkh", "gp3", "priskv", "nerot", "spe66",
+    "gruppa", "konvoy", "upryach", "dnepr", "slojka"]
+
+fn rpath(name: string) -> string {
+    return RES + "/" + name
+}
+shadow rpath {
+    assert (str_contains (rpath "x") "semantic-finala/x")
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p RES)
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ (+ (+ "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (+ (+ "\nSTDOUT:\n" o.stdout)
+        (+ "\nSTDERR:\n" o.stderr))) "\n")
+    (append (rpath name) text)
+    (append LOG (label + " exit=" + (int_to_string o.code) + "\n"))
+    (println (label + " exit=" + (int_to_string o.code)))
+    return o.code
+}
+shadow step {
+    (mkdir_p RES)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker REPORT "DEFERRED R1")
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    (write LOG "")
+    let mut bad: int = 0
+    if (!= (step "report" ("test -s " + REPORT) "04_report.log") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step "deferred" ("grep -c 'DEFERRED R1' " + REPORT)
+            "09_deferred.log") 0) {
+        set bad (+ bad 1)
+    }
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        let m: string = (at MODS i)
+        let src: string = SEM + "/" + m + "/" + m + ".nano"
+        let map: string = SEM + "/" + m + "/mapping.tsv"
+        let exe: string = RES + "/bin/semantic_" + m
+        let ct: string = RES + "/bin/semantic_" + m + "_keepc.c"
+        let tag: string = m + "."
+        if (!= (step ("source-" + m) ("test -s " + src)
+                (tag + "01_source.log")) 0) {
+            set bad (+ bad 1)
+        }
+        if (!= (step ("mapping-" + m) ("test -s " + map)
+                (tag + "02_mapping.log")) 0) {
+            set bad (+ bad 1)
+        }
+        if (!= (step ("exe-" + m) ("test -x " + exe)
+                (tag + "03_exe.log")) 0) {
+            set bad (+ bad 1)
+        }
+        if (!= (step ("ctext-" + m) ("test -s " + ct)
+                (tag + "05_ctext.log")) 0) {
+            set bad (+ bad 1)
+        }
+        if (!= (step ("no-emitter-" + m)
+                ("python3 " + RES + "/check_no_emitter.py " + src)
+                (tag + "06_no_emitter.log")) 0) {
+            set bad (+ bad 1)
+        }
+        if (!= (step ("shadows-" + m) ("grep -c '^shadow ' " + src)
+                (tag + "07_shadows.log")) 0) {
+            set bad (+ bad 1)
+        }
+        if (!= (step ("comments-" + m)
+                ("grep -c -E 'COMMENT-SOURCE|GENERATED/FROM-LST' " + src)
+                (tag + "08_comments.log")) 0) {
+            set bad (+ bad 1)
+        }
+        if (!= (step ("sha-" + m) ("sha256sum " + src)
+                (tag + "10_sha.log")) 0) {
+            set bad (+ bad 1)
+        }
+        set i (+ i 1)
+    }
+    (append LOG ("BAD=" + (int_to_string bad) + "\n"))
+    assert (== bad 0)
+    return 0
+}
+shadow main {
+    assert true
+}

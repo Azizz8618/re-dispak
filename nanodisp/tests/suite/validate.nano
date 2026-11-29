@@ -1,0 +1,961 @@
+# I validate the DISPAK suite statically. I read files only; I never start an
+# emulator, dispak, or a disk write. PROVED means these checks are structural.
+# TESTED means I compiled this file and ran the resulting binary.
+
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as fs
+
+let SUITE: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/suite"
+let DOC: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/docs/TEST_SUITE.md"
+let GENERATOR: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/suite/generators.nano"
+let EXPECTED_IDS: int = 359
+let TEMPLATES: array<string> = ["deck.b6", "case.ini", "expected.txt", "markers.txt", "evidence.md"]
+let EXEC_OPS: array<string> = ["К", "С", "СЧ", "В", "УИА", "УИ", "ПБ", "ПВ", "СТОП", "Э", "Ф", "СЛ", "СМ"]
+
+fn row(level: string, check: string, detail: string) -> int {
+    (println (+ level (+ " | " (+ check (+ " | " detail)))))
+    return 0
+}
+shadow row {
+    assert (== (row "INFO" "shadow" "row prints") 0)
+}
+
+fn trim(text: string) -> string {
+    let size: int = (str_length text)
+    let mut start: int = 0
+    while (and (< start size) (is_whitespace (char_at text start))) {
+        set start (+ start 1)
+    }
+    let mut end: int = size
+    while (and (> end start) (is_whitespace (char_at text (- end 1)))) {
+        set end (- end 1)
+    }
+    return (str_substring text start (- end start))
+}
+shadow trim {
+    assert (str_equals (trim "  a  ") "a")
+    assert (str_equals (trim "") "")
+}
+
+fn is_id_char(code: int) -> bool {
+    return (or (is_alnum code) (or (== code 45) (== code 95)))
+}
+shadow is_id_char {
+    assert (is_id_char 48)
+    assert (is_id_char 45)
+    assert (not (is_id_char 32))
+}
+
+fn contains_string(items: array<string>, value: string) -> bool {
+    let n: int = (array_length items)
+    let mut i: int = 0
+    while (< i n) {
+        if (str_equals (at items i) value) {
+            return true
+        }
+        set i (+ i 1)
+    }
+    return false
+}
+shadow contains_string {
+    let values: array<string> = ["a", "b", "c"]
+    assert (contains_string values "b")
+    assert (not (contains_string values "z"))
+}
+
+fn last_slash_before(text: string, pos: int) -> int {
+    let mut i: int = (- pos 1)
+    while (>= i 0) {
+        if (== (char_at text i) 47) {
+            return i
+        }
+        set i (- i 1)
+    }
+    return -1
+}
+shadow last_slash_before {
+    assert (== (last_slash_before "/a/b/README.md" 10) 4)
+    assert (== (last_slash_before "abcdef" 6) -1)
+}
+
+fn category_from_readme(path: string) -> string {
+    let marker: string = "/README.md"
+    let q: int = (str_index_of path marker)
+    if (< q 0) {
+        return ""
+    }
+    let first: int = q
+    let second: int = (last_slash_before path first)
+    if (< second 0) {
+        return ""
+    }
+    return (str_substring path (+ second 1) (- first (+ second 1)))
+}
+shadow category_from_readme {
+    assert (str_equals (category_from_readme "/a/b/zones/README.md") "zones")
+    assert (str_equals (category_from_readme "README.md") "")
+}
+
+fn field_value(line: string, key: string) -> string {
+    if (< (str_index_of line key) 0) {
+        return ""
+    }
+    let colon: int = (str_index_of line ":")
+    if (< colon 0) {
+        return ""
+    }
+    let start: int = (+ colon 1)
+    return (trim (str_substring line start (- (str_length line) start)))
+}
+shadow field_value {
+    assert (str_equals (field_value "  - id: X01" "id") "X01")
+    assert (str_equals (field_value "    tier: simh" "tier") "simh")
+    assert (str_equals (field_value "    tier: simh" "status") "")
+}
+
+fn collect_values(text: string, key: string) -> array<string> {
+    let mut out: array<string> = []
+    let size: int = (str_length text)
+    let mut started: bool = false
+    let mut pos: int = 0
+    while (< pos size) {
+        let rest: string = (str_substring text pos (- size pos))
+        let nl: int = (str_index_of rest "\n")
+        let end: int = (cond ((< nl 0) size) (else (+ pos nl)))
+        let line: string = (str_substring text pos (- end pos))
+        if (not started) {
+            if (str_contains line "tests:") {
+                set started true
+            }
+        } else {
+            let value: string = (field_value line key)
+            if (not (str_equals value "")) {
+                set out (array_push out value)
+            }
+        }
+        if (< nl 0) {
+            set pos size
+        } else {
+            set pos (+ end 1)
+        }
+    }
+    return out
+}
+shadow collect_values {
+    let values: array<string> = (collect_values "defaults:\n  tier: dispak\ntests:\n  - id: X01\n  - id: X02\n" "id")
+    assert (== (array_length values) 2)
+    assert (str_equals (at values 0) "X01")
+}
+
+fn duplicate_count(ids: array<string>) -> int {
+    let n: int = (array_length ids)
+    let mut dups: int = 0
+    let mut i: int = 0
+    while (< i n) {
+        let mut j: int = (+ i 1)
+        while (< j n) {
+            if (str_equals (at ids i) (at ids j)) {
+                set dups (+ dups 1)
+            }
+            set j (+ j 1)
+        }
+        set i (+ i 1)
+    }
+    return dups
+}
+shadow duplicate_count {
+    let one: array<string> = ["X01", "X02"]
+    let two: array<string> = ["X01", "X02", "X01"]
+    assert (== (duplicate_count one) 0)
+    assert (== (duplicate_count two) 1)
+}
+
+fn duplicate_names(ids: array<string>) -> string {
+    let n: int = (array_length ids)
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i n) {
+        let mut j: int = (+ i 1)
+        let mut found: bool = false
+        while (and (< j n) (not found)) {
+            if (str_equals (at ids i) (at ids j)) {
+                set found true
+            }
+            set j (+ j 1)
+        }
+        if (and found (not (str_contains out (at ids i)))) {
+            if (str_equals out "") {
+                set out (at ids i)
+            } else {
+                set out (+ out (+ ", " (at ids i)))
+            }
+        }
+        set i (+ i 1)
+    }
+    return out
+}
+shadow duplicate_names {
+    let ids: array<string> = ["A", "B", "A", "B", "C"]
+    assert (str_equals (duplicate_names ids) "A, B")
+}
+
+fn mentions_token(text: string, token: string) -> bool {
+    let size: int = (str_length text)
+    let tlen: int = (str_length token)
+    let mut pos: int = 0
+    while (<= pos size) {
+        let idx: int = (str_index_of (str_substring text pos (- size pos)) token)
+        if (< idx 0) {
+            return false
+        }
+        let begin: int = (+ pos idx)
+        let left_ok: bool = (or (== begin 0) (not (is_id_char (char_at text (- begin 1)))))
+        let finish: int = (+ begin tlen)
+        let right_ok: bool = (or (>= finish size) (not (is_id_char (char_at text finish))))
+        if (and left_ok right_ok) {
+            return true
+        }
+        set pos (+ begin 1)
+    }
+    return false
+}
+shadow mentions_token {
+    let text: string = "X01 and X011 and (X01)"
+    assert (mentions_token text "X01")
+    assert (not (mentions_token "no ids here" "X01"))
+}
+
+fn undocumented_ids(ids: array<string>, docs: string) -> string {
+    let mut out: string = ""
+    let mut shown: int = 0
+    let mut i: int = 0
+    while (< i (array_length ids)) {
+        if (and (not (mentions_token docs (at ids i))) (< shown 12)) {
+            if (str_equals out "") {
+                set out (at ids i)
+            } else {
+                set out (+ out (+ ", " (at ids i)))
+            }
+            set shown (+ shown 1)
+        }
+        set i (+ i 1)
+    }
+    return out
+}
+shadow undocumented_ids {
+    let ids: array<string> = ["X01", "X02", "X03"]
+    assert (str_equals (undocumented_ids ids "only X01 is named") "X02, X03")
+}
+
+fn starts_with_text(text: string, prefix: string) -> bool {
+    let want: int = (str_length prefix)
+    if (< (str_length text) want) { return false }
+    return (str_equals (str_substring text 0 want) prefix)
+}
+shadow starts_with_text {
+    assert (starts_with_text "К 00 050 0000" "К")
+    assert (not (starts_with_text "; # TODO X01" "К"))
+}
+
+fn valid_id_text(id: string) -> bool {
+    let n: int = (str_length id)
+    if (== n 0) { return false }
+    let mut i: int = 0
+    while (< i n) {
+        if (not (is_id_char (char_at id i))) { return false }
+        set i (+ i 1)
+    }
+    return true
+}
+shadow valid_id_text {
+    assert (valid_id_text "T133-04")
+    assert (not (valid_id_text "a b"))
+}
+
+# I isolate one function's return-array literal so a shadow test cannot be
+# mistaken for a real card. The card generator may build its array at runtime,
+# in which case this returns the empty string and generator_dynamic decides.
+fn function_array(text: string, name: string) -> string {
+    let begin: int = (str_index_of text name)
+    if (< begin 0) { return "" }
+    let head: string = (str_substring text begin (- (str_length text) begin))
+    let ret: int = (str_index_of head "return [")
+    if (< ret 0) { return "" }
+    let start_at: int = (+ begin (+ ret 8))
+    let rest: string = (str_substring text start_at (- (str_length text) start_at))
+    let close: int = (str_index_of rest "]")
+    if (< close 0) { return "" }
+    return (str_substring rest 0 close)
+}
+shadow function_array {
+    let sample: string = "fn deck_cards() {\n return [\n \"X01|050|0000|0417|CM=SIN\",\n ]\n}\n"
+    assert (str_contains (function_array sample "fn deck_cards()") "X01|050")
+    assert (== (function_array "nothing here" "fn deck_cards()") "")
+}
+
+# The updated generator expands one record per manifest ID at runtime. I
+# detect that pattern from the source so the inventory works before and after
+# that expansion without importing a file another agent may still be editing.
+fn generator_dynamic(text: string) -> bool {
+    let pos0: int = (str_index_of text "fn deck_cards()")
+    if (< pos0 0) { return false }
+    let mut width: int = 900
+    let size: int = (str_length text)
+    if (> (+ pos0 width) size) { set width (- size pos0) }
+    let region: string = (str_substring text pos0 width)
+    return (and (str_contains region "manifest_ids") (str_contains region "card_record"))
+}
+shadow generator_dynamic {
+    assert (generator_dynamic "fn deck_cards() {\n let ids = (manifest_ids)\n (card_record id)\n}")
+    assert (not (generator_dynamic "fn deck_cards() {\n return []\n}"))
+}
+
+# Every quoted token in a return-array literal, reduced to its leading ID.
+fn quoted_ids(region: string) -> array<string> {
+    let mut out: array<string> = []
+    let size: int = (str_length region)
+    let quote: string = (string_from_char 34)
+    let mut pos: int = 0
+    while (< pos size) {
+        let open: int = (str_index_of (str_substring region pos (- size pos)) quote)
+        if (< open 0) { return out }
+        let begin: int = (+ (+ pos open) 1)
+        let close: int = (str_index_of (str_substring region begin (- size begin)) quote)
+        if (< close 0) { return out }
+        let token: string = (str_substring region begin close)
+        let bar: int = (str_index_of token "|")
+        let id: string = (cond ((>= bar 0) (str_substring token 0 bar)) (else token))
+        if (valid_id_text id) { set out (array_push out id) }
+        set pos (+ (+ begin close) 1)
+    }
+    return out
+}
+shadow quoted_ids {
+    let ids: array<string> = (quoted_ids "\"X01|050|0000|0417|CM=SIN\", \"X02\", ")
+    assert (== (array_length ids) 2)
+    assert (str_equals (at ids 0) "X01")
+    assert (str_equals (at ids 1) "X02")
+}
+
+fn records_in(region: string) -> array<string> {
+    let mut out: array<string> = []
+    let size: int = (str_length region)
+    let quote: string = (string_from_char 34)
+    let mut pos: int = 0
+    while (< pos size) {
+        let open: int = (str_index_of (str_substring region pos (- size pos)) quote)
+        if (< open 0) { return out }
+        let begin: int = (+ (+ pos open) 1)
+        let close: int = (str_index_of (str_substring region begin (- size begin)) quote)
+        if (< close 0) { return out }
+        let token: string = (str_substring region begin close)
+        if (str_contains token "|") { set out (array_push out token) }
+        set pos (+ (+ begin close) 1)
+    }
+    return out
+}
+shadow records_in {
+    let records: array<string> = (records_in "\"X01|050|0000|0417|CM=SIN\", \"not-a-card\"")
+    assert (== (array_length records) 1)
+    assert (str_equals (at records 0) "X01|050|0000|0417|CM=SIN")
+}
+
+fn array_append_all(dst: array<string>, src: array<string>) -> array<string> {
+    let mut out: array<string> = dst
+    let mut i: int = 0
+    while (< i (array_length src)) {
+        set out (array_push out (at src i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow array_append_all {
+    let out: array<string> = (array_append_all ["A"] ["B", "C"])
+    assert (== (array_length out) 3)
+}
+
+fn array_push_unique(items: array<string>, value: string) -> array<string> {
+    if (contains_string items value) { return items }
+    return (array_push items value)
+}
+shadow array_push_unique {
+    let out: array<string> = (array_push_unique ["A"] "A")
+    assert (== (array_length out) 1)
+    let more: array<string> = (array_push_unique out "B")
+    assert (== (array_length more) 2)
+}
+
+fn literal_records(text: string) -> array<string> {
+    let mut out: array<string> = []
+    set out (array_append_all out (records_in (function_array text "fn deck_cards()")))
+    set out (array_append_all out (records_in (function_array text "fn book_cards()")))
+    return out
+}
+shadow literal_records {
+    let text: string = "fn book_cards() {\n return [\n \"X01|050|0000|0417|CM=SIN\",\n ]\n}"
+    let records: array<string> = (literal_records text)
+    assert (== (array_length records) 1)
+}
+
+fn record_for(records: array<string>, id: string) -> string {
+    let mut i: int = 0
+    while (< i (array_length records)) {
+        let record: string = (at records i)
+        let bar: int = (str_index_of record "|")
+        if (>= bar 0) {
+            if (str_equals (str_substring record 0 bar) id) { return record }
+        }
+        set i (+ i 1)
+    }
+    return ""
+}
+shadow record_for {
+    let records: array<string> = ["X01|050|0000|0417|CM=SIN"]
+    assert (str_equals (record_for records "X01") "X01|050|0000|0417|CM=SIN")
+    assert (str_equals (record_for records "X02") "")
+}
+
+fn field_at(record: string, position: int) -> string {
+    let mut rest: string = record
+    let mut i: int = 0
+    while (< i position) {
+        let pos: int = (str_index_of rest "|")
+        if (< pos 0) { return "" }
+        set rest (str_substring rest (+ pos 1) (- (str_length rest) (+ pos 1)))
+        set i (+ i 1)
+    }
+    let end_pos: int = (str_index_of rest "|")
+    if (< end_pos 0) { return rest }
+    return (str_substring rest 0 end_pos)
+}
+shadow field_at {
+    let record: string = "X01|050|0000|0417|CM=SIN"
+    assert (str_equals (field_at record 0) "X01")
+    assert (str_equals (field_at record 3) "0417")
+    assert (str_equals (field_at record 5) "")
+}
+
+fn missing_count(ids: array<string>, pool: array<string>) -> int {
+    let mut count: int = 0
+    let mut i: int = 0
+    while (< i (array_length ids)) {
+        if (not (contains_string pool (at ids i))) { set count (+ count 1) }
+        set i (+ i 1)
+    }
+    return count
+}
+shadow missing_count {
+    assert (== (missing_count ["A", "B"] ["A"]) 1)
+}
+
+fn missing_names(ids: array<string>, pool: array<string>) -> string {
+    let mut out: string = ""
+    let mut shown: int = 0
+    let mut i: int = 0
+    while (< i (array_length ids)) {
+        if (and (not (contains_string pool (at ids i))) (< shown 12)) {
+            if (str_equals out "") {
+                set out (at ids i)
+            } else {
+                set out (+ out (+ ", " (at ids i)))
+            }
+            set shown (+ shown 1)
+        }
+        set i (+ i 1)
+    }
+    return out
+}
+shadow missing_names {
+    assert (str_equals (missing_names ["A", "B", "C"] ["A"]) "B, C")
+}
+
+fn replace_once_text(text: string, needle: string, replacement: string) -> string {
+    let pos: int = (str_index_of text needle)
+    if (< pos 0) { return text }
+    let width: int = (str_length needle)
+    let tail: int = (+ pos width)
+    return (str_concat (str_concat (str_substring text 0 pos) replacement)
+                       (str_substring text tail (- (str_length text) tail)))
+}
+shadow replace_once_text {
+    assert (str_equals (replace_once_text "abc" "b" "X") "aXc")
+}
+
+fn cipher_for(id: string) -> int {
+    let mut hash: int = 7
+    let n: int = (str_length id)
+    let mut i: int = 0
+    while (< i n) {
+        set hash (% (+ (* hash 31) (char_at id i)) 900000)
+        set i (+ i 1)
+    }
+    let cipher: int = (+ hash 100000)
+    if (== cipher 419999) { return 419998 }
+    return cipher
+}
+shadow cipher_for {
+    assert (== (cipher_for "X01") 394642)
+    assert (not (== (cipher_for "X01") 419999))
+}
+
+# I rebuild the deck from the same template and the same card fields the
+# generator uses. I never import that file: it is regenerated concurrently and
+# its own shadows may fail while the validator must still compile and report.
+fn local_deck(id: string, record: string, dynamic: bool, template: string) -> string {
+    let cipher: string = (int_to_string (cipher_for id))
+    let mut out: string = (replace_once_text template "ШИФР 123456ЗС5^"
+                           (str_concat "ШИФР " (str_concat cipher "ЗС5^")))
+    let mut ecc: string = (field_at record 1)
+    let mut is_code: string = (field_at record 2)
+    let mut arg: string = (field_at record 3)
+    if (and dynamic (str_equals ecc "")) { set ecc "000" }
+    if (and dynamic (str_equals is_code "")) { set is_code "0000" }
+    if (and dynamic (str_equals arg "")) { set arg "0" }
+    set out (replace_once_text out "*ЭКК <ЭКК> ИС <ИС>"
+             (str_concat "*ЭКК " (str_concat ecc (str_concat " ИС " is_code))))
+    set out (replace_once_text out "*АРГУМЕНТ С <АРГУМЕНТ> 0000 0000 0000"
+             (str_concat "*АРГУМЕНТ С " (str_concat arg " 0000 0000 0000")))
+    let mut call_line: string = (str_concat "  кк '" (str_concat ecc (str_concat "'," arg)))
+    if (str_equals ecc "000") { set call_line "  СЧ 0" }
+    set out (replace_once_text out "  кк '<ЭКК>',<ИС>" call_line)
+    return out
+}
+shadow local_deck {
+    let template: string = ("ШИФР 123456ЗС5^\n*ЭКК <ЭКК> ИС <ИС>\n"
+        + "*АРГУМЕНТ С <АРГУМЕНТ> 0000 0000 0000\n  кк '<ЭКК>',<ИС>\n")
+    let deck: string = (local_deck "X01" "X01|050|0000|0417|CM=SIN" true template)
+    assert (str_contains deck "ШИФР 394642ЗС5^")
+    assert (str_contains deck "*ЭКК 050 ИС 0000")
+    assert (str_contains deck "*АРГУМЕНТ С 0417 0000 0000 0000")
+    assert (str_contains deck "  кк '050',0417")
+    let assumed: string = (local_deck "Z01" "" true template)
+    assert (not (str_contains assumed "<ЭКК>"))
+    assert (not (str_contains assumed "TODO"))
+}
+
+fn is_exec_line(line: string) -> bool {
+    let text: string = (trim line)
+    if (== (str_length text) 0) { return false }
+    let mut i: int = 0
+    while (< i (array_length EXEC_OPS)) {
+        if (starts_with_text text (at EXEC_OPS i)) { return true }
+        set i (+ i 1)
+    }
+    let first: int = (char_at text 0)
+    if (or (== first 59) (or (== first 35) (or (== first 42) (or (== first 46) (== first 33))))) {
+        return false
+    }
+    return (or (str_contains text "<") (str_contains text "TODO"))
+}
+shadow is_exec_line {
+    assert (is_exec_line "К 00 050 0000")
+    assert (is_exec_line "СЧ <АРГУМЕНТ>")
+    assert (not (is_exec_line "; # TODO X01"))
+}
+
+fn deck_has_bad_line(deck: string) -> bool {
+    let size: int = (str_length deck)
+    let mut pos: int = 0
+    while (< pos size) {
+        let rest: string = (str_substring deck pos (- size pos))
+        let nl: int = (str_index_of rest "\n")
+        let end: int = (cond ((< nl 0) size) (else (+ pos nl)))
+        let line: string = (str_substring deck pos (- end pos))
+        if (is_exec_line line) {
+            if (or (str_contains line "<")
+                   (or (str_contains line ">") (str_contains line "TODO"))) {
+                return true
+            }
+        }
+        if (< nl 0) { set pos size } else { set pos (+ end 1) }
+    }
+    return false
+}
+shadow deck_has_bad_line {
+    assert (deck_has_bad_line "ШИФР 394642^\nК 00 <ЭКК> <ИС>\n")
+    assert (deck_has_bad_line "ШИФР 394642^\nСЧ <АРГУМЕНТ>\n")
+    assert (not (deck_has_bad_line "ШИФР 394642^\nК 00 050 0000\nСЧ 0417\n; # TODO X01\n"))
+}
+
+fn readme_categories(suite: string) -> array<string> {
+    let mut out: array<string> = []
+    let paths: array<string> = (fs.walkdir suite)
+    let root_readme: string = (fs.join suite "README.md")
+    let mut i: int = 0
+    while (< i (array_length paths)) {
+        let path: string = (at paths i)
+        if (and (str_contains path "/README.md") (not (str_equals path root_readme))) {
+            let category: string = (category_from_readme path)
+            if (and (not (str_equals category "")) (not (contains_string out category))) {
+                set out (array_push out category)
+            }
+        }
+        set i (+ i 1)
+    }
+    return out
+}
+shadow readme_categories {
+    assert true
+}
+
+fn docs_text(suite: string) -> string {
+    let mut out: string = ""
+    set out (fs.read DOC)
+    set out (+ out "\n")
+    set out (+ out (fs.read (fs.join suite "README.md")))
+    let paths: array<string> = (fs.walkdir suite)
+    let root_readme: string = (fs.join suite "README.md")
+    let mut i: int = 0
+    while (< i (array_length paths)) {
+        let path: string = (at paths i)
+        if (and (str_contains path "/README.md") (not (str_equals path root_readme))) {
+            set out (+ out (fs.read path))
+            set out (+ out "\n")
+        }
+        set i (+ i 1)
+    }
+    return out
+}
+shadow docs_text {
+    assert true
+}
+
+fn is_write_2053_line(line: string) -> bool {
+    if (not (str_contains line "2053")) {
+        return false
+    }
+    if (or (str_contains line "/tmp/.private/") (str_contains line "<run-id>")) {
+        return false
+    }
+    if (or (str_contains line "results/") (str_contains line "scratch")) {
+        return false
+    }
+    return (or (str_contains line "attach -e")
+               (or (str_contains line "write") (or (str_contains line "open") (str_contains line " > "))))
+}
+shadow is_write_2053_line {
+    assert (is_write_2053_line "attach -e md00 /usr/local/share/besm6/2053")
+    assert (not (is_write_2053_line "attach -e md00 /tmp/.private/azizz/opencode/<run-id>/2053"))
+    assert (not (is_write_2053_line "attach -r md00 /usr/local/share/besm6/2053"))
+}
+
+fn check_case_ini(path: string) -> int {
+    let mut errors: int = 0
+    if (not (fs.exists path)) {
+        (row "ERROR" "template/case.ini" "case.ini is missing")
+        return 1
+    }
+    let ini: string = (fs.read path)
+    let size: int = (str_length ini)
+    let mut pos: int = 0
+    while (< pos size) {
+        let rest: string = (str_substring ini pos (- size pos))
+        let nl: int = (str_index_of rest "\n")
+        let end: int = (cond ((< nl 0) size) (else (+ pos nl)))
+        let line: string = (trim (str_substring ini pos (- end pos)))
+        if (is_write_2053_line line) {
+            (row "ERROR" "template/case.ini" (+ "working 2053 on write: " line))
+            set errors (+ errors 1)
+        }
+        if (< nl 0) {
+            set pos size
+        } else {
+            set pos (+ end 1)
+        }
+    }
+    if (== errors 0) {
+        (row "INFO" "template/case.ini" "no working 2053 on write")
+    }
+    return errors
+}
+shadow check_case_ini {
+    assert (is_write_2053_line "attach -e md00 /usr/local/share/besm6/2053")
+}
+
+fn check_templates(suite: string) -> int {
+    let mut errors: int = 0
+    let dir: string = (fs.join suite "_template")
+    let mut i: int = 0
+    while (< i (array_length TEMPLATES)) {
+        let name: string = (at TEMPLATES i)
+        let path: string = (fs.join dir name)
+        if (not (fs.exists path)) {
+            (row "ERROR" "template/files" (+ name ": missing"))
+            set errors (+ errors 1)
+        } else if (str_equals (trim (fs.read path)) "") {
+            (row "ERROR" "template/files" (+ name ": empty"))
+            set errors (+ errors 1)
+        } else {
+            (row "INFO" "template/files" (+ name ": present, non-empty"))
+        }
+        set i (+ i 1)
+    }
+    set errors (+ errors (check_case_ini (fs.join dir "case.ini")))
+    return errors
+}
+shadow check_templates {
+    assert (== (array_length TEMPLATES) 5)
+}
+
+fn main() -> int {
+    (row "INFO" "scope" "static validation only: no emulator, no dispak, no disk write")
+    (println "LEVEL | CHECK | DETAIL")
+    let manifest_path: string = (fs.join SUITE "manifest.yaml")
+    if (not (fs.exists manifest_path)) {
+        (row "ERROR" "manifest/source" "manifest.yaml is missing")
+        return 1
+    }
+
+    let text: string = (fs.read manifest_path)
+    let ids: array<string> = (collect_values text "id")
+    let categories: array<string> = (collect_values text "category")
+    let tiers: array<string> = (collect_values text "tier")
+    let statuses: array<string> = (collect_values text "status")
+    let mut errors: int = 0
+    let n: int = (array_length ids)
+    let mut i: int = 0
+
+    if (== n EXPECTED_IDS) {
+        (row "INFO" "manifest/count" (+ (int_to_string n) " IDs, as expected"))
+    } else {
+        (row "ERROR" "manifest/count" (+ (int_to_string n) " IDs, expected 359"))
+        set errors (+ errors 1)
+    }
+
+    let dups: int = (duplicate_count ids)
+    if (== dups 0) {
+        (row "INFO" "manifest/unique-id" "all IDs unique")
+    } else {
+        (row "ERROR" "manifest/unique-id"
+             (+ (+ (int_to_string dups) " duplicate pairs: ") (duplicate_names ids)))
+        set errors (+ errors 1)
+    }
+
+    if (or (not (== (array_length categories) n)) (or (not (== (array_length tiers) n))
+                                                      (not (== (array_length statuses) n)))) {
+        (row "ERROR" "manifest/fields"
+             (+ "missing fields: category=" (+ (int_to_string (array_length categories))
+                 (+ " tier=" (+ (int_to_string (array_length tiers))
+                    (+ " status=" (int_to_string (array_length statuses))))))))
+        set errors (+ errors 1)
+    } else {
+        (row "INFO" "manifest/fields" "id, category, tier, status present for all IDs")
+    }
+
+    # Deck-card contract: exactly one card per manifest ID, no duplicate IDs,
+    # no stub left in an executable template line. I read the generator source
+    # instead of importing it: another agent regenerates that file while this
+    # validator must still compile and report an honest ERROR with real numbers.
+    let gen_text: string = (fs.read GENERATOR)
+    let template: string = (fs.read (fs.join (fs.join SUITE "_template") "deck.b6"))
+    let mut gen_dynamic: bool = false
+    let mut literals: array<string> = []
+    let mut cards: array<string> = []
+    if (str_equals gen_text "") {
+        (row "ERROR" "generator/source" "generators.nano is missing or unreadable")
+        set errors (+ errors 1)
+    } else {
+        set gen_dynamic (generator_dynamic gen_text)
+        set literals (literal_records gen_text)
+        let mut literal_ids: array<string> = []
+        let mut k: int = 0
+        while (< k (array_length literals)) {
+            set literal_ids (array_push literal_ids (field_at (at literals k) 0))
+            set k (+ k 1)
+        }
+        if gen_dynamic {
+            set cards (array_append_all cards ids)
+            set k 0
+            while (< k (array_length literal_ids)) {
+                set cards (array_push_unique cards (at literal_ids k))
+                set k (+ k 1)
+            }
+        } else {
+            set cards literal_ids
+        }
+        let card_count: int = (array_length cards)
+        if (== card_count n) {
+            (row "INFO" "generator/cards"
+                 (+ (+ (int_to_string card_count) " deck cards for ") (+ (int_to_string n) " IDs")))
+        } else {
+            (row "ERROR" "generator/cards"
+                 (+ (+ (int_to_string card_count) " deck cards, expected ") (int_to_string n)))
+            set errors (+ errors 1)
+        }
+        let card_dups: int = (duplicate_count cards)
+        if (== card_dups 0) {
+            (row "INFO" "generator/card-unique" "all deck-card IDs unique")
+        } else {
+            (row "ERROR" "generator/card-unique"
+                 (+ (+ (int_to_string card_dups) " duplicate card IDs: ") (duplicate_names cards)))
+            set errors (+ errors 1)
+        }
+        let no_card: int = (missing_count ids cards)
+        if (== no_card 0) {
+            (row "INFO" "generator/card-coverage" "every manifest ID has a deck card")
+        } else {
+            (row "ERROR" "generator/card-coverage"
+                 (+ (+ (int_to_string no_card) " IDs without a card: ") (missing_names ids cards)))
+            set errors (+ errors 1)
+        }
+        let extra: int = (missing_count cards ids)
+        if (== extra 0) {
+            (row "INFO" "generator/card-extra" "no card outside the manifest")
+        } else {
+            (row "ERROR" "generator/card-extra"
+                 (+ (+ (int_to_string extra) " cards outside manifest: ") (missing_names cards ids)))
+            set errors (+ errors 1)
+        }
+        let gen_ids: array<string> = (quoted_ids (function_array gen_text "fn manifest_ids()"))
+        if (> (array_length gen_ids) 0) {
+            let drift: int = (+ (missing_count ids gen_ids) (missing_count gen_ids ids))
+            if (== drift 0) {
+                (row "INFO" "generator/source-ids" "embedded manifest_ids() matches manifest.yaml")
+            } else {
+                (row "ERROR" "generator/source-ids"
+                     (+ (int_to_string drift) " IDs differ from manifest.yaml"))
+                set errors (+ errors 1)
+            }
+        } else {
+            (row "INFO" "generator/source-ids" "no embedded manifest_ids() list")
+        }
+        (row "INFO" "generator/mode"
+             (cond (gen_dynamic "runtime-expanded card set") (else "literal card set")))
+    }
+
+    if (str_equals template "") {
+        (row "ERROR" "deck/template" "_template/deck.b6 is missing or unreadable")
+        set errors (+ errors 1)
+    } else {
+        let mut bad_lines: int = 0
+        let mut bad_cipher: int = 0
+        let mut first_lines: string = ""
+        let mut first_cipher: string = ""
+        let mut shown_lines: int = 0
+        let mut shown_cipher: int = 0
+        set i 0
+        while (< i n) {
+            let id: string = (at ids i)
+            let record: string = (record_for literals id)
+            let deck: string = (local_deck id record gen_dynamic template)
+            if (deck_has_bad_line deck) {
+                set bad_lines (+ bad_lines 1)
+                if (< shown_lines 12) {
+                    if (str_equals first_lines "") {
+                        set first_lines id
+                    } else {
+                        set first_lines (+ first_lines (+ ", " id))
+                    }
+                    set shown_lines (+ shown_lines 1)
+                }
+            }
+            if (str_contains deck "419999") {
+                set bad_cipher (+ bad_cipher 1)
+                if (< shown_cipher 12) {
+                    if (str_equals first_cipher "") {
+                        set first_cipher id
+                    } else {
+                        set first_cipher (+ first_cipher (+ ", " id))
+                    }
+                    set shown_cipher (+ shown_cipher 1)
+                }
+            }
+            set i (+ i 1)
+        }
+        (row "INFO" "deck/checked" (+ (int_to_string n) " generated decks scanned"))
+        if (== bad_lines 0) {
+            (row "INFO" "deck/placeholders" "no <...> or TODO in executable lines")
+        } else {
+            (row "ERROR" "deck/placeholders"
+                 (+ (+ (int_to_string bad_lines) " decks with stubs: ") first_lines))
+            set errors (+ errors 1)
+        }
+        if (== bad_cipher 0) {
+            (row "INFO" "deck/cipher" "no deck uses the system cipher 419999")
+        } else {
+            (row "ERROR" "deck/cipher"
+                 (+ (+ (int_to_string bad_cipher) " decks with 419999: ") first_cipher))
+            set errors (+ errors 1)
+        }
+    }
+
+    let readmes: array<string> = (readme_categories SUITE)
+    set i 0
+    while (< i (array_length categories)) {
+        if (not (contains_string readmes (at categories i))) {
+            (row "ERROR" "manifest/categories"
+                 (+ "no README for category " (at categories i)))
+            set errors (+ errors 1)
+        }
+        set i (+ i 1)
+    }
+    set i 0
+    while (< i (array_length readmes)) {
+        if (not (contains_string categories (at readmes i))) {
+            (row "WARN" "manifest/categories"
+                 (+ "category has no tests: " (at readmes i)))
+        }
+        set i (+ i 1)
+    }
+    (row "INFO" "manifest/categories"
+         (+ (int_to_string (array_length readmes))
+            (+ " README categories, "
+               (+ (int_to_string (array_length categories)) " category fields"))))
+
+    let mut deferred: int = 0
+    let mut expected_fail: int = 0
+    set i 0
+    while (< i n) {
+        let tier: string = (cond ((< i (array_length tiers)) (at tiers i)) (else ""))
+        let status: string = (cond ((< i (array_length statuses)) (at statuses i)) (else ""))
+        if (str_equals status "DEFERRED") {
+            set deferred (+ deferred 1)
+            if (not (str_equals tier "deferred")) {
+                (row "ERROR" "manifest/markers" (+ "DEFERRED without tier deferred: " (at ids i)))
+                set errors (+ errors 1)
+            }
+        }
+        if (str_equals tier "deferred") {
+            if (not (str_equals status "DEFERRED")) {
+                (row "ERROR" "manifest/markers" (+ "tier deferred without DEFERRED: " (at ids i)))
+                set errors (+ errors 1)
+            }
+        }
+        if (str_equals tier "expected_fail") {
+            set expected_fail (+ expected_fail 1)
+        }
+        set i (+ i 1)
+    }
+    (row "INFO" "manifest/markers"
+         (+ "expected_fail=" (+ (int_to_string expected_fail)
+            (+ ", DEFERRED=" (int_to_string deferred)))))
+
+    let docs: string = (docs_text SUITE)
+    let mut unnamed: int = 0
+    set i 0
+    while (< i n) {
+        if (not (mentions_token docs (at ids i))) {
+            set unnamed (+ unnamed 1)
+        }
+        set i (+ i 1)
+    }
+    (row "INFO" "docs/coverage"
+         (+ (int_to_string unnamed)
+            (+ " IDs without direct mention in docs (of "
+               (+ (int_to_string n) ")"))))
+    if (> unnamed 0) {
+        (row "INFO" "docs/uncovered" (+ "first IDs: " (undocumented_ids ids docs)))
+    }
+
+    set errors (+ errors (check_templates SUITE))
+    (println "-")
+    (row "INFO" "total" (+ "errors=" (int_to_string errors)))
+    if (> errors 0) {
+        (row "ERROR" "result" "FAIL")
+        return 1
+    }
+    (row "INFO" "result" "PASS")
+    return 0
+}
+shadow main {
+    assert true
+}

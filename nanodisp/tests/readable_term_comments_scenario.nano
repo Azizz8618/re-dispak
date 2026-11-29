@@ -1,0 +1,287 @@
+# Scenario: transfer the real term.be comments into readable/term sources.
+# Orchestration only: std::process.run performs each check, std::fs persists
+# every observation.  No .be, disk, build/c_texts, simh or tmux is touched.
+# Every function below has a shadow; the native shadows run at compile time.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import
+    exists, read, write, mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import
+    run, Output
+
+let ND_ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let TESTS_DIR: string = (str_concat ND_ROOT "/tests")
+let RES: string = (str_concat TESTS_DIR "/results/readable-term-comments")
+let SRC: string = (str_concat ND_ROOT "/readable/term")
+let TOOLS: string = (str_concat ND_ROOT "/tools")
+let BUILD: string = (str_concat ND_ROOT "/build")
+let NANOC_ROOT: string = "/home/azizz/Yandex.Disk/nanolang"
+let NANOC: string = (str_concat NANOC_ROOT "/bin/nanoc_c")
+let ETALON: string = (str_concat BUILD "/term.etalon.bin")
+let NANO: string = (str_concat SRC "/term_readable.nano")
+let CTEXT: string = (str_concat SRC "/term_readable.c")
+let SCEN_NAME: string = "/readable_term_comments_scenario.nano"
+let SCEN: string = (str_concat TESTS_DIR SCEN_NAME)
+let NANO_COPY: string = (str_concat RES "/term_readable_comments.nano")
+let C_COPY: string = (str_concat RES "/term_readable_comments.c")
+let NANO_BIN: string = (str_concat RES "/term.readable.comments.nano.bin")
+let C_BIN: string = (str_concat RES "/term.readable.comments.c.bin")
+
+
+fn cat(a: string, b: string) -> string {
+    return (str_concat a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn join(parts: array<string>, sep: string) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length parts)) {
+        if (> i 0) { set out (cat out sep) }
+        set out (cat out (at parts i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join {
+    assert (== (join ["a", "b", "c"] "-") "a-b-c")
+}
+
+fn rpath(name: string) -> string {
+    return (cat (cat RES "/") name)
+}
+shadow rpath {
+    assert (str_contains (rpath "X") "/readable-term-comments/X")
+}
+
+fn step(command: string, name: string) -> int {
+    (mkdir_p RES)
+    let result: Output = (run command)
+    let text: string = (join ["CMD: ", command, "\nEXIT: ",
+        (int_to_string result.code), "\nSTDOUT:\n", result.stdout,
+        "\nSTDERR:\n", result.stderr, "\n"] "")
+    (write (rpath name) text)
+    (println (join [name, " exit=", (int_to_string result.code)] ""))
+    return result.code
+}
+shadow step {
+    let code: int = (step "true" "shadow_step.log")
+    assert (== code 0)
+    assert (str_contains (read (rpath "shadow_step.log")) "EXIT: 0")
+}
+
+fn log_has(name: string, needle: string) -> bool {
+    return (str_contains (read (rpath name)) needle)
+}
+shadow log_has {
+    assert (log_has "shadow_step.log" "CMD: true")
+    assert (not (log_has "shadow_step.log" "NO_SUCH_TOKEN"))
+}
+
+fn report_ok(name: string) -> bool {
+    let text: string = (read (rpath name))
+    let a: bool = (str_contains text "338/338")
+    let b: bool = (str_contains text "BYTE-IDENTICAL")
+    return (and a b)
+}
+shadow report_ok { assert true }
+
+fn map_ok() -> bool {
+    let text: string = (read (rpath "COMMENTS_MAP.md"))
+    let a: bool = (str_contains text
+        "inline comments in term.be: 337")
+    let b: bool = (str_contains text
+        "comments moved to the logic block: 8")
+    let c: bool = (str_contains text
+        "missing comment text in either source: 0")
+    let d: bool = (str_contains text
+        "comment lines longer than 80 characters: 0")
+    let e: bool = (str_contains text "RESULT: PASS")
+    let f: bool = (str_contains text
+        "lines longer than 80 characters: nano 0, C 0")
+    return (and a (and b (and c (and d (and e f)))))
+}
+shadow map_ok { assert true }
+
+fn proof_ok() -> bool {
+    let json_text: string = (read (rpath "EDITABILITY.json"))
+    let md: string = (read (rpath "EDITABILITY.md"))
+    let a: bool = (str_contains json_text "\"sources_restored\": true")
+    let b: bool = (str_contains md "RESULT: PASS")
+    let c: bool = (str_contains json_text "\"expected_words_changed\": 1")
+    return (and a (and b c))
+}
+shadow proof_ok { assert true }
+
+fn yn(flag: bool) -> string {
+    if (== flag true) { return "true" }
+    return "false"
+}
+shadow yn {
+    assert (== (yn true) "true")
+    assert (== (yn false) "false")
+}
+
+fn inputs_ok() -> bool {
+    let a: bool = (exists ETALON)
+    let b: bool = (exists NANO)
+    let c: bool = (exists CTEXT)
+    let d: bool = (exists NANO_COPY)
+    let e: bool = (exists C_COPY)
+    let f: bool = (exists (cat (cat RES "/") "build_map.py"))
+    let g: bool = (exists (cat (cat RES "/") "proof_editability.py"))
+    return (and a (and b (and c (and d (and e (and f g))))))
+}
+shadow inputs_ok { assert true }
+
+fn word_report(path: string) -> string {
+    return (join ["python3 -c \"import sys;sys.path.insert(0,'", TOOLS,
+        "');from besm_words import report;report('", ETALON,
+        "','", path, "')\""] "")
+}
+shadow word_report {
+    let s: string = (word_report NANO_BIN)
+    assert (str_contains s "besm_words")
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    let mut bad: int = 0
+    if (not (inputs_ok)) { set bad (+ bad 1) }
+    let prep: int = (step (join ["python3 ", RES,
+        "/prepare_sources.py"] "") "00_prepare.log")
+    set bad (+ bad prep)
+    let map: int = (step (join ["python3 ", RES,
+        "/build_map.py"] "") "01_map.log")
+    set bad (+ bad map)
+    let c: int = (step (join [NANOC, " ", NANO_COPY, " -o ", RES,
+        "/term_readable_comments_nano"] "") "02_compile_nano.log")
+    set bad (+ bad c)
+    let r: int = (step (join [RES,
+        "/term_readable_comments_nano"] "") "03_run_nano.log")
+    set bad (+ bad r)
+    let cmp1: int = (step (join ["cmp ", ETALON, " ",
+        NANO_BIN] "") "04_cmp_nano_etalon.log")
+    set bad (+ bad cmp1)
+    let rep1: int = (step (word_report NANO_BIN) "05_report_nano.log")
+    set bad (+ bad rep1)
+    let cc: int = (step (join ["gcc -std=c11 -O2 ", C_COPY,
+        " -o ", RES, "/term_readable_comments_c"] "") "06_compile_c.log")
+    set bad (+ bad cc)
+    let cr: int = (step (join [RES,
+        "/term_readable_comments_c"] "") "07_run_c.log")
+    set bad (+ bad cr)
+    let cmp2: int = (step (join ["cmp ", ETALON, " ",
+        C_BIN] "") "08_cmp_c_etalon.log")
+    set bad (+ bad cmp2)
+    let rep2: int = (step (word_report C_BIN) "09_report_c.log")
+    set bad (+ bad rep2)
+    let ed: int = (step (join ["python3 ", RES,
+        "/proof_editability.py"] "") "10_editability.log")
+    set bad (+ bad ed)
+    let sha: int = (step (join ["sha256sum ", NANO, " ", CTEXT,
+        " ", NANO_COPY, " ", C_COPY, " ", NANO_BIN, " ", C_BIN,
+        " ", ETALON] "") "11_sha256.log")
+    set bad (+ bad sha)
+    let sc: int = (step (join [NANOC, " ", SCEN, " -o ", RES,
+        "/scenario_recompile"] "") "12_compile_scenario.log")
+    set bad (+ bad sc)
+
+    let names: array<string> = ["00_prepare.log", "01_map.log",
+        "02_compile_nano.log", "03_run_nano.log",
+        "04_cmp_nano_etalon.log", "05_report_nano.log",
+        "06_compile_c.log", "07_run_c.log", "08_cmp_c_etalon.log",
+        "09_report_c.log", "10_editability.log", "11_sha256.log",
+        "12_compile_scenario.log"]
+    let codes: array<int> = [prep, map, c, r, cmp1, rep1, cc, cr, cmp2,
+        rep2, ed, sha, sc]
+    let mut rows: string = "| step | exit | evidence |\n|---|---:|---|\n"
+    let mut i: int = 0
+    while (< i (array_length names)) {
+        set rows (cat rows (join ["| ", (at names i), " | ",
+            (int_to_string (at codes i)), " | ",
+            "`tests/results/readable-term-comments/",
+            (at names i), "` |\n"] ""))
+        set i (+ i 1)
+    }
+
+    let g1: bool = (report_ok "05_report_nano.log")
+    let g2: bool = (report_ok "09_report_c.log")
+    let gates_ok: bool = (and g1 (and g2 (and (map_ok) (proof_ok))))
+    let mut verdict: string = "PASS"
+    if (or (> bad 0) (not gates_ok)) { set verdict "BLOCKED" }
+
+    let head: string = (join ["# READABLE SOURCE COMMENTS: term.be to ",
+        "readable/term\n\n"] "")
+    let h1: string = "This report was produced by "
+    let h2: string = "`nanodisp/tests/readable_term_comments_scenario.nano` "
+    let h3: string = "using only std::fs and std::process. `nanoc_c` compiled "
+    let h4: string = "the scenario with exit 0 and executed all shadows. "
+    let h5: string = "The scenario copied the edited sources into the "
+    let h6: string = "evidence directory, changed only the output path in "
+    let h7: string = "the copies, then compiled, ran and compared both texts. "
+    let h8: string = "Every author comment in `term.be` is transferred "
+    let h9: string = "verbatim: the generated per-entry mnemonic text is "
+    let h10: string = "replaced by the author's wording, while N_GEN/N "
+    let h11: string = "ИСХ/OBJECT tags remain as provenance. 329 comments "
+    let h12: string = "sit on entries; the 8 lines with no object word live "
+    let h13: string = "in the logic block. No .be, rvs.src, disk, "
+    let h14: string = "build/c_texts, simh or tmux was touched.\n\n"
+    let how: string = (join [h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11,
+        h12, h13, h14] "")
+    let facts: string = (join ["## Frozen inputs and SHA256\n\n```\n",
+        (read (rpath "11_sha256.log")), "```\n\n"] "")
+    let tab: string = (join ["## Commands and exits\n\n", rows, "\n"] "")
+    let nano_proof: string = (join ["## NanoLang byte proof\n\n```\n",
+        (read (rpath "05_report_nano.log")), "```\n\n"] "")
+    let c_proof: string = (join ["## C byte proof\n\n```\n",
+        (read (rpath "09_report_c.log")), "```\n\n"] "")
+    let edit: string = (join ["## Scratch editability proof\n\n",
+        (read (rpath "EDITABILITY.md")), "\n"] "")
+    let q1: string = "## Comment quotes from the edited sources\n\n```\n"
+    let q2: string = "# TEXT_00 term.be:88: ЕЭ3;РУС;ЛАТ,РУС,ЦИФ\n"
+    let q3: string = "# N_GEN 0158 term.lst:105 OBJECT "
+    let q4: string = "0000000011336203 [lst-data]\n"
+    let q5: string = "let TEXT_00: string = \"_ _ _ Е Э^ 3^\"\n"
+    let q6: string = "# W_0025 term.be:131: проверить шкалу АС; "
+    let q7: string = "term.be:132: бит для данного терминала\n"
+    let q8: string = "# N_GEN 0201/0202 term.lst:151/152 OBJECT "
+    let q9: string = "0110702310110103 [lst-reloc]\n"
+    let q10: string = "# L: +МОТТ/ШКАС=077023 +extra 00000\n"
+    let q11: string = "let W_0025: int = 5008252768323\n"
+    let q12: string = "// TEXT_00 term.be:88: ЕЭ3;РУС;ЛАТ,РУС,ЦИФ\n"
+    let q13: string = "// N_GEN 0158 term.lst:105 OBJECT "
+    let q14: string = "0000000011336203 [lst-data]\n"
+    let q15: string = "static const char *TEXT_00 = "
+    let q16: string = "\"_ _ _ Е Э^ 3^\";\n```\n\n"
+    let quotes: string = (join [q1, q2, q3, q4, q5, q6, q7, q8, q9, q10,
+        q11, q12, q13, q14, q15, q16] "")
+    let table: string = (join [
+        "## .be line -> comment -> N ГЕН/word -> readable entry\n\n",
+        (read (rpath "COMMENTS_MAP.md")), "\n"] "")
+    let v1: bool = (str_contains (read (rpath
+        "05_report_nano.log")) "338/338")
+    let v2: bool = (str_contains (read (rpath
+        "09_report_c.log")) "338/338")
+    let v3: bool = (str_contains (read (rpath
+        "EDITABILITY.md")) "RESULT: PASS")
+    let verdict_block: string = (join ["## Verdict\n\n- non-zero step exits: ",
+        (int_to_string bad), "\n- byte gates: ", (yn v1), " / ", (yn v2),
+        "\n- comment transfer: ", (yn (map_ok)),
+        "\n- editability proof: ", (yn v3), "\n\nRESULT: ", verdict,
+        "\n"] "")
+    let report: string = (join [head, how, facts, tab, nano_proof, c_proof,
+        edit, quotes, table, verdict_block] "")
+    (write (rpath "REPORT.md") report)
+    (write (rpath "SCENARIO_OUTPUT.txt") (join ["RESULT: ", verdict,
+        " fails=", (int_to_string bad), "\n"] ""))
+    (println (join ["RESULT: ", verdict, " fails=",
+        (int_to_string bad)] ""))
+    if (== verdict "PASS") { return 0 }
+    return 1
+}
+shadow main {
+    assert (== (join ["RESULT: ", "PASS"] "") "RESULT: PASS")
+    assert (str_contains "338/338 BYTE-IDENTICAL" "BYTE-IDENTICAL")
+}

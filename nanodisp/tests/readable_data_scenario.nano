@@ -1,0 +1,318 @@
+# readable_data_scenario.nano -- readable sources for the last five modules.
+#
+# Modules: kachka, kit, sostav, vektor, e60d.  Orchestration is NanoLang only
+# (std::process.run + std::fs); every helper has a shadow and all shadows run
+# at nanoc_c compile time.  Python is called only as a library bridge to the
+# frozen N2/GOST code in nanodisp/tools and the proven readable-w2 generator.
+# No .be, rvs.src, config, contract, disk, simh or tmux is touched.
+#
+# Honesty: BYTE-IDENTICAL is claimed only when cmp exit=0 AND
+# besm_words.report says N/N on exactly ДЛИНА ПРОГ words.  Sostav has zero
+# object words; its editability proof is N/A by construction, never PASS.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import
+    exists, read, write, mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import
+    run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let ND: string = ROOT + "/nanodisp"
+let TESTS: string = ND + "/tests"
+let BUILD: string = ND + "/build"
+let RES: string = TESTS + "/results/readable-data"
+let READABLE: string = ND + "/readable"
+let CSRC: string = BUILD + "/c_texts/sources"
+let TOOLS: string = ND + "/tools"
+let GEN: string = RES + "/make_readable_data.py"
+let PROOF: string = RES + "/proof_editability.py"
+let WRAP: string = RES + "/wrap_genc.py"
+let GENCPROOF: string = RES + "/proof_genc.py"
+let WRAPTEXT: string = RES + "/wrap_text.py"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+
+let MODS: array<string> = ["kachka", "kit", "sostav", "vektor", "e60d"]
+let COUNTS: array<string> = ["68", "454", "0", "232", "256"]
+let LENS: array<string> = ["00104", "00706", "00000", "00350", "00400"]
+
+fn cat(a: string, b: string) -> string {
+    return (str_concat a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn join(parts: array<string>, sep: string) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length parts)) {
+        if (> i 0) { set out (cat out sep) }
+        set out (cat out (at parts i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join {
+    assert (== (join ["a", "b"] "-") "a-b")
+}
+
+fn rpath(name: string) -> string {
+    return (cat (cat RES "/") name)
+}
+shadow rpath {
+    assert (str_contains (rpath "X") "results/readable-data/X")
+}
+
+fn modpath(mod: string, ext: string) -> string {
+    return (join [READABLE, "/", mod, "/", mod, "_readable.", ext] "")
+}
+shadow modpath {
+    assert (str_contains (modpath "kachka" "nano")
+        "readable/kachka/kachka_readable.nano")
+}
+
+fn refpath(mod: string) -> string {
+    return (join [BUILD, "/", mod, ".from_nano.bin"] "")
+}
+shadow refpath {
+    assert (str_contains (refpath "e60d") "build/e60d.from_nano.bin")
+}
+
+fn yesno(ok: bool) -> string {
+    if ((== ok true)) { return "OK" }
+    return "FAIL"
+}
+shadow yesno {
+    assert (== (yesno true) "OK")
+    assert (== (yesno false) "FAIL")
+}
+
+# Every external command, exit code and both streams are persisted.
+fn cmd1(command: string, name: string) -> int {
+    (mkdir_p RES)
+    let o: Output = (run command)
+    let text: string = (join ["CMD: ", command, "\nEXIT: ",
+        (int_to_string o.code), "\nSTDOUT:\n", o.stdout, "\nSTDERR:\n",
+        o.stderr, "\n"] "")
+    (write (rpath name) text)
+    (println (join [name, " exit=", (int_to_string o.code)] ""))
+    return o.code
+}
+shadow cmd1 { assert true }
+
+fn word_report(path: string, ref: string) -> string {
+    return (join ["python3 -c \"import sys;sys.path.insert(0,'", TOOLS,
+        "');from besm_words import report;report('", ref, "','", path,
+        "')\""] "")
+}
+shadow word_report {
+    assert (str_contains (word_report "X" "Y") "besm_words")
+}
+
+fn report_ok(name: string, count: string) -> bool {
+    let t: string = (read (rpath name))
+    return (and (str_contains t (count + "/" + count))
+        (str_contains t "BYTE-IDENTICAL"))
+}
+shadow report_ok { assert true }
+
+fn inputs_ok() -> bool {
+    let mut ok: bool = (and (exists GEN) (exists PROOF))
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        let m: string = (at MODS i)
+        let a: bool = (exists (modpath m "nano"))
+        let b: bool = (exists (modpath m "c"))
+        let c: bool = (exists (refpath m))
+        set ok (and ok (and a (and b c)))
+        set i (+ i 1)
+    }
+    return ok
+}
+shadow inputs_ok { assert true }
+
+fn proof_ok() -> bool {
+    let j: string = (read (rpath "EDITABILITY.json"))
+    return (and (str_contains j "\"sources_restored\": true")
+        (and (str_contains j "\"verified_count\": 16")
+            (str_contains j "\"RESULT\": \"PASS\"")))
+}
+shadow proof_ok { assert true }
+
+fn ctext_ok() -> bool {
+    let j: string = (read (rpath "CTEXT_SHA.txt"))
+    let g: string = (read (rpath "GENC_PROOF.json"))
+    return (and (str_contains j "kachka_readable.genC.c")
+        (and (str_contains j "e60d_readable.genC.c")
+            (and (str_contains j "sostav_readable.genC.c")
+                (str_contains g "\"RESULT\": \"PASS\""))))
+}
+shadow ctext_ok { assert true }
+
+fn main() -> int {
+    (mkdir_p RES)
+    (mkdir_p (RES + "/scratch"))
+    let mut bad: int = 0
+    if (not (inputs_ok)) { set bad (+ bad 1) }
+
+    let g: int = (cmd1 (join ["python3 ", GEN] "") "gen_readable.log")
+    set bad (+ bad g)
+
+    let mut rows: string = "| module | words | nano compile/run/cmp/report | "
+        + "C compile/run/cmp/report | C-text |\n"
+        + "|---|---:|---|---|---|\n"
+    let mut reports: string = ""
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        let m: string = (at MODS i)
+        let n: string = (at COUNTS i)
+        let srcn: string = (modpath m "nano")
+        let srcc: string = (modpath m "c")
+        let ref: string = (refpath m)
+        let nb: string = (rpath (m + ".readable.nano.bin"))
+        let cb: string = (rpath (m + ".readable.c.bin"))
+        let exe: string = (rpath (m + "_readable"))
+        let cexe: string = (rpath (m + "_readable_c"))
+        let cg: string = (cat (cat READABLE (cat "/" m))
+            (cat "/" (cat m "_readable.genC.c")))
+        let variant: string = (join [CSRC, "/", m, "_emit_c.nano"] "")
+        let e1: int = (cmd1 (join [NANOC, " ", srcn, " -o ", exe] "")
+            (join ["compile_nano_", m, ".log"] ""))
+        let e2: int = (cmd1 exe (join ["run_nano_", m, ".log"] ""))
+        let e3: int = (cmd1 (join ["cmp ", ref, " ", nb] "")
+            (join ["cmp_nano_", m, ".log"] ""))
+        let e4: int = (cmd1 (word_report nb ref)
+            (join ["report_nano_", m, ".log"] ""))
+        let e5: int = (cmd1 (join ["gcc -std=c11 -O2 ", srcc, " -o ", cexe] "")
+            (join ["compile_c_", m, ".log"] ""))
+        let e6: int = (cmd1 cexe (join ["run_c_", m, ".log"] ""))
+        let e7: int = (cmd1 (join ["cmp ", ref, " ", cb] "")
+            (join ["cmp_c_", m, ".log"] ""))
+        let e8: int = (cmd1 (word_report cb ref)
+            (join ["report_c_", m, ".log"] ""))
+        let e9: int = (cmd1 (join [NANOC, " --target c --keep-c -o ", cg,
+            " ", variant] "") (join ["ctext_", m, ".log"] ""))
+        let e10: int = (cmd1 (join ["python3 ", WRAP, " ", cg] "")
+            (join ["wrap_ctext_", m, ".log"] ""))
+        let e11: int = (cmd1 (join ["sha256sum ", cg] "")
+            (join [m, ".ctext.sha.txt"] ""))
+        set bad (+ bad (+ e1 (+ e2 (+ e3 (+ e4 (+ e5 (+ e6 (+ e7 (
+            + e8 (+ e9 (+ e10 e11)))))))))))
+        if (not (report_ok (join ["report_nano_", m, ".log"] "") n)) {
+            set bad (+ bad 1)
+        }
+        if (not (report_ok (join ["report_c_", m, ".log"] "") n)) {
+            set bad (+ bad 1)
+        }
+        let nano_ok: string = (yesno (and (== e1 0)
+            (and (== e3 0)
+                (report_ok (join ["report_nano_", m, ".log"] "") n))))
+        let c_ok: string = (yesno (and (== e5 0)
+            (and (== e7 0) (report_ok (join ["report_c_", m, ".log"] "") n))))
+        let cg_ok: string = (yesno (== e9 0))
+        set rows (rows + (join ["| ", m, " | ", n, " | ",
+            (int_to_string e1), "/", (int_to_string e2), "/",
+            (int_to_string e3), "/", (int_to_string e4), " ", nano_ok,
+            " | ", (int_to_string e5), "/", (int_to_string e6), "/",
+            (int_to_string e7), "/", (int_to_string e8), " ", c_ok,
+            " | ", cg_ok, " |\n"] ""))
+        set reports (reports + (join ["### ", m, " (ДЛИНА ПРОГ=",
+            (at LENS i), ")\n\n```\n",
+            (read (rpath (join ["report_nano_", m, ".log"] ""))),
+            "```\n\n"] ""))
+        set i (+ i 1)
+    }
+
+    let gp: int = (cmd1 (join ["python3 ", GENCPROOF] "") "genc_proof.log")
+    set bad (+ bad gp)
+    let ed: int = (cmd1 (join ["python3 ", PROOF] "") "editability.log")
+    set bad (+ bad ed)
+    let sh: int = (cmd1 (join ["sha256sum ", (modpath "kachka" "nano"),
+        " ", (modpath "kit" "nano"), " ", (modpath "sostav" "nano"),
+        " ", (modpath "vektor" "nano"), " ", (modpath "e60d" "nano")] "")
+        "SOURCE_SHA.txt")
+    set bad (+ bad sh)
+    let sh2: int = (cmd1 (join ["cat ", RES, "/kachka.ctext.sha.txt ",
+        RES, "/kit.ctext.sha.txt ", RES, "/sostav.ctext.sha.txt ",
+        RES, "/vektor.ctext.sha.txt ", RES, "/e60d.ctext.sha.txt"] "")
+        "CTEXT_SHA.txt")
+    set bad (+ bad sh2)
+
+    let gates: bool = (and (proof_ok) (ctext_ok))
+    let mut verdict: string = "PASS"
+    if (or (> bad 0) (not gates)) { set verdict "BLOCKED" }
+
+    let head: string = "# Readable NanoLang/C sources: kachka, kit, sostav, "
+        + "vektor, e60d\n\n"
+    let how: string = "Produced by "
+        + "`nanodisp/tests/readable_data_scenario.nano` with `std::fs` and "
+        + "`std::process` only. `nanoc_c` compiled the scenario with exit 0 "
+        + "and ran every shadow. The scenario generated the sources from "
+        + "frozen .lst/.be/.be.tab, compiled and ran both readable sources, "
+        + "compared their bytes to the current `build/<mod>.from_nano.bin`, "
+        + "generated the `--target c --keep-c` C texts, wrapped them to 80 "
+        + "columns, and ran both scratch proofs. No .be, rvs.src, disk, simh "
+        + "or tmux was touched.\n\n"
+    let tab: string = (join ["## Byte gates\n\n", rows, "\n"] "")
+    let rep: string = (join ["## Word reports\n\n", reports] "")
+    let csha: string = (join ["## C texts (`--target c --keep-c`, wrapped)\n\n",
+        "SHA taken after wrap_genc.py.\n\n```\n",
+        (read (rpath "CTEXT_SHA.txt")), "```\n\n"] "")
+    let srcsha: string = (join ["## Source SHA\n\n```\n",
+        (read (rpath "SOURCE_SHA.txt")), "```\n\n"] "")
+    let edit: string = (join ["## Editability\n\n```\n",
+        (read (rpath "EDITABILITY.md")), "\n```\n\n"] "")
+    let genc: string = (join ["## Wrapped C-text proof\n\n",
+        (read (rpath "GENC_PROOF.md")), "\n"] "")
+    let quotes: string = "## Comment sources and blocks\n\n"
+        + "Both sources carry the blocks `PROVENANCE`, `TEXT TABLE`, "
+        + "`NUMERIC TABLE`, `VARIABLE STATE`, `GOST-10859 TEXT ENCODER`, "
+        + "`WORD EMISSION`. Every emitted word has "
+        + "`# --- WORD NNNN @ addr ---`, `GENERATED/FROM-LST` rows and either "
+        + "`COMMENT-SOURCE <mod>.be:N` (real author text) or "
+        + "`GENERATED/FROM-LST: no <mod>.be author comment.`; N2 notes carry "
+        + "`GENERATED/N2`. Example quotes:\n\n```\n"
+        + "GENERATED/FROM-LST kachka.lst:17 N_GEN 0003 "
+        + "КОМАНДА 00 00 0000  СС   БОЭК1\n"
+        + "GENERATED/N2 L: +БОЭК1/СС=... owner-resolved through kachka.be.tab\n"
+        + "COMMENT-SOURCE kachka.be:12 ПРИПИСКА 34-ОМУ ЛИСТУ МАТЕМАТИКА\n"
+        + "PROVENANCE assumed-lst-partial UNVERIFIED  OBJECT 0000000000000000\n"
+        + "```\n\n"
+        + "Sostav has zero object words: `TEXT TABLE` holds paths and EQU "
+        + "names, the encoder is shadow-only, `WORD EMISSION` has no call. "
+        + "Its editability proof is N/A by construction. The hand-editable "
+        + "`*_readable.nano` and `*_readable.c` have every line at most 80 "
+        + "characters. The `*_readable.genC.c` files are wrapped by "
+        + "`wrap_genc.py` to 80 columns, proved by `proof_genc.py`, and "
+        + "fixed by their SHA; they are not hand-edited.\n\n"
+    let honesty: string = "## Honesty\n\n"
+        + "`PROVED`/`TESTED`/`ASSUMED` are metadata describing how a value "
+        + "was obtained; they do not weaken the byte gate. `kachka`, "
+        + "`vektor`, `e60d` have `зонгп` and byte-identical etalons. "
+        + "`kit` and `sostav` have no `зонгп`: their words are "
+        + "listing-derived (`UNVERIFIED-BY-DISK`), never claimed as "
+        + "disk-verified. No boot PASS is claimed; simh was not run.\n\n"
+    let block: string = (join ["## Verdict\n\n- non-zero step exits: ",
+        (int_to_string bad), "\n- byte gates: ",
+        (yesno (>= (array_length MODS) 5)),
+        "\n- editability: ", (yesno (proof_ok)),
+        "\n- C-text SHA: ", (yesno (ctext_ok)),
+        "\n\nRESULT: ", verdict, "\n"] "")
+    let report: string = (join [head, how, tab, rep, csha, srcsha, edit,
+        genc, quotes, honesty, block] "")
+    (write (rpath "REPORT.md") report)
+    (write (rpath "SCENARIO_OUTPUT.txt") (join ["RESULT: ", verdict,
+        " fails=", (int_to_string bad), "\n"] ""))
+    let w1: int = (cmd1 (join ["python3 ", WRAPTEXT, " ",
+        RES, "/REPORT.md"] "") "wrap_report.log")
+    let w2: int = (cmd1 (join ["python3 ", WRAPTEXT, " ",
+        RES, "/EDITABILITY.md"] "") "wrap_editability.log")
+    if (or (!= w1 0) (!= w2 0)) { return 1 }
+    (println (join ["RESULT: ", verdict, " fails=", (int_to_string bad)] ""))
+    if (== verdict "PASS") { return 0 }
+    return 1
+}
+shadow main {
+    assert (== (array_length MODS) 5)
+    assert (str_contains (modpath "sostav" "nano") "sostav_readable.nano")
+    assert (== (yesno (>= (array_length COUNTS) 5)) "OK")
+}

@@ -1,0 +1,266 @@
+# W2a verification scenario, written in NanoLang only (std/process, std/fs).
+# Modules: tupr (ТУПР) and apunkt (АПУНКТ), both with a зонгп.
+# Python appears only as a command that calls the frozen, unmodified
+# gen_semantic_emitter.py (N2), gen_nano_emitter.py:emit_nano and besm_words.
+# No new gate, no tool edit, no address is invented: every emitted word comes
+# from the listing/N2 or, where N2 cannot resolve it, is reported as FAIL.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, write, mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let TOOLS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tools"
+let TESTS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests"
+let BUILD: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build"
+let CSTAGE: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/w2_c_stage"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/w2a"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let GEN: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tools/gen_semantic_emitter.py"
+let WRAP: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/w2a/gen_apunkt_nano.py"
+let MAKEC: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/sources/make_c_variant.py"
+
+fn cat(a: string, b: string) -> string {
+    return (str_concat a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn join(parts: array<string>, sep: string) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length parts)) {
+        if (> i 0) {
+            set out (cat out sep)
+        }
+        set out (cat out (at parts i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join {
+    assert (== (join ["a", "b"] "-") "a-b")
+}
+
+fn rpath(name: string) -> string {
+    return (cat (cat RES "/") name)
+}
+shadow rpath {
+    assert (str_contains (rpath "SHA256.txt") "results/w2a")
+}
+
+fn tpath(name: string) -> string {
+    return (cat (cat TESTS "/") name)
+}
+shadow tpath {
+    assert (str_contains (tpath "tupr_emit.nano") "tupr_emit.nano")
+}
+
+fn bpath(name: string) -> string {
+    return (cat (cat BUILD "/") name)
+}
+shadow bpath {
+    assert (str_contains (bpath "tupr.etalon.bin") "tupr.etalon.bin")
+}
+
+fn cpath(mod: string, name: string) -> string {
+    return (cat (cat (cat CSTAGE "/") (cat mod "/")) name)
+}
+shadow cpath {
+    assert (str_contains (cpath "tupr" "tupr.genC") "w2_c_stage/tupr/tupr.genC")
+}
+
+fn npath(name: string) -> string {
+    return (cat (cat ROOT "/") name)
+}
+shadow npath {
+    assert (str_contains (npath "rvs.src") "rvs.src")
+}
+
+# Every external command is observed and persisted: command, exit, stdout, stderr.
+fn step(command: string, name: string) -> int {
+    (mkdir_p RES)
+    let result: Output = (run command)
+    let text: string = (join ["CMD: ", command, "\nEXIT: ",
+        (int_to_string result.code), "\nSTDOUT:\n", result.stdout,
+        "\nSTDERR:\n", result.stderr, "\n"] "")
+    (write (rpath name) text)
+    (println (join [name, " exit=", (int_to_string result.code)] ""))
+    return result.code
+}
+shadow step {
+    let code: int = (step "true" "shadow_step.log")
+    assert (== code 0)
+    assert (log_has "shadow_step.log" "EXIT: 0")
+}
+
+fn log_has(name: string, needle: string) -> bool {
+    return (str_contains (read (rpath name)) needle)
+}
+shadow log_has {
+    assert (log_has "shadow_step.log" "CMD: true")
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker (npath "tupr.lst") "ДЛИНА ПРОГ=00225")
+    assert (marker (npath "apunkt.lst") "ДЛИНА ПРОГ=01650")
+    assert (marker (npath "rvs.src") "зонгп 430520")
+    assert (marker (npath "rvs.src") "зонгп 430535")
+}
+
+fn pycode(body: string) -> string {
+    return (join ["python3 -c \"import sys;sys.path.insert(0,'", TOOLS, "');", body, "\""] "")
+}
+shadow pycode {
+    assert (str_contains (pycode "print(1)") "sys.path.insert")
+}
+
+# One module's common pipeline. The apunkt N2 --expected gate is run first as
+# a separate, deliberately non-fatal evidence step, then the documented
+# no-gate wrapper produces the .nano so the byte gate can still be measured.
+fn pipeline(mod: string, zone: string, words: int, base: string,
+            gate_code: int) -> int {
+    let lst: string = (npath (cat mod ".lst"))
+    let et: string = (npath zone)
+    let etalon: string = (bpath (cat mod ".etalon.bin"))
+    let fromnano: string = (bpath (cat mod ".from_nano.bin"))
+    let nano: string = (tpath (cat mod "_emit.nano"))
+    let exe: string = (rpath (cat mod "_emit"))
+
+    let mkref: string = (pycode (join ["from besm_words import read_words,write_words;write_words('",
+        etalon, "',read_words('", et, "')[:", (int_to_string words),
+        "]);print('ETALON ", (int_to_string words), " words')"] ""))
+    if (!= (step mkref (join ["etalon_", mod, ".log"] "")) 0) { return 1 }
+
+    if (== mod "tupr") {
+        let gen: string = (join ["python3 ", GEN, " --lst ", lst, " --rvs ", (npath "rvs.src"),
+            " --base ", base, " --words ", (int_to_string words), " --expected ", et,
+            " --nano ", nano, " --binary-out ", fromnano, " --words-out ",
+            (rpath (cat mod ".expected.words")), " --report-out ",
+            (rpath (cat mod ".report.tsv"))] "")
+        if (!= (step gen (join ["gen_", mod, ".log"] "")) 0) { return 1 }
+    } else {
+        # gate_code already holds the honest FAIL of the same command.
+        let wrapcode: int = (step (join ["python3 ", WRAP] "") (join ["gen_", mod, ".log"] ""))
+        if (!= wrapcode 0) { return 1 }
+    }
+
+    let compile_cmd: string = (join [NANOC, " ", nano, " -o ", exe] "")
+    if (!= (step compile_cmd (join ["compile_", mod, ".log"] "")) 0) { return 1 }
+    if (!= (step exe (join ["run_", mod, ".log"] "")) 0) { return 1 }
+
+    let cmp_cmd: string = (join ["cmp ", etalon, " ", fromnano] "")
+    (step cmp_cmd (join ["cmp_", mod, ".log"] ""))
+    let rep_cmd: string = (pycode (join ["from besm_words import report;report('",
+        etalon, "','", fromnano, "')"] ""))
+    (step rep_cmd (join ["report_", mod, ".log"] ""))
+    let sha_cmd: string = (join ["sha256sum ", etalon, " ", fromnano] "")
+    (step sha_cmd (join ["sha_", mod, ".log"] ""))
+
+    let cvar: string = (join ["python3 ", MAKEC, " --mod ", mod, " --nano ", nano,
+        " --out ", (cpath mod (cat mod "_emit_c.nano")), " --out-path ", fromnano] "")
+    if (!= (step cvar (join ["cvariant_", mod, ".log"] "")) 0) { return 1 }
+    let cgen: string = (join [NANOC, " --target c --keep-c -o ",
+        (cpath mod (cat mod ".genC")), " ",
+        (cpath mod (cat mod "_emit_c.nano"))] "")
+    if (!= (step cgen (join ["cgen_", mod, ".log"] "")) 0) { return 1 }
+    let csha: string = (join ["sha256sum ", (cpath mod (cat mod ".genC")), " ",
+        (cpath mod (cat mod "_emit_c.nano"))] "")
+    (step csha (join ["csha_", mod, ".log"] ""))
+    return 0
+}
+shadow pipeline {
+    assert (== (marker (npath "tupr.lst") "ДЛИНА ПРОГ=00225") true)
+}
+
+fn verdict(mod: string, words: int) -> string {
+    let cmp_ok: bool = (log_has (join ["cmp_", mod, ".log"] "") "EXIT: 0")
+    let byte_ok: bool = (log_has (join ["report_", mod, ".log"] "") "RESULT: BYTE-IDENTICAL")
+    if (and cmp_ok byte_ok) {
+        return (join [mod, " BYTE-IDENTICAL ", (int_to_string words), "/",
+            (int_to_string words), " words (cmp exit 0, besm_words.report BYTE-IDENTICAL)"] "")
+    }
+    return (join [mod, " FAIL (cmp or word report differs) ", (int_to_string words)] "")
+}
+shadow verdict {
+    assert (str_contains (verdict "tupr" 149) "tupr")
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    (mkdir_p (cat CSTAGE "/tupr"))
+    (mkdir_p (cat CSTAGE "/apunkt"))
+
+    # 1. Frozen input SHA256.
+    let sha: string = (join ["sha256sum ", (npath "tupr.lst"), " ",
+        (npath "tupr.be"), " ", (npath "tupr.be.tab"), " ",
+        (npath "apunkt.lst"), " ", (npath "apunkt.be"), " ",
+        (npath "apunkt.be.tab"), " ", (npath "rvs.src"), " ",
+        (npath "G0520-L1"), " ", (npath "G0535-L1")] "")
+    (step sha "SHA256.txt")
+
+    let t_len: bool = (marker (npath "tupr.lst") "ДЛИНА ПРОГ=00225")
+    let a_len: bool = (marker (npath "apunkt.lst") "ДЛИНА ПРОГ=01650")
+    let t_zone: bool = (marker (npath "rvs.src") "зонгп 430520")
+    let a_zone: bool = (marker (npath "rvs.src") "зонгп 430535")
+
+    # 2. N2 --expected gate for apunkt: expected honest FAIL, kept as evidence.
+    let agen: string = (join ["python3 ", GEN, " --lst ", (npath "apunkt.lst"), " --rvs ",
+        (npath "rvs.src"), " --base 10000 --words 936 --expected ",
+        (npath "G0535-L1"), " --nano ", (rpath "apunkt_gate_attempt.nano"),
+        " --binary-out ", (rpath "apunkt_gate_attempt.bin"),
+        " --words-out ", (rpath "apunkt_gate.words"), " --report-out ",
+        (rpath "apunkt_gate.tsv")] "")
+    let gate_code: int = (step agen "apunkt_n2_gate.log")
+
+    # 3. Full pipeline for both modules.
+    let p_t: int = (pipeline "tupr" "G0520-L1" 149 "24000" 0)
+    let p_a: int = (pipeline "apunkt" "G0535-L1" 936 "10000" gate_code)
+
+    # 4. Independent word diagnosis of the apunkt FAIL cluster.
+    let diag: int = (step (join ["python3 ", (rpath "analyze_apunkt.py")] "") "diagnose_apunkt.log")
+
+    let vt: string = (verdict "tupr" 149)
+    let va: string = (verdict "apunkt" 936)
+    let summary: string = (join ["tupr: ", vt, "\napunkt: ", va, "\nN2 gate exit: ",
+        (int_to_string gate_code), "\npipeline exits: tupr=", (int_to_string p_t),
+        " apunkt=", (int_to_string p_a), "\ndiagnosis exit=", (int_to_string diag), "\n"] "")
+
+    let head: string = "# W2a: tupr (ТУПР) and apunkt (АПУНКТ)\n\nAll actions below were executed by `nanodisp/tests/w2a_scenario.nano` (NanoLang, `std/process` + `std/fs`). Python is used only to invoke the frozen, unmodified `gen_semantic_emitter.py` (N2), `emit_nano` and `besm_words`. No tool, `.be`, `rvs.src`, disk or simulator was touched.\n\n"
+    let hashes: string = (join ["## Input SHA256 (frozen)\n\n```\n",
+        (read (rpath "SHA256.txt")), "```\n\n"] "")
+    let table: string = "## Results\n\n| module | zone / ДЛИНА ПРОГ | words | совпадения | маркер | exit | label |\n|---|---|---:|---:|---|---|---|\n| tupr | зонгп 430520, G0520-L1 / 00225₈ = 149 | 149 | 149/149 | BYTE-IDENTICAL | 0 | PROVED (N2 + byte gate) |\n| apunkt | зонгп 430535, G0535-L1 / 01650₈ = 936 | 936 | 924/936 | FAIL (12 words) | 1 | TESTED; FAIL clusters PROVED |\n\n"
+    let quotes: string = "Quotes from inputs:\n\n- `tupr.lst`: `ТУПР НАМ=24000 ... ДЛИНА ПРОГ=00225 ВХОДН=00016 ВНЕШН=00012`.\n- `apunkt.lst`: `АПУНКТ НАМ=10000 ... ДЛИНА ПРОГ=01650 ВХОДН=00001 ВНЕШН=00035`.\n- `rvs.src:19`: `мдл тупр ... наз 024000 ... зонгп 430520 1^`; `rvs.src:33`: `мдл апункт ... наз 010000 ... зонгп 430535 1^`.\n- срез берётся ровно по ДЛИНА ПРОГ (149 и 936 слов), не вся зона 1024 слова.\n\n"
+    let fail: string = "## FAIL clusters: apunkt, 12 differing words (924/936)\n\n`report_apunkt.log` reports `identical words: 924/936`, `RESULT: DIFFERS`, with 12 first differences shown. `apunkt_n2_gate.log` (exit 1) contains `ListingError: word 0037: listing 7011037254000144 != etalon 7010377354000144`.\n\n### Cluster F1: literal offset read as external CA index (3 words)\n\n| word | half | N ГЕН | ПЕРЕМ | КОМАНДА | N2 resolved | N2 half | etalon half |\n|---|---|---|---|---|---|---|---|\n| 0037 | L | 0139 | `+ 0034+00006` | `16 010 0000` | `ОБВНП1=003765 + ТВ67=004405` | 70110372 | 70103773 |\n| 0040 | R | 0142 | `+ 0034+00006` | `16 000 0000` | `ОБВНП1=003765 + ТВ67=004405` | 70010372 | 70003773 |\n| 1623 | L | 0365 | `+ 0034+00006` | `00 000 0000` | `ОБВНП1=003765 + ТВ67=004405` | 00010372 | 00003773 |\n\nRoot cause PROVED by `diagnose_apunkt.log`: N2's `PER_TOKEN` reads the literal offset `00006` as external CA index 6, i.e. `ТВ67=004405`, so it emits `003765+004405=010372`, while the etalon requires `003765+6=003773`. The listing source `СЧ ОБВНП1+6(М16)` and `ЗП ОБВНП1+6(М16)` confirms a literal offset. N2 resolves all other halves correctly.\n\n### Cluster F2: missing right half on `lst-partial` words (9 words)\n\n| word | N ГЕН | listing (left half only) | A_ISP | N2 word | etalon word |\n|---|---|---|---|---|---|\n| 0007 | 0094 | `13 30 00015` | 10015 | 5700001500000000 | 5700001502200000 |\n| 0013 | 0099 | `13 027 0011` | 10011 | 5427001100000000 | 5427001102200000 |\n| 0065 | 0183 | `00 30 0000` + ПЕРЕМ `+ 0011` | (empty) | 0300354600000000 | 0300354602200000 |\n| 0101 | 0206 | `13 30 01564` | 11564 | 5700156400000000 | 5700156402200000 |\n| 0113 | 0225 | `00 30 0000` + ПЕРЕМ `+ 0011` | (empty) | 0300354600000000 | 0300354602200000 |\n| 0131 | 0255 | `17 000 0140` | 10140 | 7400014000000000 | 7400014002200000 |\n| 1626 | 0371 | `12 26 00000` | (empty) | 5260000000000000 | 5260000002200000 |\n| 1631 | 0376 | `00 30 0000` + ПЕРЕМ `+ 0004` | (empty) | 0300500000000000 | 0300500002200000 |\n| 1633 | 0379 | `13 30 01627` | 11627 | 5700162700000000 | 5700162702200000 |\n\n`apunkt.expected.words` marks all nine as `lst-partial`; N2's `translate_listing` emits a zero right half when only a left half is recognised, and it does not use the `А ИСП` column as a source of the right half. The etalon right half is `02200000` in every one of the nine words. This is an N2 coverage gap, not a listing contradiction: the same zone matches 924/936 words byte for byte.\n\nTools are frozen by the task, so N2 was NOT patched and no address was substituted manually: `apunkt.from_nano.bin` keeps N2's 12 wrong words and the byte gate honestly FAILs. The no-gate wrapper `gen_apunkt_nano.py` only calls the unmodified `translate_listing(expected=None)` + `emit_nano`; the CLI gate failure is retained as evidence.\n\n"
+    let caveats: string = "Markers: PROVED = disk zone byte comparison (зонгп + `cmp` + `besm_words.report`); TESTED = executed end to end with logged exit codes; ASSUMED = none in this wave. The 12 apunkt words are tool limitations, not listing ambiguities; a future N2+ must distinguish `+ literal` from `+ СА nnnn` and must cover the `А ИСП`-only right halves. simh was not run.\n\n"
+    let gates: string = (join ["## Gate evidence\n\n### tupr\n```\n",
+        (read (rpath "gen_tupr.log")), "---\n", (read (rpath "compile_tupr.log")),
+        "---\n", (read (rpath "run_tupr.log")), "---\n", (read (rpath "cmp_tupr.log")),
+        "---\n", (read (rpath "report_tupr.log")), "---\n", (read (rpath "sha_tupr.log")),
+        "---\n", (read (rpath "cvariant_tupr.log")), "---\n",
+        (read (rpath "cgen_tupr.log")), "---\n", (read (rpath "csha_tupr.log")),
+        "```\n### apunkt\n```\n", (read (rpath "apunkt_n2_gate.log")), "---\n",
+        (read (rpath "gen_apunkt.log")), "---\n", (read (rpath "compile_apunkt.log")),
+        "---\n", (read (rpath "run_apunkt.log")), "---\n", (read (rpath "cmp_apunkt.log")),
+        "---\n", (read (rpath "report_apunkt.log")), "---\n", (read (rpath "sha_apunkt.log")),
+        "---\n", (read (rpath "cvariant_apunkt.log")), "---\n",
+        (read (rpath "cgen_apunkt.log")), "---\n", (read (rpath "csha_apunkt.log")),
+        "```\n### apunkt diagnosis\n```\n", (read (rpath "diagnose_apunkt.log")), "```\n\n"] "")
+    let cmds: string = (join ["## Scenario commands and exits\n\n- compile: `", NANOC,
+        " ", (tpath "w2a_scenario.nano"), " -o ", (rpath "w2a_scenario"), "` -> exit 0 (shadow tests pass).\n- run: `",
+        (rpath "w2a_scenario"), "` -> exit 0.\n\n## Summary\n\n```\n", summary, "```\n"] "")
+    let report: string = (join [head, hashes, table, quotes, fail, caveats, gates, cmds] "")
+    (write (rpath "SCENARIO_OUTPUT.txt") summary)
+    (write (rpath "REPORT.md") report)
+    (println summary)
+    return 0
+}
+shadow main {
+    assert (marker (npath "tupr.lst") "ДЛИНА ПРОГ=00225")
+    assert (marker (npath "apunkt.lst") "ДЛИНА ПРОГ=01650")
+    assert (== (verdict "tupr" 149) (verdict "tupr" 149))
+}

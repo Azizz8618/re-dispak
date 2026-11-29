@@ -1,0 +1,223 @@
+# R2 word-proof scenario, NanoLang only.
+# Regenerates the shared word paths, compiles and runs every interpreter and
+# emitter under ulimit -v 2000000, then runs the three oracle-only verifiers.
+# Writes only inside semantic/{bonbot,termas,boek1}/verify_logs and the NanoLang
+# temp dir.  No simh, no disk image, no .be or rvs.src is written.
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as F
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let SEM: string = ROOT + "/semantic"
+let TMP: string = "/tmp/.private/azizz/opencode/r2-wordproof"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let LOG: string = SEM + "/bonbot/verify_logs/r2"
+let BWIN: string = SEM + "/bonbot/verify_logs/wordproof/0422.window.bin"
+let TWIN: string = SEM + "/termas/verify_logs/wordproof/0414.window.bin"
+let ZWIN: string = SEM + "/boek1/verify_logs/wordproof/zones/S0475-L2"
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat { assert (== (cat "a" "b") "ab") }
+
+fn join(a: string, b: string) -> string { return (+ a (+ " " b)) }
+shadow join { assert (== (join "x" "y") "x y") }
+
+fn check_inputs() -> int {
+    let files: array<string> = [
+        (cat SEM "/bonbot/wordgen.py"),
+        (cat SEM "/bonbot/bonbot.nano"),
+        (cat SEM "/bonbot/bonbot_program_words.nano"),
+        (cat SEM "/termas/termas_fields.py"),
+        (cat SEM "/termas/emit_program_words.py"),
+        (cat SEM "/termas/parsed.json"),
+        (cat SEM "/termas/parsed_words.json"),
+        (cat SEM "/boek1/emit_program_words.py"),
+        (cat SEM "/boek1/boek1_program_words.nano"),
+        (cat SEM "/bonbot/verify_wordproof.py"),
+        (cat SEM "/termas/verify_wordproof.py"),
+        (cat SEM "/boek1/verify_wordproof.py")
+    ]
+    let mut i: int = 0
+    while (< i (array_length files)) {
+        if (not (F.exists (at files i))) {
+            (println (join "INPUT MISSING" (at files i)))
+            return 1
+        }
+        set i (+ i 1)
+    }
+    (println "INPUTS OK 12")
+    return 0
+}
+shadow check_inputs { assert (== (cat "a" "b") "ab") }
+
+fn step(command: string, name: string) -> int {
+    let r: P.Output = (P.run command)
+    let text: string = (+ (int_to_string r.code)
+                          (+ r.stdout (+ "\nSTDERR " r.stderr)))
+    (F.write (cat (cat LOG "/") (cat name ".log")) text)
+    (println (join name text))
+    return r.code
+}
+shadow step {
+    let r: P.Output = (P.run "true")
+    assert (== r.code 0)
+}
+
+fn compile_run(source: string, name: string) -> int {
+    let cmd: string = (cat (cat (cat "bash -c 'ulimit -v 2000000; " NANOC)
+                              (cat (cat " " source)
+                                   (cat " -o " (cat TMP (cat "/" name)))))
+                            "'")
+    let c: int = (step cmd name)
+    if (!= c 0) { return c }
+    return (step (cat TMP (cat "/" name)) (cat name "_run"))
+}
+shadow compile_run { assert (== (cat "x" "y") "xy") }
+
+fn expect(path: string, token: string, name: string) -> int {
+    if (not (F.exists path)) {
+        (println (join "PROOF MISSING" path))
+        return 1
+    }
+    let text: string = (F.read path)
+    if (not (str_contains text token)) {
+        (println (join (join (join "PROOF MISSING TOKEN" name) token)
+                       path))
+        return 1
+    }
+    return 0
+}
+shadow expect { assert (== (cat "a" "b") "ab") }
+
+fn size_check(path: string, want: int, name: string) -> int {
+    let cmd: string = (cat (cat "bash -c 'test $(stat -c%s " path)
+                            (cat ") -eq " (cat (int_to_string want) "'")))
+    return (step cmd name)
+}
+shadow size_check { assert (== (cat "x" "y") "xy") }
+
+fn short_lines(path: string, name: string) -> int {
+    let cmd: string = (cat "awk 'length($0)>80{exit 1}' " path)
+    return (step cmd name)
+}
+shadow short_lines { assert (== (cat "x" "y") "xy") }
+
+fn has_token(path: string, token: string, name: string) -> int {
+    let cmd: string = (cat (cat "grep -q '" token) (cat "' " path))
+    return (step cmd name)
+}
+shadow has_token { assert (== (cat "x" "y") "xy") }
+
+fn main() -> int {
+    (F.mkdir_p LOG)
+    (F.mkdir_p TMP)
+    let mut bad: int = 0
+    if (!= (check_inputs) 0) { set bad (+ bad 1) }
+
+    if (!= (step (cat "python3 " (cat SEM "/bonbot/wordgen.py"))
+               "gen_bonbot") 0) { set bad (+ bad 1) }
+    if (!= (step (cat "python3 " (cat SEM "/termas/termas_fields.py"))
+               "gen_termas_fields") 0) { set bad (+ bad 1) }
+    if (!= (step (cat "python3 " (cat SEM "/termas/emit_program_words.py"))
+               "gen_termas") 0) { set bad (+ bad 1) }
+    if (!= (step (cat "python3 " (cat SEM "/boek1/emit_program_words.py"))
+               "gen_boek1") 0) { set bad (+ bad 1) }
+
+    if (!= (compile_run (cat SEM "/bonbot/bonbot.nano") "bonbot") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (compile_run (cat SEM "/bonbot/bonbot_words.nano") "bonbot_words") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (compile_run (cat SEM "/termas/termas.nano") "termas") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (compile_run (cat SEM "/termas/termas_word_logic.nano")
+                        "termas_words") 0) { set bad (+ bad 1) }
+    if (!= (compile_run (cat SEM "/boek1/boek1.nano") "boek1") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (compile_run (cat SEM "/boek1/bootzone_word_logic.nano")
+                        "boek1_words") 0) { set bad (+ bad 1) }
+
+    if (!= (step (cat "python3 " (cat SEM "/bonbot/verify_wordproof.py"))
+                "verify_bonbot") 0) { set bad (+ bad 1) }
+    if (!= (step (cat "python3 " (cat SEM "/termas/verify_wordproof.py"))
+                "verify_termas") 0) { set bad (+ bad 1) }
+    if (!= (step (cat "python3 " (cat SEM "/boek1/verify_wordproof.py"))
+                "verify_boek1") 0) { set bad (+ bad 1) }
+
+    if (!= (expect (cat SEM "/bonbot/word_proof.json")
+                   "\"gate_input\": false" "bonbot_gate_input") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (expect (cat SEM "/termas/word_proof.json")
+                   "\"gate_input\": false" "termas_gate_input") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (expect (cat SEM "/boek1/word_proof.json")
+                   "\"gate_input\": false" "boek1_gate_input") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (expect (cat SEM "/bonbot/word_proof.json")
+                   "\"matched\": 1022" "bonbot_matched") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (expect (cat SEM "/termas/word_proof.json")
+                   "\"matched\": 860" "termas_matched") 0) {
+        set bad (+ bad 1)
+    }
+
+    if (!= (size_check BWIN 6132 "bonbot_window") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (size_check TWIN 6144 "termas_window") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (size_check ZWIN 12288 "boek1_window") 0) {
+        set bad (+ bad 1)
+    }
+
+    let nano: array<string> = [
+        (cat SEM "/bonbot/bonbot.nano"),
+        (cat SEM "/bonbot/bonbot_program_words.nano"),
+        (cat SEM "/bonbot/bonbot_words.nano"),
+        (cat SEM "/termas/termas.nano"),
+        (cat SEM "/termas/termas_program_words.nano"),
+        (cat SEM "/termas/termas_word_logic.nano"),
+        (cat SEM "/boek1/boek1.nano"),
+        (cat SEM "/boek1/boek1_program_words.nano"),
+        (cat SEM "/boek1/bootzone_word_logic.nano")
+    ]
+    let mut i: int = 0
+    while (< i (array_length nano)) {
+        if (!= (short_lines (at nano i) (cat "len_" (int_to_string i))) 0) {
+            set bad (+ bad 1)
+        }
+        set i (+ i 1)
+    }
+    let readable: array<string> = ["bonbot", "termas", "boek1"]
+    set i 0
+    while (< i (array_length readable)) {
+        let p: string = (cat (cat ROOT "/readable/") (cat (at readable i)
+                              (cat "/" (cat (at readable i)
+                                             "_readable.nano"))))
+        if (!= (short_lines p (cat "rlen_" (int_to_string i))) 0) {
+            set bad (+ bad 1)
+        }
+        let tag: string = (cat (cat "blocks_" (at readable i)) "_")
+        if (!= (has_token p "TEXT TABLE" (cat tag "text")) 0) {
+            set bad (+ bad 1)
+        }
+        if (!= (has_token p "NUMERIC TABLE" (cat tag "numeric")) 0) {
+            set bad (+ bad 1)
+        }
+        if (!= (has_token p "VARIABLE STATE" (cat tag "variable")) 0) {
+            set bad (+ bad 1)
+        }
+        set i (+ i 1)
+    }
+
+    (println (join "SCENARIO exit=0 failed_steps" (int_to_string bad)))
+    return bad
+}
+shadow main { assert (== (cat "a" "b") "ab") }

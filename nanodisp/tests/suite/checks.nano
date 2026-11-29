@@ -1,0 +1,259 @@
+# Marker checks, byte comparison and scratch-path guards for the suite.
+# I keep the BESM-6 word width explicit: six bytes per word, packed by arithmetic.
+
+# I share std/io/stdio.nano with the runner: both use the same nl_stdio_*
+# externs, so std/fs.nano's file_exists extern stays the only one in the graph.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/io/stdio.nano" import fopen, fclose, fgetc, file_size
+
+let FORBIDDEN_DISK: string = "/usr/local/share/besm6/2053"
+let LOCAL_2222_SIZE: int = 5969088
+
+let GOLD_KACHKA: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/kachka.etalon.bin"
+let GOLD_VEKTOR: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/vektor.etalon.bin"
+
+fn starts_with(text: string, prefix: string) -> bool {
+    let want: int = (str_length prefix)
+    if (< (str_length text) want) {
+        return false
+    }
+    return (str_equals (str_substring text 0 want) prefix)
+}
+shadow starts_with {
+    assert (starts_with "R1-rpg_features" "R1-")
+    assert (not (starts_with "dudka" "R1-"))
+    assert (not (starts_with "rpg" "rpg_bare"))
+}
+
+fn ends_with(text: string, suffix: string) -> bool {
+    let total: int = (str_length text)
+    let want: int = (str_length suffix)
+    if (< total want) {
+        return false
+    }
+    return (str_equals (str_substring text (- total want) total) suffix)
+}
+shadow ends_with {
+    assert (ends_with "/tmp/local/2222" "2222")
+    assert (not (ends_with "/tmp/local/2222.log" "2222"))
+}
+
+fn expected_fail_id(id: string) -> bool {
+    if (starts_with id "TRAP-") { return true }
+    if (str_contains id "-NEG-") { return true }
+    if (str_equals id "T062-0130") { return true }
+    if (str_equals id "T076-02") { return true }
+    if (str_equals id "KV06") { return true }
+    if (str_equals id "KV08") { return true }
+    if (str_equals id "KV14") { return true }
+    if (starts_with id "TC-BOOK-") { return true }
+    if (starts_with id "E0") { return true }
+    if (str_equals id "T073-02") { return true }
+    if (str_equals id "T073-03") { return true }
+    if (str_equals id "T063-16") { return true }
+    if (str_equals id "T063-17") { return true }
+    return false
+}
+shadow expected_fail_id {
+    assert (expected_fail_id "TRAP-2222-MISSING")
+    assert (expected_fail_id "T133-NEG-256")
+    assert (expected_fail_id "KV06")
+    assert (expected_fail_id "TC-BOOK-03")
+    assert (not (expected_fail_id "X01"))
+    assert (not (expected_fail_id "E10"))
+}
+
+pub fn is_deferred(id: string) -> bool {
+    if (starts_with id "R1-") { return true }
+    if (starts_with id "R2-") { return true }
+    if (starts_with id "rpg_") { return true }
+    if (starts_with id "gp_") { return true }
+    if (str_equals id "dudka") { return true }
+    return false
+}
+shadow is_deferred {
+    assert (is_deferred "R1-rpg_features")
+    assert (is_deferred "R2-dudka")
+    assert (is_deferred "gp_irq")
+    assert (is_deferred "rpg_bare")
+    assert (is_deferred "dudka")
+    assert (not (is_deferred "X01"))
+}
+
+pub fn is_expected_fail(id: string, category: string) -> bool {
+    if (expected_fail_id id) { return true }
+    if (str_equals id "D13") {
+        if (str_equals category "directives") { return true }
+        if (str_equals category "") { return true }
+    }
+    if (str_equals id "D27") {
+        if (str_equals category "directives") { return true }
+        if (str_equals category "") { return true }
+    }
+    return false
+}
+shadow is_expected_fail {
+    assert (is_expected_fail "TRAP-2222-MISSING" "negative_controls")
+    assert (is_expected_fail "D13" "directives")
+    assert (is_expected_fail "E01" "remote_disks")
+    assert (not (is_expected_fail "D13" "zones"))
+    assert (not (is_expected_fail "X01" "extractcodes"))
+}
+
+fn has_diagnostic(text: string) -> bool {
+    if (str_contains text "МПРП=000000") { return true }
+    if (str_contains text "пб БМВ") { return true }
+    if (str_contains text "АНОП") { return true }
+    if (str_contains text "э133ош") { return true }
+    if (str_contains text "ОШВР") { return true }
+    if (str_contains text "НЕТ") { return true }
+    if (str_contains text "Пока рано") { return true }
+    if (str_contains text "E50 ") { return true }
+    if (str_contains text "disk_open: no ") { return true }
+    return false
+}
+shadow has_diagnostic {
+    assert (has_diagnostic "МПРП=000000")
+    assert (has_diagnostic "пб БМВ")
+    assert (has_diagnostic " НЕТ Б002052")
+    assert (has_diagnostic " Пока рано")
+    assert (has_diagnostic "E50 0256")
+    assert (has_diagnostic "E50 7703")
+    assert (has_diagnostic "disk_open: no 2222 image found")
+    assert (has_diagnostic " НЕТ КОНЦА БЦ.ИНФ")
+    assert (not (has_diagnostic "ОШИБОК=0000"))
+    assert (not (has_diagnostic "КОНЕЦ ЗАДАЧИ"))
+}
+
+pub fn check_markers(log_text: string, id: string, tier: string) -> int {
+    # I return 0 for PASS, 1 for FAIL and 2 for DEFERRED.
+    if (is_deferred id) { return 2 }
+    # T076-02 is an АНОП-style silent stop: dispak prints no diagnostic text,
+    # so its refusal is observable only as stop without the task footer.
+    if (str_equals id "T076-02") {
+        if (and (str_contains log_text "stop")
+                (not (str_contains log_text "КОНЕЦ ЗАДАЧИ"))) {
+            return 0
+        }
+        return 1
+    }
+    if (or (expected_fail_id id) (str_equals tier "expected_fail")) {
+        if (has_diagnostic log_text) {
+            return 0
+        }
+        return 1
+    }
+    if (str_equals tier "dispak") {
+        if (not (str_contains log_text "ОШИБОК=0000")) { return 1 }
+        return 0
+    }
+    if (str_equals tier "simh") {
+        if (not (str_contains log_text "КОНЕЦ ЗАДАЧИ")) { return 1 }
+        return 0
+    }
+    if (str_equals tier "byte") {
+        if (not (str_contains log_text "RESULT: BYTE-IDENTICAL")) { return 1 }
+        return 0
+    }
+    # An unknown tier gets the conservative conjunction of all base markers.
+    if (not (str_contains log_text "ОШИБОК=0000")) { return 1 }
+    if (not (str_contains log_text "КОНЕЦ ЗАДАЧИ")) { return 1 }
+    if (not (str_contains log_text "RESULT: BYTE-IDENTICAL")) { return 1 }
+    return 0
+}
+shadow check_markers {
+    assert (== (check_markers "ОШИБОК=0000" "X01" "dispak") 0)
+    assert (== (check_markers "КОНЕЦ ЗАДАЧИ" "B01" "simh") 0)
+    assert (== (check_markers "RESULT: BYTE-IDENTICAL" "Z01" "byte") 0)
+    assert (== (check_markers "ОШИБОК=0000" "Z01" "byte") 1)
+    assert (== (check_markers "anything" "R2-dudka" "deferred") 2)
+    assert (== (check_markers "МПРП=000000" "KV06" "dispak") 0)
+    assert (== (check_markers "ОШИБОК=0000" "KV06" "dispak") 1)
+    assert (== (check_markers "пб БМВ" "KV08" "dispak") 0)
+    assert (== (check_markers "НЕТ АНОП" "KV14" "dispak") 0)
+    assert (== (check_markers " Пока рано" "T062-0130" "dispak") 0)
+    assert (== (check_markers "E50 0256" "T133-NEG-256" "dispak") 0)
+    assert (== (check_markers "ОПЕРАЦИИ НЕТ … ВЦИ" "TC-BOOK-01" "dispak") 0)
+    assert (== (check_markers "disk_open: no 2222 image found" "TRAP-2222-MISSING" "dispak") 0)
+    assert (== (check_markers " НЕТ КОНЦА БЦ.ИНФ" "E02" "dispak") 0)
+    assert (== (check_markers "03123: 00 33 00000 stop\n-\n" "T076-02" "dispak") 0)
+    assert (== (check_markers "stop\nКОНЕЦ ЗАДАЧИ" "T076-02" "dispak") 1)
+    assert (== (check_markers "ОШИБОК=0000" "T076-02" "dispak") 1)
+}
+
+fn read_word(file: int) -> int {
+    # Six bytes, most significant first, packed without shift operations.
+    let mut word: int = 0
+    let mut i: int = 0
+    while (< i 6) {
+        let mut ch: int = -1
+        unsafe { set ch (fgetc file) }
+        if (== ch -1) {
+            return -1
+        }
+        set word (+ (* word 256) ch)
+        set i (+ i 1)
+    }
+    return word
+}
+shadow read_word {
+    assert (== (str_length "000000") 6)
+}
+
+pub fn byte_compare(gold_path: string, actual_path: string) -> int {
+    let mut gold_file: int = 0
+    let mut actual_file: int = 0
+    unsafe { set gold_file (fopen gold_path "rb") }
+    if (== gold_file 0) { return 1 }
+    unsafe { set actual_file (fopen actual_path "rb") }
+    if (== actual_file 0) {
+        unsafe { (fclose gold_file) }
+        return 1
+    }
+    let mut result: int = 0
+    let mut done: int = 0
+    while (== done 0) {
+        let gold_word: int = (read_word gold_file)
+        let actual_word: int = (read_word actual_file)
+        if (not (== gold_word actual_word)) {
+            set result 1
+            set done 1
+        }
+        if (and (== gold_word -1) (== actual_word -1)) {
+            set done 1
+        }
+    }
+    unsafe { (fclose gold_file) }
+    unsafe { (fclose actual_file) }
+    return result
+}
+shadow byte_compare {
+    assert (== (byte_compare GOLD_KACHKA GOLD_KACHKA) 0)
+    assert (== (byte_compare GOLD_KACHKA GOLD_VEKTOR) 1)
+    assert (== (byte_compare "/nonexistent/gold" GOLD_KACHKA) 1)
+}
+
+fn check_scratch(path: string) -> int {
+    # I reject the shared system disk as a work path, never open it for writing.
+    if (str_contains path FORBIDDEN_DISK) { return 1 }
+    if (ends_with path "2222") {
+        if (not (== (file_size path) LOCAL_2222_SIZE)) { return 1 }
+    }
+    return 0
+}
+shadow check_scratch {
+    assert (== (check_scratch "/tmp/gold/G0500-L1") 0)
+    assert (== (check_scratch FORBIDDEN_DISK) 1)
+    assert (== (check_scratch "/nonexistent/2222") 1)
+}
+
+fn main() -> int {
+    assert (not (is_deferred "X01"))
+    assert (is_expected_fail "D13" "directives")
+    assert (== (check_markers "ОШИБОК=0000" "T062-0040" "dispak") 0)
+    assert (== (check_markers "АНОП" "KV14" "dispak") 0)
+    assert (== (byte_compare GOLD_VEKTOR GOLD_VEKTOR) 0)
+    assert (== (check_scratch "/usr/local/share/besm6/2053") 1)
+    (println "SELFTEST PASS")
+    return 0
+}
+shadow main { assert true }

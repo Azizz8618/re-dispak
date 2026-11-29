@@ -1,0 +1,501 @@
+# NanoLang scenario for W2/W3: C texts -> separate BESM-6 disk 2361 -> readback.
+# Only disk 2361, build/c_texts/readback2361 and this scenario are written.
+# Disk 2360 (W0/W1), tests/w1_cdisk_scenario.nano, .be files, tools and simh
+# are never touched.  All external commands go through std::process.run,
+# all log lines through std::fs.append.  Every named function has a shadow.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let STAGE2: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/w2_c_stage"
+let STAGE3P: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/w3p_c_stage"
+let STAGE3R1: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/w3r1_c_stage"
+let STAGE3R2: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/w3r2_c_stage"
+let READBACK: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/readback2361"
+let DISKDIR: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/disks"
+let DISK: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/disks/2361"
+let LOG: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/readback2361/scenario.log"
+let NANOCC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let BT: string = "BESM6_PATH=/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/disks besmtool"
+
+fn log_line(line: string) -> int {
+    let rc: int = (append LOG (+ line "\n"))
+    (print (+ line "\n"))
+    return rc
+}
+shadow log_line {
+    let p: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/readback2361/shadow_log_line.txt"
+    assert (== (write p "shadow-log") 0)
+    assert (== (read p) "shadow-log")
+}
+
+fn step(label: string, cmd: string) -> int {
+    let o = (run cmd)
+    let text: string = (+ (+ label " | exit=") (+ (int_to_string o.code)
+        (+ " | stdout=" (+ o.stdout (+ " | stderr=" o.stderr)))))
+    (log_line text)
+    return o.code
+}
+shadow step {
+    let ok = (run "true")
+    assert (== ok.code 0)
+    let bad = (run "false")
+    assert (== bad.code 1)
+}
+
+fn sha256_of(path: string) -> string {
+    let o = (run (+ "sha256sum " path))
+    return (str_substring o.stdout 0 64)
+}
+shadow sha256_of {
+    let h: string = (sha256_of "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/w2w3_cdisk_scenario.nano")
+    assert (== (str_length h) 64)
+}
+
+fn size_of(path: string) -> int {
+    let o = (run (+ "stat -c %s " path))
+    let n: int = (- (str_length o.stdout) 1)
+    return (string_to_int (str_substring o.stdout 0 n))
+}
+shadow size_of {
+    let n: int = (size_of "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/w2w3_cdisk_scenario.nano")
+    assert (> n 100)
+}
+
+fn zones_for(size: int) -> int {
+    return (/ (+ size 6143) 6144)
+}
+shadow zones_for {
+    assert (== (zones_for 1) 1)
+    assert (== (zones_for 6144) 1)
+    assert (== (zones_for 6145) 2)
+    assert (== (zones_for 19208) 4)
+    assert (== (zones_for 175917) 29)
+    assert (== (zones_for 4227072) 688)
+}
+
+fn same_hash(expected: string, actual: string) -> int {
+    if (== expected actual) {
+        return 0
+    }
+    return 1
+}
+shadow same_hash {
+    assert (== (same_hash "abc" "abc") 0)
+    assert (== (same_hash "abc" "abd") 1)
+}
+
+fn verify_source(name: string, cfile: string, expected: string) -> int {
+    let h: string = (sha256_of cfile)
+    let sz: int = (size_of cfile)
+    (log_line (+ (+ name ": source sha256=") (+ h (+ " bytes=" (int_to_string sz)))))
+    if (!= (same_hash expected h) 0) {
+        let why: string = (+ expected (+ " vs " h))
+        (log_line (+ name (+ ": BLOCKED source hash mismatch " why)))
+        return 1
+    }
+    return 0
+}
+shadow verify_source {
+    assert (== (same_hash "aa" "aa") 0)
+    assert (== (zones_for 6145) 2)
+}
+
+fn make_disk(n01: int, n02: int, n03: int, n04: int, n05: int, n06: int,
+             n07: int, n08: int, n09: int, n10: int, n11: int, n12: int,
+             n13: int, n14: int, n15: int, n16: int, n17: int, n18: int,
+             n19: int, n20: int, n21: int, n22: int, n23: int) -> int {
+    let wipe: string = (+ "rm -f " DISK)
+    if (!= (step "disk: remove old scratch image" wipe) 0) {
+        return 1
+    }
+    let make: string = (+ "truncate -s 4227072 " DISK)
+    if (!= (step "disk: create 512-zone image" make) 0) {
+        return 1
+    }
+    let fmt: string = (+ BT " arfa-format 2361 --label=CTEXT2")
+    if (!= (step "disk: arfa-format" fmt) 0) {
+        return 1
+    }
+    let a01: string = (+ (+ BT " arfa-create 2361 TUPR --start=0030 --length=") (int_to_string n01))
+    if (!= (step "disk: arfa-create TUPR" a01) 0) { return 1 }
+    let a02: string = (+ (+ BT " arfa-create 2361 APUNKT --start=0034 --length=") (int_to_string n02))
+    if (!= (step "disk: arfa-create APUNKT" a02) 0) { return 1 }
+    let a03: string = (+ (+ BT " arfa-create 2361 CLOCK --start=0047 --length=") (int_to_string n03))
+    if (!= (step "disk: arfa-create CLOCK" a03) 0) { return 1 }
+    let a04: string = (+ (+ BT " arfa-create 2361 E60 --start=0054 --length=") (int_to_string n04))
+    if (!= (step "disk: arfa-create E60" a04) 0) { return 1 }
+    let a05: string = (+ (+ BT " arfa-create 2361 ESUVVK --start=0061 --length=") (int_to_string n05))
+    if (!= (step "disk: arfa-create ESUVVK" a05) 0) { return 1 }
+    let a06: string = (+ (+ BT " arfa-create 2361 BENSON --start=0064 --length=") (int_to_string n06))
+    if (!= (step "disk: arfa-create BENSON" a06) 0) { return 1 }
+    let a07: string = (+ (+ BT " arfa-create 2361 VYZOVD --start=0070 --length=") (int_to_string n07))
+    if (!= (step "disk: arfa-create VYZOVD" a07) 0) { return 1 }
+    let a08: string = (+ (+ BT " arfa-create 2361 VYDINS --start=0077 --length=") (int_to_string n08))
+    if (!= (step "disk: arfa-create VYDINS" a08) 0) { return 1 }
+    let a09: string = (+ (+ BT " arfa-create 2361 GEN --start=0126 --length=") (int_to_string n09))
+    if (!= (step "disk: arfa-create GEN" a09) 0) { return 1 }
+    let a10: string = (+ (+ BT " arfa-create 2361 GENS --start=0151 --length=") (int_to_string n10))
+    if (!= (step "disk: arfa-create GENS" a10) 0) { return 1 }
+    let a11: string = (+ (+ BT " arfa-create 2361 GENS1 --start=0166 --length=") (int_to_string n11))
+    if (!= (step "disk: arfa-create GENS1" a11) 0) { return 1 }
+    let a12: string = (+ (+ BT " arfa-create 2361 GENS2 --start=0201 --length=") (int_to_string n12))
+    if (!= (step "disk: arfa-create GENS2" a12) 0) { return 1 }
+    let a13: string = (+ (+ BT " arfa-create 2361 DISP70 --start=0211 --length=") (int_to_string n13))
+    if (!= (step "disk: arfa-create DISP70" a13) 0) { return 1 }
+    let a14: string = (+ (+ BT " arfa-create 2361 VZU --start=0246 --length=") (int_to_string n14))
+    if (!= (step "disk: arfa-create VZU" a14) 0) { return 1 }
+    let a15: string = (+ (+ BT " arfa-create 2361 TERM --start=0264 --length=") (int_to_string n15))
+    if (!= (step "disk: arfa-create TERM" a15) 0) { return 1 }
+    let a16: string = (+ (+ BT " arfa-create 2361 MOTT --start=0272 --length=") (int_to_string n16))
+    if (!= (step "disk: arfa-create MOTT" a16) 0) { return 1 }
+    let a17: string = (+ (+ BT " arfa-create 2361 BOEK1 --start=0307 --length=") (int_to_string n17))
+    if (!= (step "disk: arfa-create BOEK1" a17) 0) { return 1 }
+    let a18: string = (+ (+ BT " arfa-create 2361 VISP --start=0331 --length=") (int_to_string n18))
+    if (!= (step "disk: arfa-create VISP" a18) 0) { return 1 }
+    let a19: string = (+ (+ BT " arfa-create 2361 DISKI --start=0334 --length=") (int_to_string n19))
+    if (!= (step "disk: arfa-create DISKI" a19) 0) { return 1 }
+    let a20: string = (+ (+ BT " arfa-create 2361 DMLMB --start=0352 --length=") (int_to_string n20))
+    if (!= (step "disk: arfa-create DMLMB" a20) 0) { return 1 }
+    let a21: string = (+ (+ BT " arfa-create 2361 KONFUS --start=0371 --length=") (int_to_string n21))
+    if (!= (step "disk: arfa-create KONFUS" a21) 0) { return 1 }
+    let a22: string = (+ (+ BT " arfa-create 2361 SVYAZ7 --start=0404 --length=") (int_to_string n22))
+    if (!= (step "disk: arfa-create SVYAZ7" a22) 0) { return 1 }
+    let a23: string = (+ (+ BT " arfa-create 2361 HLAM --start=0417 --length=") (int_to_string n23))
+    if (!= (step "disk: arfa-create HLAM" a23) 0) { return 1 }
+    let cat: string = (+ (+ BT " arfa 2361") (+ " > " (+ READBACK "/arfa.catalog")))
+    if (!= (step "disk: arfa catalog result" cat) 0) {
+        return 1
+    }
+    return 0
+}
+shadow make_disk {
+    assert (> (zones_for 4227072) 0)
+    assert (== (zones_for 6144) 1)
+}
+
+fn store_and_verify(name: string, cfile: string, start: string,
+                    nz: int, size: int, expected: string) -> int {
+    let w: string = (+ (+ BT " write 2361 --start=") (+ start (+ " --from-file=" cfile)))
+    if (!= (step (+ name ": write C text to disk") w) 0) {
+        return 1
+    }
+    let dump: string = (+ (+ READBACK "/") (+ name "_cemit.disk"))
+    let d: string = (+ (+ BT " dump 2361 --start=") (+ start (+ " --length=" (+ (int_to_string nz) (+ " --to-file=" dump)))))
+    if (!= (step (+ name ": dump from disk") d) 0) {
+        return 1
+    }
+    let trim: string = (+ (+ READBACK "/") (+ name "_cemit.trim"))
+    let redir: string = (+ dump (+ " > " trim))
+    let with_space: string = (+ " " redir)
+    let with_size: string = (+ (int_to_string size) with_space)
+    let cut: string = (+ "head -c " with_size)
+    if (!= (step (+ name ": trim zone padding") cut) 0) {
+        return 1
+    }
+    let cmp: string = (+ "cmp " (+ cfile (+ " " trim)))
+    if (!= (step (+ name ": byte compare") cmp) 0) {
+        return 1
+    }
+    let actual: string = (sha256_of trim)
+    if (!= (same_hash expected actual) 0) {
+        let why: string = (+ expected (+ " vs " actual))
+        (log_line (+ name (+ ": BLOCKED hash mismatch " why)))
+        return 1
+    }
+    let v: string = (+ (+ BT " view 2361 --start=") (+ start " --length=1 --encoding=k"))
+    if (!= (step (+ name ": view from disk") v) 0) {
+        return 1
+    }
+    (log_line (+ (+ name ": PASS sha256=") (+ actual " byte-identical readback")))
+    return 0
+}
+shadow store_and_verify {
+    assert (== (same_hash "aa" "aa") 0)
+    assert (== (zones_for 6145) 2)
+}
+
+fn main() -> int {
+    let mut made: int = (mkdir_p READBACK)
+    set made (mkdir_p DISKDIR)
+    (log_line (+ "directory setup rc=" (int_to_string made)))
+    (write LOG "W2/W3 C-text disk scenario: NanoLang orchestration\n")
+
+    let tupr_c: string = (+ STAGE2 "/tupr/tupr.genC")
+    let apunkt_c: string = (+ STAGE2 "/apunkt/apunkt.genC")
+    let clock_c: string = (+ STAGE2 "/clock/clock_stage.c")
+    let e60_c: string = (+ STAGE2 "/e60/e60_stage.c")
+    let esuvvk_c: string = (+ STAGE2 "/esuvvk/esuvvk_emit.c")
+    let benson_c: string = (+ STAGE2 "/benson/benson_emit.c")
+    let vyzovd_c: string = (+ STAGE3P "/vyzovd/vyzovd_emit.c")
+    let vydins_c: string = (+ STAGE3P "/vydins/vydins_emit.c")
+    let gen_c: string = (+ STAGE3P "/gen/gen_emit.c")
+    let gens_c: string = (+ STAGE3P "/gens/gens_emit.c")
+    let gens1_c: string = (+ STAGE3P "/gens1/gens1_emit.c")
+    let gens2_c: string = (+ STAGE3P "/gens2/gens2_emit.c")
+    let disp70_c: string = (+ STAGE3R1 "/disp70/disp70_cemit")
+    let vzu_c: string = (+ STAGE3R1 "/vzu/vzu_cemit")
+    let term_c: string = (+ STAGE3R1 "/term/term_cemit")
+    let mott_c: string = (+ STAGE3R1 "/mott/mott_cemit")
+    let boek1_c: string = (+ STAGE3R2 "/boek1/boek1_emit.c")
+    let visp_c: string = (+ STAGE3R2 "/visp/visp_emit.c")
+    let diski_c: string = (+ STAGE3R2 "/diski/diski_emit.c")
+    let dmlmb_c: string = (+ STAGE3R2 "/dmlmb/dmlmb_emit.c")
+    let konfus_c: string = (+ STAGE3R2 "/konfus/konfus_emit.c")
+    let svyaz7_c: string = (+ STAGE3R2 "/svyaz7/svyaz7_emit.c")
+    let hlam_c: string = (+ STAGE3R2 "/hlam/hlam_emit.c")
+
+    let tupr_sha: string = "ad968fc40a073296da55618fb8cfbadb95faaad5f7eae328811870db018a1cee"
+    let apunkt_sha: string = "bd45f50afdaf1eeb7fd654e6de09189bce3d8e9467322374a284f1b430ca3f3b"
+    let clock_sha: string = "64c3c0be1b181d112e9ad0e50a8ca45a9779ed8c09261c38856bd2cbb01e7494"
+    let e60_sha: string = "bd070a3f391b29634c12c16e062053d5e7a540310f961630b25d94be60ac3012"
+    let esuvvk_sha: string = "8446eaaf7e29333df1a898c4fc817320c63fd7c805df0d3f0bc0428018ada310"
+    let benson_sha: string = "2226ba8ceb25e43b559d82f116542190983c1aea8627c50126ad2f6c923e8868"
+    let vyzovd_sha: string = "49fdfd71e87f59e51a9b6e01355e0dec897974f75f24d51ef9234d62c7952904"
+    let vydins_sha: string = "f8cd4534583812034cf27b3b86ec0e7efba69c2e198bf7077a2b5c98171a124e"
+    let gen_sha: string = "9e394bf97afe00fa828baa938fd0c3caa23915df27b20c425921de03e74840c8"
+    let gens_sha: string = "7e2f1e176beb566b7712d01568c2540d3646e94d0ee0aa14c36c75ab07a5b8a0"
+    let gens1_sha: string = "c11ef742eb992fca01e63547d25fd39305bd8fbbf496e4cb63fd83835fda5756"
+    let gens2_sha: string = "e84aa2fbffaae074c2c75cf55efd2f984313973c7f37eb259644cd44d871975b"
+    let disp70_sha: string = "64ef52f5a748232daeab9aa4a451b21bd2def1bd8e52f9e992fc7aec3373992d"
+    let vzu_sha: string = "47fce3c7d2f90b44d35f5a0707348b8f662b22f89364045287d441319e2e370e"
+    let term_sha: string = "b026165221468467e19a325b979f921af4297e672e77910312c32b1d0dc20ba4"
+    let mott_sha: string = "8923d520c831835005878002bdf2e24dae7877500294cd33bb83a1ccce4366a6"
+    let boek1_sha: string = "61451241a6971767249df5bfacbaa57290cbefa2f7397359cf05cafb3cc83f5e"
+    let visp_sha: string = "5b221775741ac4b38ada24eabd650a0f228133d845dda5ed67d33cc84d9a3285"
+    let diski_sha: string = "2df92c76e074c15b342c1bdb1d96afc1d8538e9c6dea98eeff12265c3518a023"
+    let dmlmb_sha: string = "715b524d6a3238925d8a10d0e9d821c7b0ea344b3cf1d5f10d146e5572998ee0"
+    let konfus_sha: string = "cf15f50d55461b6e17a1109d01af5cc324bbaf0b64cf47fbaaeaf58b0aac803e"
+    let svyaz7_sha: string = "430159ce25012d89d4607df2f4fe1e74abdd7d1541143885584edf9302fa1c76"
+    let hlam_sha: string = "dee4fec256741efb4f80591f7f39ff26a65fe13232a4ba794d96a16c3420dfdd"
+
+    if (!= (verify_source "tupr" tupr_c tupr_sha) 0) { (log_line "RESULT: BLOCKED (tupr source)")
+        return 1
+    }
+    if (!= (verify_source "apunkt" apunkt_c apunkt_sha) 0) { (log_line "RESULT: BLOCKED (apunkt source)")
+        return 1
+    }
+    if (!= (verify_source "clock" clock_c clock_sha) 0) { (log_line "RESULT: BLOCKED (clock source)")
+        return 1
+    }
+    if (!= (verify_source "e60" e60_c e60_sha) 0) { (log_line "RESULT: BLOCKED (e60 source)")
+        return 1
+    }
+    if (!= (verify_source "esuvvk" esuvvk_c esuvvk_sha) 0) { (log_line "RESULT: BLOCKED (esuvvk source)")
+        return 1
+    }
+    if (!= (verify_source "benson" benson_c benson_sha) 0) { (log_line "RESULT: BLOCKED (benson source)")
+        return 1
+    }
+    if (!= (verify_source "vyzovd" vyzovd_c vyzovd_sha) 0) { (log_line "RESULT: BLOCKED (vyzovd source)")
+        return 1
+    }
+    if (!= (verify_source "vydins" vydins_c vydins_sha) 0) { (log_line "RESULT: BLOCKED (vydins source)")
+        return 1
+    }
+    if (!= (verify_source "gen" gen_c gen_sha) 0) { (log_line "RESULT: BLOCKED (gen source)")
+        return 1
+    }
+    if (!= (verify_source "gens" gens_c gens_sha) 0) { (log_line "RESULT: BLOCKED (gens source)")
+        return 1
+    }
+    if (!= (verify_source "gens1" gens1_c gens1_sha) 0) { (log_line "RESULT: BLOCKED (gens1 source)")
+        return 1
+    }
+    if (!= (verify_source "gens2" gens2_c gens2_sha) 0) { (log_line "RESULT: BLOCKED (gens2 source)")
+        return 1
+    }
+    if (!= (verify_source "disp70" disp70_c disp70_sha) 0) { (log_line "RESULT: BLOCKED (disp70 source)")
+        return 1
+    }
+    if (!= (verify_source "vzu" vzu_c vzu_sha) 0) { (log_line "RESULT: BLOCKED (vzu source)")
+        return 1
+    }
+    if (!= (verify_source "term" term_c term_sha) 0) { (log_line "RESULT: BLOCKED (term source)")
+        return 1
+    }
+    if (!= (verify_source "mott" mott_c mott_sha) 0) { (log_line "RESULT: BLOCKED (mott source)")
+        return 1
+    }
+    if (!= (verify_source "boek1" boek1_c boek1_sha) 0) { (log_line "RESULT: BLOCKED (boek1 source)")
+        return 1
+    }
+    if (!= (verify_source "visp" visp_c visp_sha) 0) { (log_line "RESULT: BLOCKED (visp source)")
+        return 1
+    }
+    if (!= (verify_source "diski" diski_c diski_sha) 0) { (log_line "RESULT: BLOCKED (diski source)")
+        return 1
+    }
+    if (!= (verify_source "dmlmb" dmlmb_c dmlmb_sha) 0) { (log_line "RESULT: BLOCKED (dmlmb source)")
+        return 1
+    }
+    if (!= (verify_source "konfus" konfus_c konfus_sha) 0) { (log_line "RESULT: BLOCKED (konfus source)")
+        return 1
+    }
+    if (!= (verify_source "svyaz7" svyaz7_c svyaz7_sha) 0) { (log_line "RESULT: BLOCKED (svyaz7 source)")
+        return 1
+    }
+    if (!= (verify_source "hlam" hlam_c hlam_sha) 0) { (log_line "RESULT: BLOCKED (hlam source)")
+        return 1
+    }
+
+    let t_size: int = (size_of tupr_c)
+    let a_size: int = (size_of apunkt_c)
+    let c_size: int = (size_of clock_c)
+    let e_size: int = (size_of e60_c)
+    let es_size: int = (size_of esuvvk_c)
+    let b_size: int = (size_of benson_c)
+    let vz_size: int = (size_of vyzovd_c)
+    let vd_size: int = (size_of vydins_c)
+    let g_size: int = (size_of gen_c)
+    let gs_size: int = (size_of gens_c)
+    let gs1_size: int = (size_of gens1_c)
+    let gs2_size: int = (size_of gens2_c)
+    let d7_size: int = (size_of disp70_c)
+    let vu_size: int = (size_of vzu_c)
+    let tm_size: int = (size_of term_c)
+    let mo_size: int = (size_of mott_c)
+    let bk_size: int = (size_of boek1_c)
+    let vi_size: int = (size_of visp_c)
+    let di_size: int = (size_of diski_c)
+    let dm_size: int = (size_of dmlmb_c)
+    let kf_size: int = (size_of konfus_c)
+    let sv_size: int = (size_of svyaz7_c)
+    let hl_size: int = (size_of hlam_c)
+
+    let n01: int = (zones_for t_size)
+    let n02: int = (zones_for a_size)
+    let n03: int = (zones_for c_size)
+    let n04: int = (zones_for e_size)
+    let n05: int = (zones_for es_size)
+    let n06: int = (zones_for b_size)
+    let n07: int = (zones_for vz_size)
+    let n08: int = (zones_for vd_size)
+    let n09: int = (zones_for g_size)
+    let n10: int = (zones_for gs_size)
+    let n11: int = (zones_for gs1_size)
+    let n12: int = (zones_for gs2_size)
+    let n13: int = (zones_for d7_size)
+    let n14: int = (zones_for vu_size)
+    let n15: int = (zones_for tm_size)
+    let n16: int = (zones_for mo_size)
+    let n17: int = (zones_for bk_size)
+    let n18: int = (zones_for vi_size)
+    let n19: int = (zones_for di_size)
+    let n20: int = (zones_for dm_size)
+    let n21: int = (zones_for kf_size)
+    let n22: int = (zones_for sv_size)
+    let n23: int = (zones_for hl_size)
+
+    let zz00: string = (+ "tupr=" (int_to_string n01))
+    let zz01: string = (+ zz00 (+ " apunkt=" (int_to_string n02)))
+    let zz02: string = (+ zz01 (+ " clock=" (int_to_string n03)))
+    let zz03: string = (+ zz02 (+ " e60=" (int_to_string n04)))
+    let zz04: string = (+ zz03 (+ " esuvvk=" (int_to_string n05)))
+    let zz05: string = (+ zz04 (+ " benson=" (int_to_string n06)))
+    (log_line zz05)
+    let zz06: string = (+ zz05 (+ " vyzovd=" (int_to_string n07)))
+    let zz07: string = (+ zz06 (+ " vydins=" (int_to_string n08)))
+    let zz08: string = (+ zz07 (+ " gen=" (int_to_string n09)))
+    let zz09: string = (+ zz08 (+ " gens=" (int_to_string n10)))
+    let zz10: string = (+ zz09 (+ " gens1=" (int_to_string n11)))
+    let zz11: string = (+ zz10 (+ " gens2=" (int_to_string n12)))
+    (log_line zz11)
+    let zz12: string = (+ zz11 (+ " disp70=" (int_to_string n13)))
+    let zz13: string = (+ zz12 (+ " vzu=" (int_to_string n14)))
+    let zz14: string = (+ zz13 (+ " term=" (int_to_string n15)))
+    let zz15: string = (+ zz14 (+ " mott=" (int_to_string n16)))
+    (log_line zz15)
+    let zz16: string = (+ zz15 (+ " boek1=" (int_to_string n17)))
+    let zz17: string = (+ zz16 (+ " visp=" (int_to_string n18)))
+    let zz18: string = (+ zz17 (+ " diski=" (int_to_string n19)))
+    let zz19: string = (+ zz18 (+ " dmlmb=" (int_to_string n20)))
+    let zz20: string = (+ zz19 (+ " konfus=" (int_to_string n21)))
+    let zz21: string = (+ zz20 (+ " svyaz7=" (int_to_string n22)))
+    let zz22: string = (+ zz21 (+ " hlam=" (int_to_string n23)))
+    (log_line zz22)
+
+    if (!= (make_disk n01 n02 n03 n04 n05 n06 n07 n08 n09 n10 n11 n12
+                       n13 n14 n15 n16 n17 n18 n19 n20 n21 n22 n23) 0) {
+        (log_line "RESULT: BLOCKED (disk setup)")
+        return 1
+    }
+
+    if (!= (store_and_verify "tupr" tupr_c "0030" n01 t_size tupr_sha) 0) { (log_line "RESULT: BLOCKED (tupr readback)")
+        return 1
+    }
+    if (!= (store_and_verify "apunkt" apunkt_c "0034" n02 a_size apunkt_sha) 0) { (log_line "RESULT: BLOCKED (apunkt readback)")
+        return 1
+    }
+    if (!= (store_and_verify "clock" clock_c "0047" n03 c_size clock_sha) 0) { (log_line "RESULT: BLOCKED (clock readback)")
+        return 1
+    }
+    if (!= (store_and_verify "e60" e60_c "0054" n04 e_size e60_sha) 0) { (log_line "RESULT: BLOCKED (e60 readback)")
+        return 1
+    }
+    if (!= (store_and_verify "esuvvk" esuvvk_c "0061" n05 es_size esuvvk_sha) 0) { (log_line "RESULT: BLOCKED (esuvvk readback)")
+        return 1
+    }
+    if (!= (store_and_verify "benson" benson_c "0064" n06 b_size benson_sha) 0) { (log_line "RESULT: BLOCKED (benson readback)")
+        return 1
+    }
+    if (!= (store_and_verify "vyzovd" vyzovd_c "0070" n07 vz_size vyzovd_sha) 0) { (log_line "RESULT: BLOCKED (vyzovd readback)")
+        return 1
+    }
+    if (!= (store_and_verify "vydins" vydins_c "0077" n08 vd_size vydins_sha) 0) { (log_line "RESULT: BLOCKED (vydins readback)")
+        return 1
+    }
+    if (!= (store_and_verify "gen" gen_c "0126" n09 g_size gen_sha) 0) { (log_line "RESULT: BLOCKED (gen readback)")
+        return 1
+    }
+    if (!= (store_and_verify "gens" gens_c "0151" n10 gs_size gens_sha) 0) { (log_line "RESULT: BLOCKED (gens readback)")
+        return 1
+    }
+    if (!= (store_and_verify "gens1" gens1_c "0166" n11 gs1_size gens1_sha) 0) { (log_line "RESULT: BLOCKED (gens1 readback)")
+        return 1
+    }
+    if (!= (store_and_verify "gens2" gens2_c "0201" n12 gs2_size gens2_sha) 0) { (log_line "RESULT: BLOCKED (gens2 readback)")
+        return 1
+    }
+    if (!= (store_and_verify "disp70" disp70_c "0211" n13 d7_size disp70_sha) 0) { (log_line "RESULT: BLOCKED (disp70 readback)")
+        return 1
+    }
+    if (!= (store_and_verify "vzu" vzu_c "0246" n14 vu_size vzu_sha) 0) { (log_line "RESULT: BLOCKED (vzu readback)")
+        return 1
+    }
+    if (!= (store_and_verify "term" term_c "0264" n15 tm_size term_sha) 0) { (log_line "RESULT: BLOCKED (term readback)")
+        return 1
+    }
+    if (!= (store_and_verify "mott" mott_c "0272" n16 mo_size mott_sha) 0) { (log_line "RESULT: BLOCKED (mott readback)")
+        return 1
+    }
+    if (!= (store_and_verify "boek1" boek1_c "0307" n17 bk_size boek1_sha) 0) { (log_line "RESULT: BLOCKED (boek1 readback)")
+        return 1
+    }
+    if (!= (store_and_verify "visp" visp_c "0331" n18 vi_size visp_sha) 0) { (log_line "RESULT: BLOCKED (visp readback)")
+        return 1
+    }
+    if (!= (store_and_verify "diski" diski_c "0334" n19 di_size diski_sha) 0) { (log_line "RESULT: BLOCKED (diski readback)")
+        return 1
+    }
+    if (!= (store_and_verify "dmlmb" dmlmb_c "0352" n20 dm_size dmlmb_sha) 0) { (log_line "RESULT: BLOCKED (dmlmb readback)")
+        return 1
+    }
+    if (!= (store_and_verify "konfus" konfus_c "0371" n21 kf_size konfus_sha) 0) { (log_line "RESULT: BLOCKED (konfus readback)")
+        return 1
+    }
+    if (!= (store_and_verify "svyaz7" svyaz7_c "0404" n22 sv_size svyaz7_sha) 0) { (log_line "RESULT: BLOCKED (svyaz7 readback)")
+        return 1
+    }
+    if (!= (store_and_verify "hlam" hlam_c "0417" n23 hl_size hlam_sha) 0) { (log_line "RESULT: BLOCKED (hlam readback)")
+        return 1
+    }
+
+    (log_line "RESULT: PASS - all 23 W2/W3 C texts written to disk 2361 and read back byte-identically")
+    return 0
+}
+shadow main {
+    assert (== (zones_for 19208) 4)
+    assert (== (same_hash "x" "x") 0)
+}

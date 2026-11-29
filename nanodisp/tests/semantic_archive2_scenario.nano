@@ -1,0 +1,101 @@
+# Semantic scenario for the honest port of plbesm/arkhin/perekh/obraz/trakh/
+# bop/bop1/apunkt/smena1/smena2. NanoLang-only orchestration: std/process
+# runs light check commands (no nanoc_c, no simh, no disk, no .be/.lst/build
+# write); std/fs persists every observation under tests/results/semantic-archive2/.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import append
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import mkdir_p, read
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import Output
+
+let RES: string = (cat "/home/azizz/Yandex.Disk/re-dispak/nanodisp" "/tests/results/semantic-archive2")
+let SEM: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic"
+let LOGF: string = (cat RES "/SCENARIO.log")
+let MODS: array<string> = ["plbesm", "arkhin", "perekh", "obraz", "trakh", "bop", "bop1", "apunkt", "smena1", "smena2"]
+
+fn cat(a: string, b: string) -> string {
+    return (+ a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn rpath(name: string) -> string {
+    return (cat RES (cat "/" name))
+}
+shadow rpath {
+    assert (str_contains (rpath "x") "/semantic-archive2/x")
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p RES)
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ (+ "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (+ (+ "\nSTDOUT:\n" o.stdout)
+        (+ "\nSTDERR:\n" o.stderr)))
+    (append (rpath name) (+ text "\n"))
+    (append LOGF (+ (+ label (+ " exit=" (int_to_string o.code))) "\n"))
+    (println (+ label (+ " exit=" (int_to_string o.code))))
+    return o.code
+}
+shadow step {
+    (mkdir_p RES)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+    assert (== (write (rpath "shadow_step.log") "ok") 0)
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker (cat (cat SEM "/smena1") "/smena1.nano")
+        "COMMENT-SOURCE smena1.be:360")
+}
+
+fn check_module(m: string) -> int {
+    let nano: string = (cat (cat SEM (cat "/" m)) (cat "/" (cat m ".nano")))
+    let bin: string = (cat RES (cat "/bin/semantic_" m))
+    let ctext: string = (cat RES (cat "/bin/semantic_" (cat m "_keepc.c")))
+    let mapping: string = (cat RES (cat "/MAPPING_" (cat m ".md")))
+    let mut bad: int = 0
+    if (!= (step (cat m "-source") (cat "test -s " nano)
+             (cat m "_01_source.txt")) 0) { set bad (+ bad 1) }
+    if (!= (step (cat m "-exe") (cat "test -x " bin)
+             (cat m "_02_exe.txt")) 0) { set bad (+ bad 1) }
+    if (!= (step (cat m "-ctext") (cat "test -s " ctext)
+             (cat m "_03_ctext.txt")) 0) { set bad (+ bad 1) }
+    if (!= (step (cat m "-mapping") (cat "test -s " mapping)
+             (cat m "_04_mapping.txt")) 0) { set bad (+ bad 1) }
+    if (!= (step (cat m "-no-emitter") (cat "grep -L emit_word " nano)
+             (cat m "_05_no_emitter.txt")) 0) { set bad (+ bad 1) }
+    if (!= (step (cat m "-shadows") (cat "grep -c '^shadow ' " nano)
+             (cat m "_06_shadows.txt")) 0) { set bad (+ bad 1) }
+    if (!= (step (cat m "-sha") (cat "sha256sum " nano)
+             (cat m "_07_sha.txt")) 0) { set bad (+ bad 1) }
+    return bad
+}
+shadow check_module {
+    assert (== (check_module "apunkt") 0)
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    (write LOGF "")
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        set bad (+ bad (check_module (at MODS i)))
+        set i (+ i 1)
+    }
+    if (!= (step "status" (cat "test -s " (cat RES "/compile_status.tsv"))
+             "08_status.txt") 0) { set bad (+ bad 1) }
+    if (!= (step "report" (cat "test -s " (cat RES "/REPORT.md"))
+             "09_report.txt") 0) { set bad (+ bad 1) }
+    (append LOGF (cat "BAD=" (cat (int_to_string bad) "\n")))
+    assert (== bad 0)
+    return 0
+}
+shadow main {
+    assert true
+}

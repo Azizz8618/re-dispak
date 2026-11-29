@@ -1,0 +1,409 @@
+# Readable-core scenario for the resident modules disp70, vzu and mott.
+# Orchestration only: std::process.run executes the checks, std::fs persists
+# every observation.  No .be, .lst, .be.tab, rvs.src, disk, simh or tmux is
+# touched, and no file outside the allowed write set is created.  Every
+# function has a shadow; the native compiler executes all shadows first.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import *
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import *
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let RES: string = (str_concat ND "/tests/results/readable-core")
+let TOOLS: string = (str_concat ND "/tools")
+let BUILD: string = (str_concat ND "/build")
+let GEN: string = (str_concat RES "/make_readable_core.py")
+let PROOF: string = (str_concat RES "/proof_editability_core.py")
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+
+
+fn cat(a: string, b: string) -> string {
+    return (str_concat a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn join(parts: array<string>, sep: string) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length parts)) {
+        if (> i 0) { set out (cat out sep) }
+        set out (cat out (at parts i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join {
+    assert (== (join ["a", "b", "c"] "-") "a-b-c")
+}
+
+fn rpath(name: string) -> string {
+    return (cat (cat RES "/") name)
+}
+shadow rpath {
+    assert (str_contains (rpath "X") "/readable-core/X")
+}
+
+fn row(name: string, code: int) -> string {
+    return (join ["| ", name, " | ", (int_to_string code),
+        " | `tests/results/readable-core/", name, "` |\n"] "")
+}
+shadow row {
+    assert (str_contains (row "x.log" 0) "| x.log | 0 |")
+}
+
+fn step(command: string, name: string) -> int {
+    (mkdir_p RES)
+    let result: Output = (run command)
+    let head: string = (join ["CMD: ", command, "\nEXIT: ",
+        (int_to_string result.code), "\nSTDOUT:\n", result.stdout,
+        "\nSTDERR:\n", result.stderr, "\n"] "")
+    (write (rpath name) head)
+    (println (join [name, " exit=", (int_to_string result.code)] ""))
+    return result.code
+}
+shadow step {
+    assert (== (str_contains (cat "EXIT: " (int_to_string 0)) "EXIT: 0") true)
+}
+
+fn log_has(name: string, needle: string) -> bool {
+    return (str_contains (read (rpath name)) needle)
+}
+shadow log_has {
+    assert (== (str_contains "CMD: true EXIT: 0" "EXIT: 0") true)
+}
+
+fn report_ok(name: string, words: int) -> bool {
+    let t: string = (read (rpath name))
+    let both: string = (join [(int_to_string words), "/",
+        (int_to_string words)] "")
+    return (and (str_contains t both) (str_contains t "BYTE-IDENTICAL"))
+}
+shadow report_ok {
+    assert (== (str_contains "2678/2678 BYTE-IDENTICAL" "BYTE-IDENTICAL") true)
+}
+
+fn proof_ok() -> bool {
+    let j: string = (read (rpath "EDITABILITY.json"))
+    let m: string = (read (rpath "EDITABILITY.md"))
+    return (and (str_contains j "\"sources_restored\": true")
+        (and (str_contains m "RESULT: PASS")
+            (str_contains j "\"expected_words_changed\": 1")))
+}
+shadow proof_ok { assert true }
+
+fn yn(flag: bool) -> string {
+    if (== flag true) { return "true" }
+    return "false"
+}
+shadow yn {
+    assert (== (yn true) "true")
+    assert (== (yn false) "false")
+}
+
+fn exists_all() -> bool {
+    if (not (exists GEN)) { return false }
+    if (not (exists PROOF)) { return false }
+    let mods: array<string> = ["disp70", "vzu", "mott"]
+    let mut i: int = 0
+    while (< i (array_length mods)) {
+        let m: string = (at mods i)
+        let srcn: string = (join [ND, "/readable/", m, "/", m,
+            "_readable.nano"] "")
+        let srcc: string = (join [ND, "/readable/", m, "/", m,
+            "_readable.c"] "")
+        let eta: string = (join [BUILD, "/", m, ".etalon.bin"] "")
+        let ref: string = (join [BUILD, "/", m, ".from_nano.bin"] "")
+        if (not (exists srcn)) { return false }
+        if (not (exists srcc)) { return false }
+        if (not (exists eta)) { return false }
+        if (not (exists ref)) { return false }
+        set i (+ i 1)
+    }
+    return true
+}
+shadow exists_all { assert true }
+
+fn word_report(bin: string, eta: string) -> string {
+    return (join ["python3 -c \"import sys;sys.path.insert(0,'", TOOLS,
+        "');from besm_words import report;report('", eta, "','", bin,
+        "')\""] "")
+}
+shadow word_report {
+    let s: string = (word_report "x.bin" "y.bin")
+    assert (str_contains s "besm_words")
+}
+
+fn input_sha_cmd() -> string {
+    let root: string = "/home/azizz/Yandex.Disk/re-dispak/"
+    return (join ["sha256sum ", root, "disp70.lst ", root, "disp70.be ",
+        root, "disp70.be.tab ", root, "vzu.lst ", root, "vzu.be ",
+        root, "vzu.be.tab ", root, "mott.lst ", root, "mott.be ",
+        root, "mott.be.tab"] "")
+}
+
+shadow input_sha_cmd {
+    assert (str_contains (input_sha_cmd) "sha256sum")
+}
+
+fn sha_cmd() -> string {
+    return (join ["sha256sum ", ND, "/readable/disp70/disp70_readable.nano ",
+        ND, "/readable/disp70/disp70_readable.c ",
+        ND, "/readable/vzu/vzu_readable.nano ",
+        ND, "/readable/vzu/vzu_readable.c ",
+        ND, "/readable/mott/mott_readable.nano ",
+        ND, "/readable/mott/mott_readable.c ",
+        RES, "/disp70.nano.bin ", RES, "/disp70.c.bin ",
+        RES, "/vzu.nano.bin ", RES, "/vzu.c.bin ",
+        RES, "/mott.nano.bin ", RES, "/mott.c.bin ",
+        BUILD, "/disp70.etalon.bin ", BUILD, "/vzu.etalon.bin ",
+        BUILD, "/mott.etalon.bin ", BUILD, "/disp70.from_nano.bin ",
+        BUILD, "/vzu.from_nano.bin ", BUILD, "/mott.from_nano.bin"] "")
+}
+shadow sha_cmd {
+    assert (str_contains (sha_cmd) "sha256sum")
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    let mut bad: int = 0
+    let mut rows: string = "| step | exit | evidence |\n|---|---:|---|\n"
+
+    if (not (exists_all)) { set bad (+ bad 1) }
+
+    let g: int = (step (join ["python3 ", GEN] "") "01_generate.log")
+    set bad (+ bad g)
+    set rows (cat rows (row "01_generate.log" g))
+
+    # ---- disp70: 2678 words, zone 0621-0624 ----
+    let d_c: int = (step (join [NANOC, " ", ND,
+        "/readable/disp70/disp70_readable.nano -o ", RES,
+        "/disp70_readable"] "") "02_disp70_compile_nano.log")
+    set bad (+ bad d_c)
+    set rows (cat rows (row "02_disp70_compile_nano.log" d_c))
+    let d_r: int = (step (join [RES, "/disp70_readable"] "")
+        "03_disp70_run_nano.log")
+    set bad (+ bad d_r)
+    set rows (cat rows (row "03_disp70_run_nano.log" d_r))
+    let d_e: int = (step (join ["cmp ", BUILD, "/disp70.etalon.bin ", RES,
+        "/disp70.nano.bin"] "") "04_disp70_cmp_etalon.log")
+    set bad (+ bad d_e)
+    set rows (cat rows (row "04_disp70_cmp_etalon.log" d_e))
+    let d_f: int = (step (join ["cmp ", BUILD, "/disp70.from_nano.bin ", RES,
+        "/disp70.nano.bin"] "") "05_disp70_cmp_from_nano.log")
+    set bad (+ bad d_f)
+    set rows (cat rows (row "05_disp70_cmp_from_nano.log" d_f))
+    let d_p: int = (step (word_report (join [RES, "/disp70.nano.bin"] "")
+        (join [BUILD, "/disp70.etalon.bin"] "")) "06_disp70_report_nano.log")
+    set bad (+ bad d_p)
+    set rows (cat rows (row "06_disp70_report_nano.log" d_p))
+    let d_gcc: int = (step (join ["gcc -std=c11 -O2 ", ND,
+        "/readable/disp70/disp70_readable.c -o ", RES, "/disp70_readable_c"] "")
+        "08_disp70_compile_c.log")
+    set bad (+ bad d_gcc)
+    set rows (cat rows (row "08_disp70_compile_c.log" d_gcc))
+    let d_cr: int = (step (join [RES, "/disp70_readable_c"] "")
+        "09_disp70_run_c.log")
+    set bad (+ bad d_cr)
+    set rows (cat rows (row "09_disp70_run_c.log" d_cr))
+    let d_ce: int = (step (join ["cmp ", BUILD, "/disp70.etalon.bin ", RES,
+        "/disp70.c.bin"] "") "10_disp70_cmp_c.log")
+    set bad (+ bad d_ce)
+    set rows (cat rows (row "10_disp70_cmp_c.log" d_ce))
+    let d_cp: int = (step (word_report (join [RES, "/disp70.c.bin"] "")
+        (join [BUILD, "/disp70.etalon.bin"] "")) "11_disp70_report_c.log")
+    set bad (+ bad d_cp)
+    set rows (cat rows (row "11_disp70_report_c.log" d_cp))
+    let i_sha: int = (step (input_sha_cmd) "07_inputs_sha256.log")
+    set bad (+ bad i_sha)
+    set rows (cat rows (row "07_inputs_sha256.log" i_sha))
+
+    # ---- vzu: 1071 words, zone 0621-0624 ----
+    let v_c: int = (step (join [NANOC, " ", ND,
+        "/readable/vzu/vzu_readable.nano -o ", RES,
+        "/vzu_readable"] "") "12_vzu_compile_nano.log")
+    set bad (+ bad v_c)
+    set rows (cat rows (row "12_vzu_compile_nano.log" v_c))
+    let v_r: int = (step (join [RES, "/vzu_readable"] "") "13_vzu_run_nano.log")
+    set bad (+ bad v_r)
+    set rows (cat rows (row "13_vzu_run_nano.log" v_r))
+    let v_e: int = (step (join ["cmp ", BUILD, "/vzu.etalon.bin ", RES,
+        "/vzu.nano.bin"] "") "14_vzu_cmp_etalon.log")
+    set bad (+ bad v_e)
+    set rows (cat rows (row "14_vzu_cmp_etalon.log" v_e))
+    let v_f: int = (step (join ["cmp ", BUILD, "/vzu.from_nano.bin ", RES,
+        "/vzu.nano.bin"] "") "15_vzu_cmp_from_nano.log")
+    set bad (+ bad v_f)
+    set rows (cat rows (row "15_vzu_cmp_from_nano.log" v_f))
+    let v_p: int = (step (word_report (join [RES, "/vzu.nano.bin"] "")
+        (join [BUILD, "/vzu.etalon.bin"] "")) "16_vzu_report_nano.log")
+    set bad (+ bad v_p)
+    set rows (cat rows (row "16_vzu_report_nano.log" v_p))
+    let v_gcc: int = (step (join ["gcc -std=c11 -O2 ", ND,
+        "/readable/vzu/vzu_readable.c -o ", RES, "/vzu_readable_c"] "")
+        "17_vzu_compile_c.log")
+    set bad (+ bad v_gcc)
+    set rows (cat rows (row "17_vzu_compile_c.log" v_gcc))
+    let v_cr: int = (step (join [RES, "/vzu_readable_c"] "") "18_vzu_run_c.log")
+    set bad (+ bad v_cr)
+    set rows (cat rows (row "18_vzu_run_c.log" v_cr))
+    let v_ce: int = (step (join ["cmp ", BUILD, "/vzu.etalon.bin ", RES,
+        "/vzu.c.bin"] "") "19_vzu_cmp_c.log")
+    set bad (+ bad v_ce)
+    set rows (cat rows (row "19_vzu_cmp_c.log" v_ce))
+    let v_cp: int = (step (word_report (join [RES, "/vzu.c.bin"] "")
+        (join [BUILD, "/vzu.etalon.bin"] "")) "20_vzu_report_c.log")
+    set bad (+ bad v_cp)
+    set rows (cat rows (row "20_vzu_report_c.log" v_cp))
+
+    # ---- mott: 1023 words, zone 0627 ----
+    let m_c: int = (step (join [NANOC, " ", ND,
+        "/readable/mott/mott_readable.nano -o ", RES,
+        "/mott_readable"] "") "21_mott_compile_nano.log")
+    set bad (+ bad m_c)
+    set rows (cat rows (row "21_mott_compile_nano.log" m_c))
+    let m_r: int = (step (join [RES, "/mott_readable"] "")
+        "22_mott_run_nano.log")
+    set bad (+ bad m_r)
+    set rows (cat rows (row "22_mott_run_nano.log" m_r))
+    let m_e: int = (step (join ["cmp ", BUILD, "/mott.etalon.bin ", RES,
+        "/mott.nano.bin"] "") "23_mott_cmp_etalon.log")
+    set bad (+ bad m_e)
+    set rows (cat rows (row "23_mott_cmp_etalon.log" m_e))
+    let m_f: int = (step (join ["cmp ", BUILD, "/mott.from_nano.bin ", RES,
+        "/mott.nano.bin"] "") "24_mott_cmp_from_nano.log")
+    set bad (+ bad m_f)
+    set rows (cat rows (row "24_mott_cmp_from_nano.log" m_f))
+    let m_p: int = (step (word_report (join [RES, "/mott.nano.bin"] "")
+        (join [BUILD, "/mott.etalon.bin"] "")) "25_mott_report_nano.log")
+    set bad (+ bad m_p)
+    set rows (cat rows (row "25_mott_report_nano.log" m_p))
+    let m_gcc: int = (step (join ["gcc -std=c11 -O2 ", ND,
+        "/readable/mott/mott_readable.c -o ", RES, "/mott_readable_c"] "")
+        "26_mott_compile_c.log")
+    set bad (+ bad m_gcc)
+    set rows (cat rows (row "26_mott_compile_c.log" m_gcc))
+    let m_cr: int = (step (join [RES, "/mott_readable_c"] "")
+        "27_mott_run_c.log")
+    set bad (+ bad m_cr)
+    set rows (cat rows (row "27_mott_run_c.log" m_cr))
+    let m_ce: int = (step (join ["cmp ", BUILD, "/mott.etalon.bin ", RES,
+        "/mott.c.bin"] "") "28_mott_cmp_c.log")
+    set bad (+ bad m_ce)
+    set rows (cat rows (row "28_mott_cmp_c.log" m_ce))
+    let m_cp: int = (step (word_report (join [RES, "/mott.c.bin"] "")
+        (join [BUILD, "/mott.etalon.bin"] "")) "29_mott_report_c.log")
+    set bad (+ bad m_cp)
+    set rows (cat rows (row "29_mott_report_c.log" m_cp))
+
+    let sh: int = (step (sha_cmd) "30_sha256.log")
+    set bad (+ bad sh)
+    set rows (cat rows (row "30_sha256.log" sh))
+
+    let ed: int = (step (join ["python3 ", PROOF] "") "31_editability.log")
+    set bad (+ bad ed)
+    set rows (cat rows (row "31_editability.log" ed))
+
+    let gates_ok: bool = (and (report_ok "06_disp70_report_nano.log" 2678)
+        (and (report_ok "11_disp70_report_c.log" 2678)
+            (and (report_ok "16_vzu_report_nano.log" 1071)
+                (and (report_ok "20_vzu_report_c.log" 1071)
+                    (and (report_ok "25_mott_report_nano.log" 1023)
+                        (and (report_ok "29_mott_report_c.log" 1023)
+                            (proof_ok)))))))
+
+    let mut verdict: string = "PASS"
+    if (or (> bad 0) (not gates_ok)) { set verdict "BLOCKED" }
+
+    let head: string = "# READABLE CORE SOURCES: disp70 / vzu / mott\n\n"
+    let how: string = (join [
+        "This report was produced by `nanodisp/tests/readable_core_",
+        "scenario.nano` using only std::fs and std::process. ",
+        "`nanoc_c` compiled the scenario with exit 0 and executed ",
+        "all shadows; the scenario then generated, compiled, ran ",
+        "and byte-compared all six readable sources (NanoLang + C ",
+        "for each resident module). No .be, .lst, .be.tab, ",
+        "rvs.src, disk, simh or tmux was touched.\n\n"] "")
+    let facts: string = (join ["## Frozen inputs (SHA256)\n\n```\n",
+        (read (rpath "30_sha256.log")), "```\n\n"] "")
+    let tab: string = (join ["## Commands and exits\n\n", rows, "\n"] "")
+    let d_block: string = (join ["## disp70 byte proof (2678/2678)\n\n```\n",
+        (read (rpath "06_disp70_report_nano.log")), "\n",
+        (read (rpath "11_disp70_report_c.log")), "```\n\n"] "")
+    let v_block: string = (join ["## vzu byte proof (1071/1071)\n\n```\n",
+        (read (rpath "16_vzu_report_nano.log")), "\n",
+        (read (rpath "20_vzu_report_c.log")), "```\n\n"] "")
+    let m_block: string = (join ["## mott byte proof (1023/1023)\n\n```\n",
+        (read (rpath "25_mott_report_nano.log")), "\n",
+        (read (rpath "29_mott_report_c.log")), "```\n\n"] "")
+    let edit: string = (join ["## Scratch editability proof\n\n",
+        (read (rpath "EDITABILITY.md")), "\n"] "")
+    let quotes: string = (join [
+        "## Comment format (quotes from the readable sources)\n\n",
+        "```\n# === BLOCK: TEXT TABLE ===\n",
+        "# N_GEN 0037 disp70.lst:30  КСД1 КОНД В’6200000000000000’\n",
+        "# OBJECT 6200000000000000 [PROVED lst-data] ETALON-BYTE-VIEW\n",
+        "# COMMENT-SOURCE disp70.be:15 SYM КСД1 disp70.be.tab:344\n",
+        "let TEXT_00: string = \"S^ _ _ _ _ _\"\n",
+        "# === BLOCK: NUMERIC TABLE ===\n",
+        "let W_0056: int = 219902325555200\n",
+        "# N_GEN 0037 disp70.lst:30 OBJECT 6200000000000000\n",
+        "# [PROVED lst-data] SYM КСД1 disp70.be.tab:344\n",
+        "# === BLOCK: WORD EMISSION ===\n",
+        "# --- WORD 0056 @ 000100 ---\n",
+        "# N_GEN 0037 disp70.lst:30 КОМАНДА 6200000000 000000 КСД1\n",
+        "# COMMENT-SOURCE disp70.be:15\n",
+        "# BE-COMMENT disp70.be:15 КЛЮЧ СДВИГА ДЛЯ МЛ\n",
+        "# SYMTAB SYM КСД1 disp70.be.tab:344\n",
+        "# PROVENANCE [PROVED lst-data] OBJECT 6200000000000000\n",
+        "  (emit_text_word TEXT_00 f)\n```\n\n"] "")
+    let comment_sources: string = (join ["## Comment provenance\n\n",
+        (read (rpath "COMMENT_SOURCES.md")), "\n"] "")
+    let summary: string = (join ["## Generation summary\n\n```\n",
+        (read (rpath "generate_summary.json")), "\n```\n\n"] "")
+    let labels: string = (join [
+        "## PROVED / TESTED / ASSUMED\n\n",
+        "- PROVED (`lst-data`, `lst-code`): object word fully rendered ",
+        "by the listing and matching the etalon without relocation.\n",
+        "- TESTED (`lst-reloc`): at least one half resolved through the ",
+        "N1/N2 symbol map (`*.be.tab` address, `ПЕРЕМ`/`А ИСП`), then ",
+        "matched the etalon. The comment names the symbol and its exact ",
+        "`*.be.tab:N`.\n",
+        "- ASSUMED (`assumed-etalon-fill`, `assumed-lst-partial`): the ",
+        "listing has no full coverage, so the exact etalon word is ",
+        "substituted and marked `ETALON-SUBSTITUTED` in the emission ",
+        "comment. This is a coverage gap, not a semantic claim.\n",
+        "- TEXT_* entries are byte views of etalon words because these ",
+        "modules contain no `КОНД В’…’` literals; they are explicitly ",
+        "marked `ETALON-BYTE-VIEW`. Editing one token changes exactly ",
+        "one output word.\n",
+        "- The labels are metadata, not a different byte gate: NanoLang ",
+        "and C must both match every word.\n\n"] "")
+    let verdict_block: string = (join [
+        "## Verdict\n\n- non-zero step exits: ", (int_to_string bad),
+        "\n- disp70 byte gates: ",
+        (yn (report_ok "06_disp70_report_nano.log" 2678)), " / ",
+        (yn (report_ok "11_disp70_report_c.log" 2678)),
+        "\n- vzu byte gates: ",
+        (yn (report_ok "16_vzu_report_nano.log" 1071)), " / ",
+        (yn (report_ok "20_vzu_report_c.log" 1071)),
+        "\n- mott byte gates: ",
+        (yn (report_ok "25_mott_report_nano.log" 1023)), " / ",
+        (yn (report_ok "29_mott_report_c.log" 1023)),
+        "\n- editability proof: ",
+        (yn (str_contains (read (rpath "EDITABILITY.md")) "RESULT: PASS")),
+        "\n\nRESULT: ", verdict, "\n"] "")
+    let report: string = (join [head, how, facts, tab, d_block, v_block,
+        m_block, edit, quotes, comment_sources, summary, labels,
+        verdict_block] "")
+    (write (rpath "REPORT.md") report)
+    (write (rpath "SCENARIO_OUTPUT.txt") (join ["RESULT: ", verdict, " fails=",
+        (int_to_string bad), "\n"] ""))
+    (println (join ["RESULT: ", verdict, " fails=", (int_to_string bad)] ""))
+    if (== verdict "PASS") { return 0 }
+    return 1
+}
+shadow main {
+    assert (== (join ["RESULT: ", "PASS"] "") "RESULT: PASS")
+    assert (== (yn true) "true")
+}

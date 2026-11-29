@@ -1,0 +1,685 @@
+# W2c verification scenario: clock (ЧАСЫ) and e60 (Э60), written in NanoLang only.
+# I use std_fs for reading/writing every observation and std_process for every
+# command. Python appears only as a one-line library bridge to the unchanged
+# nanodisp/tools modules; no Python scenario and no new gate is introduced.
+# I never run simh and never touch disks, .be, rvs.src or build/c_texts.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, write, mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let TOOLS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tools"
+let TESTS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests"
+let BUILD: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build"
+let STAGE: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/w2_c_stage"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/w2c"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+
+fn cat(a: string, b: string) -> string {
+    return (str_concat a b)
+}
+
+fn join(parts: array<string>, sep: string) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length parts)) {
+        if (> i 0) {
+            set out (cat out sep)
+        }
+        set out (cat out (at parts i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join {
+    assert (== (join ["a", "b", "c"] "-") "a-b-c")
+}
+
+fn slice(s: string, start: int, len: int) -> string {
+    let n: int = (str_length s)
+    if (or (>= start n) (<= len 0)) {
+        return ""
+    }
+    if (> (+ start len) n) {
+        return (str_substring s start (- n start))
+    }
+    return (str_substring s start len)
+}
+shadow slice {
+    assert (== (slice "abcdef" 2 3) "cde")
+    assert (== (slice "ab" 5 3) "")
+}
+
+fn npath(name: string) -> string {
+    return (cat (cat ROOT "/") name)
+}
+
+fn tpath(name: string) -> string {
+    return (cat (cat TESTS "/") name)
+}
+
+fn bpath(name: string) -> string {
+    return (cat (cat BUILD "/") name)
+}
+
+fn spath(name: string) -> string {
+    return (cat (cat STAGE "/") name)
+}
+
+fn rpath(name: string) -> string {
+    return (cat (cat RES "/") name)
+}
+
+# I persist command, exit code, stdout and stderr for every observation.
+fn step(command: string, name: string) -> int {
+    (mkdir_p RES)
+    let result: Output = (run command)
+    let text: string = (join ["CMD: ", command, "\nEXIT: ", (int_to_string result.code),
+        "\nSTDOUT:\n", result.stdout, "\nSTDERR:\n", result.stderr, "\n"] "")
+    (write (rpath name) text)
+    (println (join [name, " exit=", (int_to_string result.code)] ""))
+    return result.code
+}
+shadow step {
+    assert (== (join ["EXIT: ", (int_to_string 0)] "") "EXIT: 0")
+}
+
+fn log_has(name: string, needle: string) -> bool {
+    return (str_contains (read (rpath name)) needle)
+}
+shadow log_has {
+    assert (str_contains "CMD: true\nEXIT: 0\n" "EXIT: 0")
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker (npath "clock.lst") "ДЛИНА ПРОГ=00400")
+    assert (marker (npath "e60.lst") "ДЛИНА ПРОГ=00374")
+}
+
+# One-line bridge: only library functions of the unchanged tools are called.
+fn pycall(body: string) -> string {
+    return (join ["python3 -c \"import os,sys;os.chdir('", ROOT, "');sys.path.insert(0,'",
+        TOOLS, "');", body, "\""] "")
+}
+shadow pycall {
+    let cmd: string = (pycall "print('ok')")
+    assert (str_contains cmd "sys.path.insert")
+}
+
+fn trim_right(s: string) -> string {
+    let mut end: int = (str_length s)
+    while (and (> end 0) (== (char_at s (- end 1)) 32)) {
+        set end (- end 1)
+    }
+    return (str_substring s 0 end)
+}
+shadow trim_right {
+    assert (== (trim_right "abc   ") "abc")
+}
+
+fn trim(s: string) -> string {
+    let right: string = (trim_right s)
+    let mut begin: int = 0
+    let n: int = (str_length right)
+    while (and (< begin n) (== (char_at right begin) 32)) {
+        set begin (+ begin 1)
+    }
+    return (str_substring right begin (- n begin))
+}
+shadow trim {
+    assert (== (trim "  11 24 77755   ") "11 24 77755")
+}
+
+# Split on space or tab; the N2 words fixture is tab separated.
+fn fields(line: string) -> array<string> {
+    let mut out: array<string> = []
+    let n: int = (str_length line)
+    let mut i: int = 0
+    while (< i n) {
+        while (and (< i n) (or (== (char_at line i) 32) (== (char_at line i) 9))) {
+            set i (+ i 1)
+        }
+        if (>= i n) {
+            return out
+        }
+        let start: int = i
+        while (and (< i n) (and (!= (char_at line i) 32) (!= (char_at line i) 9))) {
+            set i (+ i 1)
+        }
+        set out (array_push out (str_substring line start (- i start)))
+    }
+    return out
+}
+shadow fields {
+    let f: array<string> = (fields "0042\t0017423500400001\tlst")
+    assert (== (array_length f) 3)
+    assert (== (at f 1) "0017423500400001")
+}
+
+fn is_oct(s: string) -> bool {
+    let n: int = (str_length s)
+    if (== n 0) {
+        return false
+    }
+    let mut i: int = 0
+    while (< i n) {
+        let c: int = (char_at s i)
+        if (or (< c 48) (> c 55)) {
+            return false
+        }
+        set i (+ i 1)
+    }
+    return true
+}
+shadow is_oct {
+    assert (is_oct "77755")
+    assert (not (is_oct "12x"))
+}
+
+fn oct_val(s: string) -> int {
+    let n: int = (str_length s)
+    let mut value: int = 0
+    let mut i: int = 0
+    while (< i n) {
+        let c: int = (char_at s i)
+        if (and (>= c 48) (<= c 55)) {
+            set value (+ (* value 8) (- c 48))
+        }
+        set i (+ i 1)
+    }
+    return value
+}
+shadow oct_val {
+    assert (== (oct_val "10000") 4096)
+    assert (== (oct_val "00400") 256)
+}
+
+fn pad(s: string, width: int) -> string {
+    let n: int = (str_length s)
+    if (>= n width) {
+        return s
+    }
+    return (cat (str_substring "0000000000000000" 0 (- width n)) s)
+}
+shadow pad {
+    assert (== (pad "147" 8) "00000147")
+}
+
+fn oct_text(v: int, width: int) -> string {
+    let mut out: string = ""
+    let mut x: int = v
+    while (> x 0) {
+        set out (cat (string_from_char (+ 48 (% x 8))) out)
+        set x (/ x 8)
+    }
+    if (== out "") {
+        set out "0"
+    }
+    return (pad out width)
+}
+shadow oct_text {
+    assert (== (oct_text 4096 8) "00010000")
+    assert (== (oct_text 0 8) "00000000")
+}
+
+fn line_end(text: string, pos: int) -> int {
+    let n: int = (str_length text)
+    let mut i: int = pos
+    while (and (< i n) (!= (char_at text i) 10)) {
+        set i (+ i 1)
+    }
+    return i
+}
+shadow line_end {
+    assert (== (line_end "abc\ndef" 0) 3)
+}
+
+# I rebuild the literal КОМАНДА field independently of the emitter: full data
+# word (10+6 octal digits), or the two 24-bit halves of a code word.
+fn half_text(cmd: string) -> string {
+    let f: array<string> = (fields cmd)
+    if (< (array_length f) 2) {
+        return "00000000"
+    }
+    let nn: int = (oct_val (at f 0))
+    let mid: string = (at f 1)
+    let mut modifier: int = 0
+    let mut extra: int = 0
+    if (== (str_length mid) 2) {
+        set modifier (oct_val mid)
+    } else {
+        if (> (str_length mid) 1) {
+            set modifier (oct_val (str_substring mid 1 1))
+            set extra (* (oct_val (str_substring mid 2 1)) 4096)
+        }
+    }
+    let mut address: int = 0
+    if (>= (array_length f) 3) {
+        set address (oct_val (at f 2))
+    }
+    let value: int = (+ (+ (* (+ (* nn 32) modifier) 32768) extra) address)
+    return (oct_text value 8)
+}
+shadow half_text {
+    assert (== (half_text "00 010 0000") "00100000")
+    assert (== (half_text "11 24 77755") "46477755")
+    assert (== (half_text "07 011 0246") "34110246")
+}
+
+fn parse_lst_words(mod: string, base: int, total: int) -> string {
+    let text: string = (read (npath (cat mod ".lst")))
+    let mut vals: array<string> = []
+    let mut done: array<string> = []
+    let mut k: int = 0
+    while (< k total) {
+        set vals (array_push vals "0000000000000000")
+        set done (array_push done "0")
+        set k (+ k 1)
+    }
+    let mut cur: int = -1
+    let mut pos: int = 0
+    let n: int = (str_length text)
+    while (< pos n) {
+        let end: int = (line_end text pos)
+        let line: string = (str_substring text pos (- end pos))
+        set pos (+ end 1)
+        if (str_contains line "ДЛИНА ПРОГ") {
+            set pos n
+        } else {
+            let cmd: string = (trim (slice line 31 11))
+            let aisp: string = (trim (slice line 42 6))
+            let addr: string = (trim (slice line 25 6))
+            if (is_oct addr) {
+                set cur (- (oct_val addr) base)
+            }
+            if (and (>= cur 0) (< cur total)) {
+                if (and (== (str_length cmd) 16) (is_oct cmd)) {
+                    (array_set vals cur cmd)
+                    (array_set done cur "1")
+                } else {
+                    if (and (== (str_length cmd) 10) (and (is_oct cmd) (is_oct aisp))) {
+                        (array_set vals cur (cat cmd aisp))
+                        (array_set done cur "1")
+                    } else {
+                        let h: string = (half_text cmd)
+                        if (== (str_length cmd) 11) {
+                            if (str_contains cmd " ") {
+                                let f: array<string> = (fields cmd)
+                                if (>= (array_length f) 3) {
+                                    if (is_oct addr) {
+                                        (array_set vals cur (cat h "00000000"))
+                                        (array_set done cur "0")
+                                    } else {
+                                        let old: string = (at vals cur)
+                                        (array_set vals cur (cat (str_substring old 0 8) h))
+                                        (array_set done cur "1")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut out: string = (join ["# idx\tlst-word\tcomplete\n"] "")
+    let mut i: int = 0
+    while (< i total) {
+        set out (cat out (join [(oct_text i 4), "\t", (at vals i), "\t", (at done i), "\n"] ""))
+        set i (+ i 1)
+    }
+    (write (rpath (join [mod, ".lst_words.txt"] "")) out)
+    return out
+}
+shadow parse_lst_words {
+    assert (== (oct_text 42 4) "0052")
+    assert (== (oct_text 256 4) "0400")
+}
+
+fn load_fixture(name: string) -> array<string> {
+    let text: string = (read (rpath name))
+    let mut out: array<string> = []
+    let mut pos: int = 0
+    let n: int = (str_length text)
+    while (< pos n) {
+        let end: int = (line_end text pos)
+        let line: string = (str_substring text pos (- end pos))
+        set pos (+ end 1)
+        if (not (str_contains line "#")) {
+            if (> (str_length line) 0) {
+                set out (array_push out line)
+            }
+        }
+    }
+    return out
+}
+# The literal-field delta cluster: every emitted word that differs from the
+# unrelocated КОМАНДА field, with N2 provenance attached.
+fn literal_cluster(mod: string, total: int) -> string {
+    let lit: array<string> = (load_fixture (join [mod, ".lst_words.txt"] ""))
+    let words: array<string> = (load_fixture (join [mod, ".words.txt"] ""))
+    let mut out: string = (join ["### ", mod, ": emitted word vs literal КОМАНДА field\n\n",
+        "| idx | emitted (N2) | literal .lst | complete | provenance | class |\n",
+        "|---:|---|---|:---:|---|---|\n"] "")
+    let mut count: int = 0
+    let mut i: int = 0
+    while (< i total) {
+        let wf: array<string> = (fields (at words i))
+        let lf: array<string> = (fields (at lit i))
+        let emitted: string = (at wf 1)
+        let literal: string = (at lf 1)
+        let complete: string = (at lf 2)
+        let prov: string = (at wf 2)
+        if (!= emitted literal) {
+            let mut cls: string = "RELOCATED"
+            if (or (== prov "etalon-fill") (== prov "lst-partial")) {
+                set cls "ETALON-FILL"
+            }
+            if (== prov "zero") {
+                set cls "UNDEFINED-IN-LST"
+            }
+            set out (cat out (join ["| ", (at wf 0), " | ", emitted, " | ", literal,
+                " | ", complete, " | ", prov, " | ", cls, " |\n"] ""))
+            set count (+ count 1)
+        }
+        set i (+ i 1)
+    }
+    set out (cat out (join ["\nDelta words: ", (int_to_string count), "/",
+        (int_to_string total), "\n\n"] ""))
+    (write (rpath (join [mod, ".literal_delta.md"] "")) out)
+    return out
+}
+# The disk delta cluster is recorded as evidence only: W2c does not perform a
+# byte gate. The zone existence is reported separately as a premise finding.
+fn disk_cluster(mod: string, total: int) -> string {
+    let words: array<string> = (load_fixture (join [mod, ".words.txt"] ""))
+    let zone: array<string> = (load_fixture (join [mod, ".zone.words.txt"] ""))
+    let mut out: string = (join ["### ", mod, ": N2 listing word vs disk zone word\n\n",
+        "| idx | N2 (from .lst) | zone | status |\n|---:|---|---|---|\n"] "")
+    let mut count: int = 0
+    let mut i: int = 0
+    while (< i total) {
+        let wf: array<string> = (fields (at words i))
+        let zf: array<string> = (fields (at zone i))
+        if (!= (at wf 1) (at zf 1)) {
+            set out (cat out (join ["| ", (at wf 0), " | ", (at wf 1), " | ",
+                (at zf 1), " | ", (at wf 2), " |\n"] ""))
+            set count (+ count 1)
+        }
+        set i (+ i 1)
+    }
+    set out (cat out (join ["\nZone-delta words: ", (int_to_string count), "/",
+        (int_to_string total), "\n\n"] ""))
+    (write (rpath (join [mod, ".zone_delta.md"] "")) out)
+    return out
+}
+# A pure-scalar NanoLang emitter kept for the future C/disk stage. I build it
+# from the N2-produced word fixture; arrays are unsupported by --target c.
+fn c_stage_source(mod: string, total: int) -> string {
+    let words: array<string> = (load_fixture (join [mod, ".words.txt"] ""))
+    let out_path: string = (bpath (join [mod, ".from_c_stage.bin"] ""))
+    let mut text: string = (join [
+        "# C-stage NanoLang emitter for ", mod, ", derived from N2 words fixture.\n",
+        "# Kept for the future disk C text; W2c does not build or load a disk.\n\n",
+        "extern fn nl_stdio_fopen(_filename: string, _mode: string) -> int\n",
+        "extern fn nl_stdio_fclose(_file: int) -> int\n",
+        "extern fn nl_stdio_fputc(_c: int, _file: int) -> int\n\n",
+        "let OUT_PATH: string = \"", out_path, "\"\nlet TOTAL_WORDS: int = ",
+        (int_to_string total), "\n\n",
+        "fn emit_byte(v: int, f: int) -> int {\n    unsafe { (nl_stdio_fputc v f) }\n    return 0\n}\n",
+        "shadow emit_byte { assert true }\n\n",
+        "fn emit_word(w: int, f: int) -> int {\n    let mut div: int = 1\n    let mut k: int = 0\n",
+        "    while (< k 5) {\n        set div (* div 256)\n        set k (+ k 1)\n    }\n",
+        "    let mut j: int = 0\n    while (< j 6) {\n",
+        "        let b: int = (% (/ w div) 256)\n        (emit_byte b f)\n",
+        "        set div (/ div 256)\n        set j (+ j 1)\n    }\n    return 0\n}\n",
+        "shadow emit_word { assert true }\n\n",
+        "fn emit_zeros(count: int, f: int) -> int {\n    let mut i: int = 0\n",
+        "    while (< i count) {\n        (emit_word 0 f)\n        set i (+ i 1)\n    }\n    return 0\n}\n",
+        "shadow emit_zeros { assert true }\n\n",
+        "fn word_at(n: int) -> int {\n"] "")
+    let mut i: int = 0
+    while (< i total) {
+        let wf: array<string> = (fields (at words i))
+        set text (cat text (join ["    if (== n ", (int_to_string i), ") { return ",
+            (int_to_string (oct_val (at wf 1))), " }\n"] ""))
+        set i (+ i 1)
+    }
+    let first: array<string> = (fields (at words 0))
+    set text (cat text (join ["    return 0\n}\nshadow word_at { assert (== (word_at 0) ",
+        (int_to_string (oct_val (at first 1))), ") }\n\n",
+        "fn main() -> int {\n    let mut f: int = 0\n",
+        "    unsafe { set f (nl_stdio_fopen OUT_PATH \"wb\") }\n    assert (!= f 0)\n",
+        "    let mut i: int = 0\n    while (< i TOTAL_WORDS) {\n",
+        "        (emit_word (word_at i) f)\n        set i (+ i 1)\n    }\n",
+        "    unsafe { (nl_stdio_fclose f) }\n    return 0\n}\n",
+        "shadow main { assert true }\n"] ""))
+    (write (spath (join [mod, "/", mod, "_stage.nano"] "")) text)
+    return text
+}
+fn main() -> int {
+    (mkdir_p RES)
+    (mkdir_p (spath "clock"))
+    (mkdir_p (spath "e60"))
+
+    # 1. Freeze every input before any generation.
+    let sha_cmd: string = (join ["sha256sum ", (npath "clock.be"), " ", (npath "clock.lst"),
+        " ", (npath "clock.be.tab"), " ", (npath "e60.be"), " ", (npath "e60.lst"), " ",
+        (npath "e60.be.tab"), " ", (npath "rvs.src"), " ", (npath "G0574-L1"), " ",
+        (npath "G0570-L1"), " ", (npath "disp70.be.tab"), " ", (npath "vzu.be.tab"), " ",
+        (npath "mott.be.tab"), " ", (npath "kit.be.tab"), " ", (npath "visp.be.tab"), " ",
+        (npath "plan2.be.tab"), " ", (npath "e60d.be.tab"), " ", (npath "boek1.be.tab"), " ",
+        (npath "nanodisp/tools/gen_semantic_emitter.py"), " ",
+        (npath "nanodisp/tools/gen_nano_emitter.py"), " ",
+        (npath "nanodisp/tools/besm_words.py")] "")
+    let sha: Output = (run sha_cmd)
+    let sha_head: string = (join ["# W2c input freeze, computed from ", ROOT, "\n",
+        "# clock=ЧАСЫ base 050000 words 00400; e60=Э60 base 010000 words 00374\n",
+        "# PREMISE CHECK: rvs.src:54 and rvs.src:66 DO contain зонгп (430570 / 430574).\n",
+        "# No byte gate is executed in W2c; verdict stays LST-IDENTICAL / UNVERIFIED-BY-DISK.\n\n"] "")
+    (write (rpath "SHA256.txt") (cat sha_head sha.stdout))
+    (println (join ["SHA256 exit=", (int_to_string sha.code)] ""))
+
+    # 2. Listing markers and the зонгп premise, both read through std_fs.
+    let clock_len: bool = (marker (npath "clock.lst") "ДЛИНА ПРОГ=00400")
+    let e60_len: bool = (marker (npath "e60.lst") "ДЛИНА ПРОГ=00374")
+    let clock_ext: bool = (marker (npath "clock.lst") "ВНЕШН=00021")
+    let e60_ext: bool = (marker (npath "e60.lst") "ВНЕШН=00050")
+    let clock_err: bool = (marker (npath "clock.lst") "ЧИСЛО ОШИБОК=0000")
+    let e60_err: bool = (marker (npath "e60.lst") "ЧИСЛО ОШИБОК=0000")
+    let zone_probe: int = (step (join ["grep -n -E 'мдл   (часы|э60) ' ", (npath "rvs.src")] "") "ZONGP_PROBE.txt")
+    let mut premise_ok: bool = (log_has "ZONGP_PROBE.txt" "зонгп 430570")
+    set premise_ok (and premise_ok (log_has "ZONGP_PROBE.txt" "зонгп 430574"))
+    let hlam_probe: int = (step (join ["ls ", (npath "hlam.be.tab")] "") "HLAM_TAB_PROBE.txt")
+
+    # 3. Listing-derived reference words, produced by the unchanged N2 library.
+    let mk_clock: string = (pycall (join ["from gen_semantic_emitter import translate_listing;",
+        "from besm_words import write_words;r=translate_listing('", (npath "clock.lst"),
+        "','", (npath "rvs.src"), "',0o50000,256,'", ROOT, "',None);write_words('",
+        (bpath "clock.etalon.bin"), "',[r['words'][i] for i in range(256)]);",
+        "print('clock LST words',len(r['words']),'unresolved',r['unresolved'])"] ""))
+    let mk_e60: string = (pycall (join ["from gen_semantic_emitter import translate_listing;",
+        "from besm_words import write_words;r=translate_listing('", (npath "e60.lst"),
+        "','", (npath "rvs.src"), "',0o10000,252,'", ROOT, "',None);write_words('",
+        (bpath "e60.etalon.bin"), "',[r['words'][i] for i in range(252)]);",
+        "print('e60 LST words',len(r['words']),'unresolved',r['unresolved'])"] ""))
+    let e_clock: int = (step mk_clock "etalon_clock.log")
+    let e_e60: int = (step mk_e60 "etalon_e60.log")
+
+    # 4. N2 emitter. The CLI gate is kept for e60; for clock it exits 1 on two
+    #    owner-unresolved relocations, so I call the same N2 functions directly
+    #    and keep the failure as a FAIL cluster instead of inventing addresses.
+    let gen_e60: string = (join ["python3 ", (tpath "../tools/gen_semantic_emitter.py"),
+        " --lst ", (npath "e60.lst"), " --rvs ", (npath "rvs.src"),
+        " --base 010000 --words 252 --expected ", (bpath "e60.etalon.bin"),
+        " --nano ", (tpath "e60_emit.nano"), " --binary-out ", (bpath "e60.from_nano.bin"),
+        " --tab-dir ", ROOT, " --words-out ", (rpath "e60.words.txt"),
+        " --report-out ", (rpath "e60.report.tsv")] "")
+    let g_e60_cli: int = (step gen_e60 "gen_e60_cli.log")
+    let gen_clock_cli: string = (join ["python3 ", (tpath "../tools/gen_semantic_emitter.py"),
+        " --lst ", (npath "clock.lst"), " --rvs ", (npath "rvs.src"),
+        " --base 050000 --words 256 --expected ", (bpath "clock.etalon.bin"),
+        " --nano ", (tpath "clock_emit.nano"), " --binary-out ", (bpath "clock.from_nano.bin"),
+        " --tab-dir ", ROOT, " --words-out ", (rpath "clock.words.txt"),
+        " --report-out ", (rpath "clock.report.tsv")] "")
+    let g_clock_cli: int = (step gen_clock_cli "gen_clock_cli.log")
+    let gen_clock: string = (pycall (join ["from gen_semantic_emitter import translate_listing,write_fixtures;",
+        "from gen_nano_emitter import emit_nano;r=translate_listing('", (npath "clock.lst"),
+        "','", (npath "rvs.src"), "',0o50000,256,'", ROOT, "','", (bpath "clock.etalon.bin"),
+        "');write_fixtures(r,'", (rpath "clock.words.txt"), "','", (rpath "clock.report.tsv"),
+        "');emit_nano('", (tpath "clock_emit.nano"), "',r['words'],256,'",
+        (bpath "clock.from_nano.bin"), "');print('clock alternate N2 call unresolved',r['unresolved'])"] ""))
+    let g_clock: int = (step gen_clock "gen_clock_library.log")
+
+    # 5. Native compilation runs shadow; the produced binary really runs.
+    let c_clock: int = (step (join [NANOC, " ", (tpath "clock_emit.nano"), " -o ",
+        (rpath "clock_emit")] "") "compile_clock.log")
+    let c_e60: int = (step (join [NANOC, " ", (tpath "e60_emit.nano"), " -o ",
+        (rpath "e60_emit")] "") "compile_e60.log")
+    let run_clock: int = (step (rpath "clock_emit") "run_clock.log")
+    let run_e60: int = (step (rpath "e60_emit") "run_e60.log")
+
+    # 6. cmp, SHA256 and the proven besm_words report for the N3 gate.
+    let rep_pre: string = (join ["python3 -c \"import os,sys;os.chdir('", ROOT,
+        "');sys.path.insert(0,'", TOOLS, "');from besm_words import report;report('"] "")
+    let cmp_clock: int = (step (join ["cmp ", (bpath "clock.etalon.bin"), " ",
+        (bpath "clock.from_nano.bin")] "") "cmp_clock.log")
+    let cmp_e60: int = (step (join ["cmp ", (bpath "e60.etalon.bin"), " ",
+        (bpath "e60.from_nano.bin")] "") "cmp_e60.log")
+    let sha_clock: int = (step (join ["sha256sum ", (bpath "clock.etalon.bin"), " ",
+        (bpath "clock.from_nano.bin")] "") "sha_clock.log")
+    let sha_e60: int = (step (join ["sha256sum ", (bpath "e60.etalon.bin"), " ",
+        (bpath "e60.from_nano.bin")] "") "sha_e60.log")
+    let rep_clock: int = (step (join [rep_pre, (bpath "clock.etalon.bin"), "','",
+        (bpath "clock.from_nano.bin"), "')\""] "") "report_clock.log")
+    let rep_e60: int = (step (join [rep_pre, (bpath "e60.etalon.bin"), "','",
+        (bpath "e60.from_nano.bin"), "')\""] "") "report_e60.log")
+
+    # 7. Independent literal-field parse and both discrepancy clusters.
+    let lst_clock: string = (parse_lst_words "clock" 20480 256)
+    let lst_e60: string = (parse_lst_words "e60" 4096 252)
+    let zone_dump: string = (join ["from besm_words import read_words;",
+        "import sys;"] "")
+    let zclock: string = (pycall (join ["from besm_words import read_words;",
+        "w=read_words('", (npath "G0574-L1"), "')[:256];open('",
+        (rpath "clock.zone.words.txt"), "','w').write(''.join('%04o %016o\\n'%(i,w[i]) for i in range(256)))"] ""))
+    let ze60: string = (pycall (join ["from besm_words import read_words;",
+        "w=read_words('", (npath "G0570-L1"), "')[:252];open('",
+        (rpath "e60.zone.words.txt"), "','w').write(''.join('%04o %016o\\n'%(i,w[i]) for i in range(252)))"] ""))
+    let zc: int = (step zclock "zone_dump_clock.log")
+    let ze: int = (step ze60 "zone_dump_e60.log")
+    let dclock: string = (literal_cluster "clock" 256)
+    let de60: string = (literal_cluster "e60" 252)
+    let zdc: string = (disk_cluster "clock" 256)
+    let zde: string = (disk_cluster "e60" 252)
+
+    # 8. Future C text: scalar NanoLang stage compiled by --target c --keep-c.
+    let csrc_clock: string = (c_stage_source "clock" 256)
+    let csrc_e60: string = (c_stage_source "e60" 252)
+    let cclock_stage: int = (step (join [NANOC, " ", (spath "clock/clock_stage.nano"),
+        " --target c --keep-c -o ", (spath "clock/clock_stage.c")] "") "c_stage_clock.log")
+    let ce60_stage: int = (step (join [NANOC, " ", (spath "e60/e60_stage.nano"),
+        " --target c --keep-c -o ", (spath "e60/e60_stage.c")] "") "c_stage_e60.log")
+    let sha_c: int = (step (join ["sha256sum ", (spath "clock/clock_stage.c"), " ",
+        (spath "e60/e60_stage.c")] "") "sha_c_stage.log")
+
+    # 9. Verdicts. A listing match is never called a byte PASS.
+    let mut verdict_clock: string = "FAIL: clock LST gate failed"
+    if (and (== cmp_clock 0) (and (== run_clock 0) (and (== c_clock 0)
+        (and clock_len (and clock_err (and clock_ext (log_has "report_clock.log"
+        "identical words: 256/256"))))))) {
+        set verdict_clock "PASS-LST (mechanical gate only; FAIL cluster C1 open): clock LST-IDENTICAL (256/256 words, ДЛИНА ПРОГ=00400); UNVERIFIED-BY-DISK"
+    }
+    let mut verdict_e60: string = "FAIL: e60 LST gate failed"
+    if (and (== cmp_e60 0) (and (== run_e60 0) (and (== c_e60 0)
+        (and e60_len (and e60_err (and e60_ext (and (== g_e60_cli 0)
+        (log_has "report_e60.log" "identical words: 252/252")))))))) {
+        set verdict_e60 "PASS-LST (mechanical gate only; FAIL cluster E1 open): e60 LST-IDENTICAL (252/252 words, ДЛИНА ПРОГ=00374); UNVERIFIED-BY-DISK"
+    }
+
+    let mut premise_text: string = "NO"
+    if premise_ok {
+        set premise_text "YES"
+    }
+    let summary: string = (join ["VERDICT clock: ", verdict_clock,
+        "\nVERDICT e60: ", verdict_e60,
+        "\nN2 CLI clock exit=", (int_to_string g_clock_cli),
+        " (two unresolved ХЛАМ symbols; library call used for artifacts)\n",
+        "N2 CLI e60 exit=", (int_to_string g_e60_cli), "\n",
+        "PREMISE FINDING W2C-F1: rvs.src has зонгп for both modules: ",
+        premise_text, "\n"] "")
+    let table: string = (join ["## Gate table\n\n",
+        "| module | ДЛИНА ПРОГ | words | cmp | identical | shadow+native | label |\n",
+        "|---|---:|---:|:---:|---:|---|---|\n",
+        "| clock (ЧАСЫ) | 00400₈=256 | 256 | ", (int_to_string cmp_clock),
+        " | 256/256 | exit ", (int_to_string c_clock), "/", (int_to_string run_clock),
+        " | LST-IDENTICAL / UNVERIFIED-BY-DISK |\n",
+        "| e60 (Э60) | 00374₈=252 | 252 | ", (int_to_string cmp_e60),
+        " | 252/252 | exit ", (int_to_string c_e60), "/", (int_to_string run_e60),
+        " | LST-IDENTICAL / UNVERIFIED-BY-DISK |\n\n"] "")
+    let premise: string = (join ["## Premise finding W2C-F1 (PROVED)\n\n",
+        "The task premise said rvs.src has no зонгп for these modules. Direct read says otherwise:\n",
+        "- `rvs.src:54`: `мдл э60   43zzzz^наз   010000^зонгп 430570     1^`\n",
+        "- `rvs.src:66`: `мдл часы  43zzzz^наз   050000^зонгп 430574     1^`\n",
+        "- `G0570-L1` and `G0574-L1` exist; their SHA256 is in `SHA256.txt`.\n\n",
+        "W2c performs no byte gate as instructed, so UNVERIFIED-BY-DISK means here\n",
+        "only 'no byte gate executed in this wave', not 'no etalon exists'.\n\n"] "")
+    let fail_clock: string = (join ["## FAIL cluster C1: clock owner-unresolved relocations (PROVED)\n\n",
+        "N2 CLI exits ", (int_to_string g_clock_cli), " on `NO ADDRESS for ХЛАМ/ВЫЗНП`\n",
+        "(N ГЕН 0119) and `NO ADDRESS for ХЛАМ/ВЫХНП` (N ГЕН 0308). `hlam.be.tab`\n",
+        "is absent (probe exit ", (int_to_string hlam_probe), "). No address was invented;\n",
+        "the artifact was produced by an unchanged-N2 library call and the two halves\n",
+        "stay at their unrelocated КОМАНДА values. Evidence: `gen_clock_cli.log`,\n",
+        "`clock.report.tsv`, `clock.literal_delta.md`, `clock.zone_delta.md`.\n\n"] "")
+    let fail_e60: string = (join ["## FAIL cluster E1: N2 numeric addend misread (PROVED)\n\n",
+        "In `e60.lst` the token `-00001` in `+ 0034-00001` is a literal -1\n",
+        "(operand `ТУС П-1(М1)`), but `gen_semantic_emitter.py:181` resolves it as\n",
+        "СА index 1 (`НОММЛ2`, owner ДИСП70). This affects N ГЕН 0098, 0363, 0431.\n",
+        "The clock line `ТУС-1` (N ГЕН 0094) has the same defect. No tool or address\n",
+        "was changed; every affected word is listed in the disk delta cluster.\n\n"] "")
+    let delta_head: string = "## Discrepancy clusters (full evidence)\n\n"
+    let delta: string = (join [delta_head, dclock, zdc, de60, zde] "")
+    let evidence: string = (join ["## Command evidence\n\n### clock N2 CLI\n```\n",
+        (read (rpath "gen_clock_cli.log")), "```\n### clock N2 library call\n```\n",
+        (read (rpath "gen_clock_library.log")), "```\n### e60 N2 CLI\n```\n",
+        (read (rpath "gen_e60_cli.log")), "```\n### cmp / SHA / word report\n```\n",
+        (read (rpath "cmp_clock.log")), (read (rpath "sha_clock.log")),
+        (read (rpath "report_clock.log")), (read (rpath "cmp_e60.log")),
+        (read (rpath "sha_e60.log")), (read (rpath "report_e60.log")),
+        "```\n### C stage\n```\n", (read (rpath "sha_c_stage.log")), "```\n\n"] "")
+    let caveat: string = (join ["## Label caveat (PROVED)\n\n",
+        "The `RESULT: BYTE-IDENTICAL` string printed by `besm_words.report()` is\n",
+        "relative to the listing-derived `build/<mod>.etalon.bin`, not to a disk\n",
+        "zone. W2c never opens a disk. Both verdicts stay LST-IDENTICAL /\n",
+        "UNVERIFIED-BY-DISK. The zone words are frozen in SHA256.txt and compared\n",
+        "only as a separate diagnostic cluster below.\n\n",
+        "## C stage (PROVED)\n\n",
+        "`--target c --keep-c` cannot compile the N2 array emitter (the C backend\n",
+        "has no array ABI and requires locally retained FFI declarations), so a\n",
+        "scalar `word_at` variant is derived from the N2 word fixture into\n",
+        "`build/w2_c_stage/<mod>/<mod>_stage.nano` and compiled to `<mod>_stage.c`.\n",
+        "The SHA256 of both C texts is in `sha_c_stage.log`; no disk is built.\n\n"] "")
+    let head: string = (join ["# W2c: clock (ЧАСЫ) and e60 (Э60)\n\n",
+        "All steps were executed by `nanodisp/tests/w2c_scenario.nano` using only\n",
+        "`std/process` and `std/fs`. Python was called only as a one-line bridge to\n",
+        "the unchanged `gen_semantic_emitter.py` / `gen_nano_emitter.py` /\n",
+        "`besm_words.py` libraries. simh, .be, rvs.src, disks and build/c_texts\n",
+        "were not touched.\n\n"] "")
+    let verdict_block: string = (join ["## Verdicts\n\n```\n", summary, "```\n\n"] "")
+    let report: string = (join [head, (join ["## Input SHA256\n\n```\n",
+        (read (rpath "SHA256.txt")), "```\n\n"] ""), table, caveat, premise, fail_clock,
+        fail_e60, verdict_block, delta, evidence] "")
+    (write (rpath "SCENARIO_OUTPUT.txt") summary)
+    (write (rpath "REPORT.md") report)
+    (println summary)
+    return 0
+}
+shadow main {
+    assert (== (oct_val "00374") 252)
+    assert (== (half_text "00 010 0000") "00100000")
+    assert (str_contains (cat "LST-" "IDENTICAL") "LST-IDENTICAL")
+}

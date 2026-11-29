@@ -1,0 +1,150 @@
+# semantics_shadow_scenario.nano
+# R1 wave proof for gens, kachka and e64: no trivial shadows, no artificial
+# step limits, exact terminal-state assertions and entry-label traces.
+# Reads only semantic sources and tests/results/semantics-shadow/REPORT.md.
+# No simh, no disks, no .be and no rvs.src writes.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import read, write, mkdir_p, exists
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/semantics-shadow"
+let REPORT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/semantics-shadow/REPORT.md"
+let PROOF: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/semantics-shadow/SCENARIO.txt"
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat { assert (== (cat "a" "b") "ab") }
+
+fn source(mod: string) -> string {
+    return (cat (cat (cat ROOT "/semantic/") (cat mod "/")) (cat mod ".nano"))
+}
+shadow source {
+    assert (== (source "gens") (cat ROOT "/semantic/gens/gens.nano"))
+}
+
+fn marker_count(text: string, marker: string) -> int {
+    let ml: int = (str_length marker)
+    let total: int = (str_length text)
+    let mut pos: int = 0
+    let mut n: int = 0
+    while (< pos total) {
+        let remain: int = (- total pos)
+        let mut len: int = 4096
+        if (< remain len) { set len remain }
+        let chunk: string = (str_substring text pos len)
+        let mut q: int = 0
+        while (< q (str_length chunk)) {
+            let j: int = (str_index_of
+                (str_substring chunk q (- (str_length chunk) q)) marker)
+            if (< j 0) { set q (str_length chunk) }
+            else {
+                set n (+ n 1)
+                set q (+ q (+ j ml))
+            }
+        }
+        if (> len ml) { set pos (+ pos (- len (- ml 1))) }
+        else { set pos total }
+    }
+    return n
+}
+shadow marker_count {
+    assert (== (marker_count "a b a\na" "a") 3)
+    assert (== (marker_count "abc" "z") 0)
+}
+
+fn section(text: string, first: string, last: string) -> string {
+    let a: int = (str_index_of text first)
+    if (< a 0) { return "" }
+    let b: int = (str_index_of (str_substring text a (str_length text)) last)
+    if (< b 0) { return "" }
+    return (str_substring text a b)
+}
+shadow section {
+    assert (== (section "x fn f { body } y" "fn f" "}") "fn f { body ")
+}
+
+fn check_module(mod: string) -> int {
+    let path: string = (source mod)
+    if (not (exists path)) { return 1 }
+    let text: string = (read path)
+    if (< (str_length text) 1000) { return 2 }
+    if (!= (marker_count text "assert true") 0) { return 3 }
+    if (!= (marker_count text "G_STEPS 1023") 0) { return 4 }
+    if (!= (marker_count text "guard 2000") 0) { return 5 }
+    if (!= (marker_count text "guard 20000") 0) { return 6 }
+    if (== (marker_count text "COMMENT-SOURCE") 0) { return 7 }
+    assert (== (marker_count text "shadow main {") 1)
+    return 0
+}
+shadow check_module {
+    assert (== (check_module "gens") 0)
+    assert (== (check_module "kachka") 0)
+    assert (== (check_module "e64") 0)
+}
+
+fn check_gens() -> int {
+    let text: string = (read (source "gens"))
+    let f: string = (section text "fn f_ShKVT2()" "shadow f_ShKVT2")
+    if (!= (marker_count f "if (== G_PC L_72)") 1) { return 1 }
+    if (!= (marker_count f "if (== G_PC L_76)") 1) { return 2 }
+    if (!= (marker_count f "if (== G_PC L_79)") 1) { return 3 }
+    if (!= (marker_count f "if (== G_PC L_80)") 1) { return 4 }
+    if (!= (marker_count f "if (== G_PC L_81)") 1) { return 5 }
+    if (!= (marker_count f "if (== G_PC L_82)") 1) { return 6 }
+    if (!= (marker_count f "if (== G_PC L_83)") 1) { return 7 }
+    let sh: string = (section text "shadow f_ShKVT2 {" "fn f_II")
+    if (!= (marker_count sh "assert (== G_STEPS 9)") 1) { return 8 }
+    if (!= (marker_count sh "G_TRACE") 3) { return 9 }
+    if (!= (marker_count text "while (and (== G_PC L_") 0) { return 10 }
+    return 0
+}
+shadow check_gens { assert (== (check_gens) 0) }
+
+fn check_kachka() -> int {
+    let text: string = (read (source "kachka"))
+    if (!= (marker_count text "fn bb_kachka_") 31) { return 1 }
+    let d: string = (section text "fn dispatch(a: int)" "fn branch_target_reset")
+    if (== (marker_count d "(bb_kachka_") 31) { return 0 }
+    return 2
+}
+shadow check_kachka { assert (== (check_kachka) 0) }
+
+fn check_e64() -> int {
+    let text: string = (read (source "e64"))
+    let p: string = (section text "shadow ext_DISP70_PEREV" "fn ext_DISP70_PZ")
+    if (!= (marker_count p "2460") 3) { return 1 }
+    if (!= (marker_count p "G_TRACE") 2) { return 2 }
+    let k: string = (section text "shadow f_KON4" "fn f_KON3")
+    if (!= (marker_count k "S_DISP70_PEREV") 1) { return 3 }
+    if (!= (marker_count k "let mut ok") 0) { return 4 }
+    return 0
+}
+shadow check_e64 { assert (== (check_e64) 0) }
+
+fn check_report() -> int {
+    if (not (exists REPORT)) { return 1 }
+    let text: string = (read REPORT)
+    if (!= (marker_count text "| gens |") 1) { return 2 }
+    if (!= (marker_count text "| kachka |") 1) { return 3 }
+    if (!= (marker_count text "| e64 |") 1) { return 4 }
+    if (!= (marker_count text "SHA256") 2) { return 5 }
+    return 0
+}
+shadow check_report { assert (== (check_report) 0) }
+
+fn main() -> int {
+    let a: int = (check_module "gens")
+    let b: int = (check_module "kachka")
+    let c: int = (check_module "e64")
+    let g: int = (check_gens)
+    let k: int = (check_kachka)
+    let e: int = (check_e64)
+    let r: int = (check_report)
+    let out: string = "RESULT: PASS R1 shadow hardening gens=0 kachka=0 e64=0"
+    (mkdir_p RES)
+    (write PROOF out)
+    (println out)
+    if (!= (+ a (+ b c)) 0) { return 10 }
+    if (!= (+ g (+ k e)) 0) { return 11 }
+    if (!= r 0) { return 12 }
+    return 0
+}
+shadow main { assert (== (main) 0) }

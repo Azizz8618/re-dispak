@@ -1,0 +1,110 @@
+# Readable boot-1 scenario: compile/run check of three boot modules.
+# Orchestration only: std::process.run executes the gates and std::fs writes
+# every observation.  No .be, rvs.src, disk, simh or tmux is touched.
+# Every function has a shadow; nanoc_c runs them before publishing the binary.
+
+from "../../../nanolang/modules/std/fs.nano" import exists
+from "../../../nanolang/modules/std/fs.nano" import read
+from "../../../nanolang/modules/std/fs.nano" import write
+from "../../../nanolang/modules/std/fs.nano" import mkdir_p
+from "../../../nanolang/modules/std/process.nano" import run
+from "../../../nanolang/modules/std/process.nano" import Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let ND: string = (str_concat ROOT "/nanodisp")
+let RES: string = (str_concat ND "/tests/results/readable-boot1")
+let GATE: string = (str_concat RES "/run_gates.py")
+
+
+fn cat(a: string, b: string) -> string {
+    return (str_concat a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn join(parts: array<string>, sep: string) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length parts)) {
+        if (> i 0) { set out (cat out sep) }
+        set out (cat out (at parts i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join {
+    assert (== (join ["a", "b"] "-") "a-b")
+}
+
+fn rpath(name: string) -> string {
+    return (str_concat (cat RES "/") name)
+}
+shadow rpath {
+    assert (str_contains (rpath "X") "/readable-boot1/X")
+}
+
+fn step(command: string, name: string) -> int {
+    (mkdir_p RES)
+    let result: Output = (run command)
+    let text: string = (join ["CMD: ", command, "\nEXIT: ",
+        (int_to_string result.code), "\nSTDOUT:\n", result.stdout,
+        "\nSTDERR:\n", result.stderr, "\n"] "")
+    (write (rpath name) text)
+    (println (join [name, " exit=", (int_to_string result.code)] ""))
+    return result.code
+}
+shadow step {
+    assert (== (step "true" "scenario_shadow.log") 0)
+}
+
+fn yn(flag: bool) -> string {
+    if (== flag true) { return "true" }
+    return "false"
+}
+shadow yn {
+    assert (== (yn true) "true")
+    assert (== (yn false) "false")
+}
+
+fn inputs_ok() -> bool {
+    return (exists GATE)
+}
+shadow inputs_ok { assert true }
+
+fn gates_ok(gates: string, edit: string) -> bool {
+    let a: bool = (str_contains gates "\"RESULT\": \"PASS\"")
+    let b: bool = (str_contains edit "\"RESULT\": \"PASS\"")
+    return (and a b)
+}
+shadow gates_ok {
+    assert (gates_ok "{\"RESULT\": \"PASS\"}" "{\"RESULT\": \"PASS\"}")
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    let mut bad: int = 0
+    if (not (inputs_ok)) { set bad (+ bad 1) }
+    let g: int = (step (cat "python3 " GATE) "21_gates.log")
+    set bad (+ bad g)
+    let gates: string = (read (rpath "GATES.json"))
+    let edit: string = (read (rpath "EDITABILITY.json"))
+    let body: string = (read (rpath "REPORT_BODY.md"))
+    let ok: bool = (gates_ok gates edit)
+    let mut verdict: string = "PASS"
+    if (or (> bad 0) (not ok)) { set verdict "BLOCKED" }
+    let head: string = "# READABLE BOOT-1: gates and evidence\n\n"
+    let tail: string = (join ["## Verdict\n\n- non-zero steps: ",
+        (int_to_string bad), "\n- gate verdict: ", (yn ok),
+        "\n\nRESULT: ", verdict, "\n"] "")
+    (write (rpath "REPORT.md") (join [head, body, tail] ""))
+    (write (rpath "SCENARIO_OUTPUT.txt") (join ["RESULT: ", verdict,
+        " fails=", (int_to_string bad), "\n"] ""))
+    (println (join ["RESULT: ", verdict, " fails=", (int_to_string bad)] ""))
+    if (== verdict "PASS") { return 0 }
+    return 1
+}
+shadow main {
+    assert (== (yn true) "true")
+    assert (str_contains (rpath "REPORT.md") "/readable-boot1/REPORT.md")
+}

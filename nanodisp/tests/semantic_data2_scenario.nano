@@ -1,0 +1,142 @@
+# semantic-data2 scenario: honest semantic port of eight data modules.
+# Every command is executed through std/process; every observation is
+# written through std/fs.  Compilation is strictly sequential and bounded
+# by ulimit -v 2000000 and timeout 180s.  No .be, rvs.src, disk, build,
+# simh or tmux path is written.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, mkdir_p, exists, read
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let NANO: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let SEM: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/semantic-data2"
+let LOG: string = "SCENARIO.log"
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat { assert (== (cat "A" "B") "AB") }
+
+fn path(a: string, b: string) -> string { return (cat a (cat "/" b)) }
+shadow path { assert (str_contains (path "/x" "y") "/x/y") }
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p RES)
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ "CMD: " cmd) "\nEXIT: ")
+        (+ (int_to_string o.code) (+ "\nSTDOUT:\n" (+ o.stdout
+        (+ "\nSTDERR:\n" o.stderr)))))
+    (append (path RES name) (+ text "\n"))
+    (append (path RES LOG) (+ label (+ " exit=" (+ (int_to_string o.code) "\n"))))
+    (println (+ label (+ " exit=" (int_to_string o.code))))
+    return o.code
+}
+shadow step {
+    (mkdir_p RES)
+    let ok: Output = (run "true")
+    assert (== ok.code 0)
+}
+
+fn clean(src: string) -> int {
+    let body: string = (read src)
+    if (>= (str_index_of body "let W_") 0) { return 1 }
+    if (>= (str_index_of body "(emit_word ") 0) { return 2 }
+    if (>= (str_index_of body ".etalon") 0) { return 3 }
+    if (>= (str_index_of body "COMMENT-SOURCE") 0) { return 0 }
+    return 4
+}
+shadow clean {
+    assert (== (clean "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/kachka/kachka.nano") 0)
+}
+
+fn lengths(src: string) -> string {
+    let o: Output = (run (cat "awk 'length>80{print NR; exit}' " src))
+    if (< (str_length o.stdout) 24) { return o.stdout }
+    return (str_substring o.stdout 0 24)
+}
+shadow lengths {
+    assert (== (lengths "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/kachka/kachka.nano") "")
+}
+
+fn one(mod: string) -> int {
+    let src: string = (path (path SEM mod) (cat mod ".nano"))
+    let map: string = (path (path SEM mod) "mapping.tsv")
+    let be: string = (path ROOT (cat mod ".be"))
+    let exe: string = (path RES (cat mod ".exe"))
+    if (not (== (clean src) 0)) { return 10 }
+    if (not (== (lengths src) "")) { return 11 }
+    if (not (exists map)) { return 12 }
+    let cc: int = (step (cat mod ":compile")
+        (cat "bash -c 'ulimit -v 2000000; timeout 180s " (cat NANO
+        (cat " " (cat src (cat " -o " (cat exe "'"))))))
+        (cat "compile_" (cat mod ".log")))
+    if (not (== cc 0)) { return cc }
+    let rc: int = (step (cat mod ":run")
+        (cat "bash -c 'ulimit -v 2000000; timeout 60s " (cat exe "'"))
+        (cat "run_" (cat mod ".log")))
+    if (not (== rc 0)) { return rc }
+    (step (cat mod ":sha")
+        (cat "sha256sum " (cat be (cat " " src)))
+        (cat "sha_" (cat mod ".log")))
+    return 0
+}
+shadow one {
+    (mkdir_p RES)
+    assert (exists SEM)
+}
+
+fn c_probe(mod: string) -> int {
+    let src: string = (path (path SEM mod) (cat mod ".nano"))
+    let out: string = (path (path RES "c_texts") (cat mod ".c"))
+    let o: Output = (run (cat "bash -c 'ulimit -v 2000000; timeout 180s "
+        (cat NANO (cat " " (cat src (cat " --target c --keep-c -o "
+        (cat out "'")))))))
+    (write (path (path RES "c_texts") (cat mod ".err")) o.stderr)
+    let mut flag: int = 0
+    if (>= (str_index_of o.stderr "retained exact declaration") 0) {
+        set flag 1
+    }
+    if (>= (str_index_of o.stderr "C source binding capacity") 0) {
+        set flag 2
+    }
+    (append (path RES "C_BLOCKED.txt")
+        (+ mod (+ " exit=" (+ (int_to_string o.code)
+        (+ " retained_signature_diagnostic=" (+ (int_to_string flag) "\n"))))))
+    return o.code
+}
+shadow c_probe {
+    (mkdir_p RES)
+    assert (exists NANO)
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    (write (path RES LOG) "semantic-data2 scenario\n")
+    (write (path RES "C_BLOCKED.txt") "C text probe (expected BLOCKED)\n")
+    let mut bad: int = 0
+    set bad (+ bad (one "kachka"))
+    set bad (+ bad (one "kit"))
+    set bad (+ bad (one "sostav"))
+    set bad (+ bad (one "vektor"))
+    set bad (+ bad (one "e60d"))
+    set bad (+ bad (one "e71tk"))
+    set bad (+ bad (one "espi80"))
+    set bad (+ bad (one "espl"))
+    let mut c_bad: int = 0
+    set c_bad (+ c_bad (c_probe "kachka"))
+    set c_bad (+ c_bad (c_probe "kit"))
+    set c_bad (+ c_bad (c_probe "sostav"))
+    set c_bad (+ c_bad (c_probe "vektor"))
+    set c_bad (+ c_bad (c_probe "e60d"))
+    set c_bad (+ c_bad (c_probe "e71tk"))
+    set c_bad (+ c_bad (c_probe "espi80"))
+    set c_bad (+ c_bad (c_probe "espl"))
+    (append (path RES LOG)
+        (+ "TOTAL_FAILED=" (+ (int_to_string bad)
+        (+ "\nC_PROBE_FAILED=" (+ (int_to_string c_bad) "\n")))))
+    (println (+ "TOTAL_FAILED=" (int_to_string bad)))
+    return bad
+}
+shadow main {
+    (mkdir_p RES)
+    (write (path RES LOG) "shadow main\n")
+    assert (exists (path RES LOG))
+}

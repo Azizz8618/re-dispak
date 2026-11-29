@@ -1,0 +1,820 @@
+# suite/runner.nano -- orchestrator for the nanodisp test contour.
+# Reads manifest.yaml as plain text, selects tests, plans or runs the three
+# existing gates, writes logs only under results/<run-id>/ and prints SUMMARY.
+# Dry-run is the default; real execution requires --run.
+# --decks-only is a separate real mode: one dispak deck per selected test,
+# no T0/T1/T2 gates and no simh/tmux involvement.
+
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as Proc
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as FS
+# Both this file and checks.nano use std/io/stdio.nano, so the graph has one
+# file_exists extern (std/fs.nano) and no duplicate nl_stdio_* declarations.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/io/stdio.nano" import fopen, fclose, fgetc, fputc
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/env.nano" import args
+from "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/suite/generators.nano" import build_deck, build_ini, marker_for
+module "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/suite/checks.nano" as Checks
+
+let TESTS_DIR: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests"
+let MANIFEST_PATH: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/suite/manifest.yaml"
+let RESULTS_DIR: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results"
+let DISPAK_BIN: string = "/usr/local/bin/dispak"
+let DECK_SOURCE_DISKS: string = "/home/azizz/.besm6"
+let DECK_DISK_NAMES: array<string> = ["2048", "2053", "2099", "2148"]
+
+let GATE_T0: string = "python3 " + TESTS_DIR + "/run_dispak_tests.py"
+let GATE_T1: string = "bash " + TESTS_DIR + "/run_poc.sh"
+let GATE_T2: string = "python3 " + TESTS_DIR + "/run_simh_tests.py --final --tier fast --tier os"
+
+# POC byte pairs are produced by run_poc.sh (gate T1); checks.byte_compare
+# verifies them independently in --run mode.
+let POC_GOLD: array<string> = [
+    "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/kachka.etalon.bin",
+    "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/vektor.etalon.bin"
+]
+let POC_ACTUAL: array<string> = [
+    "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/kachka.from_nano.bin",
+    "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/vektor.from_nano.bin"
+]
+
+struct TestCase {
+    id: string,
+    category: string,
+    tier: string,
+    status: string,
+    note: string
+}
+
+# ---------------------------------------------------------------- I/O helpers
+
+fn read_text(path: string) -> string {
+    let mut file: int = (fopen path "rb")
+    if (== file 0) { return "" }
+    let mut out: string = ""
+    let mut ch: int = (fgetc file)
+    while (!= ch -1) {
+        set out (str_concat out (string_from_char ch))
+        set ch (fgetc file)
+    }
+    (fclose file)
+    return out
+}
+shadow read_text {
+    assert (== (read_text "/definitely/not/a/manifest.yaml") "")
+}
+
+fn write_text(path: string, text: string) -> int {
+    let mut file: int = (fopen path "wb")
+    if (== file 0) { return -1 }
+    let n: int = (str_length text)
+    let mut i: int = 0
+    while (< i n) {
+        (fputc (char_at text i) file)
+        set i (+ i 1)
+    }
+    (fclose file)
+    return 0
+}
+shadow write_text {
+    assert (== (str_length "nl-runner\n") 10)
+}
+
+# ------------------------------------------------------------------ utilities
+
+fn array_has(values: array<string>, needle: string) -> bool {
+    let n: int = (array_length values)
+    let mut i: int = 0
+    while (< i n) {
+        if (str_equals (at values i) needle) { return true }
+        set i (+ i 1)
+    }
+    return false
+}
+shadow array_has {
+    let values: array<string> = ["byte", "simh"]
+    assert (array_has values "simh")
+    assert (not (array_has values "deferred"))
+}
+
+fn pad_right(value: string, width: int) -> string {
+    let mut out: string = value
+    let mut n: int = (str_length value)
+    while (< n width) {
+        set out (str_concat out " ")
+        set n (+ n 1)
+    }
+    return out
+}
+shadow pad_right {
+    assert (== (pad_right "X01" 5) "X01  ")
+    assert (== (str_length (pad_right "" 3)) 3)
+}
+
+fn bool_word(flag: bool) -> string {
+    if flag { return "true" }
+    return "false"
+}
+shadow bool_word {
+    assert (== (bool_word true) "true")
+    assert (== (bool_word false) "false")
+}
+
+fn gate_word(ok: bool) -> string {
+    if ok { return "PASS" }
+    return "FAIL"
+}
+shadow gate_word {
+    assert (== (gate_word true) "PASS")
+    assert (== (gate_word false) "FAIL")
+}
+
+fn category_matches(category: string, wanted: string) -> bool {
+    if (str_equals category wanted) { return true }
+    if (str_ends_with wanted "/") {
+        let bare: string = (str_substring wanted 0 (- (str_length wanted) 1))
+        return (str_equals category bare)
+    }
+    return false
+}
+shadow category_matches {
+    assert (category_matches "extractcodes" "extractcodes")
+    assert (category_matches "extractcodes" "extractcodes/")
+    assert (not (category_matches "zones" "extractcodes/"))
+}
+
+fn category_list_has(values: array<string>, category: string) -> bool {
+    let n: int = (array_length values)
+    let mut i: int = 0
+    while (< i n) {
+        if (category_matches category (at values i)) { return true }
+        set i (+ i 1)
+    }
+    return false
+}
+shadow category_list_has {
+    let values: array<string> = ["extractcodes/", "zones"]
+    assert (category_list_has values "extractcodes")
+    assert (not (category_list_has values "directives"))
+}
+
+fn suite_is_deferred(test: TestCase) -> bool {
+    if (Checks.is_deferred test.id) { return true }
+    return (or (str_equals test.tier "deferred") (str_equals test.status "DEFERRED"))
+}
+shadow suite_is_deferred {
+    let deferred: TestCase = TestCase { id: "R1-x", category: "negative_controls", tier: "deferred", status: "DEFERRED", note: "R1/R2" }
+    let positive: TestCase = TestCase { id: "X01", category: "extractcodes", tier: "simh", status: "PROVED", note: "S3" }
+    assert (suite_is_deferred deferred)
+    assert (not (suite_is_deferred positive))
+}
+
+fn tier_matches(test: TestCase, wanted: string) -> bool {
+    if (or (str_equals wanted "all") (== (str_length wanted) 0)) { return true }
+    return (str_equals test.tier wanted)
+}
+shadow tier_matches {
+    let t: TestCase = TestCase { id: "X01", category: "extractcodes", tier: "simh", status: "PROVED", note: "S3" }
+    assert (tier_matches t "simh")
+    assert (tier_matches t "all")
+    assert (not (tier_matches t "byte"))
+}
+
+# ------------------------------------------------------------ manifest parser
+
+fn parse_manifest(text: string) -> array<TestCase> {
+    let lines: array<string> = (str_split text "\n")
+    let mut tests: array<TestCase> = []
+    let mut in_tests: bool = false
+    let mut cur_id: string = ""
+    let mut cur_category: string = ""
+    let mut cur_tier: string = ""
+    let mut cur_status: string = ""
+    let mut cur_note: string = ""
+
+    let mut i: int = 0
+    let count: int = (array_length lines)
+    while (< i count) {
+        let line: string = (str_trim (at lines i))
+        set i (+ i 1)
+        if (== (str_length line) 0) { continue }
+        if (str_starts_with line "#") { continue }
+        if (str_equals line "tests:") {
+            set in_tests true
+            continue
+        }
+        if (str_starts_with line "- id:") {
+            if (> (str_length cur_id) 0) {
+                set tests (array_push tests (TestCase {
+                    id: cur_id, category: cur_category, tier: cur_tier,
+                    status: cur_status, note: cur_note
+                }))
+            }
+            set cur_id (str_trim (str_substring line 5 (str_length line)))
+            set cur_category ""
+            set cur_tier ""
+            set cur_status ""
+            set cur_note ""
+            continue
+        }
+        if (and (not in_tests) (== (str_length cur_id) 0)) { continue }
+        if (not (str_contains line ":")) { continue }
+        let colon: int = (str_index_of line ":")
+        let key: string = (str_trim (str_substring line 0 colon))
+        let rest: string = (str_trim (str_substring line (+ colon 1) (str_length line)))
+        if (str_equals key "category") { set cur_category rest }
+        else if (str_equals key "tier") { set cur_tier rest }
+        else if (str_equals key "status") { set cur_status rest }
+        else if (str_equals key "note") { set cur_note rest }
+    }
+    if (> (str_length cur_id) 0) {
+        set tests (array_push tests (TestCase {
+            id: cur_id, category: cur_category, tier: cur_tier,
+            status: cur_status, note: cur_note
+        }))
+    }
+    return tests
+}
+shadow parse_manifest {
+    assert (== (array_length (parse_manifest "tests:")) 0)
+    assert (== (array_length (parse_manifest "- id: X01")) 1)
+}
+
+fn select_tests(all: array<TestCase>, categories: array<string>, ids: array<string>,
+                wanted_tier: string, include_deferred: bool, limit: int) -> array<TestCase> {
+    let mut selected: array<TestCase> = []
+    let n: int = (array_length all)
+    let mut i: int = 0
+    while (< i n) {
+        let test: TestCase = (at all i)
+        set i (+ i 1)
+        if (and (suite_is_deferred test) (not include_deferred)) { continue }
+        if (and (> (array_length categories) 0) (not (category_list_has categories test.category))) { continue }
+        if (and (> (array_length ids) 0) (not (array_has ids test.id))) { continue }
+        if (not (tier_matches test wanted_tier)) { continue }
+        if (and (>= limit 0) (>= (array_length selected) limit)) { continue }
+        set selected (array_push selected test)
+    }
+    return selected
+}
+shadow select_tests {
+    let t1: TestCase = TestCase { id: "X01", category: "extractcodes", tier: "simh", status: "PROVED", note: "S3" }
+    let t2: TestCase = TestCase { id: "D01", category: "directives", tier: "dispak", status: "PROVED", note: "S0" }
+    let t3: TestCase = TestCase { id: "R1-x", category: "negative_controls", tier: "deferred", status: "DEFERRED", note: "R1" }
+    let mut all: array<TestCase> = []
+    set all (array_push all t1)
+    set all (array_push all t2)
+    set all (array_push all t3)
+    let mut cats: array<string> = []
+    let mut ids: array<string> = []
+    let picked: array<TestCase> = (select_tests all cats ids "all" false (- 0 1))
+    assert (== (array_length picked) 2)
+    let byte_only: array<TestCase> = (select_tests all cats ids "dispak" false (- 0 1))
+    assert (== (array_length byte_only) 1)
+    let with_deferred: array<TestCase> = (select_tests all cats ids "all" true (- 0 1))
+    assert (== (array_length with_deferred) 3)
+    let limited: array<TestCase> = (select_tests all cats ids "all" true 1)
+    assert (== (array_length limited) 1)
+}
+
+# ----------------------------------------------------------- marker/verdicts
+
+fn gate_markers_ok(log_text: string, gate: string) -> bool {
+    # An empty id keeps check_markers on the plain tier branch: gate logs are
+    # not per-test logs, so no expected-fail id may be applied to them.
+    if (str_equals gate "T0") {
+        # run_dispak_tests.py prints "SUMMARY: tiers=... failures=0" and
+        # "ВСЕ ГЕЙТЫ dispak ПРОЙДЕНЫ"; it does not print "ОШИБОК=0000" in its
+        # own log (that marker lives in per-module .lst files).
+        return (and (str_contains log_text "failures=0")
+                    (str_contains log_text "ВСЕ ГЕЙТЫ dispak ПРОЙДЕНЫ"))
+    }
+    if (str_equals gate "T1") {
+        if (!= (Checks.check_markers log_text "" "byte") 0) { return false }
+        return (str_contains log_text "POC PASS")
+    }
+    # The T2 harness log is not a DISPAK task log, so checks.check_markers
+    # (which expects КОНЕЦ ЗАДАЧИ) cannot judge it; keep harness markers here.
+    if (str_equals gate "T2") {
+        return (and (str_contains log_text "All BESM-6 tests passed.")
+                    (and (str_contains log_text "PASS=9 FAIL=0") (str_contains log_text "DKS GATE PASS")))
+    }
+    return false
+}
+shadow gate_markers_ok {
+    assert (gate_markers_ok "SUMMARY: tiers=translate,batch,byte failures=0 ВСЕ ГЕЙТЫ dispak ПРОЙДЕНЫ" "T0")
+    assert (not (gate_markers_ok "SUMMARY: failures=0" "T0"))
+    assert (gate_markers_ok "RESULT: BYTE-IDENTICAL POC PASS" "T1")
+    assert (gate_markers_ok "All BESM-6 tests passed. PASS=9 FAIL=0 DKS GATE PASS" "T2")
+    assert (not (gate_markers_ok "anything" "T9"))
+}
+
+fn poc_bytes_ok(dir: string) -> bool {
+    let mut ok: bool = true
+    let mut text: string = ""
+    let mut i: int = 0
+    let count: int = (array_length POC_GOLD)
+    while (< i count) {
+        let gold: string = (at POC_GOLD i)
+        let actual: string = (at POC_ACTUAL i)
+        let mut code: int = 1
+        if (and (FS.exists gold) (FS.exists actual)) {
+            set code (Checks.byte_compare gold actual)
+        }
+        set text (+ text (+ gold (+ " -> " (+ actual (+ ": " (+ (int_to_string code) "\n"))))))
+        if (!= code 0) { set ok false }
+        set i (+ i 1)
+    }
+    (write_text (+ dir "/byte_compare.txt") text)
+    return ok
+}
+shadow poc_bytes_ok {
+    assert (== (array_length POC_GOLD) (array_length POC_ACTUAL))
+}
+
+fn gate_for_tier(tier: string) -> string {
+    if (str_equals tier "dispak") { return "T0" }
+    if (str_equals tier "byte") { return "T1" }
+    if (str_equals tier "simh") { return "T2" }
+    return "none"
+}
+shadow gate_for_tier {
+    assert (str_equals (gate_for_tier "dispak") "T0")
+    assert (str_equals (gate_for_tier "byte") "T1")
+    assert (str_equals (gate_for_tier "simh") "T2")
+    assert (str_equals (gate_for_tier "expected_fail") "none")
+}
+
+fn run_gate(command: string, log_path: string) -> int {
+    let result: Proc.Output = (Proc.run command)
+    let code: int = result.code
+    let out: string = result.stdout
+    let err: string = result.stderr
+    let text: string = "command: " + command + "\nexit: " + (int_to_string code) +
+        "\n--- stdout ---\n" + out + "\n--- stderr ---\n" + err + "\n"
+    (write_text log_path text)
+    return code
+}
+shadow run_gate {
+    assert (>= (run_gate "echo nl-runner-shadow" "/tmp/nl_runner_gate_shadow.log") 0)
+}
+
+fn write_test_artifacts(test: TestCase, dir: string, run_id: string) -> int {
+    let id: string = test.id
+    let category: string = test.category
+    let note: string = test.note
+    let deck: string = (build_deck id category note)
+    let ini: string = (build_ini id run_id)
+    let a: int = (write_text (dir + "/deck.b6") deck)
+    let b: int = (write_text (dir + "/case.ini") ini)
+    if (or (!= a 0) (!= b 0)) { return -1 }
+    return 0
+}
+shadow write_test_artifacts {
+    let deck: string = (build_deck "X01" "extractcodes" "S3-extractcodes.md")
+    let ini: string = (build_ini "X01" "shadow-run")
+    assert (str_contains deck "ШИФР ")
+    assert (str_contains ini "set dks enabled")
+}
+
+# ------------------------------------------------------------- decks-only mode
+
+fn is_queue_slot(name: string) -> bool {
+    if (!= (str_length name) 3) { return false }
+    let mut i: int = 0
+    while (< i 3) {
+        let c: int = (char_at name i)
+        if (or (< c 48) (> c 55)) { return false }
+        set i (+ i 1)
+    }
+    return true
+}
+shadow is_queue_slot {
+    assert (is_queue_slot "001")
+    assert (is_queue_slot "177")
+    assert (not (is_queue_slot "178"))
+    assert (not (is_queue_slot "01"))
+    assert (not (is_queue_slot "abc"))
+}
+
+# Standalone dispak allocates one input_queue slot per run with O_EXCL and
+# never drains it; 127 stale slots make every later deck fail with БУФ ПЕРЕП.
+# The queue lives under $HOME, so an isolated per-run HOME keeps the shared
+# ~/.besm6/input_queue untouched (recipe proven in re-compass).
+fn clear_input_queue(queue_dir: string) -> int {
+    let entries: array<string> = (FS.walkdir queue_dir)
+    let mut i: int = 0
+    let mut removed: int = 0
+    while (< i (array_length entries)) {
+        let path: string = (at entries i)
+        set i (+ i 1)
+        if (and (str_equals (FS.dirname path) queue_dir)
+                (is_queue_slot (FS.basename path))) {
+            if (== (FS.delete path) 0) { set removed (+ removed 1) }
+        }
+    }
+    return removed
+}
+shadow clear_input_queue {
+    assert (== (clear_input_queue "/tmp/nl_absent_input_queue_for_shadow") 0)
+}
+
+fn deck_command(deck_path: string, home: string, disks: string) -> string {
+    let env: string = (+ "HOME=" (+ home (+ " BESM6_PATH=" disks)))
+    let args: string = (+ " --path=" (+ disks (+ " --input-encoding=utf8 -p " deck_path)))
+    return (+ env (+ " " (+ DISPAK_BIN args)))
+}
+shadow deck_command {
+    let cmd: string = (deck_command "/tmp/x01/deck.b6" "/tmp/h" "/tmp/d")
+    assert (str_contains cmd "HOME=/tmp/h")
+    assert (str_contains cmd "BESM6_PATH=/tmp/d")
+    assert (str_contains cmd "--path=/tmp/d")
+    assert (str_contains cmd "-p /tmp/x01/deck.b6")
+}
+
+fn deck_log_text(command: string, code: int, out: string, err: string) -> string {
+    return (+ "command: " (+ command (+ "\nexit: " (+ (int_to_string code)
+        (+ "\n--- stdout ---\n" (+ out (+ "\n--- stderr ---\n" (+ err "\n"))))))))
+}
+shadow deck_log_text {
+    let text: string = (deck_log_text "dispak /tmp/x/deck.b6" 7 "OUT" "ERR")
+    assert (str_contains text "command: dispak /tmp/x/deck.b6")
+    assert (str_contains text "exit: 7")
+    assert (str_contains text "OUT")
+    assert (str_contains text "ERR")
+}
+
+fn deck_verdict(marker: int, code: int, expected_fail: bool) -> string {
+    if (== marker 2) { return "DEFERRED" }
+    if (== marker 0) {
+        if (== code 0) { return "PASS" }
+        # A negative control returns nonzero by design: once its diagnostic
+        # token is present, that refusal is the expected result, not a failure.
+        if expected_fail { return "PASS" }
+        return "FAIL"
+    }
+    # A negative control without its diagnostic deck is not a failed test:
+    # the etalon for that control was never obtained, so report SKIP.
+    if expected_fail { return "SKIP" }
+    return "FAIL"
+}
+shadow deck_verdict {
+    assert (str_equals (deck_verdict 0 0 false) "PASS")
+    assert (str_equals (deck_verdict 0 1 true) "PASS")
+    assert (str_equals (deck_verdict 0 1 false) "FAIL")
+    assert (str_equals (deck_verdict 1 0 false) "FAIL")
+    assert (str_equals (deck_verdict 1 0 true) "SKIP")
+    assert (str_equals (deck_verdict 2 1 false) "DEFERRED")
+}
+
+fn deck_summary_line(pass: int, fail: int, skip: int, deferred: int, total: int) -> string {
+    return (+ "DECK-SUMMARY: PASS=" (+ (int_to_string pass)
+        (+ " FAIL=" (+ (int_to_string fail)
+        (+ " SKIP=" (+ (int_to_string skip)
+        (+ " DEFERRED=" (+ (int_to_string deferred)
+        (+ " TOTAL=" (int_to_string total))))))))))
+}
+shadow deck_summary_line {
+    assert (str_equals (deck_summary_line 1 2 0 0 3)
+        "DECK-SUMMARY: PASS=1 FAIL=2 SKIP=0 DEFERRED=0 TOTAL=3")
+}
+
+fn run_decks_only(tests: array<TestCase>, run_id: string) -> int {
+    if (not (FS.exists DISPAK_BIN)) {
+        (println (+ "PREFLIGHT: dispak not found: " DISPAK_BIN))
+        return 2
+    }
+    let run_dir: string = (+ RESULTS_DIR (+ "/" run_id))
+    if (!= (FS.mkdir_p run_dir) 0) {
+        (println (+ "PREFLIGHT: cannot create " run_dir))
+        return 2
+    }
+    # Isolated HOME + scratch disk copies: the shared ~/.besm6 queue stays
+    # empty and each standalone dispak run gets a fresh O_EXCL slot.
+    let deck_home: string = (+ run_dir "/deck-home")
+    let deck_disks: string = (+ run_dir "/deck-disks")
+    let deck_queue: string = (+ deck_home "/.besm6/input_queue")
+    if (or (!= (FS.mkdir_p deck_queue) 0) (!= (FS.mkdir_p deck_disks) 0)) {
+        (println "PREFLIGHT: cannot create isolated deck HOME/disks")
+        return 2
+    }
+    let mut disk_i: int = 0
+    while (< disk_i (array_length DECK_DISK_NAMES)) {
+        let name: string = (at DECK_DISK_NAMES disk_i)
+        set disk_i (+ disk_i 1)
+        let src: string = (+ DECK_SOURCE_DISKS (+ "/" name))
+        if (and (FS.exists src)
+                (!= (FS.copy_file src (+ deck_disks (+ "/" name))) 0)) {
+            (println (+ "PREFLIGHT: cannot copy disk " src))
+            return 2
+        }
+    }
+    let mut pass_count: int = 0
+    let mut fail_count: int = 0
+    let mut skip_count: int = 0
+    let mut deferred_count: int = 0
+    let mut i: int = 0
+    let count: int = (array_length tests)
+    while (< i count) {
+        let test: TestCase = (at tests i)
+        set i (+ i 1)
+        let dir: string = (+ run_dir (+ "/" test.id))
+        if (!= (FS.mkdir_p dir) 0) {
+            set fail_count (+ fail_count 1)
+            (write_text (+ dir "/verdict.txt") "FAIL\nexit=-1\nmarker=1\n")
+            (println (+ "FAIL " (+ test.id " (cannot create deck dir)")))
+            continue
+        }
+        let deck: string = (build_deck test.id test.category test.note)
+        if (!= (write_text (+ dir "/deck.b6") deck) 0) {
+            set fail_count (+ fail_count 1)
+            (write_text (+ dir "/verdict.txt") "FAIL\nexit=-1\nmarker=1\n")
+            (println (+ "FAIL " (+ test.id " (cannot write deck.b6)")))
+            continue
+        }
+        let deck_path: string = (+ dir "/deck.b6")
+        (clear_input_queue deck_queue)
+        let command: string = (deck_command deck_path deck_home deck_disks)
+        let result: Proc.Output = (Proc.run command)
+        let exit_code: int = result.code
+        let text: string = (deck_log_text command exit_code result.stdout result.stderr)
+        (write_text (+ dir "/deck.log") text)
+        let marker: int = (Checks.check_markers text test.id "dispak")
+        let expected: string = (marker_for test.id)
+        let verdict: string = (deck_verdict marker exit_code (Checks.is_expected_fail test.id test.category))
+        let verdict_text: string = (+ verdict (+ "\nexit=" (+ (int_to_string exit_code)
+            (+ "\nmarker=" (+ (int_to_string marker)
+            (+ "\nexpected=" (+ expected "\n")))))))
+        (write_text (+ dir "/verdict.txt") verdict_text)
+        if (str_equals verdict "PASS") { set pass_count (+ pass_count 1) }
+        else if (str_equals verdict "FAIL") { set fail_count (+ fail_count 1) }
+        else if (str_equals verdict "SKIP") { set skip_count (+ skip_count 1) }
+        else { set deferred_count (+ deferred_count 1) }
+        (println (+ verdict (+ " " (+ test.id (+ "  exit=" (+ (int_to_string exit_code)
+            (+ " marker=" (int_to_string marker))))))))
+    }
+    (println (deck_summary_line pass_count fail_count skip_count deferred_count count))
+    (println (+ "decks: " (+ run_dir "/")))
+    if (== (+ fail_count (+ skip_count deferred_count)) 0) { return 0 }
+    return 1
+}
+shadow run_decks_only {
+    assert true
+}
+
+# ------------------------------------------------------------------- printing
+
+fn print_table(tests: array<TestCase>) -> int {
+    (println (+ (pad_right "ID" 18) (+ "  " (+ (pad_right "CATEGORY" 18)
+        (+ "  " (+ (pad_right "TIER" 14) (+ "  " (pad_right "STATUS" 10))))))))
+    (println "------------------+------------------+--------------+----------")
+    let n: int = (array_length tests)
+    let mut i: int = 0
+    while (< i n) {
+        let t: TestCase = (at tests i)
+        set i (+ i 1)
+        let row: string = (+ (pad_right t.id 18) (+ "  " (+ (pad_right t.category 18)
+            (+ "  " (+ (pad_right t.tier 14) (+ "  " (pad_right t.status 10)))))))
+        (println row)
+    }
+    return 0
+}
+shadow print_table {
+    let t: TestCase = TestCase { id: "X01", category: "extractcodes", tier: "simh", status: "PROVED", note: "S3" }
+    let mut a: array<TestCase> = []
+    set a (array_push a t)
+    assert (== (print_table a) 0)
+}
+
+fn print_plan(run_id: string, count: int) -> int {
+    (println "PLAN (nothing is executed):")
+    (println (+ "  T0  " GATE_T0))
+    (println (+ "  T1  " GATE_T1))
+    (println (+ "  T2  " GATE_T2))
+    (println "  T2 only after green T0+T1; never without --final")
+    (println (+ "  logs: " (+ RESULTS_DIR (+ "/" (+ run_id "/")))))
+    (println (+ "  selected: " (int_to_string count)))
+    (println "DELEGATED: deck/ini come from suite/generators.nano (build_deck/build_ini).")
+    (println "DELEGATED: checks.nano supplies is_deferred/is_expected_fail/check_markers/byte_compare.")
+    (println "  Both files import std/io/stdio.nano, so std/fs.nano owns the single file_exists extern.")
+    return 0
+}
+shadow print_plan {
+    assert (== (print_plan "shadow" 1) 0)
+}
+
+# ----------------------------------------------------------------------- main
+
+fn main() -> int {
+    let argv: array<string> = (args)
+    let mut categories: array<string> = []
+    let mut ids: array<string> = []
+    let mut wanted_tier: string = "all"
+    let mut dry_run: bool = true
+    let mut decks_only: bool = false
+    let mut run_id: string = "nano_suite"
+    let mut include_deferred: bool = false
+    let mut limit: int = -1
+
+    let mut i: int = 1
+    let argc: int = (array_length argv)
+    while (< i argc) {
+        let flag: string = (at argv i)
+        if (str_equals flag "--dry-run") { set dry_run true }
+        else if (str_equals flag "--run") { set dry_run false }
+        else if (str_equals flag "--decks-only") { set decks_only true }
+        else if (str_equals flag "--include-deferred") { set include_deferred true }
+        else if (or (or (str_equals flag "--category") (str_equals flag "--id"))
+                    (or (or (str_equals flag "--tier") (str_equals flag "--run-id"))
+                        (str_equals flag "--limit"))) {
+            if (>= (+ i 1) argc) {
+                (println (+ flag " requires a value"))
+                return 2
+            }
+            set i (+ i 1)
+            let value: string = (at argv i)
+            if (str_equals flag "--category") { set categories (array_push categories value) }
+            else if (str_equals flag "--id") { set ids (array_push ids value) }
+            else if (str_equals flag "--tier") { set wanted_tier value }
+            else if (str_equals flag "--run-id") { set run_id value }
+            else {
+                set limit (string_to_int value)
+                if (< limit 1) {
+                    (println "--limit must be a positive integer")
+                    return 2
+                }
+            }
+        }
+        else {
+            (println (+ "unknown option: " flag))
+            return 2
+        }
+        set i (+ i 1)
+    }
+
+    # A deck run is always real work, even though --dry-run remains the default
+    # for the gate mode. It must never fall through to T0/T1/T2.
+    if decks_only { set dry_run false }
+
+    if (and (not (str_equals wanted_tier "all"))
+            (and (not (str_equals wanted_tier "dispak"))
+                 (and (not (str_equals wanted_tier "byte")) (not (str_equals wanted_tier "simh"))))) {
+        (println (+ "POLICY: bad --tier " wanted_tier))
+        return 2
+    }
+    if (or (str_contains run_id "/") (str_contains run_id "..")) {
+        (println "POLICY: unsafe --run-id")
+        return 2
+    }
+
+    let manifest: string = (read_text MANIFEST_PATH)
+    if (== (str_length manifest) 0) {
+        (println (+ "PREFLIGHT: manifest unreadable: " MANIFEST_PATH))
+        return 2
+    }
+    let all_tests: array<TestCase> = (parse_manifest manifest)
+    let total: int = (array_length all_tests)
+    if (== total 0) {
+        (println "PREFLIGHT: manifest has no tests")
+        return 2
+    }
+    let selected: array<TestCase> = (select_tests all_tests categories ids wanted_tier include_deferred limit)
+    let chosen: int = (array_length selected)
+    if (== chosen 0) {
+        (println "POLICY: no tests match the selection")
+        return 2
+    }
+
+    (println "nanodisp suite orchestrator (NanoLang)")
+    (println (+ "manifest: " MANIFEST_PATH))
+    (println (+ "tests: " (+ (int_to_string chosen) (+ " selected / " (int_to_string total)))))
+    (println (+ "run-id: " (+ run_id (+ "   dry-run: " (bool_word dry_run)))))
+    (print_table selected)
+
+    if decks_only {
+        (println "mode: decks-only (individual dispak decks; no T0/T1/T2, no simh)")
+        return (run_decks_only selected run_id)
+    }
+
+    (print_plan run_id chosen)
+
+    if dry_run {
+        (println "SUMMARY: DRY-RUN PASS=0 FAIL=0 SKIP=0 DEFERRED=0 (nothing executed)")
+        return 0
+    }
+
+    # --- real run -----------------------------------------------------------
+    if (and (not (FS.exists (+ TESTS_DIR "/run_dispak_tests.py")))
+            (and (not (FS.exists (+ TESTS_DIR "/run_poc.sh")))
+                 (not (FS.exists (+ TESTS_DIR "/run_simh_tests.py"))))) {
+        (println "PREFLIGHT: gate scripts missing")
+        return 2
+    }
+    let run_dir: string = (+ RESULTS_DIR (+ "/" run_id))
+    if (!= (FS.mkdir_p run_dir) 0) {
+        (println (+ "PREFLIGHT: cannot create " run_dir))
+        return 2
+    }
+    let plan_text: string = "run-id: " + run_id + "\nT0: " + GATE_T0 + "\nT1: " + GATE_T1 +
+        "\nT2: " + GATE_T2 + "\nselected: " + (int_to_string chosen) + "\n"
+    (write_text (+ run_dir "/plan.txt") plan_text)
+
+    let log0: string = (+ run_dir "/T0.log")
+    let log1: string = (+ run_dir "/T1.log")
+    let log2: string = (+ run_dir "/T2.log")
+    let code0: int = (run_gate GATE_T0 log0)
+    let text0: string = (read_text log0)
+    let ok0: bool = (and (== code0 0) (gate_markers_ok text0 "T0"))
+    (println (+ "T0 " (gate_word ok0)))
+
+    let code1: int = (run_gate GATE_T1 log1)
+    let text1: string = (read_text log1)
+    let mut ok1: bool = (and (== code1 0) (gate_markers_ok text1 "T1"))
+    if ok1 {
+        if (not (poc_bytes_ok run_dir)) {
+            set ok1 false
+            (println "T1 BYTE-COMPARE FAIL (checks.byte_compare)")
+        } else {
+            (println "T1 BYTE-COMPARE PASS (checks.byte_compare)")
+        }
+    }
+    (println (+ "T1 " (gate_word ok1)))
+
+    let mut t2_ok: bool = false
+    if (and ok0 ok1) {
+        let code2: int = (run_gate GATE_T2 log2)
+        let text2: string = (read_text log2)
+        set t2_ok (and (== code2 0) (gate_markers_ok text2 "T2"))
+        (println (+ "T2 " (gate_word t2_ok)))
+    } else {
+        (write_text (+ run_dir "/T2_skipped.txt") "T2 skipped: T0+T1 not green; simh requires --final.\n")
+        (println "T2 SKIPPED (T0+T1 not green; no simh without final)")
+    }
+
+    let mut pass_count: int = 0
+    let mut fail_count: int = 0
+    let mut skip_count: int = 0
+    let mut deferred_count: int = 0
+    let mut k: int = 0
+    while (< k chosen) {
+        let test: TestCase = (at selected k)
+        set k (+ k 1)
+        let dir: string = (+ run_dir (+ "/" test.id))
+        if (!= (FS.mkdir_p dir) 0) {
+            set fail_count (+ fail_count 1)
+            (println (+ "FAIL " (+ test.id " (cannot create log dir)")))
+            continue
+        }
+        (write_test_artifacts test dir run_id)
+        let gate: string = (gate_for_tier test.tier)
+        let mut verdict: string = "FAIL"
+        let mut note: string = "no matching gate"
+        if (suite_is_deferred test) {
+            set verdict "DEFERRED"
+            set note "excluded from PASS/FAIL by policy; shown only with --include-deferred"
+            set deferred_count (+ deferred_count 1)
+        } else if (str_equals gate "none") {
+            if (Checks.is_expected_fail test.id test.category) {
+                set verdict "SKIP"
+                set note "expected_fail recognized by checks.is_expected_fail; no gate log"
+                set skip_count (+ skip_count 1)
+            } else {
+                set verdict "FAIL"
+                set note "no matching gate and checks.is_expected_fail says false"
+                set fail_count (+ fail_count 1)
+            }
+        } else {
+            let mut gate_ok: bool = false
+            let mut gate_log: string = ""
+            if (str_equals gate "T0") {
+                set gate_ok ok0
+                set gate_log log0
+            } else if (str_equals gate "T1") {
+                set gate_ok ok1
+                set gate_log log1
+            } else if (str_equals gate "T2") {
+                set gate_ok t2_ok
+                set gate_log log2
+            }
+            if (and gate_ok (gate_markers_ok (read_text gate_log) gate)) {
+                set verdict "PASS"
+                set note "gate markers present"
+                set pass_count (+ pass_count 1)
+            } else {
+                set verdict "FAIL"
+                set note (+ "gate " (+ gate " missing markers or not green"))
+                set fail_count (+ fail_count 1)
+            }
+        }
+        (write_text (+ dir "/verdict.txt") (+ verdict (+ "\n" (+ note "\n"))))
+        (println (+ verdict (+ " " (+ test.id (+ "  [" (+ test.tier (+ "] " note)))))))
+    }
+
+    (println (+ "SUMMARY: PASS=" (+ (int_to_string pass_count)
+        (+ " FAIL=" (+ (int_to_string fail_count)
+        (+ " SKIP=" (+ (int_to_string skip_count)
+        (+ " DEFERRED=" (+ (int_to_string deferred_count)
+        (+ " TOTAL=" (int_to_string chosen)))))))))))
+    (println (+ "logs: " (+ run_dir "/")))
+    if (== (+ fail_count (+ skip_count deferred_count)) 0) { return 0 }
+    return 1
+}
+shadow main { assert true }

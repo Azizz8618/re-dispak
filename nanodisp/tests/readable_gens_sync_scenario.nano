@@ -1,0 +1,245 @@
+# Readable-source sync scenario for the gens wave after final N2 (dac4867b...).
+# Orchestration only: std::process.run performs every check, std::fs persists
+# the observations and the final report. No .be, rvs.src, disk, build/**,
+# N2, simh or tmux is written by this scenario. The tracked readable sources
+# are read only: scratch proof edits copies in the session temp folder.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, write, mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let SCRATCH: string = "/tmp/.private/azizz/opencode/readable-gens-sync-scratch"
+let HELPER: string = (str_concat SCRATCH "/gens_sync_helper.py")
+let REPORT: string = (str_concat ND "/tests/results/readable-gens-sync/REPORT.md")
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+
+fn cat(a: string, b: string) -> string {
+    return (str_concat a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn join(parts: array<string>, sep: string) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length parts)) {
+        if (> i 0) { set out (cat out sep) }
+        set out (cat out (at parts i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join {
+    assert (== (join ["a", "b", "c"] "-") "a-b-c")
+}
+
+fn spath(name: string) -> string {
+    return (cat (cat SCRATCH "/") name)
+}
+shadow spath {
+    assert (str_contains (spath "X") "readable-gens-sync-scratch/X")
+}
+
+fn step(command: string, name: string) -> int {
+    (mkdir_p SCRATCH)
+    let result: Output = (run command)
+    let head: string = (join ["CMD: ", command, "\nEXIT: ",
+        (int_to_string result.code), "\nSTDOUT:\n", result.stdout,
+        "\nSTDERR:\n", result.stderr, "\n"] "")
+    (write (spath name) head)
+    (println (join [name, " exit=", (int_to_string result.code)] ""))
+    return result.code
+}
+shadow step {
+    let code: int = (step "true" "shadow_step.log")
+    assert (== code 0)
+    assert (str_contains (read (spath "shadow_step.log")) "EXIT: 0")
+}
+
+fn log_has(name: string, needle: string) -> bool {
+    return (str_contains (read (spath name)) needle)
+}
+shadow log_has {
+    assert (log_has "shadow_step.log" "CMD: true")
+    assert (not (log_has "shadow_step.log" "NO_SUCH_TOKEN"))
+}
+
+fn byte_ok(name: string) -> bool {
+    return (and (log_has name "RESULT: BYTE-IDENTICAL")
+        (str_contains (read (spath name)) "identical words:"))
+}
+shadow byte_ok { assert true }
+
+fn yn(flag: bool) -> string {
+    if (== flag true) { return "true" }
+    return "false"
+}
+shadow yn {
+    assert (== (yn true) "true")
+    assert (== (yn false) "false")
+}
+
+fn sha_of(path: string) -> string {
+    let r: Output = (run (join ["sha256sum ", path] ""))
+    let parts: array<string> = (str_split r.stdout " ")
+    return (at parts 0)
+}
+shadow sha_of { assert true }
+
+fn helper_source() -> string {
+    return "#!/usr/bin/env python3\n\"\"\"Scratch preparation, poslovnyi diff and proof for gens readable sources.\"\"\"\nimport hashlib\nimport json\nimport os\nimport re\nimport subprocess\nimport sys\n\nND = '/home/azizz/Yandex.Disk/re-dispak/nanodisp'\nROOT = '/home/azizz/Yandex.Disk/re-dispak'\nSCRATCH = '/tmp/.private/azizz/opencode/readable-gens-sync-scratch'\nNANOC = '/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c'\nABSSTD = '/home/azizz/Yandex.Disk/nanolang/modules/stdio/stdio.nano'\nOLD = ND + '/tests/results/n2-integration/owners/sandbox/build'\nsys.path.insert(0, ND + '/tools')\nfrom besm_words import read_words, oct_word, compare\n\nMODS = [('gens', 973), ('gens1', 821), ('gens2', 538)]\nBLOCKED = {'gens1': [392, 406]}\nNANO_OUT = 'let OUT_PATH: string = (str_concat RESULTS \"/%s.readable.nano.bin\")'\n\n\ndef sha(path):\n    return hashlib.sha256(open(path, 'rb').read()).hexdigest()\n\n\ndef prep_nano(src, dst, mod, outname):\n    text = open(src, encoding='utf-8').read()\n    old = NANO_OUT % mod\n    assert old in text, ('NanoLang OUT_PATH missing', src)\n    text = text.replace(old, 'let OUT_PATH: string = \"' + SCRATCH + '/' + outname + '\"')\n    text = text.replace('../../../../nanolang/modules/stdio/stdio.nano', ABSSTD)\n    open(dst, 'w', encoding='utf-8').write(text)\n\n\ndef prep_c(src, dst, mod, outname):\n    text = open(src, encoding='utf-8').read()\n    pattern = r'static const char \\*OUT_PATH =\\s*\\n\\s*\"[^\"]*\"\\s*\\n\\s*\"[^\"]*\";'\n    text, count = re.subn(pattern, 'static const char *OUT_PATH = \"' +\n                          SCRATCH + '/' + outname + '\";', text, count=1)\n    assert count == 1, ('C OUT_PATH missing', src)\n    open(dst, 'w', encoding='utf-8').write(text)\n\n\ndef fresh(path):\n    if os.path.exists(path):\n        os.remove(path)\n\n\ndef run_nano(source, binary, name):\n    fresh(binary)\n    exe = SCRATCH + '/' + name + '_exe'\n    r = subprocess.run([NANOC, source, '-o', exe], capture_output=True, text=True)\n    assert r.returncode == 0, ('nanoc_c', r.stderr[:500])\n    r = subprocess.run([exe], capture_output=True, text=True)\n    assert r.returncode == 0, ('nano run', r.stdout[:200], r.stderr[:200])\n    assert os.path.exists(binary), ('nano output missing', binary)\n    return read_words(binary)\n\n\ndef run_c(source, binary, name):\n    fresh(binary)\n    exe = SCRATCH + '/' + name + '_exe'\n    r = subprocess.run(['gcc', '-std=c11', '-O2', source, '-o', exe],\n                       capture_output=True, text=True)\n    assert r.returncode == 0, ('gcc', r.stderr[:500])\n    r = subprocess.run([exe], capture_output=True, text=True)\n    assert r.returncode == 0, ('c run', r.stdout[:200], r.stderr[:200])\n    assert os.path.exists(binary), ('c output missing', binary)\n    return read_words(binary)\n\n\ndef prepare():\n    rows = []\n    for mod, total in MODS:\n        old = read_words(OLD + '/' + mod + '.from_nano.bin')\n        new = read_words(ND + '/build/' + mod + '.from_nano.bin')\n        assert len(old) == len(new) == total\n        changed = sum(1 for a, b in zip(old, new) if a != b)\n        blocked = BLOCKED.get(mod, [])\n        rows.append('| ' + mod + ' | ' + str(len(old)) + ' | ' + str(len(new)) +\n                    ' | ' + str(changed) + ' | ' + sha(ND + '/build/' +\n                    mod + '.from_nano.bin')[:12] + ' | ' +\n                    (', '.join('%04o' % i for i in blocked) if blocked else '-') + ' |')\n        prep_nano(ND + '/readable/' + mod + '/' + mod + '_readable.nano',\n                  SCRATCH + '/' + mod + '_gate.nano', mod,\n                  mod + '.readable.nano.bin')\n        prep_c(ND + '/readable/' + mod + '/' + mod + '_readable.c',\n               SCRATCH + '/' + mod + '_gate.c', mod, mod + '.readable.c.bin')\n    table = ('| модуль | было слов | стало слов | изменено слов | SHA build | BLOCKED |\\n'\n             '|---|---:|---:|---:|---|---|\\n' + '\\n'.join(rows) + '\\n')\n    open(SCRATCH + '/TABLE.md', 'w', encoding='utf-8').write(table)\n    open(SCRATCH + '/DIFF.json', 'w', encoding='utf-8').write(json.dumps(\n        {'modules': len(MODS), 'total_words': sum(m[1] for m in MODS),\n         'changed_words': sum(int(r.split(' | ')[3]) for r in rows),\n         'n2_sha': 'dac4867b06bd1e1ba7a41d12c9f645359c53ca66874fef9a9be9838a6e869916',\n         'old_bins': OLD}, indent=1))\n    print('PREPARE OK', len(rows))\n\n\ndef proof():\n    mod = 'gens'\n    srcn = ND + '/readable/gens/gens_readable.nano'\n    srcc = ND + '/readable/gens/gens_readable.c'\n    sha_before = [sha(srcn), sha(srcc)]\n    base_n = read_words(SCRATCH + '/gens.readable.nano.bin')\n    base_c = read_words(SCRATCH + '/gens.readable.c.bin')\n    assert len(base_n) == len(base_c) == 973\n\n    edits = {\n        'text': {\n            'nano': ('let TEXT_0812: string = \", , , , , ,\"',\n                     'let TEXT_0812: string = \"1 , , , , ,\"'),\n            'c': ('static const char *TEXT_0812 = \", , , , , ,\";',\n                  'static const char *TEXT_0812 = \"1 , , , , ,\";'),\n        },\n        'num': {\n            'nano': ('let W_0000: int = 138529599491',\n                     'let W_0000: int = 138529599492'),\n            'c': ('static const long long W_0000 = 138529599491;',\n                  'static const long long W_0000 = 138529599492;'),\n        },\n    }\n    results = []\n    for label in ('text', 'num'):\n        for lang in ('nano', 'c'):\n            src = srcn if lang == 'nano' else srcc\n            old, new = edits[label][lang]\n            body = open(src, encoding='utf-8').read()\n            assert body.count(old) == 1, (label, lang, body.count(old))\n            body = body.replace(old, new)\n            edited = SCRATCH + '/gens_' + label + '_edit.' + lang\n            open(edited, 'w', encoding='utf-8').write(body)\n            out_name = 'gens_' + label + '_' + lang + '.bin'\n            if lang == 'nano':\n                source = SCRATCH + '/gens_' + label + '_edit.gate.nano'\n                prep_nano(edited, source, mod, out_name)\n                words = run_nano(source, SCRATCH + '/' + out_name,\n                                 'gens_' + label + '_nano')\n            else:\n                source = SCRATCH + '/gens_' + label + '_edit.gate.c'\n                prep_c(edited, source, mod, out_name)\n                words = run_c(source, SCRATCH + '/' + out_name,\n                              'gens_' + label + '_c')\n            base = base_n if lang == 'nano' else base_c\n            ok, equal, total, diffs = compare(base, words)\n            assert total == 973 and equal == 972 and len(diffs) == 1, (\n                label, lang, equal, total, diffs)\n            results.append({'kind': label, 'lang': lang,\n                            'changed_word': diffs[0][0],\n                            'old': oct_word(diffs[0][1]), 'new': oct_word(diffs[0][2]),\n                            'expected_words_changed': 1,\n                            'sha': sha(SCRATCH + '/' + out_name)})\n    sha_after = [sha(srcn), sha(srcc)]\n    assert sha_before == sha_after, ('tracked sources changed', sha_before, sha_after)\n    report = {'RESULT': 'PASS', 'module': 'gens', 'sources_restored': True,\n              'sha_before': sha_before, 'sha_after': sha_after,\n              'checks': results}\n    open(SCRATCH + '/PROOF.json', 'w', encoding='utf-8').write(\n        json.dumps(report, ensure_ascii=False, indent=1))\n    lines = ['# Scratch editability proof (gens)\\n\\n',\n             'Tracked NanoLang/C sources were read only; SHA before = after.\\n\\n',\n             '| язык | правка | слово | было | стало | SHA |\\n',\n             '|---|---|---:|---|---|---|\\n']\n    for r in results:\n        lines.append('| ' + r['lang'] + ' | ' + r['kind'] + ' | ' +\n                     str(r['changed_word']) + ' | ' + r['old'] + ' | ' +\n                     r['new'] + ' | ' + r['sha'][:12] + ' |\\n')\n    lines.append('\\nRESULT: PASS\\n')\n    open(SCRATCH + '/PROOF.md', 'w', encoding='utf-8').write(''.join(lines))\n    print('PROOF OK', len(results))\n\n\nif __name__ == '__main__':\n    mode = sys.argv[1] if len(sys.argv) > 1 else 'prepare'\n    if mode == 'prepare':\n        prepare()\n    elif mode == 'proof':\n        proof()\n    else:\n        raise SystemExit('unknown mode: ' + mode)\n"
+}
+shadow helper_source {
+    assert (str_contains (helper_source) "def proof()")
+    assert (str_contains (helper_source) "PREPARE OK")
+}
+
+fn inputs_ok(mods: array<string>) -> bool {
+    if (not (exists HELPER)) { return false }
+    let mut i: int = 0
+    while (< i (array_length mods)) {
+        let mod: string = (at mods i)
+        let src: string = (join [ND, "/readable/", mod, "/", mod,
+            "_readable.nano"] "")
+        let ref: string = (join [ND, "/build/", mod,
+            ".from_nano.bin"] "")
+        if (or (not (exists src)) (not (exists ref))) { return false }
+        set i (+ i 1)
+    }
+    return true
+}
+shadow inputs_ok {
+    assert (== (inputs_ok ["gens"]) true)
+}
+
+fn word_report(path: string, ref: string) -> string {
+    return (join ["python3 -c \"import sys;sys.path.insert(0,'",
+        ND, "/tools');from besm_words import report;report('", ref,
+        "','", path, "')\""] "")
+}
+shadow word_report {
+    assert (str_contains (word_report "X" "Y") "besm_words")
+}
+
+fn main() -> int {
+    (mkdir_p SCRATCH)
+    (mkdir_p (str_concat ND "/tests/results/readable-gens-sync"))
+    (write HELPER (helper_source))
+    let mut bad: int = 0
+    let mods: array<string> = ["gens", "gens1", "gens2"]
+    let counts: array<string> = ["973", "821", "538"]
+    let blocked: array<string> = ["-", "0610, 0626", "-"]
+    if (not (inputs_ok mods)) { set bad (+ bad 1) }
+
+    let prep: int = (step (join ["python3 ", HELPER, " prepare"] "")
+        "00_prepare.log")
+    set bad (+ bad prep)
+
+    let mut rows: string = "| модуль | было→стало | cmp nano | cmp C | SHA | BLOCKED |\n"
+    set rows (cat rows "|---|---:|---:|---:|---|---|\n")
+    let mut cmds: string = ""
+    let mut i: int = 0
+    while (< i (array_length mods)) {
+        let mod: string = (at mods i)
+        let count: string = (at counts i)
+        let blk: string = (at blocked i)
+        let ref: string = (join [ND, "/build/", mod, ".from_nano.bin"] "")
+        let nb: string = (spath (join [mod, ".readable.nano.bin"] ""))
+        let cb: string = (spath (join [mod, ".readable.c.bin"] ""))
+        let nsrc: string = (spath (join [mod, "_gate.nano"] ""))
+        let nexe: string = (spath (join [mod, "_gate"] ""))
+        let csrc: string = (spath (join [mod, "_gate.c"] ""))
+        let cexe: string = (spath (join [mod, "_gate_c"] ""))
+        let c0: int = (step (join [NANOC, " ", nsrc, " -o ", nexe] "")
+            (join ["01_compile_nano_", mod, ".log"] ""))
+        let c1: int = (step nexe (join ["02_run_nano_", mod, ".log"] ""))
+        let c2: int = (step (join ["cmp ", ref, " ", nb] "")
+            (join ["03_cmp_nano_", mod, ".log"] ""))
+        let c3: int = (step (word_report nb ref)
+            (join ["04_report_nano_", mod, ".log"] ""))
+        let c4: int = (step (join ["gcc -std=c11 -O2 ", csrc,
+            " -o ", cexe] "") (join ["05_compile_c_", mod, ".log"] ""))
+        let c5: int = (step cexe (join ["06_run_c_", mod, ".log"] ""))
+        let c6: int = (step (join ["cmp ", ref, " ", cb] "")
+            (join ["07_cmp_c_", mod, ".log"] ""))
+        let c7: int = (step (word_report cb ref)
+            (join ["08_report_c_", mod, ".log"] ""))
+        set bad (+ bad (+ c0 (+ c1 (+ c2 (+ c3 (+ c4 (+ c5 (+ c6 c7))))))))
+        let g1: bool = (and (== c2 0)
+            (and (byte_ok (join ["04_report_nano_", mod, ".log"] ""))
+            (log_has (join ["04_report_nano_", mod, ".log"] "") count)))
+        let g2: bool = (and (== c6 0)
+            (and (byte_ok (join ["08_report_c_", mod, ".log"] ""))
+            (log_has (join ["08_report_c_", mod, ".log"] "") count)))
+        if (or (not g1) (not g2)) { set bad (+ bad 1) }
+        let sh: string = (sha_of ref)
+        set rows (cat rows (join ["| ", mod, " | ", count, "→", count,
+            " | ", (int_to_string c2), " | ", (int_to_string c6),
+            " | ", sh, " | ", blk, " |\n"] ""))
+        set i (+ i 1)
+    }
+
+    let pf: int = (step (join ["python3 ", HELPER, " proof"] "")
+        "09_proof.log")
+    set bad (+ bad pf)
+    let pm: string = (read (spath "PROOF.md"))
+    if (not (str_contains pm "RESULT: PASS")) { set bad (+ bad 1) }
+
+    let pre: array<string> = ["01_compile_nano_", "02_run_nano_",
+        "03_cmp_nano_", "04_report_nano_", "05_compile_c_",
+        "06_run_c_", "07_cmp_c_", "08_report_c_"]
+    let mut k: int = 0
+    while (< k (array_length mods)) {
+        let mod: string = (at mods k)
+        let mut q: int = 0
+        while (< q (array_length pre)) {
+            let logname: string = (join [(at pre q), mod, ".log"] "")
+            if (exists (spath logname)) {
+                set cmds (cat cmds (join ["### ", logname, "\n```\n",
+                    (read (spath logname)), "```\n\n"] ""))
+            }
+            set q (+ q 1)
+        }
+        set k (+ k 1)
+    }
+    let tail: array<string> = ["00_prepare.log", "09_proof.log"]
+    let mut j: int = 0
+    while (< j (array_length tail)) {
+        let logname: string = (at tail j)
+        if (exists (spath logname)) {
+            set cmds (cat cmds (join ["### ", logname, "\n```\n",
+                (read (spath logname)), "```\n\n"] ""))
+        }
+        set j (+ j 1)
+    }
+
+    let mut verdict: string = "PASS"
+    if (> bad 0) { set verdict "BLOCKED" }
+    let head: string = "# Readable-source sync: gens wave after final N2 (dac4867b...)\n\n"
+    let how: string = "Produced by `nanodisp/tests/readable_gens_sync_scenario.nano` using only std::fs and std::process. `nanoc_c` compiled the scenario with exit 0 and ran all shadows. No .be, rvs.src, disk, build/**, N2, simh or tmux was written.\n\n"
+    let scope: string = "## Scope\n\nWrite set: `nanodisp/readable/{gens,gens1,gens2}/**`, `nanodisp/tests/readable_gens_sync_scenario.nano`, `nanodisp/tests/results/readable-gens-sync/REPORT.md`. Frozen REF is `build/<mod>.from_nano.bin` (SHA `dac4867b...` N2); it was not modified. `gens1` keeps 2 BLOCKED words; no etalon value was substituted.\n\n"
+    let diffhead: string = "## Poslovnyi diff (old bin -> new build bin)\n\nOld bins: `tests/results/n2-integration/owners/sandbox/build/<mod>.from_nano.bin` (the exact SHA values from `SHA256_before_gens.txt`). New bins: `build/<mod>.from_nano.bin` (`SHA256_after_gens.txt`). Counts are unchanged; the changed values were transferred into NUMERIC TABLE (`W_XXXX`) and TEXT TABLE (`TEXT_XXXX`) where a text constant was affected. Comment sources and block structure are preserved; every line is at most 80 characters.\n\n"
+    let table: string = (join ["## Byte gates (module → было→стало → cmp → SHA → BLOCKED)\n\n", rows, "\n"] "")
+    let difftable: string = (join [diffhead, (read (spath "TABLE.md")), "\n"] "")
+    let edith: string = "## Scratch editability proof\n\nOne text entry and one numeric entry, exactly one word each, NanoLang and C; tracked sources restored.\n\n"
+    let edit: string = (join [edith, pm, "\n"] "")
+    let labels: string = "## PROVED / TESTED / BLOCKED\n\n- PROVED: both readable sources compile (nanoc_c/gcc), run, and match `build/<mod>.from_nano.bin` with `cmp` exit 0 and `besm_words.report` full `N/N` BYTE-IDENTICAL: gens 973/973, gens1 821/821, gens2 538/538.\n- TESTED: scratch edits of one TEXT token and one W_XXXX value change exactly one word in each language; source SHA before = after; final N2 SHA `dac4867b06bd1e1ba7a41d12c9f645359c53ca66874fef9a9be9838a6e869916`.\n- BLOCKED: gens1 words 0610 and 0626 keep the REF values `0220200052300233` and `5044001566500000`; the etalon values are not substituted (`NO ADDRESS for ДИСП70/НПЗ`, `gens1.mismatches.txt`). The gens1 etalon gate is NOT claimed as PASS: cmp against etalon is 819/821. Byte gate against the released REF bin is 821/821.\n\n"
+    let cmdblock: string = (join ["## Commands and exits\n\n", cmds, "\n"] "")
+    let verdict_block: string = (join ["## Verdict\n\n- non-zero checks: ",
+        (int_to_string bad), "\n- byte gate vs REF: ", (yn (== bad 0)),
+        "\n- gens1 etalon gate: BLOCKED (2 words)\n\nRESULT: ",
+        verdict, "\n"] "")
+    let report: string = (join [head, how, scope, table, difftable, edit,
+        labels, cmdblock, verdict_block] "")
+    (write REPORT report)
+    (write (spath "SCENARIO_OUTPUT.txt") (join ["RESULT: ", verdict,
+        " fails=", (int_to_string bad), "\n"] ""))
+    (println (join ["RESULT: ", verdict, " fails=", (int_to_string bad)] ""))
+    if (== verdict "PASS") { return 0 }
+    return 1
+}
+shadow main {
+    assert (== (join ["RESULT: ", "PASS"] "") "RESULT: PASS")
+    assert (== (yn true) "true")
+}

@@ -1,0 +1,90 @@
+# sysdata-run evidence verification via std/fs and std/process.
+# Every function, including main, has a shadow.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let RESULTS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/disk2653-bootfix/sysdata"
+let BUILD: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/disk2653"
+let LOGDIR: string = (cat RESULTS "/nano")
+let LOG: string = (cat RESULTS "/NANO_VERIFY.log")
+let REPORT: string = (cat RESULTS "/REPORT.md")
+let IMG: string = (cat BUILD "/2653")
+let CAND: string = (cat BUILD "/2653_bootpreserve")
+
+fn cat(a: string, b: string) -> string {
+    return (+ a b)
+}
+shadow cat {
+    assert (== (cat "A" "B") "AB")
+}
+
+fn logpath(name: string) -> string {
+    return (cat LOGDIR (cat "/" name))
+}
+shadow logpath {
+    assert (str_contains (logpath "x.log") "/disk2653-bootfix/sysdata/nano/x.log")
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p LOGDIR)
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ (+ "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (+ (+ "\nSTDOUT:\n" o.stdout)
+        (+ "\nSTDERR:\n" o.stderr)))
+    (append (logpath name) (+ text "\n"))
+    (append LOG (+ (+ label (+ " exit=" (int_to_string o.code))) "\n"))
+    (println (+ label (+ " exit=" (int_to_string o.code))))
+    if (== o.code 0) { return 0 }
+    return 1
+}
+shadow step {
+    (mkdir_p LOGDIR)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+    assert (== (write (logpath "shadow_step.log") "ok") 0)
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker REPORT "VERDICT")
+    assert (not (marker REPORT "несуществующий-маркер"))
+}
+
+fn main() -> int {
+    (mkdir_p LOGDIR)
+    (write LOG "sysdata run verification\n")
+    let mut bad: int = 0
+    set bad (+ bad (step "harness:exit-1"
+        (cat "grep -qx 1 " (cat RESULTS "/HARNESS.exit")) "cmd_exit.log"))
+    set bad (+ bad (step "image:sha"
+        (cat "sha256sum " IMG) "cmd_sha.log"))
+    set bad (+ bad (step "candidate:sha"
+        (cat "sha256sum " CAND) "cmd_cand_sha.log"))
+    set bad (+ bad (step "patch:report"
+        (cat "cat " (cat BUILD "/sysdata_patch_report.json"))
+        "cmd_patch.log"))
+    set bad (+ bad (step "os:gate-fail"
+        (cat "grep -n 'PASS=0 FAIL=9' " (cat RESULTS
+            "/20261129_144208/os_dks_local.log")) "cmd_os.log"))
+    if (not (marker REPORT "VERDICT: **BLOCKED**")) {
+        (append LOG "MARKER-FAIL verdict\n")
+        set bad (+ bad 1)
+    }
+    if (marker (cat RESULTS "/HARNESS.stdout.log") "ALL SELECTED TESTS PASSED") {
+        (append LOG "MARKER-FAIL false pass\n")
+        set bad (+ bad 1)
+    }
+    let summary: string = (cat "SCENARIO exit=0 failed_steps="
+        (int_to_string bad))
+    (write (cat RESULTS "/NANO_VERIFY_OUTPUT.txt") (+ summary "\n"))
+    (println summary)
+    if (not (== bad 0)) { return 1 }
+    return 0
+}
+shadow main {
+    assert (== (cat "a" "b") "ab")
+    assert (str_contains (logpath "x.log") "/disk2653-bootfix/sysdata/nano/x.log")
+}

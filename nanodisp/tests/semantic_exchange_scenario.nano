@@ -1,0 +1,113 @@
+# semantic_exchange_scenario.nano -- NanoLang scenario for the exchange group.
+# It verifies the honest semantic ports of boek1, visp and diski:
+#   nanoc_c native compile, binary run, and --target c --keep-c attempt.
+# Logs, exit codes and SHA256 sums are written under
+# tests/results/semantic-exchange/ only. No .be, .lst, rvs.src, disk, build
+# directory or simulator is touched. No word emitter is involved.
+
+from "../../../nanolang/modules/std/fs.nano" import read, write
+from "../../../nanolang/modules/std/fs.nano" import append, mkdir_p
+from "../../../nanolang/modules/std/process.nano" import run, Output
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let SEM: string = (cat ND "/semantic")
+let RES: string = (cat ND "/tests/results/semantic-exchange")
+let LOG: string = (cat RES "/SCENARIO.log")
+let SHA: string = (cat RES "/SHA256.txt")
+let SELF: string = (cat ND "/tests/semantic_exchange_scenario.nano")
+let BIN: string = "/tmp/.private/azizz/opencode/semantic_exchange"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let MODS: array<string> = ["boek1", "visp", "diski"]
+
+fn path(mod: string, ext: string) -> string {
+    let p1: string = (cat (cat SEM "/") mod)
+    return (cat (cat (cat p1 "/") mod) ext)
+}
+shadow path {
+    assert (== (path "visp" ".nano") (cat SEM "/visp/visp.nano"))
+}
+
+fn log_line(text: string) -> int { return (append LOG (cat text "\n")) }
+shadow log_line {
+    assert (== (mkdir_p RES) 0)
+    assert (== (write SHA "") 0)
+}
+
+fn sha256_of(p: string) -> string {
+    let o: Output = (run (cat "sha256sum " p))
+    if (!= o.code 0) { return "" }
+    return (str_substring o.stdout 0 64)
+}
+shadow sha256_of {
+    let h: string = (sha256_of SELF)
+    assert (== (str_length h) 64)
+}
+
+fn step(tag: string, cmd: string) -> int {
+    let o: Output = (run cmd)
+    let line: string = (cat (cat tag " | exit=") (cat (int_to_string o.code)
+        (cat " | stdout=" (cat o.stdout (cat " | stderr=" o.stderr)))))
+    (log_line line)
+    return o.code
+}
+shadow step {
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn record(mod: string) -> int {
+    let src: string = (path mod ".nano")
+    let src_sha: string = (sha256_of src)
+    assert (== (str_length src_sha) 64)
+    (log_line (cat "MODULE " (cat mod (cat " | nano.sha256=" src_sha))))
+    (append SHA (cat src_sha (cat "  " (cat src "\n"))))
+    let bin_path: string = (cat (cat BIN (cat "/" mod)) "_sem")
+    let compile_cmd: string = (cat (cat (cat NANOC " -o ") bin_path)
+        (cat " " src))
+    let compile_code: int = (step (cat mod "-native-compile") compile_cmd)
+    if (!= compile_code 0) { return 1 }
+    let run_code: int = (step (cat mod "-native-run") bin_path)
+    if (!= run_code 0) { return 2 }
+    let c_path: string = (cat RES (cat "/" (cat mod "_semantic.c")))
+    let c_cmd: string = (cat (cat (cat NANOC " --target c --keep-c -o ")
+        c_path) (cat " " src))
+    let c_code: int = (step (cat mod "-c-target") c_cmd)
+    if (== c_code 0) {
+        let c_sha: string = (sha256_of c_path)
+        (append SHA (cat c_sha (cat "  " (cat c_path "\n"))))
+        (log_line (cat mod " | C_TEXT=OK"))
+    } else {
+        (log_line (cat mod " | C_TEXT=BLOCKED (array ABI absent)"))
+    }
+    return 0
+}
+shadow record {
+    assert (== (str_length (sha256_of SELF)) 64)
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    (mkdir_p BIN)
+    (write LOG "")
+    (write SHA "")
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        let mod: string = (at MODS i)
+        let code: int = (record mod)
+        let status: string = (cat " | RESULT=" (int_to_string code))
+        let tail: string = (cat status " | semantic-port, not byte-emitter")
+        (log_line (cat mod tail))
+        if (!= code 0) { return code }
+        set i (+ i 1)
+    }
+    (log_line "RESULT PASS | semantic exchange group")
+    return 0
+}
+shadow main {
+    assert (== (str_length (sha256_of SELF)) 64)
+}

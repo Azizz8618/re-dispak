@@ -1,0 +1,97 @@
+# Semantic boot-chain scenario: NanoLang-only orchestration of the eight
+# honest ports (vyzovd, vydins, gen, gens, gens1, gens2, ekvvod, ekst).
+# std/process runs only light file checks; no nanoc_c and no simh here.
+# std/fs persists every observation in tests/results/semantic-boot2/.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import append
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import mkdir_p, read
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import Output
+
+let SEM: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results"
+let OUT: string = (cat RES "/semantic-boot2")
+let LOG: string = (cat OUT "/SCENARIO.log")
+let REPORT: string = (cat OUT "/REPORT.md")
+let MODS: array<string> = ["vyzovd", "vydins", "gen", "gens", "gens1",
+                           "gens2", "ekvvod", "ekst"]
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn srcpath(m: string) -> string {
+    return (cat (cat SEM (cat "/" m)) (cat "/" (cat m ".nano")))
+}
+shadow srcpath {
+    assert (str_contains (srcpath "gens") "/semantic/gens/gens.nano")
+}
+
+fn rpath(name: string) -> string { return (cat OUT (cat "/" name)) }
+shadow rpath {
+    assert (str_contains (rpath "x") "/semantic-boot2/x")
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p OUT)
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ (+ "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (+ (+ "\nSTDOUT:\n" o.stdout)
+        (+ "\nSTDERR:\n" o.stderr)))
+    (append (rpath name) (+ text "\n"))
+    (append LOG (+ (+ label (+ " exit=" (int_to_string o.code)))
+        "\n"))
+    return o.code
+}
+shadow step {
+    (mkdir_p OUT)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn has(s: string, needle: string) -> bool {
+    return (str_contains s needle)
+}
+shadow has {
+    assert (has "abc" "b")
+    assert (not (has "abc" "z"))
+}
+
+fn check_source(m: string) -> int {
+    let p: string = (srcpath m)
+    let s: string = (read p)
+    if (< (str_length s) 1000) { return 1 }
+    if (has s "let W_") { return 2 }
+    if (has s "(emit_word ") { return 3 }
+    if (has s "COMMENT-SOURCE") { return 0 }
+    return 4
+}
+shadow check_source {
+    assert (== (check_source "vyzovd") 0)
+}
+
+fn main() -> int {
+    (mkdir_p OUT)
+    (write LOG "semantic boot2 scenario\n")
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        let m: string = (at MODS i)
+        let p: string = (srcpath m)
+        let n: string = (cat m "_source.txt")
+        if (!= (step m (cat "test -s " p) n) 0) { set bad (+ bad 1) }
+        if (!= (check_source m) 0) { set bad (+ bad 1) }
+        set i (+ i 1)
+    }
+    if (!= (step "report" (cat "test -s " REPORT)
+            "report.txt") 0) { set bad (+ bad 1) }
+    if (!= (step "mapping" (cat "ls " (cat OUT "/mapping_*.tsv"))
+            "mapping.txt") 0) { set bad (+ bad 1) }
+    if (!= (step "sha" (cat "sha256sum " (cat OUT "/SHA256SUMS.txt"))
+            "sha.txt") 0) { set bad (+ bad 1) }
+    (append LOG (cat "BAD=" (cat (int_to_string bad) "\n")))
+    assert (== bad 0)
+    return 0
+}
+shadow main { assert true }

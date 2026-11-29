@@ -1,0 +1,170 @@
+# Scenario for all 155 .be texts, copied with lines of at most 80 characters.
+# Orchestration only: std::process.run executes the Python gates, std::fs
+# persists every observation.  Canonical .be files, rvs.src, disks, simh and
+# tmux are read-only or untouched.  Every function has a shadow; the native
+# shadows are executed by nanoc_c at compile time.
+#
+# RESULT: PASS fails=N means the pipeline completed; N is the honest number
+# of modules that are BLOCKED or N/A.  It is not claimed that all 155 pass.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, write, mkdir_p, glob
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/texts-80"
+let SRC80: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/texts/be80"
+let ALL: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/texts-80/ALL.md"
+let MAKE: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/texts-80/make_be80.py"
+let ASM: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/texts-80/asm_gate.py"
+let TABLE: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/texts-80/report_table.py"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let SELF: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/texts_80_scenario.nano"
+let BIN: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/texts-80/texts_80_scenario_bin"
+
+fn cat(a: string, b: string) -> string {
+    return (str_concat a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn join(parts: array<string>, sep: string) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length parts)) {
+        if (> i 0) { set out (cat out sep) }
+        set out (cat out (at parts i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join {
+    assert (== (join ["a", "b", "c"] "-") "a-b-c")
+}
+
+fn rpath(name: string) -> string {
+    return (cat (cat RES "/") name)
+}
+shadow rpath {
+    assert (str_contains (rpath "X") "/texts-80/X")
+}
+
+fn step(command: string, name: string) -> int {
+    (mkdir_p RES)
+    let result: Output = (run command)
+    let head: string = (join ["CMD: ", command, "\nEXIT: ",
+        (int_to_string result.code), "\nSTDOUT:\n", result.stdout,
+        "\nSTDERR:\n", result.stderr, "\n"] "")
+    (write (rpath name) head)
+    (println (join [name, " exit=", (int_to_string result.code)] ""))
+    return result.code
+}
+shadow step {
+    let code: int = (step "true" "shadow_step.log")
+    assert (== code 0)
+    assert (str_contains (read (rpath "shadow_step.log")) "EXIT: 0")
+}
+
+fn log_has(name: string, needle: string) -> bool {
+    return (str_contains (read (rpath name)) needle)
+}
+shadow log_has {
+    assert (log_has "shadow_step.log" "CMD: true")
+    assert (not (log_has "shadow_step.log" "NO_SUCH_TOKEN"))
+}
+
+fn yn(flag: bool) -> string {
+    if (== flag true) { return "true" }
+    return "false"
+}
+shadow yn {
+    assert (== (yn true) "true")
+    assert (== (yn false) "false")
+}
+
+fn value_after(s: string, token: string) -> string {
+    let j: int = (str_index_of s token)
+    if (< j 0) { return "" }
+    let start: int = (+ j (str_length token))
+    let rest: string = (str_substring s start (- (str_length s) start))
+    let k: int = (str_index_of rest "\n")
+    if (< k 0) { return rest }
+    return (str_substring rest 0 k)
+}
+shadow value_after {
+    assert (== (value_after "a=12\nb=3" "a=") "12")
+    assert (== (value_after "abc" "x") "")
+}
+
+fn inputs_ok() -> bool {
+    let scripts: bool = (and (exists MAKE) (and (exists ASM) (exists TABLE)))
+    let files: array<string> = (glob SRC80 "*.be")
+    let count_ok: bool = (== (array_length files) 155)
+    return (and scripts (and count_ok (exists ALL)))
+}
+shadow inputs_ok {
+    assert (== (array_length (glob SRC80 "*.be")) 155)
+}
+
+fn gates_ok() -> bool {
+    let strips: bool = (log_has "02_check_be80.log" "RESULT: PASS")
+    let asm: bool = (log_has "03_asm_gate.log" "RESULT: PASS")
+    let table: bool = (log_has "04_report_table.log" "RESULT: PASS")
+    let compile: bool = (log_has "05_compile_scenario.log" "EXIT: 0")
+    let all_text: string = (read ALL)
+    let all_ok: bool = (and (str_contains all_text "| module | всего строк |")
+        (str_contains all_text "## BLOCKED / N/A"))
+    return (and strips (and asm (and table (and compile
+        (and all_ok (inputs_ok))))))
+}
+shadow gates_ok {
+    assert (== (yn (str_contains "EXIT: 0" "EXIT: 0")) "true")
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    let mut bad: int = 0
+    let g: int = (step (join ["python3 ", MAKE] "") "01_make_be80.log")
+    set bad (+ bad g)
+    let c: int = (step (join ["python3 ", MAKE, " --check"] "") "02_check_be80.log")
+    set bad (+ bad c)
+    let a: int = (step (join ["python3 ", ASM] "") "03_asm_gate.log")
+    set bad (+ bad a)
+    let t: int = (step (join ["python3 ", TABLE] "") "04_report_table.log")
+    set bad (+ bad t)
+    let comp: int = (step (join [NANOC, " ", SELF, " -o ", BIN] "") "05_compile_scenario.log")
+    set bad (+ bad comp)
+
+    let ok: bool = (gates_ok)
+    let mut verdict: string = "PASS"
+    if (or (> bad 0) (not ok)) { set verdict "BLOCKED" }
+
+    let head: string = "# 80-column copies of all 155 .be texts\n\n"
+    let how: string = "This report was written by `nanodisp/tests/texts_80_scenario.nano` using std::fs and std::process only. The generator writes solely to `nanodisp/texts/be80/` and to `nanodisp/tests/results/texts-80/`. Canonical `.be` files, `rvs.src`, disks, simh and tmux were not modified.\n\n"
+    let method: string = "## Mechanism\n\n- Inline comments use the exact separator `  ,`. asm.pl strips everything after it with `s/ {2,},.*$//;`, so the command part is byte-identical and a `  , continuation` line is erased to `*` and never becomes code. Block comments starting with `*` are split into more `*` lines.\n- Documentation-only lines (no machine code there) are prefixed with `*` and split into `*` continuations; every non-whitespace character is kept. For `rukdks` all 261 long table/prose lines are reflowed this way, strip-comments stays an empty sequence before and after, and asm N/A stays unchanged. No code is truncated.\n- `strip` compares the exact stripped command sequence, command and blank-line counts, header, `Б`/`Е`/`М` macros on lines 2-4, comment characters and the column limit.\n- `asm` runs asm.pl on source and copy with the same tools and BESM6_PATH in `tests/results/texts-80/asm/<module>/`, and compares object words with addresses, labels, zones and `ЧИСЛО ОШИБОК=0000`. `N GEN` is excluded because inserted comment lines shift it without changing code. `N/A` means the canonical source itself cannot be assembled.\n\n"
+    let all_text: string = (read ALL)
+    let gates: string = (join ["## Gates\n\n- strip: ",
+        (read (rpath "CHECK_SUMMARY.txt")),
+        "- asm: ", (read (rpath "ASM_SUMMARY.txt")),
+        "- merged: ", (read (rpath "TABLE_SUMMARY.txt")),
+        "- scenario compile exit: ", (int_to_string comp), "\n\n"] "")
+    let verdict_block: string = (join ["## Verdict\n\n- non-zero step exits: ",
+        (int_to_string bad),
+        "\n- gates: ", (yn ok),
+        "\n- RESULT: ", verdict, "\n\n"] "")
+    let report: string = (join [head, how, method, all_text, "\n", gates,
+        verdict_block] "")
+    let fails: string = (value_after (read (rpath "TABLE_SUMMARY.txt")) "fails=")
+    (write (rpath "REPORT.md") report)
+    (write (rpath "SCENARIO_OUTPUT.txt") (join ["RESULT: ", verdict, " fails=",
+        fails, "\nnon_zero_steps=", (int_to_string bad), "\n"] ""))
+    (println (join ["RESULT: ", verdict, " fails=", fails,
+        " non_zero_steps=", (int_to_string bad)] ""))
+    if (== verdict "PASS") { return 0 }
+    return 1
+}
+shadow main {
+    assert (== (join ["RESULT: ", "PASS"] "") "RESULT: PASS")
+    assert (== (yn true) "true")
+    assert (str_contains (rpath "REPORT.md") "/texts-80/REPORT.md")
+}

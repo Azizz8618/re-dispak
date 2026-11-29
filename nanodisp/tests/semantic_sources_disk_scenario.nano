@@ -1,0 +1,300 @@
+# NanoLang-only scenario: all 138 semantic NanoLang texts and one C text per
+# module are staged, written to a separate BESM-6 image 2654 and read back.
+# Every external command runs through std::process.run, every journal line
+# through std::fs.append. Only nanodisp/build/semantic_disk/**, this scenario
+# and tests/results/semantic-sources-disk/REPORT.md are written. The canonical
+# 2053/2348/2653 disks, .be, rvs.src, semantic/**, build/c_texts/**, simh and
+# tmux are read-only. simh is never started.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let WORK: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/semantic_disk"
+let PREPARE: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/semantic_disk/prepare.py"
+let META: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/semantic_disk/meta"
+let LOGS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/semantic_disk/logs"
+let READBACK: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/semantic_disk/readback"
+let DISK: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/semantic_disk/2654"
+let RESULTS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/semantic-sources-disk"
+let REPORT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/semantic-sources-disk/REPORT.md"
+let LOG: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/semantic_disk/logs/SCENARIO.log"
+let BT: string = "BESM6_PATH=/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/semantic_disk besmtool"
+
+let MODULES: array<string> = [
+    "apunkt", "arfa", "arkhin", "avmd", "avml", "avrasp", "bac", "benson",
+    "boek1", "bonbot", "bop", "bop1", "bop2", "cirkul", "clock", "consul",
+    "diski", "disp70", "dmlmb", "dnepr", "dudka", "e60", "e60d", "e64",
+    "e71tk", "ek2", "ek3", "ek4", "ek5", "ek6", "ek7", "ekgdr", "eko",
+    "ekst", "ekvvod", "esml", "espi80", "espl", "esuvvk", "gen", "gens",
+    "gens1", "gens2", "gidra", "gnus", "gp1", "gp2", "gp3", "gp4", "gruppa",
+    "io", "janus", "kachka", "kanal", "kch", "khlam", "kit", "komar",
+    "konfus", "konvoy", "kz", "kz1", "mott", "nakopl", "nakzad", "nereza",
+    "nerot", "nombob", "nrkod", "nrot", "obraz", "osa", "osaner", "ovd",
+    "pchkz", "pechat", "perekh", "pgs", "pibesm", "plan", "plan2", "plbesm",
+    "prik1", "prik2", "prik3", "prik4", "prik5", "prik6", "prik7", "prik8",
+    "prikaz", "priskv", "proces", "prorok", "puskach", "ra", "resurs",
+    "rezarkh", "robot", "rpipl", "sbor80", "serp", "serp2", "serp3",
+    "serp4", "serp5", "siprog", "skor1", "skor2", "slojka", "sme", "smena1",
+    "smena2", "smena3", "sostav", "spe66", "spoe67", "stat1s", "stat2s",
+    "svyaz", "svyaz7", "term", "termas", "trakh", "trubka", "tupr", "uchet",
+    "ukachka", "upryach", "v1k", "v3v4", "v6v7", "vektor", "visp",
+    "vydach1", "vydins", "vyzovd", "vzu"
+]
+
+fn cat(a: string, b: string) -> string {
+    return (+ a b)
+}
+shadow cat {
+    assert (== (cat "A" "B") "AB")
+}
+
+fn logpath(name: string) -> string {
+    return (cat LOGS (cat "/" name))
+}
+shadow logpath {
+    assert (str_contains (logpath "x.log") "/semantic_disk/logs/x.log")
+}
+
+fn log_line(line: string) -> int {
+    let rc: int = (append LOG (+ line "\n"))
+    (print (+ line "\n"))
+    return rc
+}
+shadow log_line {
+    assert (== (str_length "ok") 2)
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    let o: Output = (run cmd)
+    let text: string = (cat (cat (cat label " | exit=") (int_to_string o.code))
+        (cat " | stdout=" (cat o.stdout (cat " | stderr=" o.stderr))))
+    (append (logpath name) (+ text "\n"))
+    (log_line text)
+    return o.code
+}
+shadow step {
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn meta(name: string) -> string {
+    return (read (cat META (cat "/" name)))
+}
+shadow meta {
+    assert (== (str_length "abc") 3)
+}
+
+fn zones_for(size: int) -> int {
+    return (/ (+ size 6143) 6144)
+}
+shadow zones_for {
+    assert (== (zones_for 1) 1)
+    assert (== (zones_for 6144) 1)
+    assert (== (zones_for 6145) 2)
+}
+
+fn same_hash(expected: string, actual: string) -> int {
+    if (== expected actual) { return 0 }
+    return 1
+}
+shadow same_hash {
+    assert (== (same_hash "abc" "abc") 0)
+    assert (== (same_hash "abc" "abd") 1)
+}
+
+fn hash_of(path: string) -> string {
+    let o: Output = (run (cat "sha256sum " path))
+    return (str_substring o.stdout 0 64)
+}
+shadow hash_of {
+    assert (== (str_length (str_substring "abcdef" 0 3)) 3)
+}
+
+fn make_disk(zones: string, nbytes: string) -> int {
+    let zero: string = (cat "truncate -s 0 " DISK)
+    if (!= (step "image:reset" zero "cmd_truncate_zero.log") 0) { return 1 }
+    let make: string = (cat (cat "truncate -s " nbytes) (cat " " DISK))
+    if (!= (step "image:create" make "cmd_truncate.log") 0) { return 1 }
+    let fmt: string = (cat BT " arfa-format 2654 --label=SEMSRC")
+    if (!= (step "disk:arfa-format" fmt "cmd_arfa_format.log") 0) { return 1 }
+    let show: string = (cat BT (cat " arfa 2654 > " (cat RESULTS "/arfa.catalog")))
+    if (!= (step "disk:arfa-catalog-empty" show "cmd_arfa_empty.log") 0) { return 1 }
+    (log_line (cat (cat "image zones=" zones) (cat " bytes=" nbytes)))
+    return 0
+}
+shadow make_disk {
+    assert (== (zones_for 2113536) 344)
+}
+
+fn create_areas(nareas: int) -> int {
+    let mut i: int = 1
+    while (<= i nareas) {
+        let is: string = (int_to_string i)
+        let name: string = (meta (cat "area_name_" is))
+        let start: string = (meta (cat "area_start_" name))
+        let length: string = (meta (cat "area_length_" name))
+        let file: string = (meta (cat "area_file_" name))
+        let create: string = (cat BT (cat " arfa-create 2654 " (cat name
+            (cat " --start=" (cat start (cat " --length=" length))))))
+        if (!= (step (cat "area:create " name) create "cmd_arfa_create.log") 0) {
+            return 1
+        }
+        let write_cmd: string = (cat BT (cat " write 2654 --start="
+            (cat start (cat " --length=" (cat length (cat " --from-file=" file))))))
+        if (!= (step (cat "area:write " name) write_cmd "cmd_write.log") 0) {
+            return 1
+        }
+        set i (+ i 1)
+    }
+    let show: string = (cat BT (cat " arfa 2654 > " (cat RESULTS "/arfa.catalog")))
+    if (!= (step "disk:arfa-catalog-final" show "cmd_arfa_final.log") 0) {
+        return 1
+    }
+    return 0
+}
+shadow create_areas {
+    assert (== (str_length "S0001") 5)
+}
+
+fn verify_one(key: string) -> int {
+    let expected: string = (meta (cat key ".sha"))
+    let size: string = (meta (cat key ".size"))
+    let start: string = (meta (cat key ".start"))
+    let length: string = (meta (cat key ".length"))
+    let staged: string = (meta (cat key ".staged"))
+    let dump: string = (cat READBACK (cat "/" (cat key ".disk")))
+    let trim: string = (cat READBACK (cat "/" (cat key ".trim")))
+    let dcmd: string = (cat BT (cat " dump 2654 --start="
+        (cat start (cat " --length=" (cat length (cat " --to-file=" dump))))))
+    if (!= (step (cat key ":dump") dcmd "cmd_dump.log") 0) { return 1 }
+    let cut: string = (cat "head -c " (cat size (cat " " (cat dump (cat " > " trim)))))
+    if (!= (step (cat key ":trim") cut "cmd_trim.log") 0) { return 1 }
+    let cmp: string = (cat "cmp " (cat staged (cat " " trim)))
+    if (!= (step (cat key ":cmp") cmp "cmd_cmp.log") 0) { return 1 }
+    let actual: string = (hash_of trim)
+    if (!= (same_hash expected actual) 0) {
+        (log_line (+ key (+ ": BLOCKED hash mismatch " (+ expected (+ " vs " actual)))))
+        return 1
+    }
+    let view: string = (cat BT (cat " view 2654 --start="
+        (cat start " --length=1 --encoding=k")))
+    if (!= (step (cat key ":view") view "cmd_view.log") 0) { return 1 }
+    (log_line (+ key (+ " PASS sha256=" actual)))
+    return 0
+}
+shadow verify_one {
+    assert (== (same_hash "aa" "aa") 0)
+}
+
+fn main() -> int {
+    (mkdir_p WORK)
+    (mkdir_p META)
+    (mkdir_p READBACK)
+    (mkdir_p (cat WORK "/logs"))
+    (mkdir_p RESULTS)
+    (write LOG "Semantic sources disk scenario: NanoLang orchestration\n")
+    let mut rc: int = (step "prepare:stage-all-sources"
+        (cat "python3 " PREPARE) "cmd_prepare.log")
+    if (!= rc 0) {
+        (write REPORT "RESULT: BLOCKED (staging failed)\n")
+        return 1
+    }
+
+    let nmods: int = (string_to_int (meta "modules_count"))
+    let nfiles: int = (string_to_int (meta "file_count"))
+    let nareas: int = (string_to_int (meta "area_count"))
+    let zones: string = (meta "disk_zones")
+    let nbytes: string = (meta "disk_bytes")
+    if (!= nmods 138) {
+        (log_line "BLOCKED: module count is not 138")
+        (write REPORT "RESULT: BLOCKED (module count)\n")
+        return 1
+    }
+    if (!= nfiles 276) {
+        (log_line "BLOCKED: file count is not 276")
+        (write REPORT "RESULT: BLOCKED (file count)\n")
+        return 1
+    }
+    if (!= (array_length MODULES) nmods) {
+        (log_line "BLOCKED: scenario module list mismatch")
+        (write REPORT "RESULT: BLOCKED (module list)\n")
+        return 1
+    }
+    (log_line (cat (cat "plan modules=" (int_to_string nmods))
+        (cat " files=" (cat (int_to_string nfiles)
+        (cat " areas=" (int_to_string nareas))))))
+
+    if (!= (make_disk zones nbytes) 0) {
+        (write REPORT "RESULT: BLOCKED (disk setup)\n")
+        return 1
+    }
+    if (!= (create_areas nareas) 0) {
+        (write REPORT "RESULT: BLOCKED (area setup)\n")
+        return 1
+    }
+
+    (write REPORT "# REPORT - all semantic sources on BESM-6 disk 2654\n\n")
+    (append REPORT "Image: build/semantic_disk/2654, ARFA label SEMSRC.\n")
+    (append REPORT (cat (cat "Modules: 138; texts: " (int_to_string nfiles))
+        (cat "; areas: " (cat (int_to_string nareas) ".\n"))))
+    (append REPORT "Layout note: the 276 full texts need 19029 data zones, so a 256/512-zone image cannot hold them. The ARFA catalog holds at most 71 records, therefore texts are grouped four per area into 69 uniquely named areas S0001..S0069; every text keeps its own zone range, byte size and SHA256.\n\n")
+    (append REPORT "| module | NanoLang SHA256 | C SHA256 | zone ranges | status |\n")
+    (append REPORT "|---|---|---|---|---|\n")
+
+    let mut bad: int = 0
+    let mut verified: int = 0
+    let mut mi: int = 0
+    while (< mi nmods) {
+        let m: string = (at MODULES mi)
+        let kn: string = (cat m "_nano")
+        let kc: string = (cat m "_c")
+        let n_sha: string = (meta (cat kn ".sha"))
+        let c_sha: string = (meta (cat kc ".sha"))
+        let n_start: string = (meta (cat kn ".start"))
+        let c_start: string = (meta (cat kc ".start"))
+        let mut row_rc: int = (verify_one kn)
+        set row_rc (+ row_rc (verify_one kc))
+        if (== row_rc 0) {
+            set verified (+ verified 2)
+            let row: string = (cat (cat (cat (cat (cat (cat (cat (cat
+                (cat "| " m) " | ") n_sha) " | ") c_sha) " | ")
+                n_start) (cat "," c_start)) " | PASS |\n")
+            (append REPORT row)
+        } else {
+            set bad (+ bad 1)
+            (append REPORT (cat (cat (cat "| " m)
+                " | BLOCKED | BLOCKED | - | FAIL |") "\n"))
+        }
+        set mi (+ mi 1)
+    }
+
+    let integrity: string = (cat "sha256sum " DISK)
+    if (!= (step "disk:sha256-image" integrity "cmd_sha_image.log") 0) {
+        set bad (+ bad 1)
+    }
+    let manifest: string = (cat "sha256sum " (cat META "/plan.tsv"))
+    if (!= (step "integrity:manifest" manifest "cmd_sha_manifest.log") 0) {
+        set bad (+ bad 1)
+    }
+
+    (append REPORT (cat (cat "\nVerified readbacks: " (int_to_string verified))
+        " of 276.\n"))
+    if (and (== bad 0) (== verified 276)) {
+        (append REPORT "RESULT: PASS - all 138 NanoLang and 138 C texts written to disk 2654 and read back byte-identically\n")
+        (log_line "RESULT: PASS")
+        return 0
+    }
+    (append REPORT (cat (cat "RESULT: BLOCKED - failed modules="
+        (int_to_string bad)) (cat " verified="
+        (cat (int_to_string verified) "\n"))))
+    (log_line "RESULT: BLOCKED")
+    return 1
+}
+shadow main {
+    assert (== (array_length MODULES) 138)
+    assert (== (zones_for 6145) 2)
+    assert (== (same_hash "x" "x") 0)
+    assert (str_contains (logpath "x.log") "/semantic_disk/logs/")
+    assert (str_contains (logpath "x.log") "x.log")
+}

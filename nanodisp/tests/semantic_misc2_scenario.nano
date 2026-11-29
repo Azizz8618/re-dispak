@@ -1,0 +1,112 @@
+# Semantic misc2 scenario: NanoLang-only orchestration of ten honest ports.
+# std/process runs only read-only verification commands (no nanoc_c, no simh).
+# std/fs persists every observation under tests/results/semantic-misc2/.
+# No .be, .lst, disk, build input, simh or tmux is modified.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import append
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import mkdir_p, read
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import Output
+
+let SEM: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results"
+let OUTDIR: string = (cat RES "/semantic-misc2")
+let LOG: string = (cat OUTDIR "/SCENARIO.log")
+
+fn cat(a: string, b: string) -> string {
+    return (+ a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn src(name: string) -> string {
+    return (cat (cat SEM (cat "/" name)) (cat "/" (cat name ".nano")))
+}
+shadow src {
+    assert (str_contains (src "spoe67") "/semantic/spoe67/spoe67.nano")
+}
+
+fn result(name: string, file: string) -> string {
+    return (cat OUTDIR (cat "/" (cat name (cat "/" file))))
+}
+shadow result {
+    assert (str_contains (result "smena3" "mapping.tsv") "semantic-misc2")
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p OUTDIR)
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ (+ "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (+ (+ "\nSTDOUT:\n" o.stdout)
+        (+ "\nSTDERR:\n" o.stderr)))
+    (append (cat OUTDIR (cat "/" name)) (+ text "\n"))
+    (append LOG (+ (+ label (+ " exit=" (int_to_string o.code))) "\n"))
+    (println (+ label (+ " exit=" (int_to_string o.code))))
+    return o.code
+}
+shadow step {
+    (mkdir_p OUTDIR)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker (cat SEM "/disp70/disp70.nano")
+        "COMMENT-SOURCE disp70.be:1431")
+}
+
+fn check_module(name: string) -> int {
+    let nano: string = (src name)
+    let out: string = (cat OUTDIR (cat "/bin/semantic_" name))
+    let ctext: string = (cat out ".c")
+    let mapping: string = (result "modules" (cat name "_mapping.tsv"))
+    let mut bad: int = 0
+    if (!= (step (cat name "-source") (cat "test -s " nano)
+            (cat name "_source.txt")) 0) { set bad (+ bad 1) }
+    if (!= (step (cat name "-mapping") (cat "test -s " mapping)
+            (cat name "_mapping.txt")) 0) { set bad (+ bad 1) }
+    if (!= (step (cat name "-no-emitter") (cat "grep -L emit_word " nano)
+            (cat name "_no_emitter.txt")) 0) { set bad (+ bad 1) }
+    if (!= (step (cat name "-shadows") (cat "grep -c '^shadow ' " nano)
+            (cat name "_shadows.txt")) 0) { set bad (+ bad 1) }
+    if (!= (step (cat name "-exe") (cat "test -x " out)
+            (cat name "_exe.txt")) 0) { set bad (+ bad 1) }
+    if (!= (step (cat name "-ctext") (cat "test -s " ctext)
+            (cat name "_ctext.txt")) 0) { set bad (+ bad 1) }
+    if (!= (step (cat name "-sha") (cat "sha256sum " nano)
+            (cat name "_sha.txt")) 0) { set bad (+ bad 1) }
+    return bad
+}
+shadow check_module {
+    assert (str_contains (src "nrot") "/nrot/nrot.nano")
+    assert (str_contains (result "ovd" "mapping.tsv") "/ovd/mapping.tsv")
+}
+
+fn main() -> int {
+    (mkdir_p OUTDIR)
+    (mkdir_p (cat OUTDIR "/modules"))
+    (write LOG "")
+    let mut bad: int = 0
+    set bad (+ bad (check_module "smena3"))
+    set bad (+ bad (check_module "stat1s"))
+    set bad (+ bad (check_module "sme"))
+    set bad (+ bad (check_module "pgs"))
+    set bad (+ bad (check_module "rpipl"))
+    set bad (+ bad (check_module "nrot"))
+    set bad (+ bad (check_module "ovd"))
+    set bad (+ bad (check_module "nrkod"))
+    set bad (+ bad (check_module "spoe67"))
+    set bad (+ bad (check_module "prorok"))
+    if (!= (step "report" (cat "test -s " (cat OUTDIR "/REPORT.md"))
+            "report.txt") 0) { set bad (+ bad 1) }
+    (append LOG (cat "BAD=" (cat (int_to_string bad) "\n")))
+    assert (== bad 0)
+    return 0
+}
+shadow main {
+    assert true
+}

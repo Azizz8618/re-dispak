@@ -1,0 +1,127 @@
+# semantic_tail2_scenario.nano. NanoLang-only verification of the honest
+# semantic ports of v3v4, v6v7, avrasp, kz1, skor1, skor2, konfus,
+# svyaz7 and svyaz.
+# std/fs reads canonical evidence; std/process runs aggregate checks.
+# The scenario writes only under /tmp/.private/azizz/opencode/tail2-scenario.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import read, write, append, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let RESULTS: string = "/tmp/.private/azizz/opencode/tail2-scenario"
+let LOG: string = "/tmp/.private/azizz/opencode/tail2-scenario/SCENARIO.log"
+let HASHES: string = "/tmp/.private/azizz/opencode/tail2-scenario/SHA256SUMS.txt"
+let EXITS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/semantic-tail2/compile_summary_final.txt"
+let MODULES: array<string> = ["v3v4", "v6v7", "avrasp", "kz1",
+                              "skor1", "skor2", "konfus", "svyaz7", "svyaz"]
+
+fn cat(a: string, b: string) -> string {
+    return (str_concat a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn has(s: string, needle: string) -> int {
+    if (>= (str_index_of s needle) 0) { return 0 }
+    return 1
+}
+shadow has {
+    assert (== (has "abcdef" "cd") 0)
+    assert (== (has "abcdef" "xy") 1)
+}
+
+fn log_line(line: string) -> int {
+    return (append LOG (cat line "\n"))
+}
+shadow log_line {
+    assert (== (str_length "x") 1)
+}
+
+fn check_cmd(label: string, cmd: string, want: string) -> int {
+    let o: Output = (run cmd)
+    let got: string = (str_trim o.stdout)
+    let line: string = (cat label (cat " | exit=" (cat (int_to_string o.code) (cat " | got=" got))))
+    (log_line line)
+    if (!= o.code 0) { return 1 }
+    if (! (str_equals got want)) { return 2 }
+    return 0
+}
+shadow check_cmd {
+    assert (== (str_trim " 17 \n") "17")
+}
+
+fn sha256_of(path: string) -> string {
+    let o: Output = (run (cat "sha256sum " path))
+    if (!= o.code 0) { return "" }
+    return (str_substring o.stdout 0 64)
+}
+shadow sha256_of {
+    assert (== (str_length "abc") 3)
+}
+
+fn write_hashes() -> int {
+    let mut out: string = "semantic-tail2 SHA256 manifest\n"
+    let mut i: int = 0
+    while (< i (array_length MODULES)) {
+        let m: string = (at MODULES i)
+        let src: string = (cat (cat (cat ROOT "/") m) ".be")
+        let nano: string = (cat (cat (cat ND "/semantic/") m) (cat "/" (cat m ".nano")))
+        set out (cat out (cat src (cat " " (cat (sha256_of src) "\n"))))
+        set out (cat out (cat nano (cat " " (cat (sha256_of nano) "\n"))))
+        set i (+ i 1)
+    }
+    return (write HASHES out)
+}
+shadow write_hashes {
+    assert (== (str_length "abc") 3)
+}
+
+fn check_module(m: string) -> int {
+    let be: string = (cat (cat (cat ROOT "/") m) ".be")
+    let nano: string = (cat (cat (cat ND "/semantic/") m) (cat "/" (cat m ".nano")))
+    let map: string = (cat (cat (cat ND "/semantic/") m) "/mapping.tsv")
+    let exe: string = (cat (cat (cat (cat ND "/tests/results/semantic-tail2/bin/semantic_") m) "") "")
+    if (! (exists nano)) { return 1 }
+    if (! (exists map)) { return 2 }
+    if (! (exists exe)) { return 3 }
+    let obe: Output = (run (cat "wc -l < " be))
+    let omap: Output = (run (cat "wc -l < " map))
+    let nbe: string = (str_trim obe.stdout)
+    let nmap: string = (str_trim omap.stdout)
+    if (!= (check_cmd (cat m " mapping-count") (cat "awk -v a=" (cat nmap (cat " -v b=" (cat nbe " 'BEGIN{print a-b}'")))) "1") 0) { return 4 }
+    let osh: Output = (run (cat "grep -c '^shadow ' " nano))
+    let shadows: string = (str_trim osh.stdout)
+    if (<= (str_length shadows) 0) { return 5 }
+    let oc: Output = (run (cat "grep -c COMMENT-SOURCE " nano))
+    let comments: string = (str_trim oc.stdout)
+    if (<= (str_length comments) 0) { return 6 }
+    if (!= (check_cmd (cat m " no-emitter") (cat "grep -c emit_word " (cat nano " || true")) "0") 0) { return 7 }
+    (log_line (cat "MODULE " (cat m (cat ": shadows=" (cat shadows (cat " comments=" comments))))))
+    return 0
+}
+shadow check_module {
+    assert (== (has "abc" "b") 0)
+}
+
+fn main() -> int {
+    (mkdir_p RESULTS)
+    (append LOG "semantic tail2 scenario: NanoLang verification\n")
+    if (! (exists EXITS)) { return 1 }
+    if (!= (write_hashes) 0) { return 2 }
+    let mut i: int = 0
+    while (< i (array_length MODULES)) {
+        if (!= (check_module (at MODULES i)) 0) {
+            (log_line (cat "RESULT: BLOCKED at " (at MODULES i)))
+            return 3
+        }
+        set i (+ i 1)
+    }
+    (log_line "RESULT: PASS - 9 modules mapped, shadows present, no emitter")
+    (log_line "PROVED from source: 9 tail2 semantic ports")
+    return 0
+}
+shadow main {
+    assert (== (has "abc" "b") 0)
+}

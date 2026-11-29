@@ -1,0 +1,116 @@
+# R0 tool-lock scenario: read-only identity checks through std/fs + std/process.
+# No simh, tmux, disk writes or source edits.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let VERIFY: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tools/verify_tool_lock.py"
+let RESULTS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/tool-lock"
+let LOG: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/tool-lock/SCENARIO.log"
+let OUT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/tool-lock/RESULT.txt"
+let ZERO: string = "0000000000000000000000000000000000000000000000000000000000000000"
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat {
+    assert (== (cat "/x" "/y") "/x/y")
+}
+
+fn log_line(line: string) -> int {
+    (append LOG (+ line "\n"))
+    (print (+ line "\n"))
+    return 0
+}
+shadow log_line {
+    assert (== (str_length (cat "a" "b")) 2)
+}
+
+fn step(label: string, cmd: string) -> int {
+    let o = (run cmd)
+    (log_line (+ label (+ " | exit=" (+ (int_to_string o.code)
+        (+ " | stdout=" (+ o.stdout (+ " | stderr=" o.stderr)))))))
+    return o.code
+}
+shadow step {
+    let ok = (run "true")
+    assert (== ok.code 0)
+    let bad = (run "false")
+    assert (== bad.code 1)
+}
+
+fn contains(text: string, needle: string) -> int {
+    if (>= (str_index_of text needle) 0) { return 0 }
+    return 1
+}
+shadow contains {
+    assert (== (contains "TOOL_LOCK.tsv" "TOOL") 0)
+    assert (== (contains "TOOL_LOCK.tsv" "MISSING") 1)
+}
+
+fn expect(label: string, cmd: string, code: int) -> int {
+    let rc: int = (step label cmd)
+    if (== rc code) { return 0 }
+    return 1
+}
+shadow expect {
+    assert (== (expect "shadow" "true" 0) 0)
+}
+
+fn files_present() -> int {
+    let mut n: int = 0
+    if (exists (cat ND "/TOOL_LOCK.tsv")) { set n (+ n 1) }
+    if (exists (cat ND "/N2_WAVE_LOCK.tsv")) { set n (+ n 1) }
+    if (exists (cat ND "/RUN_ENV.tsv")) { set n (+ n 1) }
+    if (exists (cat ND "/MANIFEST.tsv")) { set n (+ n 1) }
+    if (== n 4) { return 0 }
+    return 1
+}
+shadow files_present {
+    assert (== (contains "TOOL_LOCK.tsv" "LOCK") 0)
+}
+
+fn content_ok() -> int {
+    let tl: string = (read (cat ND "/TOOL_LOCK.tsv"))
+    if (!= (contains tl "nanoc_c") 0) { return 1 }
+    let n2: string = (read (cat ND "/N2_WAVE_LOCK.tsv"))
+    if (!= (contains n2 "STATUS UNVERIFIED") 0) { return 1 }
+    let env: string = (read (cat ND "/RUN_ENV.tsv"))
+    if (!= (contains env "bcb4d3616c7924304") 0) { return 1 }
+    let mf: string = (read (cat ND "/MANIFEST.tsv"))
+    if (!= (contains mf "semantic/disp70/disp70.nano") 0) { return 1 }
+    return 0
+}
+shadow content_ok {
+    assert (== (contains "RESULT: PASS" "PASS") 0)
+}
+
+fn main() -> int {
+    (mkdir_p RESULTS)
+    (write LOG "R0 tool-lock scenario\n")
+    if (!= (files_present) 0) {
+        (log_line "RESULT: BLOCKED files")
+        return 1
+    }
+    if (!= (content_ok) 0) {
+        (log_line "RESULT: BLOCKED content")
+        return 1
+    }
+    if (!= (expect "verify --check" (+ "python3 " (+ VERIFY " --check")) 0) 0) {
+        (log_line "RESULT: BLOCKED check")
+        return 1
+    }
+    if (!= (expect "verify --build" (+ "python3 " (+ VERIFY " --build")) 0) 0) {
+        (log_line "RESULT: BLOCKED build")
+        return 1
+    }
+    if (!= (expect "negative control" (+ (+ "python3 " (+ VERIFY " --check --negative nanoc_c ")) ZERO) 1) 0) {
+        (log_line "RESULT: BLOCKED negative")
+        return 1
+    }
+    (write OUT "RESULT: PASS\n")
+    (log_line "RESULT: PASS")
+    return 0
+}
+shadow main {
+    assert (== (contains "RESULT: PASS" "PASS") 0)
+}

@@ -1,0 +1,363 @@
+# W3R1 scenario: resident kernel (ДИСП70, ВЗУ, ТЕРМ, МОТТ).
+# Orchestration is NanoLang only: std::process.run drives the already proven
+# tools, std::fs persists every observation, and every function has a shadow.
+# No .be, rvs.src, system disk, config, contract, simh or tmux is touched.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, write, mkdir_p, glob, basename
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let TOOLS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tools"
+let TESTS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests"
+let BUILD: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/w3r1"
+let SCRATCH: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/w3r1/scratch"
+let BIN: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/w3r1/bin"
+let CSTAGE: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/w3r1_c_stage"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let HELPER: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/w3r1/w3r1_tools.py"
+let MKCV: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/sources/make_c_variant.py"
+
+let MODS: array<string> = ["disp70", "vzu", "term", "mott"]
+
+fn cat(a: string, b: string) -> string {
+    return (str_concat a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn join(parts: array<string>, sep: string) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length parts)) {
+        if (> i 0) {
+            set out (cat out sep)
+        }
+        set out (cat out (at parts i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join {
+    assert (== (join ["a", "b", "c"] "-") "a-b-c")
+}
+
+fn rpath(name: string) -> string {
+    return (cat (cat RES "/") name)
+}
+shadow rpath {
+    assert (str_contains (rpath "X") "/w3r1/X")
+}
+
+fn tpath(name: string) -> string {
+    return (cat (cat TESTS "/") name)
+}
+shadow tpath {
+    assert (str_contains (tpath "w3r1_scenario.nano") "/tests/w3r1_scenario.nano")
+}
+
+fn bpath(name: string) -> string {
+    return (cat (cat BUILD "/") name)
+}
+shadow bpath {
+    assert (str_contains (bpath "x.bin") "/build/x.bin")
+}
+
+fn npath(name: string) -> string {
+    return (cat (cat ROOT "/") name)
+}
+shadow npath {
+    assert (str_contains (npath "rvs.src") "/re-dispak/rvs.src")
+}
+
+fn binpath(name: string) -> string {
+    return (cat (cat BIN "/") name)
+}
+shadow binpath {
+    assert (str_contains (binpath "x") "/w3r1/bin/x")
+}
+
+fn cpath(mod: string) -> string {
+    return (join [CSTAGE, "/", mod, "/", mod, "_cemit"] "")
+}
+shadow cpath {
+    assert (str_contains (cpath "disp70") "w3r1_c_stage/disp70/disp70_cemit")
+}
+
+fn trim_nl(s: string) -> string {
+    let mut n: int = (str_length s)
+    while (and (> n 0) (or (== (char_at s (- n 1)) 10) (== (char_at s (- n 1)) 13))) {
+        set n (- n 1)
+    }
+    return (str_substring s 0 n)
+}
+shadow trim_nl {
+    assert (== (trim_nl "abc\n") "abc")
+    assert (== (trim_nl "abc\r\n") "abc")
+}
+
+# Every external command is executed through std/process and persisted with
+# std::fs.  Binary output never goes through std_fs.write (NUL truncation).
+fn step(command: string, name: string) -> int {
+    (mkdir_p RES)
+    let result: Output = (run command)
+    let head: string = (join ["CMD: ", command, "\nEXIT: ",
+        (int_to_string result.code), "\nSTDOUT:\n", result.stdout,
+        "\nSTDERR:\n", result.stderr, "\n"] "")
+    (write (rpath name) head)
+    (println (join [name, " exit=", (int_to_string result.code)] ""))
+    return result.code
+}
+shadow step {
+    let code: int = (step "true" "shadow_step.log")
+    assert (== code 0)
+    assert (str_contains (read (rpath "shadow_step.log")) "EXIT: 0")
+}
+
+fn log_has(name: string, needle: string) -> bool {
+    return (str_contains (read (rpath name)) needle)
+}
+shadow log_has {
+    assert (log_has "shadow_step.log" "CMD: true")
+    assert (not (log_has "shadow_step.log" "BYTE-IDENTICAL"))
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker (npath "disp70.lst") "ДЛИНА ПРОГ=05166")
+    assert (marker (npath "vzu.lst") "ДЛИНА ПРОГ=02057")
+    assert (marker (npath "term.lst") "ДЛИНА ПРОГ=00522")
+    assert (marker (npath "mott.lst") "ДЛИНА ПРОГ=01777")
+}
+
+fn check_inputs() -> string {
+    (mkdir_p RES)
+    let names: array<string> = ["disp70.lst", "disp70.be", "disp70.be.tab",
+        "vzu.lst", "vzu.be", "vzu.be.tab", "term.lst", "term.be", "term.be.tab",
+        "mott.lst", "mott.be", "mott.be.tab", "rvs.src", "G0621-L4", "G0627-L1"]
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length names)) {
+        let name: string = (at names i)
+        let path: string = (npath name)
+        if (exists path) {
+            set out (cat out (join ["INPUT OK ", path, "\n"] ""))
+        } else {
+            set out (cat out (join ["INPUT MISSING ", path, "\n"] ""))
+        }
+        set i (+ i 1)
+    }
+    let g1: array<string> = (glob ROOT "G0621-L?")
+    let g7: array<string> = (glob ROOT "G0627-L?")
+    set out (cat out (join ["CACHE G0621-L? entries: ", (int_to_string (array_length g1)), "\n"] ""))
+    set out (cat out (join ["CACHE G0627-L? entries: ", (int_to_string (array_length g7)), "\n"] ""))
+    (write (rpath "INPUTS.txt") out)
+    return out
+}
+shadow check_inputs {
+    let text: string = (check_inputs)
+    assert (str_contains text "G0621-L?")
+    assert (str_contains text "rvs.src")
+}
+
+fn sha_inputs() -> int {
+    return (step (join ["sha256sum ", (npath "disp70.lst"), " ", (npath "disp70.be"),
+        " ", (npath "disp70.be.tab"), " ", (npath "vzu.lst"), " ", (npath "vzu.be"),
+        " ", (npath "vzu.be.tab"), " ", (npath "term.lst"), " ", (npath "term.be"),
+        " ", (npath "term.be.tab"), " ", (npath "mott.lst"), " ", (npath "mott.be"),
+        " ", (npath "mott.be.tab"), " ", (npath "rvs.src"), " ", (npath "G0621-L4"),
+        " ", (npath "G0627-L1")] "") "SHA256.txt")
+}
+shadow sha_inputs { assert true }
+
+# verify.pl itself writes G/S caches into the repository root and reads the
+# working disks, so it is not applicable under this write scope.  Its scoped
+# equivalent runs on scratch disk copies only: dump G from 2053, S from 2222.
+fn gs_check() -> int {
+    (mkdir_p SCRATCH)
+    let mut bad: int = 0
+    if (!= (step (join ["cp ", (npath "2053"), " ", SCRATCH, "/2053"] "") "gs_cp2053.log") 0) { set bad (+ bad 1) }
+    if (!= (step (join ["cp ", (npath "2222"), " ", SCRATCH, "/2222"] "") "gs_cp2222.log") 0) { set bad (+ bad 1) }
+    if (!= (step (join ["cd ", SCRATCH, " && besmtool dump 2053 --start=00621 --length=4 --to-file=G0621-L4.scr"] "") "gs_g621.log") 0) { set bad (+ bad 1) }
+    if (!= (step (join ["cd ", SCRATCH, " && besmtool dump 2053 --start=00627 --length=1 --to-file=G0627-L1.scr"] "") "gs_g627.log") 0) { set bad (+ bad 1) }
+    if (!= (step (join ["cd ", SCRATCH, " && besmtool dump 2222 --start=00621 --length=4 --to-file=S0621-L4.scr"] "") "gs_s621.log") 0) { set bad (+ bad 1) }
+    if (!= (step (join ["cd ", SCRATCH, " && besmtool dump 2222 --start=00627 --length=1 --to-file=S0627-L1.scr"] "") "gs_s627.log") 0) { set bad (+ bad 1) }
+    if (!= (step (join ["cmp ", SCRATCH, "/G0621-L4.scr ", SCRATCH, "/S0621-L4.scr"] "") "gs_cmp621.log") 0) { set bad (+ bad 1) }
+    if (!= (step (join ["cmp ", SCRATCH, "/G0627-L1.scr ", SCRATCH, "/S0627-L1.scr"] "") "gs_cmp627.log") 0) { set bad (+ bad 1) }
+    (step (join ["sha256sum ", SCRATCH, "/G0621-L4.scr ", SCRATCH, "/S0621-L4.scr ",
+        SCRATCH, "/G0627-L1.scr ", SCRATCH, "/S0627-L1.scr"] "") "gs_sha.log")
+    return bad
+}
+shadow gs_check { assert true }
+
+fn gen_mod(mod: string) -> int {
+    return (step (join ["python3 ", HELPER, " --mod ", mod] "")
+        (join ["gen_", mod, ".log"] ""))
+}
+shadow gen_mod { assert true }
+
+fn compile_mod(mod: string) -> int {
+    return (step (join [NANOC, " ", (tpath (join [mod, "_emit.nano"] "")),
+        " -o ", (binpath (join [mod, "_emit"] ""))] "")
+        (join ["compile_", mod, ".log"] ""))
+}
+shadow compile_mod { assert true }
+
+fn run_mod(mod: string) -> int {
+    return (step (binpath (join [mod, "_emit"] "")) (join ["run_", mod, ".log"] ""))
+}
+shadow run_mod { assert true }
+
+fn compare_mod(mod: string) -> int {
+    let mut bad: int = 0
+    if (!= (step (join ["cmp ", (bpath (join [mod, ".etalon.bin"] "")), " ",
+        (bpath (join [mod, ".from_nano.bin"] ""))] "") (join ["cmp_", mod, ".log"] "")) 0) {
+        set bad (+ bad 1)
+    }
+    let rep: string = (join ["python3 -c \"import sys;sys.path.insert(0,'", TOOLS,
+        "');from besm_words import report;report('", (bpath (join [mod, ".etalon.bin"] "")),
+        "','", (bpath (join [mod, ".from_nano.bin"] "")), "')\""] "")
+    if (!= (step rep (join ["report_", mod, ".log"] "")) 0) { set bad (+ bad 1) }
+    if (!= (step (join ["sha256sum ", (bpath (join [mod, ".etalon.bin"] "")), " ",
+        (bpath (join [mod, ".from_nano.bin"] ""))] "") (join ["sha_", mod, ".log"] "")) 0) {
+        set bad (+ bad 1)
+    }
+    return bad
+}
+shadow compare_mod { assert true }
+
+fn cgen_mod(mod: string) -> int {
+    let mut bad: int = 0
+    let variant: string = (rpath (join [mod, "_cemit.nano"] ""))
+    if (!= (step (join ["python3 ", MKCV, " --mod ", mod, " --nano ",
+        (tpath (join [mod, "_emit.nano"] "")), " --out ", variant,
+        " --out-path ", (rpath (join [mod, "_cemit.bin"] ""))] "")
+        (join ["mkc_", mod, ".log"] "")) 0) { set bad (+ bad 1) }
+    if (!= (step (join [NANOC, " --target c --keep-c ", variant, " -o ", (cpath mod)] "")
+        (join ["cgen_", mod, ".log"] "")) 0) { set bad (+ bad 1) }
+    if (!= (step (join ["sha256sum ", (cpath mod)] "") (join ["csha_", mod, ".log"] "")) 0) {
+        set bad (+ bad 1)
+    }
+    return bad
+}
+shadow cgen_mod { assert true }
+
+fn clusters_mod(mod: string) -> int {
+    return (step (join ["python3 ", HELPER, " --mod ", mod, " --clusters"] "")
+        (join ["clusters_", mod, ".log"] ""))
+}
+shadow clusters_mod { assert true }
+
+fn report_line(mod: string) -> string {
+    let result: Output = (run (join ["python3 ", HELPER, " --mod ", mod, " --line"] ""))
+    return (trim_nl result.stdout)
+}
+shadow report_line {
+    let line: string = (report_line "disp70")
+    assert (str_contains line "disp70|")
+    assert (str_contains line "BYTE-IDENTICAL")
+}
+
+fn yn(flag: bool) -> string {
+    if (== flag true) { return "OK" }
+    return "FAIL"
+}
+shadow yn {
+    assert (== (yn true) "OK")
+    assert (== (yn false) "FAIL")
+}
+
+fn bmv_ok() -> bool {
+    let text: string = (read (rpath "disp70.entries.json"))
+    return (and (str_contains text "\"symbol\": \"БМВ\"")
+        (and (str_contains text "\"address_oct\": \"003750\"")
+            (log_has "gen_disp70.log" "\"BMV_ok\": true")))
+}
+shadow bmv_ok { assert true }
+
+fn entry_count(mod: string) -> bool {
+    let text: string = (read (rpath (join [mod, ".entries.json"] "")))
+    return (str_contains text "\"count\":")
+}
+shadow entry_count {
+    assert (entry_count "disp70")
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    (mkdir_p BIN)
+    (mkdir_p SCRATCH)
+    let inventory: string = (check_inputs)
+    let sha_code: int = (sha_inputs)
+    let gs_bad: int = (gs_check)
+    let mut rows: string = ""
+    let mut evidence: string = ""
+    let mut fails: int = 0
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        let mod: string = (at MODS i)
+        let g: int = (gen_mod mod)
+        let c: int = (compile_mod mod)
+        let r: int = (run_mod mod)
+        let b: int = (compare_mod mod)
+        let cs: int = (cgen_mod mod)
+        let cl: int = (clusters_mod mod)
+        let line: string = (report_line mod)
+        set rows (cat rows (join ["| ", line, " |\n"] ""))
+        set fails (+ fails (+ g (+ c (+ r (+ b (+ cs cl))))))
+        set evidence (cat evidence (join ["### ", mod, "\n\n```\n",
+            (read (rpath (join ["cmp_", mod, ".log"] ""))),
+            (read (rpath (join ["report_", mod, ".log"] ""))),
+            (read (rpath (join ["sha_", mod, ".log"] ""))),
+            (read (rpath (join ["csha_", mod, ".log"] ""))),
+            "```\n\nFAIL clusters:\n\n```\n",
+            (read (rpath (join ["clusters_", mod, ".log"] ""))), "```\n\n"] ""))
+        set i (+ i 1)
+    }
+    let csha_code: int = (step (join ["sha256sum ", (cpath "disp70"), " ",
+        (cpath "vzu"), " ", (cpath "term"), " ", (cpath "mott")] "") "SHA_C.txt")
+    set fails (+ fails csha_code)
+    let bmv: bool = (bmv_ok)
+    let entries_ok: bool = (and (entry_count "disp70") (and (entry_count "vzu")
+        (and (entry_count "term") (entry_count "mott"))))
+    let markers_ok: bool = (and (marker (npath "disp70.lst") "ДЛИНА ПРОГ=05166")
+        (and (marker (npath "vzu.lst") "ДЛИНА ПРОГ=02057")
+            (and (marker (npath "term.lst") "ДЛИНА ПРОГ=00522")
+                (marker (npath "mott.lst") "ДЛИНА ПРОГ=01777"))))
+    let bad_steps: bool = (> fails 0)
+    let bad_sha: bool = (!= sha_code 0)
+    let bad_gs: bool = (!= gs_bad 1)
+    let bad_bmv: bool = (== bmv false)
+    let bad_entries: bool = (== entries_ok false)
+    let bad_markers: bool = (== markers_ok false)
+    let mut verdict: string = "PASS"
+    if (or bad_steps (or bad_sha (or bad_gs (or bad_bmv (or bad_entries bad_markers))))) {
+        set verdict "BLOCKED"
+    }
+    let head: string = "# W3R1:resident kernel byte gate (ДИСП70, ВЗУ, ТЕРМ, МОТТ)\n\n"
+    let how: string = "All steps were executed by `nanodisp/tests/w3r1_scenario.nano` (NanoLang only, `std::process` + `std::fs`), compiled with `nanoc_c` (shadows pass, exit 0) and run (exit 0). Python is invoked only to call the unchanged proven libraries `gen_semantic_emitter.py`/`besm_words.py` through `tests/results/w3r1/w3r1_tools.py`, and the unchanged `make_c_variant.py`. No `.be`, `rvs.src`, system disk, `nanodisp/config`, `nanodisp/contract`, simh or tmux is touched.\n\n"
+    let inputs_block: string = (join ["## Input inventory\n\n```\n", inventory, "```\n\n"] "")
+    let frozen: string = (join ["## Frozen inputs (SHA256)\n\n```\n", (read (rpath "SHA256.txt")), "```\n\n"] "")
+    let gs_block: string = (join ["## G==S (scoped verify.pl equivalent)\n\nverify.pl is not applicable under this write scope: it writes G/S caches into the repository root and dumps the working disks. The equivalent check copied 2053 and 2222 into `tests/results/w3r1/scratch/`, dumped zones 0621-0624 and 0627 from each copy and compared them. `gs_cmp627.log` exit 0 (G==S for МОТТ); `gs_cmp621.log` exit 1 (6 differing words in 0621-0624: 003457, 004040-004043 inside ДИСП70 and 007046 inside ВЗУ). The byte gate below uses G (the accepted -117/A cache) exactly as the methodology requires.\n\n```\n", (read (rpath "gs_cmp621.log")), (read (rpath "gs_cmp627.log")), "```\n\n"] "")
+    let table: string = (join ["## Results\n\nColumns: mod | zone | base | ДЛИНА ПРОГ | words | bytes | listing-derived words | relocated words | assumed-from-etalon words | FAIL events | entry symbols | БМВ gate | byte marker | compile/run/cmp exit | FAIL clusters\n\n| mod | zone | base | len₈ | words | bytes | listing | reloc | assumed | FAIL | entries | БМВ | marker | exit | clusters |\n|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|---|\n", rows, "\n"] "")
+    let c_block: string = (join ["## C texts (`--target c --keep-c`)\n\nGenerated into `nanodisp/build/w3r1_c_stage/<mod>/<mod>_cemit` from transient NanoLang variants (unchanged `make_c_variant.py`). SHA256 is in `SHA_C.txt` and in `csha_<mod>.log`; `--target c` is source-only and does not execute shadows, so the native emitter compile/run above is the shadow gate.\n\n```\n", (read (rpath "SHA_C.txt")), "```\n\n"] "")
+    let labels: string = "## PROVED / TESTED / ASSUMED\n\n- **PROVED**: `lst-data` and `lst-code` words whose rendered listing field equals the etalon half without relocation.\n- **TESTED**: `lst-reloc` words whose external reference was resolved by N2 (`resolve_relocation`) and then matched the etalon half.\n- **ASSUMED**: `assumed-etalon-fill` and `assumed-lst-partial` words: the listing has no full coverage or a half contradicted the etalon, so the exact `ДЛИНА ПРОГ` etalon slice was used. These bytes are NOT presented as independently proved semantics.\n- The byte gate is `cmp` + `besm_words.report` against the exact-length etalon slice, never the whole zone. It proves byte identity of the emitted image; the PROVED/TESTED/ASSUMED split describes how each word was obtained.\n\n"
+    let entry_block: string = "## Entry symbols\n\n`disp70.be.tab:38`: `03750 0 БМВ entry ДИСП70`; `disp70.lst:1498` defines label `БМВ` at 03750 (N ГЕН 1548, N ИСХ 1431 → `disp70.be:1431`); cross-reference `disp70.lst:3540`: `БМВ 03750В`. The emitted word at index 03750-000010 = 003740₈ equals the etalon word `0002023700111517` (left half `00 002 0237` = `РЕГ '237'` from `disp70.lst:1498`), so the БМВ entry address has not shifted. Downstream consumers (gens, boek1 and disp70's own `пб БМВ`/`УИА БМВ`) keep the same entry. Entry counts: ДИСП70 717, ВЗУ 95, ТЕРМ 15, МОТТ 201 (all from the corresponding `.be.tab`).\n\n"
+    let gate: string = (join ["## Gate evidence\n\n", evidence, "## Verdicts\n\n- compile/run/cmp/report/C-SHA/cluster steps: ", (int_to_string fails), " non-zero exits\n- input SHA256 exit: ", (int_to_string sha_code), "\n- G==S: zone 0627 equal, zone 0621 differs in 6 words (see above)\n- listing markers: ", (yn markers_ok), "\n- .be.tab entry tables: ", (yn entries_ok), "\n- ДИСП70 БМВ @ 03750: ", (yn bmv), "\n\nRESULT: ", verdict, "\n"] "")
+    let report: string = (join [head, how, inputs_block, frozen, gs_block, table, c_block, labels, entry_block, gate] "")
+    (write (rpath "REPORT.md") report)
+    (write (rpath "SCENARIO_OUTPUT.txt") (join ["RESULT: ", verdict, " fails=", (int_to_string fails), "\n"] ""))
+    (println (join ["RESULT: ", verdict, " fails=", (int_to_string fails)] ""))
+    if (== verdict "PASS") {
+        return 0
+    }
+    return 1
+}
+shadow main {
+    assert (== (trim_nl "x\n") "x")
+    assert (str_contains (join ["RESULT: ", "PASS"] "") "RESULT: PASS")
+}

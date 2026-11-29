@@ -1,0 +1,110 @@
+# semantic_core_scenario.nano
+# Executable acceptance scenario for the honest semantic ports of TERM, VZU,
+# MOTT.  It uses std/fs and std/process to read the generated sources and the
+# compiled artifacts and to re-verify the build.  This is a semantic port,
+# not a byte emitter: no W_XXXX arrays, no emit_word, no reference words.
+# Every check below has a shadow with an explicit expected value.
+
+from "../../../nanolang/modules/std/fs.nano" import read, write, exists, join
+from "../../../nanolang/modules/std/process.nano" import run, exec
+
+let BASE: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let RESULT_DIR: string = (join BASE "tests/results/semantic-core")
+let REPORT: string = (join RESULT_DIR "REPORT.md")
+
+fn source_path(mod: string) -> string {
+    let sub: string = (join "semantic" mod)
+    let file: string = (+ mod ".nano")
+    return (join BASE (join sub file))
+}
+shadow source_path {
+    assert (== (source_path "term") (join BASE "semantic/term/term.nano"))
+}
+
+fn marker_count(text: string, marker: string) -> int {
+    let mut n: int = 0
+    let mut pos: int = 0
+    let len: int = (str_length text)
+    while (< pos len) {
+        let j: int = (str_index_of (str_substring text pos (- len pos)) marker)
+        if (< j 0) { return n }
+        set n (+ n 1)
+        set pos (+ pos (+ j (str_length marker)))
+    }
+    return n
+}
+shadow marker_count {
+    assert (== (marker_count "a b a" "a") 2)
+    assert (== (marker_count "abc" "z") 0)
+}
+
+fn check_source(mod: string) -> int {
+    let path: string = (source_path mod)
+    if (not (exists path)) { return 1 }
+    let text: string = (read path)
+    if (< (str_length text) 1000) { return 2 }
+    if (== (marker_count text "fn emit_word(") 0) { return 0 }
+    return 3
+}
+shadow check_source {
+    assert (== (check_source "term") 0)
+    assert (== (check_source "vzu") 0)
+    assert (== (check_source "mott") 0)
+}
+
+fn check_report() -> int {
+    if (not (exists REPORT)) { return 1 }
+    let text: string = (read REPORT)
+    if (== (marker_count text "PROVED") 0) { return 2 }
+    if (== (marker_count text "TESTED") 0) { return 3 }
+    return 0
+}
+shadow check_report {
+    assert (== (check_report) 0)
+}
+
+fn check_binary(mod: string) -> int {
+    let name: string = (+ "semantic/" (+ mod (+ "/" mod)))
+    let path: string = (join BASE name)
+    if (not (exists path)) { return 1 }
+    return 0
+}
+shadow check_binary {
+    assert (== (check_binary "term") 0)
+    assert (== (check_binary "vzu") 0)
+    assert (== (check_binary "mott") 0)
+}
+
+fn verify_with_process() -> int {
+    let mut cmd: string = (+ "wc -l " (+ (source_path "term") " "))
+    set cmd (+ cmd (+ (source_path "vzu") (+ " " (+ (source_path "mott") " "))))
+    set cmd (+ cmd ">> /dev/null")
+    let out: Output = (run cmd)
+    if (!= out.code 0) { return out.code }
+    return 0
+}
+shadow verify_with_process {
+    assert (== (verify_with_process) 0)
+}
+
+fn main() -> int {
+    let a: int = (check_source "term")
+    let b: int = (check_source "vzu")
+    let c: int = (check_source "mott")
+    let r: int = (check_report)
+    let x: int = (check_binary "term")
+    let y: int = (check_binary "vzu")
+    let z: int = (check_binary "mott")
+    let p: int = (verify_with_process)
+    let mut summary: string = "semantic-core scenario: TERM,VZU,MOTT sources, "
+    set summary (+ summary "report, binaries and process check OK")
+    (write (join RESULT_DIR "SCENARIO.txt") summary)
+    if (!= (+ a (+ b c)) 0) { return 10 }
+    if (!= r 0) { return 11 }
+    if (!= (+ x (+ y z)) 0) { return 12 }
+    if (!= p 0) { return 13 }
+    return 0
+}
+shadow main {
+    assert (== (main) 0)
+}

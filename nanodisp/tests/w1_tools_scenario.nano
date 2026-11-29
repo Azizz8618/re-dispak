@@ -1,0 +1,347 @@
+# w1_tools_scenario.nano -- NanoLang scenario for the W1 N1/N2 tool wave.
+#
+# It drives the Python library gen_semantic_emitter.py on two real listings,
+# compiles each generated emitter with nanoc_c, runs it, and compares every
+# emitted 48-bit word with the word list parsed from the .lst by the tool.
+# All orchestration is NanoLang: process.run/FS helpers do the work, and the
+# only Python invoked is the emitter library itself plus the compiler driver.
+# Logs and verdicts live in tests/results/w1-tools/ only.
+
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as Proc
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as FS
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/io/stdio.nano" import fopen, fclose, fgetc, fputc, fseek
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let RESULTS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/w1-tools"
+let TOOLS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tools"
+let BUILD: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build"
+let RVS_PATH: string = "/home/azizz/Yandex.Disk/re-dispak/rvs.src"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let SHADOW_BIN: string = "/tmp/.private/azizz/opencode/w1_tools_shadow.bin"
+
+let MOD_NAMES: array<string> = ["tupr", "e60d"]
+let MOD_LST: array<string> = [ROOT + "/tupr.lst", ROOT + "/e60d.lst"]
+let MOD_BASE: array<string> = ["24000", "10000"]
+let MOD_WORDS: array<int> = [149, 256]
+let MOD_ETALON: array<string> = [ROOT + "/G0520-L1", ROOT + "/G0565-L1"]
+
+struct Step {
+    code: int,
+    so: string,
+    se: string
+}
+
+# --------------------------------------------------------------- tiny helpers
+
+fn append_log(log: string, text: string) -> string {
+    return (log + text + "\n")
+}
+shadow append_log {
+    assert (== (append_log "" "first") "first\n")
+    assert (== (append_log "first\n" "second") "first\nsecond\n")
+}
+
+fn step(command: string) -> Step {
+    let result: Proc.Output = (Proc.run command)
+    return Step { code: result.code, so: result.stdout, se: result.stderr }
+}
+shadow step {
+    let s: Step = (step "printf scenario-ok")
+    assert (== s.code 0)
+    assert (== s.so "scenario-ok")
+    assert (== s.se "")
+}
+
+fn octal_digit(ch: int) -> int {
+    if (and (>= ch 48) (<= ch 55)) { return (- ch 48) }
+    return -1
+}
+shadow octal_digit {
+    assert (== (octal_digit 48) 0)
+    assert (== (octal_digit 55) 7)
+    assert (== (octal_digit 65) -1)
+}
+
+fn octal_to_int(text: string) -> int {
+    let n: int = (str_length text)
+    let mut value: int = 0
+    let mut i: int = 0
+    while (< i n) {
+        let d: int = (octal_digit (char_at text i))
+        if (< d 0) { return -1 }
+        set value (+ (* value 8) d)
+        set i (+ i 1)
+    }
+    return value
+}
+shadow octal_to_int {
+    assert (== (octal_to_int "0") 0)
+    assert (== (octal_to_int "0000000000000001") 1)
+    assert (== (octal_to_int "7777777777777777") 281474976710655)
+    assert (== (octal_to_int "08") -1)
+}
+
+fn field_at(line: string, wanted: int) -> string {
+    let n: int = (str_length line)
+    let mut start: int = 0
+    let mut field: int = 0
+    let mut i: int = 0
+    while (< i n) {
+        if (== (char_at line i) 9) {
+            if (== field wanted) {
+                return (str_substring line start (- i start))
+            }
+            set field (+ field 1)
+            set start (+ i 1)
+        }
+        set i (+ i 1)
+    }
+    if (== field wanted) {
+        return (str_substring line start (- n start))
+    }
+    return ""
+}
+shadow field_at {
+    assert (== (field_at "0000\t0123456789012345\tlst" 1) "0123456789012345")
+    assert (== (field_at "0000\t0123456789012345\tlst" 2) "lst")
+}
+
+fn parse_expected(text: string) -> array<int> {
+    let mut out: array<int> = []
+    let mut line: string = ""
+    let n: int = (str_length text)
+    let mut i: int = 0
+    while (< i n) {
+        let ch: int = (char_at text i)
+        if (== ch 10) {
+            if (and (> (str_length line) 0) (!= (char_at line 0) 35)) {
+                let word_text: string = (field_at line 1)
+                set out (array_push out (octal_to_int word_text))
+            }
+            set line ""
+        } else {
+            set line (str_concat line (string_from_char ch))
+        }
+        set i (+ i 1)
+    }
+    return out
+}
+shadow parse_expected {
+    let words: array<int> = (parse_expected "# idx\tword\tsrc\n0000\t0000000000000001\tlst\n")
+    assert (== (array_length words) 1)
+    assert (== (at words 0) 1)
+}
+
+fn write_test_bin(path: string) -> int {
+    let file: int = (fopen path "wb")
+    if (== file 0) { return -1 }
+    let bytes: array<int> = [0, 0, 0, 0, 0, 1]
+    let mut i: int = 0
+    while (< i 6) {
+        (fputc (at bytes i) file)
+        set i (+ i 1)
+    }
+    (fclose file)
+    return 0
+}
+shadow write_test_bin {
+    assert (== (write_test_bin SHADOW_BIN) 0)
+    assert (== (read_word_at SHADOW_BIN 0) 1)
+}
+
+fn read_word_at(path: string, index: int) -> int {
+    let file: int = (fopen path "rb")
+    if (== file 0) { return -1 }
+    (fseek file (* index 6) 0)
+    let mut word: int = 0
+    let mut i: int = 0
+    while (< i 6) {
+        let b: int = (fgetc file)
+        if (== b -1) {
+            (fclose file)
+            return -1
+        }
+        set word (+ (* word 256) b)
+        set i (+ i 1)
+    }
+    (fclose file)
+    return word
+}
+shadow read_word_at {
+    assert (== (read_word_at "/definitely/not/a/zone.bin" 0) -1)
+}
+
+fn compare_words(name: string, expected: array<int>, bin_path: string) -> string {
+    let total: int = (array_length expected)
+    let mut equal: int = 0
+    let mut first_bad: string = "-"
+    let mut i: int = 0
+    while (< i total) {
+        let actual: int = (read_word_at bin_path i)
+        if (== actual (at expected i)) {
+            set equal (+ equal 1)
+        } else {
+            if (str_equals first_bad "-") {
+                set first_bad ("word " + (int_to_string i) + " expected "
+                               + (int_to_string (at expected i)) + " actual "
+                               + (int_to_string actual))
+            }
+        }
+        set i (+ i 1)
+    }
+    let mut status: string = "FAIL"
+    if (== equal total) { set status "PASS" }
+    return name + " STATUS " + status + " COINCIDENCE " + (int_to_string equal)
+           + "/" + (int_to_string total) + " FIRST_DIFF " + first_bad
+}
+shadow compare_words {
+    assert (== (write_test_bin SHADOW_BIN) 0)
+    let expected: array<int> = [1]
+    assert (== (compare_words "shadow" expected SHADOW_BIN)
+               "shadow STATUS PASS COINCIDENCE 1/1 FIRST_DIFF -")
+    assert (== (FS.delete SHADOW_BIN) 0)
+}
+
+# ------------------------------------------------------------------ scenario
+
+fn run_module(i: int, log_in: string) -> string {
+    let mut log: string = log_in
+    let name: string = (at MOD_NAMES i)
+    let lst: string = (at MOD_LST i)
+    let count: int = (at MOD_WORDS i)
+    let nano: string = RESULTS + "/" + name + "_semantic.nano"
+    let bin: string = RESULTS + "/" + name + "_semantic.bin"
+    let words_out: string = RESULTS + "/" + name + ".expected.words"
+    let report_out: string = RESULTS + "/" + name + ".report.tsv"
+    let exe: string = BUILD + "/" + name + "_semantic_emit"
+
+    let gen_cmd: string = "python3 " + TOOLS + "/gen_semantic_emitter.py --lst "
+        + lst + " --rvs " + RVS_PATH + " --base " + (at MOD_BASE i)
+        + " --words " + (int_to_string count)
+        + " --expected " + (at MOD_ETALON i)
+        + " --nano " + nano + " --binary-out " + bin
+        + " --words-out " + words_out + " --report-out " + report_out
+    let gen: Step = (step gen_cmd)
+    let gen_out: string = gen.so
+    let gen_err: string = gen.se
+    set log  (append_log log (name + " GEN EXIT " + (int_to_string gen.code)))
+    set log  (append_log log (name + " GEN STDOUT " + gen_out))
+    if (!= gen.code 0) {
+        set log  (append_log log (name + " GEN STDERR " + gen_err))
+        (FS.write RESULTS + "/" + name + ".verdict.txt"
+                  name + " STATUS FAIL STAGE generate EXIT " + (int_to_string gen.code))
+        return log
+    }
+
+    let cc_cmd: string = NANOC + " " + nano + " -o " + exe
+    let cc: Step = (step cc_cmd)
+    let cc_err: string = cc.se
+    set log  (append_log log (name + " NANOC EXIT " + (int_to_string cc.code)))
+    if (!= cc.code 0) {
+        set log  (append_log log (name + " NANOC STDERR " + cc_err))
+        (FS.write RESULTS + "/" + name + ".verdict.txt"
+                  name + " STATUS FAIL STAGE nanoc EXIT " + (int_to_string cc.code))
+        return log
+    }
+
+    let ran: Step = (step exe)
+    let ran_err: string = ran.se
+    set log  (append_log log (name + " RUN EXIT " + (int_to_string ran.code)))
+    if (!= ran.code 0) {
+        set log  (append_log log (name + " RUN STDERR " + ran_err))
+        (FS.write RESULTS + "/" + name + ".verdict.txt"
+                  name + " STATUS FAIL STAGE run EXIT " + (int_to_string ran.code))
+        return log
+    }
+
+    if (not (FS.exists bin)) {
+        (FS.write RESULTS + "/" + name + ".verdict.txt"
+                  name + " STATUS FAIL STAGE binary-missing")
+        return log
+    }
+
+    let expected: array<int> = (parse_expected (FS.read words_out))
+    if (!= (array_length expected) count) {
+        (FS.write RESULTS + "/" + name + ".verdict.txt"
+                  name + " STATUS FAIL STAGE words-fixture EXPECTED "
+                  + (int_to_string count) + " PARSED "
+                  + (int_to_string (array_length expected)))
+        return log
+    }
+    let slice: string = RESULTS + "/" + name + ".etalon.slice.bin"
+    let head_cmd: string = "head -c " + (int_to_string (* count 6)) + " "
+        + (at MOD_ETALON i) + " > " + slice
+    let head_step: Step = (step head_cmd)
+    set log  (append_log log (name + " ETALON SLICE EXIT "
+                              + (int_to_string head_step.code)))
+    let cmp_cmd: string = "cmp " + slice + " " + bin
+    let cmp_step: Step = (step cmp_cmd)
+    set log  (append_log log (name + " BYTE CMP EXIT "
+                              + (int_to_string cmp_step.code)))
+
+    let mut verdict: string = (compare_words name expected bin)
+        + " BYTE_CMP_EXIT " + (int_to_string cmp_step.code)
+    if (!= cmp_step.code 0) {
+        set verdict (name + " STATUS FAIL STAGE byte-cmp BYTE_CMP_EXIT "
+                     + (int_to_string cmp_step.code) + " " + verdict)
+    }
+    (FS.write RESULTS + "/" + name + ".verdict.txt" verdict + "\n")
+    set log  (append_log log (name + " " + verdict))
+    return log
+}
+shadow run_module {
+    # The orchestration path is verified by the native run below; the shadow
+    # checks only that the module table stays aligned with the real inputs.
+    assert (== (array_length MOD_NAMES) 2)
+    assert (== (array_length MOD_LST) 2)
+    assert (== (array_length MOD_BASE) 2)
+    assert (== (array_length MOD_WORDS) 2)
+    assert (== (array_length MOD_ETALON) 2)
+    assert (== (at MOD_WORDS 0) 149)
+    assert (== (at MOD_WORDS 1) 256)
+}
+
+fn main() -> int {
+    (FS.mkdir_p RESULTS)
+    let log_path: string = RESULTS + "/SCENARIO.log"
+    let mut log: string = "N1/N2 NanoLang scenario\n"
+
+    set log (run_module 0 log)
+    set log (run_module 1 log)
+    (FS.write log_path log)
+
+    let mut passes: int = 0
+    let mut fails: int = 0
+    let mut summary: string = "SCENARIO SUMMARY (NanoLang)\n"
+    let mut i: int = 0
+    while (< i 2) {
+        let name: string = (at MOD_NAMES i)
+        let verdict: string = (FS.read RESULTS + "/" + name + ".verdict.txt")
+        set summary (summary + verdict)
+        if (str_contains verdict "STATUS FAIL") {
+            set fails (+ fails 1)
+        } else {
+            if (str_contains verdict "STATUS PASS") {
+                set passes (+ passes 1)
+            } else {
+                set fails (+ fails 1)
+            }
+        }
+        set i (+ i 1)
+    }
+    set summary (summary + "TOTAL PASS " + (int_to_string passes)
+                 + " FAIL " + (int_to_string fails) + "\n")
+    (FS.write RESULTS + "/SCENARIO_SUMMARY.txt" summary)
+    (println summary)
+    if (== fails 0) { return 0 }
+    return 1
+}
+shadow main {
+    # Pure helpers are shadowed here; external commands are exercised by the
+    # real native run, not by the compile-time shadow driver.
+    assert (== (octal_to_int "0000000000000001") 1)
+    let words: array<int> = (parse_expected "0000\t0000000000000002\tlst\n")
+    assert (== (at words 0) 2)
+    assert (== (field_at "0000\t0000000000000002\tlst" 1) "0000000000000002")
+    assert (> (str_length RESULTS) 0)
+}

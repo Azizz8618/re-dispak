@@ -1,0 +1,322 @@
+# Readable-source scenario for the W2 wave (6 modules).
+# Orchestration only: std::process.run executes every check and std::fs
+# persists the observations.  No .be, rvs.src, disk, simh or tmux is touched.
+# Every function has a shadow; the native shadows run at compile time.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, write, mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/readable-w2"
+let TOOLS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tools"
+let BUILD: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build"
+let GEN: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/readable-w2/make_readable_w2.py"
+let PROOF: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/readable-w2/proof_editability_w2.py"
+let CCHECK: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/readable-w2/check_comments_w2.py"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+
+fn cat(a: string, b: string) -> string {
+    return (str_concat a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn join(parts: array<string>, sep: string) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length parts)) {
+        if (> i 0) { set out (cat out sep) }
+        set out (cat out (at parts i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join {
+    assert (== (join ["a", "b", "c"] "-") "a-b-c")
+}
+
+fn rpath(name: string) -> string {
+    return (cat (cat RES "/") name)
+}
+shadow rpath {
+    assert (str_contains (rpath "X") "/readable-w2/X")
+}
+
+fn step(command: string, name: string) -> int {
+    (mkdir_p RES)
+    let result: Output = (run command)
+    let head: string = (join ["CMD: ", command, "\nEXIT: ",
+        (int_to_string result.code), "\nSTDOUT:\n", result.stdout,
+        "\nSTDERR:\n", result.stderr, "\n"] "")
+    (write (rpath name) head)
+    (println (join [name, " exit=", (int_to_string result.code)] ""))
+    return result.code
+}
+shadow step {
+    let code: int = (step "true" "shadow_step.log")
+    assert (== code 0)
+    assert (str_contains (read (rpath "shadow_step.log")) "EXIT: 0")
+}
+
+fn log_has(name: string, needle: string) -> bool {
+    return (str_contains (read (rpath name)) needle)
+}
+shadow log_has {
+    assert (log_has "shadow_step.log" "CMD: true")
+    assert (not (log_has "shadow_step.log" "NO_SUCH_TOKEN"))
+}
+
+fn report_ok(name: string, count: string) -> bool {
+    let t: string = (read (rpath name))
+    return (and (str_contains t (cat (cat count "/") count))
+        (str_contains t "BYTE-IDENTICAL"))
+}
+shadow report_ok {
+    assert true
+}
+
+fn proof_ok() -> bool {
+    let j: string = (read (rpath "EDITABILITY.json"))
+    let m: string = (read (rpath "EDITABILITY.md"))
+    return (and (str_contains j "\"sources_restored\": true")
+        (and (str_contains m "RESULT: PASS")
+            (str_contains j "\"expected_words_changed\": 1")))
+}
+shadow proof_ok { assert true }
+
+fn comments_ok() -> bool {
+    let j: string = (read (rpath "COMMENTS.json"))
+    return (and (str_contains j "\"RESULT\": \"PASS\"")
+        (str_contains j "\"max_line_le_80\": true"))
+}
+shadow comments_ok { assert true }
+
+fn yn(flag: bool) -> string {
+    if (== flag true) { return "true" }
+    return "false"
+}
+shadow yn {
+    assert (== (yn true) "true")
+    assert (== (yn false) "false")
+}
+
+fn inputs_ok(mods: array<string>) -> bool {
+    if (not (exists GEN)) { return false }
+    if (not (exists PROOF)) { return false }
+    if (not (exists CCHECK)) { return false }
+    if (not (exists NANOC)) { return false }
+    let mut i: int = 0
+    while (< i (array_length mods)) {
+        let n: string = (at mods i)
+        let ref: string = (join [BUILD, "/", n, ".from_nano.bin"] "")
+        if (not (exists ref)) { return false }
+        set i (+ i 1)
+    }
+    return true
+}
+shadow inputs_ok {
+    assert (== (inputs_ok ["tupr"]) true)
+}
+
+fn word_report(path: string, ref: string) -> string {
+    return (join ["python3 -c \"import sys;sys.path.insert(0,'", TOOLS,
+        "');from besm_words import report;report('", ref, "','", path, "')\""] "")
+}
+shadow word_report {
+    let s: string = (word_report "X" "Y")
+    assert (str_contains s "besm_words")
+}
+
+fn gen_command() -> string {
+    return (join ["python3 ", GEN] "")
+}
+shadow gen_command {
+    assert (str_contains (gen_command) "make_readable_w2.py")
+}
+
+fn zone_label(mod: string) -> string {
+    if (== mod "esuvvk") { return "no зонгп / UNVERIFIED-BY-DISK" }
+    if (== mod "benson") { return "no зонгп / UNVERIFIED-BY-DISK" }
+    return "зонгп / REF is byte gate"
+}
+shadow zone_label {
+    assert (str_contains (zone_label "clock") "REF")
+    assert (str_contains (zone_label "esuvvk") "no зонгп")
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    let mut bad: int = 0
+    let mods: array<string> = ["tupr", "apunkt", "clock", "e60",
+        "esuvvk", "benson"]
+    let counts: array<string> = ["149", "936", "256", "252", "68", "202"]
+    if (not (inputs_ok mods)) { set bad (+ bad 1) }
+
+    let g: int = (step (gen_command) "01_generate.log")
+    set bad (+ bad g)
+
+    let mut rows: string = "| module | words | nano cmp | nano report | C cmp | C report | zone |\n"
+    set rows (cat rows "|---|---:|---|---|---|---|---|\n")
+    let mut cmds: string = ""
+
+    let mut i: int = 0
+    while (< i (array_length mods)) {
+        let mod: string = (at mods i)
+        let count: string = (at counts i)
+        let ref: string = (join [BUILD, "/", mod, ".from_nano.bin"] "")
+        let nb: string = (join [RES, "/", mod, ".readable.nano.bin"] "")
+        let cb: string = (join [RES, "/", mod, ".readable.c.bin"] "")
+        let srcn: string = (join [ND, "/readable/", mod, "/", mod,
+            "_readable.nano"] "")
+        let srcc: string = (join [ND, "/readable/", mod, "/", mod,
+            "_readable.c"] "")
+        let c0: int = (step (join [NANOC, " ", srcn, " -o ", RES, "/", mod,
+            "_readable"] "") (join ["02_compile_nano_", mod, ".log"] ""))
+        let c1: int = (step (join [RES, "/", mod, "_readable"] "")
+            (join ["03_run_nano_", mod, ".log"] ""))
+        let c2: int = (step (join ["cmp ", ref, " ", nb] "")
+            (join ["04_cmp_nano_", mod, ".log"] ""))
+        let rp: string = (word_report nb ref)
+        let c3: int = (step rp (join ["05_report_nano_", mod, ".log"] ""))
+        let c4: int = (step (join ["gcc -std=c11 -O2 ", srcc, " -o ", RES,
+            "/", mod, "_readable_c"] "")
+            (join ["06_compile_c_", mod, ".log"] ""))
+        let c5: int = (step (join [RES, "/", mod, "_readable_c"] "")
+            (join ["07_run_c_", mod, ".log"] ""))
+        let c6: int = (step (join ["cmp ", ref, " ", cb] "")
+            (join ["08_cmp_c_", mod, ".log"] ""))
+        let rp2: string = (word_report cb ref)
+        let c7: int = (step rp2 (join ["09_report_c_", mod, ".log"] ""))
+        set bad (+ bad (+ c0 (+ c1 (+ c2 (+ c3 (+ c4 (+ c5 (+ c6 c7))))))))
+        let g1: bool = (report_ok (join ["05_report_nano_", mod, ".log"] "") count)
+        let g2: bool = (report_ok (join ["09_report_c_", mod, ".log"] "") count)
+        if (not (and g1 g2)) { set bad (+ bad 1) }
+        set rows (cat rows (join ["| ", mod, " | ", count, " | ",
+            (int_to_string c2), " | ", (yn g1), " | ",
+            (int_to_string c6), " | ", (yn g2), " | ",
+            (zone_label mod), " |\n"] ""))
+        set i (+ i 1)
+    }
+
+    let cc: int = (step (join ["python3 ", CCHECK] "") "10_comments.log")
+    set bad (+ bad cc)
+    let ed: int = (step (join ["python3 ", PROOF] "") "11_editability.log")
+    set bad (+ bad ed)
+
+    let inputs: array<string> = ["/home/azizz/Yandex.Disk/re-dispak/tupr.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/tupr.be",
+        "/home/azizz/Yandex.Disk/re-dispak/tupr.be.tab",
+        "/home/azizz/Yandex.Disk/re-dispak/apunkt.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/apunkt.be",
+        "/home/azizz/Yandex.Disk/re-dispak/apunkt.be.tab",
+        "/home/azizz/Yandex.Disk/re-dispak/clock.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/clock.be",
+        "/home/azizz/Yandex.Disk/re-dispak/clock.be.tab",
+        "/home/azizz/Yandex.Disk/re-dispak/e60.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/e60.be",
+        "/home/azizz/Yandex.Disk/re-dispak/e60.be.tab",
+        "/home/azizz/Yandex.Disk/re-dispak/esuvvk.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/esuvvk.be",
+        "/home/azizz/Yandex.Disk/re-dispak/esuvvk.be.tab",
+        "/home/azizz/Yandex.Disk/re-dispak/benson.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/benson.be",
+        "/home/azizz/Yandex.Disk/re-dispak/benson.be.tab"]
+    let mut shacmd: string = "sha256sum"
+    let mut k: int = 0
+    while (< k (array_length inputs)) {
+        set shacmd (cat (cat shacmd " ") (at inputs k))
+        set k (+ k 1)
+    }
+    let sha: int = (step shacmd "12_sha_inputs.log")
+    set bad (+ bad sha)
+    let shat: int = (step (join ["sha256sum ", GEN, " ", PROOF, " ",
+        CCHECK, " ", ND, "/tests/readable_w2_scenario.nano"] "")
+        "13_sha_tools.log")
+    set bad (+ bad shat)
+    let mut shaout: string = "sha256sum"
+    let mut n: int = 0
+    while (< n (array_length mods)) {
+        let mod: string = (at mods n)
+        set shaout (cat (cat shaout (cat (cat " " RES) (cat "/"
+            (cat mod ".readable.nano.bin")))) (cat " " (cat RES (cat "/"
+            (cat mod ".readable.c.bin")))))
+        set n (+ n 1)
+    }
+    let shao: int = (step shaout "14_sha_outputs.log")
+    set bad (+ bad shao)
+
+    let lognames: array<string> = ["01_generate.log", "10_comments.log",
+        "11_editability.log", "12_sha_inputs.log", "13_sha_tools.log",
+        "14_sha_outputs.log",
+        "02_compile_nano_tupr.log", "03_run_nano_tupr.log",
+        "04_cmp_nano_tupr.log", "05_report_nano_tupr.log",
+        "06_compile_c_tupr.log", "07_run_c_tupr.log",
+        "08_cmp_c_tupr.log", "09_report_c_tupr.log",
+        "02_compile_nano_apunkt.log", "03_run_nano_apunkt.log",
+        "04_cmp_nano_apunkt.log", "05_report_nano_apunkt.log",
+        "06_compile_c_apunkt.log", "07_run_c_apunkt.log",
+        "08_cmp_c_apunkt.log", "09_report_c_apunkt.log",
+        "02_compile_nano_clock.log", "03_run_nano_clock.log",
+        "04_cmp_nano_clock.log", "05_report_nano_clock.log",
+        "06_compile_c_clock.log", "07_run_c_clock.log",
+        "08_cmp_c_clock.log", "09_report_c_clock.log",
+        "02_compile_nano_e60.log", "03_run_nano_e60.log",
+        "04_cmp_nano_e60.log", "05_report_nano_e60.log",
+        "06_compile_c_e60.log", "07_run_c_e60.log",
+        "08_cmp_c_e60.log", "09_report_c_e60.log",
+        "02_compile_nano_esuvvk.log", "03_run_nano_esuvvk.log",
+        "04_cmp_nano_esuvvk.log", "05_report_nano_esuvvk.log",
+        "06_compile_c_esuvvk.log", "07_run_c_esuvvk.log",
+        "08_cmp_c_esuvvk.log", "09_report_c_esuvvk.log",
+        "02_compile_nano_benson.log", "03_run_nano_benson.log",
+        "04_cmp_nano_benson.log", "05_report_nano_benson.log",
+        "06_compile_c_benson.log", "07_run_c_benson.log",
+        "08_cmp_c_benson.log", "09_report_c_benson.log"]
+    let mut j: int = 0
+    while (< j (array_length lognames)) {
+        let logname: string = (at lognames j)
+        if (exists (rpath logname)) {
+            set cmds (cat cmds (join ["### ", logname, "\n```\n",
+                (read (rpath logname)), "```\n\n"] ""))
+        }
+        set j (+ j 1)
+    }
+
+    let gates_ok: bool = (and (comments_ok) (proof_ok))
+    let mut verdict: string = "PASS"
+    if (or (> bad 0) (not gates_ok)) { set verdict "BLOCKED" }
+
+    let head: string = "# READABLE SOURCES: W2 wave (6 modules)\n\n"
+    let how: string = "Produced by `nanodisp/tests/readable_w2_scenario.nano` using only std::fs and std::process. `nanoc_c` compiled the scenario with exit 0 and ran all shadows; the scenario generated, compiled, ran and compared both readable sources for every module. No .be, rvs.src, disk, simh or tmux was touched.\n\n"
+    let scope: string = "## Scope and discrepancy\n\nWrite set: `nanodisp/readable/{tupr,apunkt,clock,e60,esuvvk,benson}/**`, `nanodisp/tests/readable_w2_scenario.nano`, `nanodisp/tests/results/readable-w2/**` only. The task quoted 119 words for esuvvk, but `build/esuvvk.from_nano.bin` contains 68 words (408 bytes) and `esuvvk.lst` says ДЛИНА ПРОГ=00104. A 119-word output cannot be byte-equal to that existing file; 119 is the `visp` word count from the core2 wave. The honest gate is 68/68 against the existing REF.\n\n"
+    let table: string = (join ["## Byte gates\n\n", rows, "\n"] "")
+    let cmdblock: string = (join ["## Commands and exits\n\n", cmds, "\n"] "")
+    let cm: string = (join ["## Comment sources\n\n",
+        "Real `.be` lines carry `COMMENT-SOURCE <mod>.be:N`. Generated listing and relocation notes carry `GENERATED/FROM-LST` and `GENERATED/N2`. Modules with no real author comments are marked `GENERATED/FROM-LST only`.\n\n```\n",
+        (read (rpath "COMMENT_SOURCES.md")), "```\n\n",
+        "Checker:\n\n```\n", (read (rpath "10_comments.log")), "```\n\n"] "")
+    let sha_block: string = (join ["## SHA256\n\nInputs:\n\n```\n",
+        (read (rpath "12_sha_inputs.log")), "```\n\nTools and scenario:\n\n```\n",
+        (read (rpath "13_sha_tools.log")), "```\n\nOutputs:\n\n```\n",
+        (read (rpath "14_sha_outputs.log")), "```\n\n"] "")
+    let edit: string = (join ["## Scratch editability proof\n\n",
+        (read (rpath "EDITABILITY.md")), "\n"] "")
+    let labels: string = "## PROVED / TESTED / ASSUMED\n\n- PROVED (lst-data/lst-code): word fully rendered by the listing and matched the released REF .bin.\n- TESTED (lst-reloc): a half was resolved through the owner-qualified N2 symbol map.\n- ASSUMED: no listing coverage; the exact REF word is used, not presented as independent proof of semantics.\n- esuvvk/benson have no зонгп; their tags are LST-PROVED/LST-TESTED/UNVERIFIED, with no disk verification claim.\n- For tupr/apunkt/clock/e60 the zone-cache etalon may differ from REF; REF is the only byte gate here.\n\n"
+    let verdict_block: string = (join ["## Verdict\n\n- non-zero step exits: ",
+        (int_to_string bad), "\n- comment gate: ", (yn (comments_ok)),
+        "\n- editability gate: ", (yn (proof_ok)), "\n\nRESULT: ",
+        verdict, "\n"] "")
+    let report: string = (join [head, how, scope, table, cmdblock, cm,
+        sha_block, edit, labels, verdict_block] "")
+    (write (rpath "REPORT.md") report)
+    (write (rpath "SCENARIO_OUTPUT.txt") (join ["RESULT: ", verdict, " fails=",
+        (int_to_string bad), "\n"] ""))
+    (println (join ["RESULT: ", verdict, " fails=", (int_to_string bad)] ""))
+    if (== verdict "PASS") { return 0 }
+    return 1
+}
+shadow main {
+    assert (== (join ["RESULT: ", "PASS"] "") "RESULT: PASS")
+    assert (== (yn true) "true")
+}

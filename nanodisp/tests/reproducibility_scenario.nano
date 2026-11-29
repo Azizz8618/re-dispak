@@ -1,0 +1,106 @@
+# R5 reproducibility scenario: generator/patch discipline and 138/138 cmp.
+# Commands go through std/process.run, logs through std/fs. Scratch logs live
+# outside the repository. simh, disks, tmux and canonical sources are untouched.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let SCRATCH: string = "/tmp/.private/azizz/opencode/r5-scratch"
+let LOG: string = "/tmp/.private/azizz/opencode/r5-scratch/scenario.log"
+let CHECKLOG: string = "/tmp/.private/azizz/opencode/r5-scratch/scenario_check.log"
+let HEADERLOG: string = "/tmp/.private/azizz/opencode/r5-scratch/scenario_header.log"
+let EXPECT_CHECK: string = "CHECK: 138/138 SHA MATCH\n"
+let EXPECT_SOURCE: string = "SOURCE-REGENERATED:"
+
+fn log_line(line: string) -> int {
+    let rc: int = (append LOG (+ line "\n"))
+    (print (+ line "\n"))
+    return rc
+}
+shadow log_line {
+    let p: string = (+ SCRATCH "/shadow_log_line.txt")
+    assert (== (write p "shadow-log") 0)
+    assert (== (read p) "shadow-log")
+}
+
+fn step(label: string, cmd: string) -> int {
+    let o = (run cmd)
+    let text: string = (+ label (+ " | exit=" (+ (int_to_string o.code)
+        (+ " | stdout=" (+ o.stdout (+ " | stderr=" o.stderr))))))
+    (log_line text)
+    return o.code
+}
+shadow step {
+    let ok = (run "true")
+    assert (== ok.code 0)
+    let bad = (run "false")
+    assert (== bad.code 1)
+}
+
+fn same(expected: string, actual: string) -> int {
+    if (== expected actual) { return 0 }
+    return 1
+}
+shadow same {
+    assert (== (same "abc" "abc") 0)
+    assert (== (same "abc" "abd") 1)
+}
+
+fn has(haystack: string, needle: string) -> int {
+    if (>= (str_index_of haystack needle) 0) { return 0 }
+    return 1
+}
+shadow has {
+    assert (== (has "CHECK: 138/138 SHA MATCH" "138/138") 0)
+    assert (== (has "CHECK: 137/138" "138/138") 1)
+}
+
+fn check_bootstrap() -> int {
+    let cmd: string = (+ "python3 " (+ ND (+ "/tools/bootstrap_generators.py --check > "
+        (+ CHECKLOG " 2>&1"))))
+    if (!= (step "bootstrap check" cmd) 0) { return 1 }
+    let text: string = (read CHECKLOG)
+    (log_line (+ "check result=" text))
+    if (!= (has text "CHECK: 138/138 SHA MATCH") 0) { return 1 }
+    if (!= (has text "SOURCE-REGENERATED:") 0) { return 1 }
+    return 0
+}
+shadow check_bootstrap {
+    assert (== (has EXPECT_CHECK "138/138") 0)
+    assert (== (has "SOURCE-REGENERATED: 40/138" EXPECT_SOURCE) 0)
+}
+
+fn check_header() -> int {
+    let cmd: string = (+ "python3 " (+ ND (+ "/tools/bootstrap_generators.py --emit-header robot > "
+        (+ HEADERLOG " 2>&1"))))
+    if (!= (step "header emit" cmd) 0) { return 1 }
+    let text: string = (read HEADERLOG)
+    (log_line (+ "header=" text))
+    if (!= (has text "# GENERATED-FILE") 0) { return 1 }
+    if (!= (has text "# generator_sha256:") 0) { return 1 }
+    if (!= (has text "# patches:") 0) { return 1 }
+    return 0
+}
+shadow check_header {
+    assert (== (has "# GENERATED-FILE\n# generator_sha256: abc" "# generator_sha256:") 0)
+    assert (== (has "no header" "# patches:") 1)
+}
+
+fn main() -> int {
+    if (!= (mkdir_p SCRATCH) 0) { return 1 }
+    (write LOG "R5 reproducibility scenario\n")
+    if (!= (check_bootstrap) 0) {
+        (log_line "RESULT: BLOCKED")
+        return 1
+    }
+    if (!= (check_header) 0) {
+        (log_line "RESULT: BLOCKED")
+        return 1
+    }
+    (log_line "RESULT: PASS")
+    return 0
+}
+shadow main {
+    assert (== (same EXPECT_CHECK EXPECT_CHECK) 0)
+}

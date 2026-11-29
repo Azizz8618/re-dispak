@@ -1,0 +1,1069 @@
+# Input-file generators for the DISPAK test suite.
+# I read the canonical _template files and substitute only metadata justified by
+# docs/TEST_SUITE.md. Unknown tests keep the safe stub with a TODO marker.
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as fs
+
+fn template_path(name: string) -> string {
+    return (str_concat "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/suite/_template/" name)
+}
+
+shadow template_path {
+    assert (== (template_path "deck.b6") "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/suite/_template/deck.b6")
+}
+
+fn index_of(text: string, needle: string) -> int {
+    let n: int = (str_length text)
+    let m: int = (str_length needle)
+    if (== m 0) { return 0 }
+    if (< n m) { return -1 }
+    let mut i: int = 0
+    while (<= i (- n m)) {
+        if (== (str_substring text i m) needle) { return i }
+        set i (+ i 1)
+    }
+    return -1
+}
+
+shadow index_of {
+    assert (== (index_of "abcabc" "bc") 1)
+    assert (== (index_of "abc" "") 0)
+    assert (== (index_of "abc" "abcd") -1)
+    assert (== (index_of "ШИФР 1" "ШИФР") 0)
+}
+
+fn replace_once(text: string, needle: string, replacement: string) -> string {
+    let pos: int = (index_of text needle)
+    if (< pos 0) { return text }
+    let width: int = (str_length needle)
+    let tail: int = (+ pos width)
+    return (str_concat (str_concat (str_substring text 0 pos) replacement) (str_substring text tail (- (str_length text) tail)))
+}
+
+shadow replace_once {
+    assert (== (replace_once "abc" "b" "X") "aXc")
+    assert (== (replace_once "abc" "b" "XYZ") "aXYZc")
+    assert (== (replace_once "abc" "z" "X") "abc")
+}
+
+fn replace_all(text: string, needle: string, replacement: string) -> string {
+    let mut out: string = text
+    let mut count: int = 0
+    while (< count 16) {
+        if (< (index_of out needle) 0) { return out }
+        set out (replace_once out needle replacement)
+        if (str_contains replacement needle) { return out }
+        set count (+ count 1)
+    }
+    return out
+}
+
+shadow replace_all {
+    assert (== (replace_all "<id>/<id>" "<id>" "X") "X/X")
+    assert (== (replace_all "abc" "z" "X") "abc")
+}
+
+fn all_digits(text: string) -> bool {
+    let n: int = (str_length text)
+    if (== n 0) { return false }
+    let mut i: int = 0
+    while (< i n) {
+        let c: int = (char_at text i)
+        if (not (and (>= c 48) (<= c 57))) { return false }
+        set i (+ i 1)
+    }
+    return true
+}
+
+shadow all_digits {
+    assert (all_digits "0040")
+    assert (not (all_digits "00x0"))
+    assert (not (all_digits ""))
+}
+
+fn deck_cipher(id: string) -> int {
+    let mut hash: int = 7
+    let n: int = (str_length id)
+    let mut i: int = 0
+    while (< i n) {
+        set hash (% (+ (* hash 31) (char_at id i)) 900000)
+        set i (+ i 1)
+    }
+    let cipher: int = (+ hash 100000)
+    if (== cipher 419999) { return 419998 }
+    return cipher
+}
+
+shadow deck_cipher {
+    assert (== (deck_cipher "X01") 394642)
+    assert (== (deck_cipher "KV08") 783162)
+    assert (== (deck_cipher "T133-04") 500077)
+    assert (not (== (deck_cipher "X01") 419999))
+    assert (== (deck_cipher "") 100007)
+}
+
+# I only fill code and IS when docs/TEST_SUITE.md fixes both for this ID.
+fn deck_op(id: string, category: string) -> string {
+    if (and (!= category "") (!= category "extractcodes")) { return "" }
+    if (== id "X01") { return "050 0000" }
+    if (== id "X02") { return "050 0001" }
+    if (== id "X03") { return "050 0002" }
+    if (== id "X05") { return "050 0004" }
+    if (== id "X32") { return "050 0133" }
+    if (== id "T063-0000") { return "063 0000" }
+    if (== id "T064-0000") { return "064 0000" }
+    if (== id "T064-0001") { return "064 0001" }
+    if (and (== (str_length id) 9) (== (str_substring id 0 5) "T062-")) {
+        let suffix: string = (str_substring id 5 4)
+        if (all_digits suffix) { return (str_concat "062 " suffix) }
+    }
+    if (and (== (str_length id) 7) (== (str_substring id 0 5) "T133-")) {
+        let suffix: string = (str_substring id 5 2)
+        if (all_digits suffix) { return "050 0133" }
+    }
+    return ""
+}
+
+shadow deck_op {
+    assert (== (deck_op "X01" "extractcodes") "050 0000")
+    assert (== (deck_op "T062-0043" "extractcodes") "062 0043")
+    assert (== (deck_op "T133-04" "extractcodes") "050 0133")
+    assert (== (deck_op "X01" "directives") "")
+    assert (== (deck_op "KV08" "remote_disks") "")
+    assert (== (deck_op "T133-NEG-256" "extractcodes") "")
+}
+
+# Every ID in suite/manifest.yaml, in manifest order. This is the deck
+# coverage contract: deck_cards() must produce one record for each of them.
+fn manifest_ids() -> array<string> {
+    return [
+        "X01", "X02", "X03", "X04",
+        "X05", "X06", "X07", "X08",
+        "X09", "X10", "X11", "X12",
+        "X13", "X14", "X15", "X16",
+        "X17", "X18", "X19", "X20",
+        "X21", "X22", "X23", "X24",
+        "X25", "X26", "X27", "X28",
+        "X29", "X30", "X31", "X32",
+        "X33", "X34", "X35", "X36",
+        "X37", "X38", "T062-0000", "T062-0040",
+        "T062-0043", "T062-0044", "T062-0045", "T062-0046",
+        "T062-0047", "T062-0050", "T062-0051", "T062-0052",
+        "T062-0053", "T062-0054", "T062-0055", "T062-0056",
+        "T062-0057", "T062-0060", "T062-0061", "T062-0063",
+        "T062-0064", "T062-0065", "T062-0066", "T062-0070",
+        "T062-0071", "T062-0072", "T062-0073", "T062-0074",
+        "T062-0075", "T062-0076", "T062-0101", "T062-0102",
+        "T062-0103", "T062-0105", "T062-0117", "T062-0123",
+        "T062-0125", "T062-0126", "T062-0130", "T062-0010",
+        "T062-0067", "T062-0104", "T062-0110", "T063-0000",
+        "T063-0001", "T063-0002", "T063-0003", "T063-0004",
+        "T063-01", "T063-02", "T063-03", "T063-04",
+        "T063-05", "T063-06", "T063-07", "T063-10",
+        "T063-11", "T063-12", "T063-13", "T063-14",
+        "T063-15", "T063-16", "T063-17", "T063-30",
+        "T063-31", "T064-0000", "T064-0001", "T070-01",
+        "T070-02", "T071-01", "T071-02", "T071-03",
+        "T072-01", "T072-02", "T072-03", "T072-04",
+        "T072-05", "T072-06", "T072-07", "T072-08",
+        "T072-09", "T072-10", "T073-01", "T073-02",
+        "T073-03", "T074-01", "T075-01", "T076-01",
+        "T076-02", "T077-01", "T133-01", "T133-02",
+        "T133-03", "T133-04", "T133-05", "T133-06",
+        "T133-07", "T133-08", "T133-09", "T133-10",
+        "T133-11", "T133-12", "T133-NEG-256", "D01",
+        "D02", "D03", "D04", "D05",
+        "D06", "D07", "D08", "D09",
+        "D10", "D11", "D12", "D13",
+        "D14", "D15", "D16", "D17",
+        "D18", "D19", "D20", "D21",
+        "D22", "D23", "D24", "D25",
+        "D26", "D27", "D28", "D29",
+        "D30", "D31", "D32", "D33",
+        "D34", "D35", "D36", "D37",
+        "D38", "D39", "D40", "D41",
+        "D42", "D43", "D44", "D45",
+        "D46", "DX01", "DX02", "DX03",
+        "DX04", "DX05", "TC-A01", "TC-A02",
+        "TC-A03", "TC-A04", "TC-A05", "TC-A06",
+        "TC-A07", "TC-A08", "TC-A09", "TC-A10",
+        "TC-A11", "TC-A12", "TC-A13", "TC-PAS-01",
+        "TC-PAS-02", "TC-PAS-03", "TC-PAS-04", "TC-PAS-05",
+        "TC-PAS-06", "TC-PAS-07", "TC-PAS-08", "TC-PAS-09",
+        "TC-PAS-10", "TC-PAS-11", "TC-PAS-12", "TC-RIGHT-01",
+        "TC-RIGHT-02", "TC-RIGHT-03", "TC-RIGHT-04", "TC-RIGHT-05",
+        "TC-RIGHT-06", "TC-RIGHT-07", "TC-CODE-01", "TC-CODE-02",
+        "TC-CODE-03", "TC-CODE-04", "TC-CODE-05", "TC-BOOK-01",
+        "TC-BOOK-02", "TC-BOOK-03", "B01", "B02",
+        "B03", "B04", "B05", "B06",
+        "B07", "B08", "B09", "B10",
+        "B11", "B12", "B13", "B14",
+        "B15", "Z01", "Z02", "Z03",
+        "Z04", "Z05", "Z06", "Z07",
+        "Z08", "Z09", "F01", "F02",
+        "F03", "F04", "F05", "F06",
+        "S01", "S02", "S03", "S04",
+        "S05", "S06", "S07", "ZD01",
+        "ZD02", "ZD03", "ZD04", "ZD05",
+        "ZD06", "ZD07", "TC-01", "TC-02",
+        "TC-03", "TC-04", "TC-05", "TC-06",
+        "TC-07", "TC-08", "TC-09", "TC-10",
+        "TC-11", "TC-12", "TC-13", "TC-14",
+        "TC-15", "TC-16", "TC-17", "TC-18",
+        "TC-19", "TC-20", "TC-21", "TC-22",
+        "TC-23", "TC-24", "TC-25", "TC-26",
+        "TC-27", "TC-28", "TC-29", "TC-30",
+        "TC-31", "TC-32", "TC-33", "TC-34",
+        "TC-35", "TC-36", "R1-rpg_features", "R1-rpg_bare",
+        "R1-rpg_deck", "R1-gp_irq", "R1-gp_star", "R1-gp_fig",
+        "R2-dudka", "TRAP-2222-MISSING", "TRAP-2052-MISSING", "TRAP-WARN-EXIT-0",
+        "TRAP-DKS-SOLO", "TRAP-BAD-SHA", "KV01", "KV02",
+        "KV03", "KV04", "KV05", "KV06",
+        "KV07", "KV08", "KV09", "KV10",
+        "KV11", "KV12", "KV13", "KV14",
+        "KV15", "K01", "K02", "K03",
+        "K04", "K05", "K06", "K07",
+        "K08", "K09", "K10", "K11",
+        "K12", "K13", "K14", "A01",
+        "A02", "A03", "A04", "E01",
+        "E02", "E03", "E04"
+    ]
+}
+shadow manifest_ids {
+    assert (== (array_length (manifest_ids)) 359)
+    assert (str_equals (at (manifest_ids) 0) "X01")
+    assert (str_equals (at (manifest_ids) 358) "E04")
+}
+
+fn has_id(cards: array<string>, id: string) -> bool {
+    let n: int = (array_length cards)
+    let mut i: int = 0
+    while (< i n) {
+        if (str_equals (card_field_at (at cards i) 0) id) { return true }
+        set i (+ i 1)
+    }
+    return false
+}
+shadow has_id {
+    assert (has_id ["X01|050|0000|0417|CM=SIN"] "X01")
+    assert (not (has_id ["X01|050|0000|0417|CM=SIN"] "X02"))
+}
+
+# Concrete deck cards: id|ЭКК|ИС|аргумент/СМ|ожидаемый маркер.
+# Codes and markers come from docs/TEST_SUITE.md and tyurin-study
+# (S0-S2.md, S3-extractcodes.md, extract-crosswalk.md). For IDs with no
+# extractcode (directives, boot, zones, passport, Э256) ЭКК/ИС = 000/0000:
+# the discriminators are then the argument and the marker, never a guessed
+# handler. X cards not named explicitly in the docs follow the documented
+# family order of Э050-057; their markers stay conservative.
+fn book_cards() -> array<string> {
+    return [
+        "X01|050|0000|0417|CM=SIN",
+        "X02|050|0001|0604|CM=COS",
+        "X03|050|0002|0610|CM=SQRT",
+        "X04|050|0003|0417|CM=ARCTG",
+        "X05|050|0004|0417|CM=ARCSIN",
+        "X06|050|0005|0417|CM=LN",
+        "X07|050|0006|0417|CM=EXP",
+        "X08|050|0007|0417|CM=ENTIER",
+        "X09|050|0101|0417|КОНЕЦ ЗАДАЧИ",
+        "X10|050|0114|0417|ДАТА",
+        "X11|050|0120|0417|КОНЕЦ ЗАДАЧИ",
+        "X12|050|0140|0417|КОНЕЦ ЗАДАЧИ",
+        "X13|051|0000|0417|CM=SIN",
+        "X14|051|0001|0604|CM=COS",
+        "X15|052|7777|0417|КОНЕЦ ЗАДАЧИ",
+        "X16|053|0000|0417|КОНЕЦ ЗАДАЧИ",
+        "X17|053|0010|0417|КОНЕЦ ЗАДАЧИ",
+        "X18|050|0000|0417|ТОЧНОСТЬ 1.5Е-12",
+        "X19|053|0020|0417|КОНЕЦ ЗАДАЧИ",
+        "X20|053|0030|0417|КОНЕЦ ЗАДАЧИ",
+        "X21|053|0040|0417|КОНЕЦ ЗАДАЧИ",
+        "X22|053|0050|0417|КОНЕЦ ЗАДАЧИ",
+        "X23|053|0060|0417|КОНЕЦ ЗАДАЧИ",
+        "X24|053|0070|0417|КОНЕЦ ЗАДАЧИ",
+        "X25|054|0000|0417|CM=ARCSIN",
+        "X26|055|0000|0417|КОНЕЦ ЗАДАЧИ",
+        "X27|056|0000|0417|КОНЕЦ ЗАДАЧИ",
+        "X28|057|0000|0417|КОНЕЦ ЗАДАЧИ",
+        "X29|050|0106|0417|КОНЕЦ ЗАДАЧИ",
+        "X30|050|0116|0417|КОНЕЦ ЗАДАЧИ",
+        "X31|050|0117|0417|КОНЕЦ ЗАДАЧИ",
+        "X32|050|0133|20|КОНЕЦ ЗАДАЧИ",
+        "X33|050|1201|71717|КОНЕЦ ЗАДАЧИ",
+        "X34|050|1200|71717|AV",
+        "X35|050|1205|71717|ГРАФИК",
+        "X36|050|1206|71717|БОБН",
+        "X37|050|1207|71717|ЗАХВ",
+        "X38|050|7600|0417|КОНЕЦ ЗАДАЧИ",
+        "T133-01|050|0133|7703|обр133",
+        "T133-02|050|0133|0060|гшпрп",
+        "T133-03|050|0133|3260|успрп8",
+        "T133-04|050|0133|17|э133ош",
+        "T133-05|050|0133|41|э133ош",
+        "T133-06|050|0133|20|нетест",
+        "T133-07|050|0133|40|E24",
+        "T133-08|050|0133|7707|обр133ж",
+        "T133-09|050|0133|0124|э133ош",
+        "T133-10|050|0133|7777|э133ош",
+        "T133-11|050|0133|0133|7/7",
+        "T133-12|050|0133|4033|E24",
+        "T062-0040|062|0040|0|ЗАПВЫХ",
+        "T062-0043|062|0043|0|ЗАХЗАН",
+        "T062-0076|062|0076|0|ЕИНКО",
+        "T062-0130|062|0130|0|ОТКАЗ",
+        "T063-0000|063|0000|0|НЕАРХ",
+        "T064-0000|064|0000|0|E41",
+        "T064-0001|064|0001|1|E41",
+        "T070-01|070|0000|0|КЛЮЧРЗ",
+        "T073-01|073|0000|0|ЭКВВОД",
+        "T074-01|074|0000|0|КОНЕЦ ЗАДАЧИ +000000000000",
+        "T075-01|075|0000|0|КОМСВ",
+        "T077-01|077|0000|0|НТЖ КЛЮЧ",
+        "D01|000|0000|0|ЕСТЬ",
+        "D03|000|0000|0|ДАЙ СМЕ",
+        "D19|000|0000|0|ОШВР",
+        "D29|000|0000|0|ЗНЕТ",
+        "D32|000|0000|0|УСТ/ОТМ",
+        "D41|000|0000|0|ВАМ НЕЛЬЗЯ",
+        "TC-PAS-01|000|0000|9|ОЗУ 9",
+        "TC-PAS-02|000|0000|240|ВРЕ 240",
+        "TC-PAS-03|000|0000|63|ВХО 63",
+        "B01|000|0000|0|CM1П:00.00.ЭBM-3",
+        "B08|000|0000|0|117A",
+        "B10|000|0000|0|HET Б002052",
+        "Z03|000|0000|0|ДЛИНА ПРОГ",
+        "Z04|000|0000|0|UNVERIFIED-BY-DISK",
+        "F02|000|0000|0417|1755574677547300",
+        "F03|000|0000|0604|3712525252434043",
+        "TC-02|000|0000|1|В0",
+        "TC-09|000|0000|128|ТАБКОД",
+        "TC-14|050|0133|40|слркс0",
+        "KV01|050|0133|3700|ЗАПУЩЕН ТЕСТ КОНВОЙ",
+        "KV08|050|0133|24|пб БМВ",
+        "KV14|050|0133|0|АНОП",
+        "A01|070|0000|0|СЕМАРХ",
+        "E01|000|0000|3|Э256К"
+    ]
+}
+shadow book_cards {
+    assert (== (array_length (book_cards)) 86)
+}
+
+# Full card set: every documented card plus a safe card for every other
+# manifest ID. No handler, argument or marker is guessed for the latter:
+# ЭКК/ИС=000/0000, аргумент=0, маркер=ОШИБОК=0000. Field 5 records provenance.
+pub fn deck_cards() -> array<string> {
+    let mut out: array<string> = []
+    let books: array<string> = (book_cards)
+    let mut i: int = 0
+    while (< i (array_length books)) {
+        set out (array_push out (card_record (card_field_at (at books i) 0)))
+        set i (+ i 1)
+    }
+    let ids: array<string> = (manifest_ids)
+    set i 0
+    while (< i (array_length ids)) {
+        let id: string = (at ids i)
+        if (not (has_id books id)) {
+            set out (array_push out (card_record id))
+        }
+        set i (+ i 1)
+    }
+    return out
+}
+shadow deck_cards {
+    assert (== (array_length (deck_cards)) 359)
+    assert (== (array_length (book_cards)) 86)
+    assert (str_equals (card_field_at (at (deck_cards) 86) 5) "ASSUMED")
+}
+
+# I parse with index_of/str_substring, not str_split: shadow tests evaluate
+# str_split differently and must exercise the same path as the generated decks.
+fn card_field_at(record: string, position: int) -> string {
+    let mut rest: string = record
+    let mut i: int = 0
+    while (< i position) {
+        let pos: int = (index_of rest "|")
+        if (< pos 0) { return "" }
+        set rest (str_substring rest (+ pos 1) (- (str_length rest) (+ pos 1)))
+        set i (+ i 1)
+    }
+    let end_pos: int = (index_of rest "|")
+    if (< end_pos 0) { return rest }
+    return (str_substring rest 0 end_pos)
+}
+shadow card_field_at {
+    let record: string = "X01|050|0000|0417|CM=SIN"
+    assert (str_equals (card_field_at record 0) "X01")
+    assert (str_equals (card_field_at record 1) "050")
+    assert (str_equals (card_field_at record 3) "0417")
+    assert (str_equals (card_field_at record 4) "CM=SIN")
+    assert (str_equals (card_field_at record 5) "")
+}
+
+# One record lookup without rebuilding the whole 359-element deck array.
+fn card_record(id: string) -> string {
+    let books: array<string> = (book_cards)
+    let mut i: int = 0
+    while (< i (array_length books)) {
+        let record: string = (at books i)
+        if (str_equals (card_field_at record 0) id) {
+            return (str_concat record "|BOOK")
+        }
+        set i (+ i 1)
+    }
+    let ids: array<string> = (manifest_ids)
+    set i 0
+    while (< i (array_length ids)) {
+        if (str_equals (at ids i) id) {
+            return (str_concat id "|000|0000|0|ОШИБОК=0000|ASSUMED")
+        }
+        set i (+ i 1)
+    }
+    return ""
+}
+shadow card_record {
+    assert (str_equals (card_record "X01") "X01|050|0000|0417|CM=SIN|BOOK")
+    assert (str_equals (card_record "Z01") "Z01|000|0000|0|ОШИБОК=0000|ASSUMED")
+    assert (str_equals (card_record "ZZ-UNKNOWN") "")
+}
+
+fn card_field(id: string, position: int) -> string {
+    let record: string = (card_record id)
+    if (str_equals record "") { return "" }
+    return (card_field_at record position)
+}
+shadow card_field {
+    assert (str_equals (card_field "X01" 1) "050")
+    assert (str_equals (card_field "X05" 3) "0417")
+    assert (str_equals (card_field "KV08" 4) "пб БМВ")
+    assert (str_equals (card_field "T074-01" 4) "КОНЕЦ ЗАДАЧИ +000000000000")
+    assert (str_equals (card_field "ZZ-UNKNOWN" 1) "")
+}
+
+fn card_op(id: string) -> string {
+    let ecc: string = (card_field id 1)
+    if (str_equals ecc "") { return "" }
+    return (str_concat ecc (str_concat " " (card_field id 2)))
+}
+shadow card_op {
+    assert (str_equals (card_op "X01") "050 0000")
+    assert (str_equals (card_op "T074-01") "074 0000")
+    assert (str_equals (card_op "D01") "000 0000")
+    assert (str_equals (card_op "ZZ-UNKNOWN") "")
+}
+
+pub fn marker_for(id: string) -> string {
+    let observed: string = (negative_marker id)
+    if (not (str_equals observed "")) { return observed }
+    let marker: string = (card_field id 4)
+    if (str_equals marker "") { return "ОШИБОК=0000" }
+    return marker
+}
+shadow marker_for {
+    assert (str_equals (marker_for "X01") "CM=SIN")
+    assert (str_equals (marker_for "X05") "CM=ARCSIN")
+    assert (str_equals (marker_for "T074-01") "КОНЕЦ ЗАДАЧИ +000000000000")
+    assert (str_equals (marker_for "Z01") "ОШИБОК=0000")
+    assert (str_equals (marker_for "ZZ-UNKNOWN") "ОШИБОК=0000")
+    assert (str_equals (marker_for "T062-0130") "Пока рано")
+    assert (str_equals (marker_for "T063-16") "Пока рано")
+    assert (str_equals (marker_for "T063-17") "Пока рано")
+    assert (str_equals (marker_for "T073-02") "Пока рано")
+    assert (str_equals (marker_for "T073-03") "Пока рано")
+    assert (str_equals (marker_for "T076-02") "NO-END-OF-TASK")
+    assert (str_equals (marker_for "T133-NEG-256") "E50 0256")
+    assert (str_equals (marker_for "TC-BOOK-01") "ОПЕРАЦИИ НЕТ … ВЦИ")
+    assert (str_equals (marker_for "TC-BOOK-02") "ОПЕРАЦИИ НЕТ … ВМЛ")
+    assert (str_equals (marker_for "TC-BOOK-03") "ОПЕРАЦИИ НЕТ … ВЦПТ")
+    assert (str_equals (marker_for "TRAP-WARN-EXIT-0") "ОПЕРАЦИИ НЕТ … ЖЖЖ")
+    assert (str_equals (marker_for "TRAP-2222-MISSING") "disk_open: no 2222 image found")
+    assert (str_equals (marker_for "TRAP-2052-MISSING") "disk_open: no 2052 image found")
+    assert (str_equals (marker_for "TRAP-DKS-SOLO") "Пока рано")
+    assert (str_equals (marker_for "TRAP-BAD-SHA") "НЕТ КОНЦА ВВОДА")
+    assert (str_equals (marker_for "KV06") "НЕТ КОНЦА БЦ.ИНФ")
+    assert (str_equals (marker_for "KV08") "НЕТ КОНЦА БЦ.ИНФ")
+    assert (str_equals (marker_for "KV14") "НЕТ КОНЦА БЦ.ИНФ")
+    assert (str_equals (marker_for "E01") "НЕТ КОНЦА БЦ.ИНФ")
+    assert (str_equals (marker_for "E02") "НЕТ КОНЦА БЦ.ИНФ")
+    assert (str_equals (marker_for "E03") "НЕТ КОНЦА БЦ.ИНФ")
+    assert (str_equals (marker_for "E04") "НЕТ КОНЦА БЦ.ИНФ")
+}
+
+fn is_k71(id: string) -> bool {
+    let n: int = (str_length id)
+    if (and (== n 4) (== (str_substring id 0 2) "KV")) {
+        if (all_digits (str_substring id 2 2)) { return true }
+    }
+    if (and (== n 3) (all_digits (str_substring id 1 2))) {
+        let prefix: string = (str_substring id 0 1)
+        if (or (== prefix "K") (or (== prefix "A") (== prefix "E"))) { return true }
+    }
+    if (== id "T133-07") { return true }
+    if (== id "T133-08") { return true }
+    if (== id "T133-12") { return true }
+    if (== id "T076-01") { return true }
+    if (== id "T076-02") { return true }
+    if (== id "T072-10") { return true }
+    if (== id "X34") { return true }
+    if (== id "X35") { return true }
+    if (== id "X36") { return true }
+    if (== id "X37") { return true }
+    return false
+}
+
+shadow is_k71 {
+    assert (is_k71 "KV08")
+    assert (is_k71 "K14")
+    assert (is_k71 "A01")
+    assert (is_k71 "E04")
+    assert (is_k71 "T133-07")
+    assert (not (is_k71 "X01"))
+    assert (not (is_k71 "T133-04"))
+}
+
+fn trim_marks(value: string) -> string {
+    let mut out: string = value
+    let mut leading: bool = true
+    while (and leading (> (str_length out) 0)) {
+        let first: int = (char_at out 0)
+        if (or (== first 46) (or (== first 45) (== first 95))) {
+            set out (str_substring out 1 (- (str_length out) 1))
+        } else {
+            set leading false
+        }
+    }
+    while (> (str_length out) 0) {
+        let last_pos: int = (- (str_length out) 1)
+        let last: int = (char_at out last_pos)
+        if (or (== last 46) (or (== last 45) (== last 95))) {
+            set out (str_substring out 0 last_pos)
+        } else { return out }
+    }
+    return out
+}
+
+shadow trim_marks {
+    assert (== (trim_marks ".._abc") "abc")
+    assert (== (trim_marks "abc--") "abc")
+    assert (== (trim_marks "abc") "abc")
+    assert (== (trim_marks "...") "")
+}
+
+pub fn safe_id(id: string) -> string {
+    let n: int = (str_length id)
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i n) {
+        let c: int = (char_at id i)
+        if (or (and (>= c 65) (<= c 90)) (or (and (>= c 97) (<= c 122)) (or (and (>= c 48) (<= c 57)) (or (== c 95) (or (== c 46) (== c 45)))))) {
+            set out (str_concat out (string_from_char c))
+        } else {
+            set out (str_concat out "_")
+        }
+        set i (+ i 1)
+    }
+    set out (trim_marks out)
+    if (> (str_length out) 80) { set out (str_substring out 0 80) }
+    if (== (str_length out) 0) { return "test" }
+    return out
+}
+
+shadow safe_id {
+    assert (== (safe_id "T133-04") "T133-04")
+    assert (== (safe_id "../etc") "etc")
+    assert (== (safe_id "X 01") "X_01")
+    assert (== (safe_id "") "test")
+    assert (== (safe_id "...") "test")
+}
+
+fn note_book(note: string) -> string {
+    let n: int = (str_length note)
+    if (== n 0) { return "docs/TEST_SUITE.md:NNNN" }
+    let colon: int = (index_of note ":")
+    if (>= colon 0) {
+        let after: string = (str_substring note (+ colon 1) (- n (+ colon 1)))
+        let before: string = (str_substring note 0 colon)
+        if (and (all_digits after) (> (str_length before) 0)) {
+            return (str_concat before (str_concat ":" after))
+        }
+    }
+    if (str_contains note ".md") {
+        return (str_concat "docs/tyurin-study/" (str_concat note ":NNNN"))
+    }
+    return "docs/TEST_SUITE.md:NNNN"
+}
+
+shadow note_book {
+    assert (== (note_book "S3-extractcodes.md") "docs/tyurin-study/S3-extractcodes.md:NNNN")
+    assert (== (note_book "terminal/DKS") "docs/TEST_SUITE.md:NNNN")
+    assert (== (note_book "disp70.be:2801") "disp70.be:2801")
+    assert (== (note_book "") "docs/TEST_SUITE.md:NNNN")
+}
+
+fn is_assumed_id(id: string) -> bool {
+    let record: string = (card_record id)
+    if (str_equals record "") { return true }
+    return (str_equals (card_field_at record 5) "ASSUMED")
+}
+shadow is_assumed_id {
+    assert (is_assumed_id "Z01")
+    assert (not (is_assumed_id "X01"))
+    assert (not (is_assumed_id "D01"))
+    assert (is_assumed_id "ZZ-UNKNOWN")
+}
+
+# A ';' line is a BEMSH comment and may carry notes. Every other line,
+# including a '*' comment, must have its template slots filled and no TODO.
+fn deck_has_placeholder(deck: string) -> bool {
+    let size: int = (str_length deck)
+    let mut pos: int = 0
+    while (< pos size) {
+        let rest: string = (str_substring deck pos (- size pos))
+        let nl: int = (index_of rest "\n")
+        let end: int = (cond ((< nl 0) size) (else (+ pos nl)))
+        let line: string = (str_substring deck pos (- end pos))
+        if (> (str_length line) 0) {
+            let first: int = (char_at line 0)
+            if (and (!= first 59) (!= first 35)) {
+                let left: int = (index_of line "<")
+                let right: int = (index_of line ">")
+                if (and (>= left 0) (> right left)) { return true }
+                if (>= (index_of line "TODO") 0) { return true }
+            }
+        }
+        if (< nl 0) { set pos size } else { set pos (+ end 1) }
+    }
+    return false
+}
+shadow deck_has_placeholder {
+    assert (deck_has_placeholder "ШИФР <n>^\nК 00 <ЭКК> <ИС>\n")
+    assert (deck_has_placeholder "ШИФР 123456^\nTODO here\n")
+    assert (not (deck_has_placeholder "; # BOOK-ONLY/ASSUMED Z01\n# X01\nШИФР 123456^\n"))
+}
+
+# Fast whole-deck check for the template placeholders; IDs and markers never
+# contain '<', so any remaining angle bracket would be an unsubstituted slot.
+fn deck_placeholders(deck: string) -> bool {
+    if (str_contains deck "<") { return true }
+    if (str_contains deck "TODO") { return true }
+    return false
+}
+shadow deck_placeholders {
+    assert (deck_placeholders "К 00 <ЭКК> <ИС>\n")
+    assert (deck_placeholders "СЧ <АРГУМЕНТ>\n")
+    assert (deck_placeholders "TODO\n")
+    assert (not (deck_placeholders "; # BOOK-ONLY/ASSUMED Z01\nК 00 000 0000\nСЧ 0\n"))
+}
+
+# ЭКК in a card is three octal digits with a leading zero; БЕМШ writes Э50.
+fn ecc_opcode(ecc: string) -> string {
+    if (and (== (str_length ecc) 3) (== (char_at ecc 0) 48)) {
+        return (str_substring ecc 1 2)
+    }
+    return ecc
+}
+shadow ecc_opcode {
+    assert (str_equals (ecc_opcode "050") "50")
+    assert (str_equals (ecc_opcode "064") "64")
+    assert (str_equals (ecc_opcode "000") "00")
+}
+
+# A leading octal digit of 5-7 (or more than four digits) overflows the
+# unquoted кк address field; quoting keeps the extract code and its value.
+fn extract_arg(arg: string) -> string {
+    if (or (> (str_length arg) 4) (>= (char_at arg 0) 53)) {
+        return (str_concat "'" (str_concat arg "'"))
+    }
+    return arg
+}
+shadow extract_arg {
+    assert (str_equals (extract_arg "0417") "0417")
+    assert (str_equals (extract_arg "0060") "0060")
+    assert (str_equals (extract_arg "71717") "'71717'")
+    assert (str_equals (extract_arg "7703") "'7703'")
+    assert (str_equals (extract_arg "0") "0")
+}
+
+# Negative controls need a different executable body than their card record:
+# the card still documents the book source, while these exact lines were
+# verified by real dispak runs in results/negative-controls/. Quoted octal
+# subcalls are essential: an unquoted 130 is decimal, not 0130.
+fn negative_call_line(id: string) -> string {
+    if (str_equals id "T062-0130") { return "  кк '62','130'" }
+    if (str_equals id "T063-16") { return "  кк '63','16'" }
+    if (str_equals id "T063-17") { return "  кк '63','17'" }
+    if (str_equals id "T073-02") { return "  кк '73','2'" }
+    if (str_equals id "T073-03") { return "  кк '73','3'" }
+    if (str_equals id "T076-02") { return "  кк '76','210'" }
+    if (str_equals id "T133-NEG-256") { return "  кк '50','256'" }
+    if (str_equals id "TC-BOOK-01") { return "  ВЦИ" }
+    if (str_equals id "TC-BOOK-02") { return "  ВМЛ" }
+    if (str_equals id "TC-BOOK-03") { return "  ВЦПТ" }
+    if (str_equals id "TRAP-WARN-EXIT-0") { return "  ЖЖЖ 0" }
+    if (str_equals id "TRAP-DKS-SOLO") { return "  кк '50','7703'" }
+    if (str_equals id "KV06") { return "  кк '64',28672" }
+    if (str_equals id "KV08") { return "  кк '64',28672" }
+    if (str_equals id "KV14") { return "  кк '64',28672" }
+    if (str_equals id "E01") { return "  кк '64',28672" }
+    if (str_equals id "E02") { return "  кк '64',28672" }
+    if (str_equals id "E03") { return "  кк '64',28672" }
+    if (str_equals id "E04") { return "  кк '64',28672" }
+    return ""
+}
+shadow negative_call_line {
+    assert (str_equals (negative_call_line "T062-0130") "  кк '62','130'")
+    assert (str_equals (negative_call_line "T063-16") "  кк '63','16'")
+    assert (str_equals (negative_call_line "T076-02") "  кк '76','210'")
+    assert (str_equals (negative_call_line "TC-BOOK-01") "  ВЦИ")
+    assert (str_equals (negative_call_line "TRAP-WARN-EXIT-0") "  ЖЖЖ 0")
+    assert (str_equals (negative_call_line "TRAP-DKS-SOLO") "  кк '50','7703'")
+    assert (str_equals (negative_call_line "E04") "  кк '64',28672")
+    assert (str_equals (negative_call_line "X01") "")
+}
+
+# A missing scratch disk must be requested in the passport, before ЕЕВ1А3.
+fn negative_len_line(id: string) -> string {
+    if (str_equals id "TRAP-2222-MISSING") { return "ЛЕН 41(2222)^" }
+    if (str_equals id "TRAP-2052-MISSING") { return "ЛЕН 41(2052)^" }
+    return ""
+}
+shadow negative_len_line {
+    assert (str_equals (negative_len_line "TRAP-2222-MISSING") "ЛЕН 41(2222)^")
+    assert (str_equals (negative_len_line "TRAP-2052-MISSING") "ЛЕН 41(2052)^")
+    assert (str_equals (negative_len_line "X01") "")
+}
+
+# The etalons for these directives never reach СТОП: translation stops first.
+fn negative_drop_stop(id: string) -> bool {
+    if (str_equals id "TC-BOOK-01") { return true }
+    if (str_equals id "TC-BOOK-02") { return true }
+    if (str_equals id "TC-BOOK-03") { return true }
+    if (str_equals id "TRAP-WARN-EXIT-0") { return true }
+    if (str_equals id "TRAP-DKS-SOLO") { return true }
+    return false
+}
+shadow negative_drop_stop {
+    assert (negative_drop_stop "TC-BOOK-01")
+    assert (negative_drop_stop "TRAP-DKS-SOLO")
+    assert (not (negative_drop_stop "T076-02"))
+    assert (not (negative_drop_stop "KV08"))
+}
+
+# This control trims the two final input cards, so dispak refuses the deck.
+fn negative_drop_terminator(id: string) -> bool {
+    return (str_equals id "TRAP-BAD-SHA")
+}
+shadow negative_drop_terminator {
+    assert (negative_drop_terminator "TRAP-BAD-SHA")
+    assert (not (negative_drop_terminator "TRAP-2222-MISSING"))
+}
+
+# Observable log text, not the book marker: the runner prints this as expected.
+fn negative_marker(id: string) -> string {
+    if (str_equals id "T062-0130") { return "Пока рано" }
+    if (str_equals id "T063-16") { return "Пока рано" }
+    if (str_equals id "T063-17") { return "Пока рано" }
+    if (str_equals id "T073-02") { return "Пока рано" }
+    if (str_equals id "T073-03") { return "Пока рано" }
+    if (str_equals id "T076-02") { return "NO-END-OF-TASK" }
+    if (str_equals id "T133-NEG-256") { return "E50 0256" }
+    if (str_equals id "TC-BOOK-01") { return "ОПЕРАЦИИ НЕТ … ВЦИ" }
+    if (str_equals id "TC-BOOK-02") { return "ОПЕРАЦИИ НЕТ … ВМЛ" }
+    if (str_equals id "TC-BOOK-03") { return "ОПЕРАЦИИ НЕТ … ВЦПТ" }
+    if (str_equals id "TRAP-2222-MISSING") { return "disk_open: no 2222 image found" }
+    if (str_equals id "TRAP-2052-MISSING") { return "disk_open: no 2052 image found" }
+    if (str_equals id "TRAP-WARN-EXIT-0") { return "ОПЕРАЦИИ НЕТ … ЖЖЖ" }
+    if (str_equals id "TRAP-DKS-SOLO") { return "Пока рано" }
+    if (str_equals id "TRAP-BAD-SHA") { return "НЕТ КОНЦА ВВОДА" }
+    if (str_equals id "KV06") { return "НЕТ КОНЦА БЦ.ИНФ" }
+    if (str_equals id "KV08") { return "НЕТ КОНЦА БЦ.ИНФ" }
+    if (str_equals id "KV14") { return "НЕТ КОНЦА БЦ.ИНФ" }
+    if (str_equals id "E01") { return "НЕТ КОНЦА БЦ.ИНФ" }
+    if (str_equals id "E02") { return "НЕТ КОНЦА БЦ.ИНФ" }
+    if (str_equals id "E03") { return "НЕТ КОНЦА БЦ.ИНФ" }
+    if (str_equals id "E04") { return "НЕТ КОНЦА БЦ.ИНФ" }
+    return ""
+}
+shadow negative_marker {
+    assert (str_equals (negative_marker "T062-0130") "Пока рано")
+    assert (str_equals (negative_marker "T076-02") "NO-END-OF-TASK")
+    assert (str_equals (negative_marker "T133-NEG-256") "E50 0256")
+    assert (str_equals (negative_marker "TRAP-2052-MISSING") "disk_open: no 2052 image found")
+    assert (str_equals (negative_marker "KV08") "НЕТ КОНЦА БЦ.ИНФ")
+    assert (str_equals (negative_marker "X01") "")
+}
+
+# I fill the canonical task template: a ЗС5 passport makes dispak read the
+# body as BEMSH source, and notes belong after *bemsh, never in the passport.
+pub fn build_deck(id: string, category: string, note: string) -> string {
+    let text: string = (fs.read (template_path "deck.b6"))
+    let cipher_text: string = (int_to_string (deck_cipher id))
+    # A bare cipher makes the body an empty octal array ("МАССИВ ПУСТ"), so the
+    # standard-passport key must stay attached to the substituted cipher.
+    let mut out: string = (replace_once text "ШИФР 123456ЗС5^" (str_concat "ШИФР " (str_concat cipher_text "ЗС5^")))
+    let record: string = (card_record id)
+    let mut ecc: string = "000"
+    let mut is_code: string = "0000"
+    let mut arg: string = "0"
+    let mut assumed: bool = true
+    if (not (str_equals record "")) {
+        set ecc (card_field_at record 1)
+        set is_code (card_field_at record 2)
+        set arg (card_field_at record 3)
+        set assumed (str_equals (card_field_at record 5) "ASSUMED")
+    }
+    let mut notes: string = (str_concat "*# " (str_concat id "\n"))
+    if assumed {
+        set notes (str_concat "; # BOOK-ONLY/ASSUMED " (str_concat id (str_concat "\n" notes)))
+    }
+    set out (replace_once out "*bemsh\n" (str_concat "*bemsh\n" notes))
+    set out (replace_once out "*ЭКК <ЭКК> ИС <ИС>" (str_concat "*ЭКК " (str_concat ecc (str_concat " ИС " is_code))))
+    set out (replace_once out "*АРГУМЕНТ С <АРГУМЕНТ> 0000 0000 0000" (str_concat "*АРГУМЕНТ С " (str_concat arg " 0000 0000 0000")))
+    # The кк operand must be the argument address: an IS of 0000 stops the
+    # program before it reaches the dispatcher end, so no Э call is traced.
+    let mut call_line: string = (str_concat "  кк '" (str_concat (ecc_opcode ecc) (str_concat "'," (extract_arg arg))))
+    let override_line: string = (negative_call_line id)
+    if (not (str_equals override_line "")) {
+        set call_line override_line
+    } else if (str_equals ecc "000") {
+        set call_line "  СЧ 0"
+        set out (replace_once out "  СТОП 0\n" "")
+    }
+    if (negative_drop_stop id) {
+        set out (replace_once out "  СТОП 0\n" "")
+    }
+    set out (replace_once out "  кк '<ЭКК>',<ИС>" call_line)
+    let len_line: string = (negative_len_line id)
+    if (not (str_equals len_line "")) {
+        set out (replace_once out "ЕЕВ1А3\n" (str_concat (str_concat len_line "\n") "ЕЕВ1А3\n"))
+    }
+    if (negative_drop_terminator id) {
+        set out (replace_once out "``````\nЕКОНЕЦ\n" "")
+    }
+    return out
+}
+
+shadow build_deck {
+    let deck: string = (build_deck "X01" "extractcodes" "S3-extractcodes.md")
+    assert (str_contains deck "ШИФР 394642ЗС5^")
+    assert (str_contains deck "ЕЕВ1А3\n*name\n")
+    assert (str_contains deck "*bemsh\n*# X01\n")
+    assert (not (str_contains deck "Е\n*# X01"))
+    assert (str_contains deck "*ЭКК 050 ИС 0000")
+    assert (str_contains deck "*АРГУМЕНТ С 0417 0000 0000 0000")
+    assert (str_contains deck "  кк '50',0417\n")
+    assert (not (str_contains deck "  кк '50',0000"))
+    assert (str_contains deck "  СЧ 0(М3)\n")
+    assert (str_contains deck "ОЗУ 32^")
+    assert (str_contains deck "ВРЕ 240^")
+    assert (str_contains deck "КВЧ$$$\nТРН$$$\n0-0\n")
+    assert (str_contains deck "БТМАЛФ\nend$$$\nКНЦ$$$")
+    assert (str_contains deck "*call tst\n*end file\n``````\nЕКОНЕЦ")
+    assert (not (str_contains deck "419999"))
+    assert (not (deck_has_placeholder deck))
+    assert (not (deck_placeholders deck))
+    assert (not (str_contains deck "BOOK-ONLY/ASSUMED"))
+    let kv: string = (build_deck "KV08" "remote_disks" "remote-disks")
+    assert (str_contains kv "*bemsh\n*# KV08\n")
+    assert (str_contains kv "  кк '64',28672\n")
+    assert (not (str_contains kv "419999"))
+    assert (not (deck_has_placeholder kv))
+    assert (not (deck_placeholders kv))
+    let t133: string = (build_deck "T133-04" "extractcodes" "S3-extractcodes.md")
+    assert (str_contains t133 "  кк '50',17\n")
+    assert (not (deck_placeholders t133))
+    let t133hi: string = (build_deck "T133-01" "extractcodes" "S3-extractcodes.md")
+    assert (str_contains t133hi "  кк '50','7703'\n")
+    assert (not (deck_placeholders t133hi))
+    let x34: string = (build_deck "X34" "extractcodes" "S3-extractcodes.md")
+    assert (str_contains x34 "  кк '50','71717'\n")
+    assert (not (deck_placeholders x34))
+    let assumed: string = (build_deck "Z01" "zones" "zones with zonhgp")
+    assert (str_contains assumed "*bemsh\n; # BOOK-ONLY/ASSUMED Z01\n*# Z01\n")
+    assert (str_contains assumed "*ЭКК 000 ИС 0000")
+    assert (str_contains assumed "  СЧ 0\n  СЧ 0(М3)\n")
+    assert (not (str_contains assumed "  кк "))
+    assert (not (str_contains assumed "  СТОП 0"))
+    assert (str_equals (marker_for "Z01") "ОШИБОК=0000")
+    assert (not (deck_has_placeholder assumed))
+    assert (not (deck_placeholders assumed))
+    let draft: string = (build_deck "ZZ-UNKNOWN" "remote_disks" "remote-disks")
+    assert (str_contains draft "*bemsh\n; # BOOK-ONLY/ASSUMED ZZ-UNKNOWN\n*# ZZ-UNKNOWN\n")
+    assert (str_contains draft "  СЧ 0\n")
+    assert (not (str_contains draft "419999"))
+    assert (not (deck_has_placeholder draft))
+    assert (not (deck_placeholders draft))
+    let t062: string = (build_deck "T062-0130" "extractcodes" "S3-extractcodes.md")
+    assert (str_contains t062 "  кк '62','130'\n")
+    assert (not (str_contains t062 "  кк '62',0\n"))
+    assert (str_contains t062 "  СТОП 0\n")
+    let t076: string = (build_deck "T076-02" "extractcodes" "S3-extractcodes.md")
+    assert (str_contains t076 "  кк '76','210'\n  СЧ 0(М3)\n  СТОП 0\n")
+    let t133neg: string = (build_deck "T133-NEG-256" "extractcodes" "S3-extractcodes.md")
+    assert (str_contains t133neg "  кк '50','256'\n")
+    let book: string = (build_deck "TC-BOOK-01" "directives" "terminal/DKS")
+    assert (str_contains book "  ВЦИ\n  СЧ 0(М3)\n")
+    assert (not (str_contains book "  СЧ 0\n"))
+    assert (not (str_contains book "  СТОП 0"))
+    let warn: string = (build_deck "TRAP-WARN-EXIT-0" "negative_controls" "directives/traps")
+    assert (str_contains warn "  ЖЖЖ 0\n")
+    let dks: string = (build_deck "TRAP-DKS-SOLO" "negative_controls" "DKS")
+    assert (str_contains dks "  кк '50','7703'\n")
+    let missing2222: string = (build_deck "TRAP-2222-MISSING" "negative_controls" "remote-disks")
+    assert (str_contains missing2222 "ЛЕН 41(2222)^\nЕЕВ1А3\n")
+    let missing2052: string = (build_deck "TRAP-2052-MISSING" "negative_controls" "remote-disks")
+    assert (str_contains missing2052 "ЛЕН 41(2052)^\nЕЕВ1А3\n")
+    let badsha: string = (build_deck "TRAP-BAD-SHA" "negative_controls" "SHA")
+    assert (not (str_contains badsha "``````"))
+    assert (not (str_contains badsha "ЕКОНЕЦ"))
+    let kvneg: string = (build_deck "KV08" "remote_disks" "remote-disks")
+    assert (str_contains kvneg "  кк '64',28672\n")
+    assert (not (str_contains kvneg "  кк '50',24\n"))
+    let e04: string = (build_deck "E04" "remote_disks" "remote-disks")
+    assert (str_contains e04 "  кк '64',28672\n")
+    assert (not (deck_has_placeholder badsha))
+    assert (not (deck_placeholders badsha))
+}
+
+fn contains_str(items: array<string>, value: string) -> bool {
+    let n: int = (array_length items)
+    let mut i: int = 0
+    while (< i n) {
+        if (str_equals (at items i) value) { return true }
+        set i (+ i 1)
+    }
+    return false
+}
+shadow contains_str {
+    assert (contains_str ["a", "b"] "b")
+    assert (not (contains_str ["a", "b"] "c"))
+}
+
+fn all_cards_ok() -> int {
+    let cards: array<string> = (deck_cards)
+    let n: int = (array_length cards)
+    if (!= n 359) { return 1 }
+    let ids: array<string> = (manifest_ids)
+    if (!= (array_length ids) n) { return 2 }
+    # Extract IDs once, then check coverage and uniqueness on plain strings.
+    let mut card_ids: array<string> = []
+    let mut i: int = 0
+    while (< i n) {
+        set card_ids (array_push card_ids (card_field_at (at cards i) 0))
+        set i (+ i 1)
+    }
+    set i 0
+    while (< i n) {
+        let id: string = (at card_ids i)
+        if (not (contains_str ids id)) { return 3 }
+        let mut j: int = (+ i 1)
+        while (< j n) {
+            if (str_equals id (at card_ids j)) { return 4 }
+            set j (+ j 1)
+        }
+        set i (+ i 1)
+    }
+    set i 0
+    while (< i n) {
+        let id: string = (at ids i)
+        if (not (contains_str card_ids id)) { return 5 }
+        let record: string = (card_record id)
+        if (str_equals record "") { return 6 }
+        if (str_equals (card_field_at record 4) "") { return 7 }
+        let deck: string = (build_deck id "check" "docs/TEST_SUITE.md")
+        if (deck_placeholders deck) { return 8 }
+        if (str_contains deck "419999") { return 9 }
+        set i (+ i 1)
+    }
+    return 0
+}
+shadow all_cards_ok {
+    assert (== (all_cards_ok) 0)
+}
+
+pub fn build_ini(id: string, run_id: string) -> string {
+    let text: string = (fs.read (template_path "case.ini"))
+    let mut rid: string = "<run-id>"
+    if (and (!= run_id "") (!= run_id "<run-id>")) { set rid (safe_id run_id) }
+    let mut out: string = (replace_all text "<run-id>" rid)
+    if (not (str_contains out "set dks enabled")) {
+        set out (str_concat out "set dks enabled\n")
+    }
+    if (is_k71 id) {
+        set out (str_concat out "; K71 — build-time macro, not ini\n")
+    }
+    return out
+}
+
+shadow build_ini {
+    let ini: string = (build_ini "X01" "run-1")
+    assert (str_contains ini "/tmp/.private/azizz/opencode/run-1/2053")
+    assert (str_contains ini "set dks enabled")
+    assert (not (str_contains ini "/home/azizz/.besm6/2053"))
+    assert (not (str_contains ini "K71"))
+    let k71: string = (build_ini "KV08" "run-2")
+    assert (str_contains k71 "; K71 — build-time macro, not ini")
+    assert (str_contains k71 "/tmp/.private/azizz/opencode/run-2/2053")
+    let placeholder: string = (build_ini "X01" "")
+    assert (str_contains placeholder "/tmp/.private/azizz/opencode/<run-id>/2053")
+}
+
+pub fn expected_text(id: string) -> string {
+    let text: string = (fs.read (template_path "expected.txt"))
+    return (str_concat "# expected " (str_concat id (str_concat " | docs/TEST_SUITE.md\n" text)))
+}
+
+shadow expected_text {
+    let out: string = (expected_text "X01")
+    assert (str_contains out "# expected X01")
+    assert (str_contains out "docs/TEST_SUITE.md")
+    assert (str_contains out "<дословное значение поля")
+}
+
+pub fn markers_text(id: string) -> string {
+    let text: string = (fs.read (template_path "markers.txt"))
+    return (str_concat "# markers " (str_concat id (str_concat " | docs/TEST_SUITE.md\n" text)))
+}
+
+shadow markers_text {
+    let out: string = (markers_text "T133-04")
+    assert (str_contains out "# markers T133-04")
+    assert (str_contains out "docs/TEST_SUITE.md")
+    assert (str_contains out "ОШИБОК=0000")
+    assert (str_contains out "КОНЕЦ ЗАДАЧИ")
+}
+
+pub fn evidence_stub(id: string, note: string) -> string {
+    let text: string = (fs.read (template_path "evidence.md"))
+    let header: string = (str_concat "# Evidence " (str_concat id " (DRAFT) | docs/TEST_SUITE.md\n"))
+    let mut out: string = (replace_once text "# Evidence (шаблон)" header)
+    set out (replace_once out "card: <ID studying-card из tyurin-study>" (str_concat "card: " id))
+    set out (replace_once out "book: tyurin1985-full.txt:NNNN" (str_concat "book: " (note_book note)))
+    set out (replace_once out "status: DRAFT | PROVED | TESTED" "status: DRAFT")
+    set out (replace_once out "../results/<run-id>/<test>.log" (str_concat "../results/<run-id>/" (str_concat (safe_id id) ".log")))
+    return out
+}
+
+shadow evidence_stub {
+    let out: string = (evidence_stub "X01" "S3-extractcodes.md")
+    assert (str_contains out "# Evidence X01 (DRAFT)")
+    assert (str_contains out "card: X01")
+    assert (str_contains out "book: docs/tyurin-study/S3-extractcodes.md:NNNN")
+    assert (str_contains out "status: DRAFT")
+    assert (str_contains out "log: ../results/<run-id>/X01.log")
+    assert (str_contains out "docs/TEST_SUITE.md")
+    assert (not (str_contains out "# Evidence (шаблон)"))
+    assert (not (str_contains out "card: <ID studying-card"))
+    let other: string = (evidence_stub "KV08" "remote-disks (konvoy/ek7/konfus/K71)")
+    assert (str_contains other "book: docs/TEST_SUITE.md:NNNN")
+    assert (str_contains other "status: DRAFT")
+}
+
+fn main() -> int {
+    return 0
+}
+
+shadow main {
+    assert (== (main) 0)
+}

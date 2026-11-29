@@ -1,0 +1,221 @@
+# Texts inventory scenario, NanoLang only.
+# std/fs reads the manifest and writes the report; std/process runs sha256sum/stat.
+# Every copied text (be/lst/be.tab) is compared byte-for-byte with its canonical
+# source through SHA256. No canonical source, disk, listing or tool is modified.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import read, write, append, mkdir_p, exists, basename
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let TEXTS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/texts"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/texts-inventory"
+let MANIFEST: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/texts/MANIFEST.tsv"
+let COMMENTED: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/texts/COMMENTED_MODULES.tsv"
+let LOG: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/texts-inventory/SCENARIO.log"
+let REPORT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/texts-inventory/REPORT.md"
+
+fn cat(a: string, b: string) -> string {
+    return (str_concat a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn rest_from(s: string, pos: int) -> string {
+    return (str_substring s pos (- (str_length s) pos))
+}
+shadow rest_from {
+    assert (== (rest_from "abcdef" 2) "cdef")
+}
+
+fn field(s: string, d: string, idx: int) -> string {
+    let mut pos: int = 0
+    let mut k: int = 0
+    while (< k idx) {
+        let j: int = (str_index_of (rest_from s pos) d)
+        if (< j 0) { return "" }
+        set pos (+ pos (+ j (str_length d)))
+        set k (+ k 1)
+    }
+    let j: int = (str_index_of (rest_from s pos) d)
+    if (< j 0) { return (rest_from s pos) }
+    return (str_substring (rest_from s pos) 0 j)
+}
+shadow field {
+    assert (== (field "be/x.be\t10\tabc\t1\t0" "\t" 1) "10")
+    assert (== (field "be/x.be\t10\tabc\t1\t0" "\t" 4) "0")
+}
+
+fn field_count(s: string, d: string) -> int {
+    let mut pos: int = 0
+    let mut n: int = 1
+    let mut j: int = (str_index_of (rest_from s pos) d)
+    while (>= j 0) {
+        set pos (+ pos (+ j (str_length d)))
+        set n (+ n 1)
+        set j (str_index_of (rest_from s pos) d)
+    }
+    return n
+}
+shadow field_count {
+    assert (== (field_count "a\tb\tc" "\t") 3)
+}
+
+fn nonempty_lines(s: string) -> int {
+    let total: int = (field_count s "\n")
+    let mut i: int = 0
+    let mut n: int = 0
+    while (< i total) {
+        if (!= (str_trim (field s "\n" i)) "") {
+            set n (+ n 1)
+        }
+        set i (+ i 1)
+    }
+    return n
+}
+shadow nonempty_lines {
+    assert (== (nonempty_lines "a\nb\n") 2)
+    assert (== (nonempty_lines "# h\nx\n") 2)
+}
+
+fn source_of(rel: string) -> string {
+    return (cat ROOT (cat "/" (basename rel)))
+}
+shadow source_of {
+    assert (== (source_of "be/boek1.be") (cat ROOT "/boek1.be"))
+    assert (== (source_of "be_tab/gens.be.tab") (cat ROOT "/gens.be.tab"))
+}
+
+# One process call per manifest row: sha256sum of source and copy, then byte size.
+fn check_row(row: string) -> int {
+    let rel: string = (field row "\t" 0)
+    let size: string = (field row "\t" 1)
+    let want: string = (field row "\t" 2)
+    let src: string = (source_of rel)
+    let dst: string = (cat TEXTS (cat "/" rel))
+    let cmd: string = (cat (cat "sha256sum " src)
+        (cat " " (cat dst (cat " && stat -c %s " dst))))
+    let o: Output = (run cmd)
+    if (!= o.code 0) {
+        (append LOG (cat "ERROR " (cat rel (cat " | command failed: " o.stderr))))
+        return 1
+    }
+    let hsrc: string = (str_substring (field o.stdout "\n" 0) 0 64)
+    let hdst: string = (str_substring (field o.stdout "\n" 1) 0 64)
+    let gsize: string = (str_trim (field o.stdout "\n" 2))
+    if (or (!= hsrc want) (or (!= hdst want) (!= gsize size))) {
+        let mut msg: string = (cat "FAIL " (cat rel " | want="))
+        set msg (cat msg (cat want (cat " src=" (cat hsrc (cat " dst=" hdst)))))
+        set msg (cat msg (cat " size=" (cat gsize "\n")))
+        (append LOG msg)
+        return 1
+    }
+    return 0
+}
+shadow check_row {
+    assert (== (field "be/x.be\t10\tabc\t1\t0" "\t" 0) "be/x.be")
+    assert (== (basename "be_tab/x.be.tab") "x.be.tab")
+    assert (== (str_length "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef") 64)
+}
+
+fn count_sources(glob: string) -> int {
+    let cmd: string = (cat (cat "find " ROOT) (cat " -maxdepth 1 -type f -name '" (cat glob "' | wc -l")))
+    let o: Output = (run cmd)
+    if (!= o.code 0) { return -1 }
+    return (string_to_int (str_trim o.stdout))
+}
+shadow count_sources {
+    assert (== (string_to_int (str_trim "155\n")) 155)
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    (write LOG "texts inventory scenario: SHA256 audit of copied DISPAK texts\n")
+    let mtext: string = (read MANIFEST)
+    let rows: int = (field_count mtext "\n")
+    let mut i: int = 0
+    let mut fails: int = 0
+    let mut nbe: int = 0
+    let mut nlst: int = 0
+    let mut ntab: int = 0
+    while (< i rows) {
+        let row: string = (field mtext "\n" i)
+        if (!= row "") {
+            if (str_starts_with row "be/") {
+                set nbe (+ nbe 1)
+                set fails (+ fails (check_row row))
+            } else {
+                if (str_starts_with row "lst/") {
+                    set nlst (+ nlst 1)
+                    set fails (+ fails (check_row row))
+                } else {
+                    if (str_starts_with row "be_tab/") {
+                        set ntab (+ ntab 1)
+                        set fails (+ fails (check_row row))
+                    } else {
+                        (append LOG (cat "FAIL unexpected-manifest-row " (cat row "\n")))
+                        set fails (+ fails 1)
+                    }
+                }
+            }
+        }
+        set i (+ i 1)
+    }
+    let src_be: int = (count_sources "*.be")
+    let src_lst: int = (count_sources "*.lst")
+    let src_tab: int = (count_sources "*.be.tab")
+    if (or (!= nbe src_be) (or (!= nlst src_lst) (!= ntab src_tab))) {
+        (append LOG "FAIL source-count-mismatch\n")
+        set fails (+ fails 1)
+    }
+    let comment_rows: int = (nonempty_lines (read COMMENTED))
+    if (!= comment_rows 46) {
+        (append LOG "FAIL commented-table-row-count\n")
+        set fails (+ fails 1)
+    }
+    let total: int = (+ (+ nbe nlst) ntab)
+    let mut verdict: string = "RESULT: PASS fails="
+    if (> fails 0) { set verdict "RESULT: FAIL fails=" }
+    let summary: string = (cat verdict (int_to_string fails))
+    let mut body: string = "# Texts inventory report\n\n"
+    set body (cat body "scenario: nanodisp/tests/texts_inventory_scenario.nano\n")
+    set body (cat body "manifest: nanodisp/texts/MANIFEST.tsv\n")
+    set body (cat body "sources: /home/azizz/Yandex.Disk/re-dispak (read only)\n\n")
+    set body (cat body (cat "- copied .be: " (cat (int_to_string nbe) (cat " (sources: " (cat (int_to_string src_be) ")\n")))))
+    set body (cat body (cat "- copied .lst: " (cat (int_to_string nlst) (cat " (sources: " (cat (int_to_string src_lst) ")\n")))))
+    set body (cat body (cat "- copied .be.tab: " (cat (int_to_string ntab) (cat " (sources: " (cat (int_to_string src_tab) ")\n")))))
+    set body (cat body (cat "- total copied texts: " (cat (int_to_string total) "\n")))
+    set body (cat body (cat "- commented modules table: " (cat (int_to_string (- comment_rows 1)) " rows\n")))
+    set body (cat body (cat "- SHA256 mismatches: " (cat (int_to_string fails) "\n\n")))
+    set body (cat body "Richest commented modules, best candidates for readable sources:\n")
+    let ctext: string = (read COMMENTED)
+    let clines: int = (field_count ctext "\n")
+    let mut ci: int = 1
+    let mut shown: int = 0
+    let mut no_zongp: int = 0
+    while (< ci clines) {
+        let crow: string = (field ctext "\n" ci)
+        if (!= crow "") {
+            if (== (field crow "\t" 4) "NO") {
+                set no_zongp (+ no_zongp 1)
+            }
+            if (< shown 10) {
+                set body (cat body (cat "- " (cat (field crow "\t" 0)
+                    (cat " (" (cat (field crow "\t" 1) ")\n")))))
+                set shown (+ shown 1)
+            }
+        }
+        set ci (+ ci 1)
+    }
+    set body (cat body (cat "- commented but without zongp: " (cat (int_to_string no_zongp) "\n\n")))
+    set body (cat body (cat summary "\n"))
+    (write REPORT body)
+    (append LOG (cat summary "\n"))
+    (println summary)
+    if (> fails 0) { return 1 }
+    return 0
+}
+shadow main {
+    assert (== (cat "RESULT: " (int_to_string 0)) "RESULT: 0")
+    assert (== (field_count "a\nb\n" "\n") 3)
+}

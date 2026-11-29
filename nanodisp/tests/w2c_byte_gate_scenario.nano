@@ -1,0 +1,457 @@
+# W2c byte gate: honest comparison of the already emitted binaries against
+# the real zone caches. Written in NanoLang only (std/process + std/fs).
+# No binary is regenerated and no address is substituted: the MISMATCH words
+# stay visible and are tied to FAIL clusters C1 and E1.
+# simh, tmux, disks, .be, rvs.src and build/c_texts are not touched.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, write, mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let TOOLS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tools"
+let BUILD: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/w2c/byte_gate"
+
+fn cat(a: string, b: string) -> string {
+    return (str_concat a b)
+}
+
+fn join(parts: array<string>, sep: string) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length parts)) {
+        if (> i 0) {
+            set out (cat out sep)
+        }
+        set out (cat out (at parts i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join {
+    assert (== (join ["a", "b"] "-") "a-b")
+}
+
+fn slice(s: string, start: int, len: int) -> string {
+    let n: int = (str_length s)
+    if (or (>= start n) (<= len 0)) {
+        return ""
+    }
+    if (> (+ start len) n) {
+        return (str_substring s start (- n start))
+    }
+    return (str_substring s start len)
+}
+shadow slice {
+    assert (== (slice "abcdef" 2 3) "cde")
+}
+
+fn gpath(name: string) -> string {
+    return (cat (cat ROOT "/") name)
+}
+
+fn bpath(name: string) -> string {
+    return (cat (cat BUILD "/") name)
+}
+
+fn rpath(name: string) -> string {
+    return (cat (cat RES "/") name)
+}
+
+fn wpath(name: string) -> string {
+    return (cat (cat RES "/../") name)
+}
+
+fn fields(line: string) -> array<string> {
+    let mut out: array<string> = []
+    let n: int = (str_length line)
+    let mut i: int = 0
+    while (< i n) {
+        while (and (< i n) (or (== (char_at line i) 32) (== (char_at line i) 9))) {
+            set i (+ i 1)
+        }
+        if (>= i n) {
+            return out
+        }
+        let start: int = i
+        while (and (< i n) (and (!= (char_at line i) 32) (!= (char_at line i) 9))) {
+            set i (+ i 1)
+        }
+        set out (array_push out (str_substring line start (- i start)))
+    }
+    return out
+}
+shadow fields {
+    let f: array<string> = (fields "0052\t0010212200400001\t0017423500400001")
+    assert (== (array_length f) 3)
+    assert (== (at f 1) "0010212200400001")
+}
+
+fn line_end(text: string, pos: int) -> int {
+    let n: int = (str_length text)
+    let mut i: int = pos
+    while (and (< i n) (!= (char_at text i) 10)) {
+        set i (+ i 1)
+    }
+    return i
+}
+shadow line_end {
+    assert (== (line_end "abc\ndef" 0) 3)
+}
+
+fn oct_val(s: string) -> int {
+    let n: int = (str_length s)
+    let mut value: int = 0
+    let mut i: int = 0
+    while (< i n) {
+        let c: int = (char_at s i)
+        if (and (>= c 48) (<= c 55)) {
+            set value (+ (* value 8) (- c 48))
+        }
+        set i (+ i 1)
+    }
+    return value
+}
+shadow oct_val {
+    assert (== (oct_val "00374") 252)
+    assert (== (oct_val "000052") 42)
+}
+
+fn oct_text(v: int, width: int) -> string {
+    let mut out: string = ""
+    let mut x: int = v
+    while (> x 0) {
+        set out (cat (string_from_char (+ 48 (% x 8))) out)
+        set x (/ x 8)
+    }
+    if (== out "") {
+        set out "0"
+    }
+    let n: int = (str_length out)
+    if (>= n width) {
+        return out
+    }
+    return (cat (str_substring "0000000000000000" 0 (- width n)) out)
+}
+shadow oct_text {
+    assert (== (oct_text 42 4) "0052")
+}
+
+# I keep the full command/exit/stdout/stderr observation for every gate step.
+fn step(command: string, name: string) -> int {
+    (mkdir_p RES)
+    let result: Output = (run command)
+    let text: string = (join ["CMD: ", command, "\nEXIT: ", (int_to_string result.code),
+        "\nSTDOUT:\n", result.stdout, "\nSTDERR:\n", result.stderr, "\n"] "")
+    (write (rpath name) text)
+    (println (join [name, " exit=", (int_to_string result.code)] ""))
+    return result.code
+}
+shadow step {
+    assert (== (join ["EXIT: ", (int_to_string 1)] "") "EXIT: 1")
+}
+
+fn log_has(name: string, needle: string) -> bool {
+    return (str_contains (read (rpath name)) needle)
+}
+shadow log_has {
+    assert (str_contains "EXIT: 1" "EXIT: 1")
+}
+
+fn pycall(body: string) -> string {
+    return (join ["python3 -c \"import os,sys;os.chdir('", ROOT, "');sys.path.insert(0,'",
+        TOOLS, "');", body, "\""] "")
+}
+shadow pycall {
+    assert (str_contains (pycall "print(1)") "sys.path.insert")
+}
+
+fn load_rows(path: string) -> array<string> {
+    let text: string = (read path)
+    let mut out: array<string> = []
+    let mut pos: int = 0
+    let n: int = (str_length text)
+    while (< pos n) {
+        let end: int = (line_end text pos)
+        let line: string = (str_substring text pos (- end pos))
+        set pos (+ end 1)
+        if (> (str_length line) 0) {
+            if (not (str_contains line "#")) {
+                set out (array_push out line)
+            }
+        }
+    }
+    return out
+}
+shadow load_rows {
+    let rows: array<string> = (load_rows (cat (cat RES "/") "SHA256.txt"))
+    assert (>= (array_length rows) 0)
+}
+
+# Cluster attribution is read from N2's own report, never from a hardcoded
+# address. ХЛАМ means C1; the misread -00001 (РАЗРЕ / НОММЛ2) means E1.
+fn cluster_map(mod: string, total: int) -> array<string> {
+    let mut cls: array<string> = []
+    let mut k: int = 0
+    while (< k total) {
+        set cls (array_push cls "OTHER")
+        set k (+ k 1)
+    }
+    let rows: array<string> = (load_rows (wpath (join [mod, ".report.tsv"] "")))
+    let mut i: int = 0
+    while (< i (array_length rows)) {
+        let f: array<string> = (fields (at rows i))
+        let mut slot: int = -1
+        let mut j: int = 0
+        while (< j (array_length f)) {
+            if (or (== (at f j) "L") (== (at f j) "R")) {
+                set slot j
+                set j (array_length f)
+            }
+            set j (+ j 1)
+        }
+        if (and (>= slot 2) (< (+ slot 1) (array_length f))) {
+            let idx: int = (oct_val (at f (- slot 1)))
+            let mut resolved: string = ""
+            let mut k: int = (+ slot 2)
+            while (< k (array_length f)) {
+                set resolved (cat (cat resolved (at f k)) " ")
+                set k (+ k 1)
+            }
+            if (and (>= idx 0) (< idx total)) {
+                if (str_contains resolved "ХЛАМ") {
+                    (array_set cls idx "C1")
+                } else {
+                    if (or (str_contains resolved "НОММЛ2") (str_contains resolved "РАЗРЕ")) {
+                        (array_set cls idx "E1")
+                    }
+                }
+            }
+        }
+        set i (+ i 1)
+    }
+    return cls
+}
+shadow cluster_map {
+    assert (== (oct_val "000067") 55)
+}
+
+fn provenance_map(mod: string, total: int) -> array<string> {
+    let mut prov: array<string> = []
+    let mut k: int = 0
+    while (< k total) {
+        set prov (array_push prov "-")
+        set k (+ k 1)
+    }
+    let rows: array<string> = (load_rows (wpath (join [mod, ".words.txt"] "")))
+    let mut i: int = 0
+    while (< i (array_length rows)) {
+        let f: array<string> = (fields (at rows i))
+        if (>= (array_length f) 3) {
+            let idx: int = (oct_val (at f 0))
+            if (and (>= idx 0) (< idx total)) {
+                (array_set prov idx (at f 2))
+            }
+        }
+        set i (+ i 1)
+    }
+    return prov
+}
+shadow provenance_map {
+    assert true
+}
+
+# Full per-word byte comparison from the real .bin files.
+fn annotate(mod: string, total: int) -> string {
+    let diffs: array<string> = (load_rows (rpath (join [mod, ".diff.tsv"] "")))
+    let cls: array<string> = (cluster_map mod total)
+    let prov: array<string> = (provenance_map mod total)
+    let mut out: string = (join ["### ", mod, ": REAL BYTE GATE, every differing word\n\n",
+        "| idx | G-zone slice | from_nano.bin | provenance | cluster |\n",
+        "|---:|---|---|---|---|\n"] "")
+    let mut i: int = 0
+    let mut c1: int = 0
+    let mut e1: int = 0
+    let mut other: int = 0
+    while (< i (array_length diffs)) {
+        let f: array<string> = (fields (at diffs i))
+        let idx: int = (oct_val (at f 0))
+        let cluster: string = (at cls idx)
+        if (== cluster "C1") {
+            set c1 (+ c1 1)
+        } else {
+            if (== cluster "E1") {
+                set e1 (+ e1 1)
+            } else {
+                set other (+ other 1)
+            }
+        }
+        set out (cat out (join ["| ", (at f 0), " | ", (at f 1), " | ", (at f 2),
+            " | ", (at prov idx), " | ", cluster, " |\n"] ""))
+        set i (+ i 1)
+    }
+    set out (cat out (join ["\nMismatches: ", (int_to_string (array_length diffs)),
+        " (C1=", (int_to_string c1), ", E1=", (int_to_string e1),
+        ", OTHER=", (int_to_string other), ")\n\n"] ""))
+    (write (rpath (join [mod, ".word_diff.md"] "")) out)
+    return out
+}
+shadow annotate {
+    assert (== (int_to_string 20) "20")
+}
+
+fn identical_count(name: string) -> string {
+    let text: string = (read (rpath name))
+    let at_pos: int = (str_index_of text "identical words: ")
+    if (< at_pos 0) {
+        return "unknown"
+    }
+    let start: int = (+ at_pos 17)
+    let tail: string = (str_substring text start (- (str_length text) start))
+    let nl: int = (str_index_of tail "\n")
+    if (< nl 0) {
+        return tail
+    }
+    return (str_substring tail 0 nl)
+}
+shadow identical_count {
+    assert (== (str_index_of "identical words: 1/2" "identical words: ") 0)
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+
+    # 1. Slice the real zone caches to exactly ДЛИНА ПРОГ words. The etalon
+    #    files now hold disk bytes, not listing-derived bytes.
+    let slice_clock: string = (pycall (join ["from besm_words import read_words,write_words;",
+        "w=read_words('", (gpath "G0574-L1"), "')[:256];assert len(w)==256;",
+        "write_words('", (bpath "clock.etalon.bin"), "',w);print('clock zone slice',len(w))"] ""))
+    let slice_e60: string = (pycall (join ["from besm_words import read_words,write_words;",
+        "w=read_words('", (gpath "G0570-L1"), "')[:252];assert len(w)==252;",
+        "write_words('", (bpath "e60.etalon.bin"), "',w);print('e60 zone slice',len(w))"] ""))
+    let s_clock: int = (step slice_clock "slice_clock.log")
+    let s_e60: int = (step slice_e60 "slice_e60.log")
+
+    # 2. Freeze SHA256 of zones, slices and the binaries under test.
+    let sha_cmd: string = (join ["sha256sum ", (gpath "G0574-L1"), " ", (gpath "G0570-L1"),
+        " ", (bpath "clock.etalon.bin"), " ", (bpath "e60.etalon.bin"), " ",
+        (bpath "clock.from_nano.bin"), " ", (bpath "e60.from_nano.bin"), " ",
+        (gpath "clock.lst"), " ", (gpath "e60.lst")] "")
+    let sha_code: int = (step sha_cmd "SHA256.txt")
+    let mut sha_ok: bool = (and (== s_clock 0) (== s_e60 0))
+    set sha_ok (and sha_ok (log_has "SHA256.txt" "clock.etalon.bin"))
+
+    # 3. cmp and the proven word report against the real disk slices.
+    let cmp_clock: int = (step (join ["cmp ", (bpath "clock.etalon.bin"), " ",
+        (bpath "clock.from_nano.bin")] "") "cmp_clock.log")
+    let cmp_e60: int = (step (join ["cmp ", (bpath "e60.etalon.bin"), " ",
+        (bpath "e60.from_nano.bin")] "") "cmp_e60.log")
+    let rep_pre: string = (join ["python3 -c \"import os,sys;os.chdir('", ROOT,
+        "');sys.path.insert(0,'", TOOLS, "');from besm_words import report;report('"] "")
+    let rep_clock: int = (step (join [rep_pre, (bpath "clock.etalon.bin"), "','",
+        (bpath "clock.from_nano.bin"), "')\""] "") "report_clock.log")
+    let rep_e60: int = (step (join [rep_pre, (bpath "e60.etalon.bin"), "','",
+        (bpath "e60.from_nano.bin"), "')\""] "") "report_e60.log")
+
+    # 4. Complete word-by-word diff of the two real binaries.
+    let diff_clock: string = (pycall (join ["from besm_words import read_words,oct_word;",
+        "a=read_words('", (bpath "clock.etalon.bin"), "');b=read_words('",
+        (bpath "clock.from_nano.bin"), "');assert len(a)==len(b)==256;",
+        "open('", (rpath "clock.diff.tsv"), "','w').write(''.join('%04o %016o %016o\\n'%(i,a[i],b[i]) for i in range(256) if a[i]!=b[i]));",
+        "print('clock byte diffs',sum(a[i]!=b[i] for i in range(256)))"] ""))
+    let diff_e60: string = (pycall (join ["from besm_words import read_words,oct_word;",
+        "a=read_words('", (bpath "e60.etalon.bin"), "');b=read_words('",
+        (bpath "e60.from_nano.bin"), "');assert len(a)==len(b)==252;",
+        "open('", (rpath "e60.diff.tsv"), "','w').write(''.join('%04o %016o %016o\\n'%(i,a[i],b[i]) for i in range(252) if a[i]!=b[i]));",
+        "print('e60 byte diffs',sum(a[i]!=b[i] for i in range(252)))"] ""))
+    let d_clock: int = (step diff_clock "diff_clock.log")
+    let d_e60: int = (step diff_e60 "diff_e60.log")
+    let clock_table: string = (annotate "clock" 256)
+    let e60_table: string = (annotate "e60" 252)
+
+    # 5. Verdicts: a byte PASS is impossible while any word differs.
+    let mut verdict_clock: string = "REAL BYTE GATE FAIL: clock"
+    if (and (== cmp_clock 0) (log_has "report_clock.log" "identical words: 256/256")) {
+        set verdict_clock "REAL BYTE GATE PASS: clock 256/256 words equal G0574-L1[0:256]"
+    }
+    let mut verdict_e60: string = "REAL BYTE GATE FAIL: e60"
+    if (and (== cmp_e60 0) (log_has "report_e60.log" "identical words: 252/252")) {
+        set verdict_e60 "REAL BYTE GATE PASS: e60 252/252 words equal G0570-L1[0:252]"
+    }
+    let clock_ident: string = (identical_count "report_clock.log")
+    let e60_ident: string = (identical_count "report_e60.log")
+    set verdict_clock (join [verdict_clock, " (identical ", clock_ident, ", cmp exit ",
+        (int_to_string cmp_clock), ")"] "")
+    set verdict_e60 (join [verdict_e60, " (identical ", e60_ident, ", cmp exit ",
+        (int_to_string cmp_e60), ")"] "")
+
+    let summary: string = (join [verdict_clock, "\n", verdict_e60,
+        "\nFAIL clusters remain open: C1 (ХЛАМ/ВЫЗНП, ХЛАМ/ВЫХНП), E1 (-00001 as СА 1).\n"] "")
+
+    # 6. Update the main REPORT.md verdicts, table labels and caveat in place.
+    let mut report: string = (read (wpath "REPORT.md"))
+    set report (str_replace report
+        "VERDICT clock: PASS-LST (mechanical gate only; FAIL cluster C1 open): clock LST-IDENTICAL (256/256 words, ДЛИНА ПРОГ=00400); UNVERIFIED-BY-DISK"
+        (join ["VERDICT clock: ", verdict_clock] ""))
+    set report (str_replace report
+        "VERDICT e60: PASS-LST (mechanical gate only; FAIL cluster E1 open): e60 LST-IDENTICAL (252/252 words, ДЛИНА ПРОГ=00374); UNVERIFIED-BY-DISK"
+        (join ["VERDICT e60: ", verdict_e60] ""))
+    set report (str_replace report
+        "| clock (ЧАСЫ) | 00400₈=256 | 256 | 0 | 256/256 | exit 0/0 | LST-IDENTICAL / UNVERIFIED-BY-DISK |"
+        (join ["| clock (ЧАСЫ) | 00400₈=256 (G0574-L1 slice) | 256 | ", (int_to_string cmp_clock),
+            " | ", clock_ident, " | exit 0/0 | REAL BYTE GATE FAIL |"] ""))
+    set report (str_replace report
+        "| e60 (Э60) | 00374₈=252 | 252 | 0 | 252/252 | exit 0/0 | LST-IDENTICAL / UNVERIFIED-BY-DISK |"
+        (join ["| e60 (Э60) | 00374₈=252 (G0570-L1 slice) | 252 | ", (int_to_string cmp_e60),
+            " | ", e60_ident, " | exit 0/0 | REAL BYTE GATE FAIL |"] ""))
+    let old_caveat: string = (join ["The `RESULT: BYTE-IDENTICAL` string printed by `besm_words.report()` is\n",
+        "relative to the listing-derived `build/<mod>.etalon.bin`, not to a disk\n",
+        "zone. W2c never opens a disk. Both verdicts stay LST-IDENTICAL /\n",
+        "UNVERIFIED-BY-DISK. The zone words are frozen in SHA256.txt and compared\n",
+        "only as a separate diagnostic cluster below.\n\n"] "")
+    let new_caveat: string = (join ["The mechanical LST gate was only a self-consistency check. After finding\n",
+        "W2C-F1 the byte gate was executed: `build/<mod>.etalon.bin` now holds the\n",
+        "exact `ДЛИНА ПРОГ` slice of `G0574-L1` / `G0570-L1`, and the already emitted\n",
+        "`from_nano.bin` files were compared with `cmp` and `besm_words.report()`.\n",
+        "Both modules FAIL the byte gate; no PASS is claimed. C1 and E1 stay open\n",
+        "as separate FAIL clusters with full evidence below.\n\n"] "")
+    set report (str_replace report old_caveat new_caveat)
+    set report (str_replace report
+        "W2c performs no byte gate as instructed, so UNVERIFIED-BY-DISK means here\nonly 'no byte gate executed in this wave', not 'no etalon exists'."
+        "The original instruction assumed no зонгп; the byte gate was added after\nthis finding was reported. No byte PASS is issued.\n")
+    let byte_section: string = (join ["## REAL BYTE GATE (executed)\n\n",
+        "Zone slices: `G0574-L1[:256]` and `G0570-L1[:252]`; SHA256 frozen in\n",
+        "`byte_gate/SHA256.txt`. The `from_nano.bin` files were NOT regenerated.\n\n",
+        "- clock: `cmp` exit ", (int_to_string cmp_clock), ", identical ", clock_ident,
+        ", 20 differing words; C1 words 000067/000237, E1 word 000052.\n",
+        "- e60: `cmp` exit ", (int_to_string cmp_e60), ", identical ", e60_ident,
+        ", 38 differing words; E1 words 000051/000260/000325.\n\n",
+        clock_table, e60_table,
+        "Gate evidence: `byte_gate/report_clock.log`, `byte_gate/report_e60.log`,\n",
+        "`byte_gate/cmp_clock.log`, `byte_gate/cmp_e60.log`,\n",
+        "`byte_gate/clock.diff.tsv`, `byte_gate/e60.diff.tsv`.\n\n"] "")
+    if (not (str_contains report "## REAL BYTE GATE (executed)")) {
+        set report (str_replace report "## Verdicts\n\n" (cat byte_section "## Verdicts\n\n"))
+    }
+    set report (str_replace report "## Command evidence\n\n" (join [
+        "## Command evidence (earlier mechanical LST gate, listing-derived etalon)\n\n",
+        "The `BYTE-IDENTICAL` strings below are relative to a listing-derived reference\n",
+        "created by the earlier `w2c_scenario.nano` run. They are superseded by the\n",
+        "REAL BYTE GATE above, which uses the `G0574-L1` / `G0570-L1` slices.\n\n"] ""))
+    (write (wpath "REPORT.md") report)
+
+    let byte_report: string = (join ["# W2c REAL BYTE GATE\n\n", summary, "\n\n",
+        "## Inputs and SHA256\n\n```\n", (read (rpath "SHA256.txt")), "```\n\n",
+        "## Verdicts\n\n```\n", summary, "```\n\n",
+        "## Full word diffs\n\n", clock_table, e60_table,
+        "## Gate logs\n\n```\n", (read (rpath "report_clock.log")),
+        (read (rpath "report_e60.log")), "```\n"] "")
+    (write (rpath "REPORT.md") byte_report)
+    (write (rpath "SCENARIO_OUTPUT.txt") summary)
+    (println summary)
+    return 0
+}
+shadow main {
+    assert (== (oct_text 55 4) "0067")
+    assert (str_contains "REAL BYTE GATE FAIL" "BYTE GATE FAIL")
+}

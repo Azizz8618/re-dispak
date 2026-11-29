@@ -1,0 +1,150 @@
+# disp70 symbol/relocation contract scenario, NanoLang only.
+# std/fs reads the canonical evidence; std/process runs aggregate checks.
+# Every function has a shadow. The scenario writes only to a temp directory.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import read, write, append, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let RESULTS: string = "/tmp/.private/azizz/opencode/disp70-symbols"
+let LOG: string = "/tmp/.private/azizz/opencode/disp70-symbols/SCENARIO.log"
+let SHADOW: string = "/tmp/.private/azizz/opencode/disp70-symbols/shadow_probe.txt"
+let HASHES: string = "/tmp/.private/azizz/opencode/disp70-symbols/SHA256SUMS.txt"
+let SYMBOLS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/disp70/symbols.tsv"
+let RELOCS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/disp70/relocations.tsv"
+let TAB: string = "/home/azizz/Yandex.Disk/re-dispak/disp70.be.tab"
+let BE: string = "/home/azizz/Yandex.Disk/re-dispak/disp70.be"
+let LST: string = "/home/azizz/Yandex.Disk/re-dispak/disp70.lst"
+let SYM117: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/contract/symbols117a.tab"
+
+fn cat(a: string, b: string) -> string {
+    return (str_concat a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn has(s: string, needle: string) -> int {
+    if (>= (str_index_of s needle) 0) { return 0 }
+    return 1
+}
+shadow has {
+    assert (== (has "abcdef" "cd") 0)
+    assert (== (has "abcdef" "xy") 1)
+}
+
+fn log_line(line: string) -> int {
+    return (append LOG (cat line "\n"))
+}
+shadow log_line {
+    assert (== (str_length "x") 1)
+}
+
+fn check_cmd(label: string, cmd: string, want: string) -> int {
+    let o: Output = (run cmd)
+    let got: string = (str_trim o.stdout)
+    let line: string = (cat label (cat " | exit=" (cat (int_to_string o.code) (cat " | got=" got))))
+    (log_line line)
+    if (!= o.code 0) { return 1 }
+    if (! (str_equals got want)) {
+        (log_line (cat "MISMATCH want=" want))
+        return 2
+    }
+    return 0
+}
+shadow check_cmd {
+    assert (== (str_trim " 17 \n") "17")
+    assert (str_equals "A" "A")
+}
+
+fn sha256_of(path: string) -> string {
+    let o: Output = (run (cat "sha256sum " path))
+    if (!= o.code 0) { return "" }
+    return (str_substring o.stdout 0 64)
+}
+shadow sha256_of {
+    assert (== (str_length "abc") 3)
+}
+
+fn write_hashes() -> int {
+    let paths: array<string> = [TAB, BE, LST, SYM117, SYMBOLS, RELOCS]
+    let mut out: string = "disp70 symbol/relocation contract, SHA256\n"
+    let mut i: int = 0
+    while (< i (array_length paths)) {
+        let h: string = (sha256_of (at paths i))
+        if (== (str_length h) 0) { return 1 }
+        set out (cat out (cat (at paths i) (cat " " (cat h "\n"))))
+        set i (+ i 1)
+    }
+    return (write HASHES out)
+}
+shadow write_hashes {
+    assert (== (str_length "abc") 3)
+}
+
+fn check_evidence() -> int {
+    let tab: string = (read TAB)
+    let be: string = (read BE)
+    let sym117: string = (read SYM117)
+    if (!= (has tab "03750 0 БМВ entry ДИСП70") 0) { return 1 }
+    if (!= (has tab "04377 0 УСТПРП entry ДИСП70") 0) { return 2 }
+    if (!= (has tab "04516 0 ТБУФ entry ДИСП70") 0) { return 3 }
+    if (!= (has sym117 "БМВ\t03750\tДИСП70") 0) { return 4 }
+    if (!= (has be "УПОТР") 1) { return 5 }
+    if (!= (has be "ВНЕШ") 0) { return 6 }
+    (log_line "EVIDENCE: PASS disp70.be.tab:38/739/676, symbols117a.tab:3, no УПОТР")
+    return 0
+}
+shadow check_evidence {
+    assert (== (has "03750 0 БМВ entry ДИСП70" "БМВ") 0)
+    assert (== (has "abc" "УПОТР") 1)
+}
+
+fn check_tables() -> int {
+    if (!= (check_cmd "symbols lines" (cat "wc -l < " SYMBOLS) "908") 0) { return 1 }
+    if (!= (check_cmd "symbols fields" (cat (cat "awk -F'\t' 'NR>1 && NF!=10 {b++} END{print b+0}' " SYMBOLS) "") "0") 0) { return 2 }
+    if (!= (check_cmd "entry rows" (cat "grep -cP '^ENTRY\t' " SYMBOLS) "717") 0) { return 3 }
+    if (!= (check_cmd "extern rows" (cat "grep -cP '^EXTERN\t' " SYMBOLS) "106") 0) { return 4 }
+    if (!= (check_cmd "alias rows" (cat "grep -cP '^ALIAS\t' " SYMBOLS) "84") 0) { return 5 }
+    if (!= (check_cmd "priority rows" (cat "grep -cP '^ENTRY\t(БМВ|УСТПРП|ТБУФ|НОММБ|НОММБ1|ШКИВ|ЯКУС|ШСЗПСЧ|ШЗЗПСЧ)\t' " SYMBOLS) "9") 0) { return 6 }
+    if (!= (check_cmd "blocked rows" (cat "grep -cP '^EXTERN\t(труба|графу)\t' " SYMBOLS) "2") 0) { return 7 }
+    if (!= (check_cmd "reloc lines" (cat "wc -l < " RELOCS) "149") 0) { return 8 }
+    if (!= (check_cmd "reloc fields" (cat (cat "awk -F'\t' 'NR>1 && NF!=15 {b++} END{print b+0}' " RELOCS) "") "0") 0) { return 9 }
+    if (!= (check_cmd "reloc mode A" (cat (cat "awk -F'\t' 'NR>1 && $7!=\"A\" {b++} END{print b+0}' " RELOCS) "") "0") 0) { return 10 }
+    if (!= (check_cmd "reloc a_isp empty" (cat (cat "awk -F'\t' 'NR>1 && $5!=\"-\" {b++} END{print b+0}' " RELOCS) "") "0") 0) { return 11 }
+    if (!= (check_cmd "reloc PROVED" (cat (cat "awk -F'\t' 'NR>1 && $14!=\"PROVED\" {b++} END{print b+0}' " RELOCS) "") "0") 0) { return 12 }
+    if (!= (check_cmd "reloc owner match" (cat (cat "awk -F'\t' 'NR>1 && $9!=\"ДИСП70\" {b++} END{print b+0}' " RELOCS) "") "148") 0) { return 13 }
+    (log_line "TABLES: PASS 907 symbol rows, 148 reloc rows, all mode A")
+    return 0
+}
+shadow check_tables {
+    assert (str_equals "717" "717")
+    assert (== (has "ENTRY\tБМВ" "БМВ") 0)
+}
+
+fn main() -> int {
+    let mut made: int = (mkdir_p RESULTS)
+    set made (append LOG "disp70 symbols scenario: NanoLang verification of symbols.tsv and relocations.tsv\n")
+    (log_line (cat "directory setup rc=" (int_to_string made)))
+    if (!= (write SHADOW "shadow-log") 0) { return 1 }
+    if (! (exists SYMBOLS)) { return 2 }
+    if (! (exists RELOCS)) { return 3 }
+    if (!= (check_evidence) 0) {
+        (log_line "RESULT: BLOCKED (canonical evidence)")
+        return 4
+    }
+    if (!= (check_tables) 0) {
+        (log_line "RESULT: BLOCKED (table aggregate checks)")
+        return 5
+    }
+    if (!= (write_hashes) 0) {
+        (log_line "RESULT: BLOCKED (hash manifest)")
+        return 6
+    }
+    (log_line "RESULT: PASS - 717 entries, 106 externals, 84 alias pairs, 148 A relocations")
+    return 0
+}
+shadow main {
+    assert (== (has "abc" "b") 0)
+}

@@ -1,0 +1,87 @@
+# Semantic prik scenario: NanoLang-only orchestration of nine honest ports.
+# std/process runs only light verification commands (no nanoc_c, no simh).
+# std/fs persists every observation in tests/results/semantic-prik2/.
+# No .be, .lst, disk, build input, simh or tmux is modified.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import append
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import mkdir_p, read
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let SEM: string = "/semantic/"
+let RES: string = "/tests/results/semantic-prik2/"
+let LOG: string = "/tests/results/semantic-prik2/SCENARIO.log"
+let MODS: array<string> = ["prik1", "prik2", "prik3", "prik4", "prik5",
+                           "prik6", "prik7", "prik8", "prikaz"]
+
+fn cat(a: string, b: string) -> string {
+    return (+ a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn rpath(name: string) -> string {
+    return (cat (cat ROOT RES) name)
+}
+shadow rpath {
+    assert (str_contains (rpath "x") "/semantic-prik2/x")
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p (cat ROOT RES))
+    let o: Output = (run cmd)
+    let text: string = (cat (cat (cat (cat (cat "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (cat "\nSTDOUT:\n" o.stdout))
+        (cat "\nSTDERR:\n" o.stderr))
+    (append (rpath name) (cat text "\n"))
+    (append (rpath "SCENARIO.log") (cat (cat label " exit=")
+        (cat (int_to_string o.code) "\n")))
+    (println (cat (cat label " exit=") (int_to_string o.code)))
+    return o.code
+}
+
+fn check_module(m: string) -> int {
+    let src: string = (cat (cat (cat ROOT SEM) m) (cat "/" (cat m ".nano")))
+    let exe: string = (rpath (+ "bin/semantic_" m))
+    let ctext: string = (rpath (cat (cat "bin/semantic_" m) "_keepc.c"))
+    let mut bad: int = 0
+    if (!= (step (cat m "-source") (cat "test -s " src)
+        (+ m "_01_source.txt")) 0) { set bad (+ bad 1) }
+    if (!= (step (cat m "-exe") (cat "test -x " exe)
+        (+ m "_02_exe.txt")) 0) { set bad (+ bad 1) }
+    if (!= (step (cat m "-ctext") (cat "test -s " ctext)
+        (+ m "_03_ctext.txt")) 0) { set bad (+ bad 1) }
+    if (!= (step (cat m "-no-emitter") (cat "grep -L emit_word " src)
+        (+ m "_04_no_emitter.txt")) 0) { set bad (+ bad 1) }
+    if (!= (step (cat m "-shadows") (cat "grep -c '^shadow ' " src)
+        (+ m "_05_shadows.txt")) 0) { set bad (+ bad 1) }
+    if (!= (step (cat m "-comments") (cat "grep -c COMMENT-SOURCE " src)
+        (+ m "_06_comments.txt")) 0) { set bad (+ bad 1) }
+    if (!= (step (cat m "-gost") (cat "grep -c encode_text_word " src)
+        (+ m "_07_gost.txt")) 0) { set bad (+ bad 1) }
+    if (!= (step (cat m "-sha") (cat "sha256sum " src)
+        (+ m "_08_sha.txt")) 0) { set bad (+ bad 1) }
+    return bad
+}
+
+fn main() -> int {
+    (mkdir_p (cat ROOT RES))
+    (write (rpath "SCENARIO.log") "")
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        set bad (+ bad (check_module (at MODS i)))
+        set i (+ i 1)
+    }
+    if (!= (step "report" (cat "test -s "
+        (rpath "REPORT.md")) "09_report.txt") 0) { set bad (+ bad 1) }
+    (append (rpath "SCENARIO.log") (cat "BAD=" (cat
+        (int_to_string bad) "\n")))
+    assert (== bad 0)
+    return 0
+}
+shadow main {
+    assert true
+}

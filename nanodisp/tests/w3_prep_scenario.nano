@@ -1,0 +1,390 @@
+# w3_prep_scenario.nano -- W3 prerequisite verification, written in NanoLang.
+# It re-reads both frozen tables against their cited sources through std::fs,
+# runs every external check through std::process, persists all commands,
+# exit codes, stdout and stderr under tests/results/w3-prep/, and forms an
+# explicit verdict. No Python scenario: Python is called only as a verified
+# library command (besm_words.read_words) and sha256sum is a proven command.
+# Every function below has a shadow block; nanoc_c runs them before output.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, write, append, mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let TAB: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/config/boot_symbols117a.tab"
+let CFG: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/config/config117a.tab"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/w3-prep"
+
+let CFG_ADDRS: array<string> = ["71740", "71741", "71742", "71743", "71744", "71745",
+    "71746", "71747", "71750", "71751", "71752", "71753", "71754", "71755",
+    "71756", "71757", "71760", "71761", "71762", "71763", "71764", "71765",
+    "71766", "71767", "71770", "71771", "71772", "71773", "71774", "71775",
+    "71776", "71777"]
+
+fn res_path(name: string) -> string {
+    return RES + "/" + name
+}
+shadow res_path {
+    assert (str_contains (res_path "X.log") "w3-prep/X.log")
+}
+
+fn join(parts: array<string>) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length parts)) {
+        set out (out + (at parts i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join {
+    assert (== (join ["a", "b", "c"]) "abc")
+    assert (== (join ["x\ty", "\n"]) "x\ty\n")
+}
+
+fn line_end(text: string, pos: int) -> int {
+    let n: int = (str_length text)
+    let mut i: int = pos
+    while (and (< i n) (!= (char_at text i) 10)) {
+        set i (+ i 1)
+    }
+    return i
+}
+shadow line_end {
+    assert (== (line_end "abc\ndef" 0) 3)
+    assert (== (line_end "abc\ndef" 4) 7)
+}
+
+fn line_at(path: string, lineno: int) -> string {
+    let text: string = (read path)
+    let n: int = (str_length text)
+    let mut line: string = ""
+    let mut cur: int = 1
+    let mut i: int = 0
+    while (< i n) {
+        let ch: int = (char_at text i)
+        if (== ch 10) {
+            if (== cur lineno) { return line }
+            set cur (+ cur 1)
+            set line ""
+        } else {
+            set line (line + (string_from_char ch))
+        }
+        set i (+ i 1)
+    }
+    if (== cur lineno) { return line }
+    return ""
+}
+shadow line_at {
+    let l: string = (line_at (ROOT + "/disp70.be.tab") 38)
+    assert (str_contains l "03750")
+    assert (str_contains l "БМВ")
+    assert (str_contains l "entry ДИСП70")
+}
+
+fn field(line: string, idx: int) -> string {
+    let n: int = (str_length line)
+    let mut i: int = 0
+    let mut cur: int = 0
+    let mut start: int = 0
+    while (< i n) {
+        if (== (char_at line i) 9) {
+            if (== cur idx) { return (str_substring line start (- i start)) }
+            set cur (+ cur 1)
+            set start (+ i 1)
+        }
+        set i (+ i 1)
+    }
+    if (== cur idx) { return (str_substring line start (- n start)) }
+    return ""
+}
+shadow field {
+    assert (== (field "a\tb\tc" 0) "a")
+    assert (== (field "a\tb\tc" 1) "b")
+    assert (== (field "a\tb\tc" 2) "c")
+    assert (== (field "a\tb\tc" 3) "")
+}
+
+fn colon_pos(s: string) -> int {
+    let n: int = (str_length s)
+    let mut i: int = n
+    while (and (> i 0) (!= (char_at s (- i 1)) 58)) {
+        set i (- i 1)
+    }
+    return i
+}
+shadow colon_pos {
+    assert (== (colon_pos "rvs.src:16") 8)
+    assert (== (colon_pos "disp70.be.tab:38") 14)
+}
+
+fn source_path(src: string) -> string {
+    let i: int = (colon_pos src)
+    if (== i 0) { return src }
+    return ROOT + "/" + (str_substring src 0 (- i 1))
+}
+shadow source_path {
+    assert (str_equals (source_path "rvs.src:16") "/home/azizz/Yandex.Disk/re-dispak/rvs.src")
+    assert (str_equals (source_path "disp70.be.tab:38") "/home/azizz/Yandex.Disk/re-dispak/disp70.be.tab")
+}
+
+fn source_lineno(src: string) -> int {
+    let i: int = (colon_pos src)
+    let n: int = (str_length src)
+    if (== i 0) { return 0 }
+    return (string_to_int (str_substring src i (- n i)))
+}
+shadow source_lineno {
+    assert (== (source_lineno "rvs.src:16") 16)
+    assert (== (source_lineno "disp70.be.tab:38") 38)
+}
+
+fn octnorm(s: string) -> string {
+    let n: int = (str_length s)
+    let mut i: int = 0
+    while (and (< i n) (== (char_at s i) 48)) {
+        set i (+ i 1)
+    }
+    if (== i n) { return "0" }
+    return (str_substring s i (- n i))
+}
+shadow octnorm {
+    assert (== (octnorm "015000") "15000")
+    assert (== (octnorm "15000") "15000")
+    assert (== (octnorm "000010") "10")
+    assert (== (octnorm "000") "0")
+}
+
+fn is_oct(ch: int) -> bool {
+    return (and (>= ch 48) (<= ch 55))
+}
+shadow is_oct {
+    assert (is_oct 48)
+    assert (is_oct 55)
+    assert (not (is_oct 56))
+    assert (not (is_oct 32))
+}
+
+fn has_oct_token(line: string, addr: string) -> bool {
+    let want: string = (octnorm addr)
+    let n: int = (str_length line)
+    let mut i: int = 0
+    while (< i n) {
+        if (is_oct (char_at line i)) {
+            let start: int = i
+            while (and (< i n) (is_oct (char_at line i))) {
+                set i (+ i 1)
+            }
+            let tok: string = (str_substring line start (- i start))
+            if (str_equals (octnorm tok) want) { return true }
+        } else {
+            set i (+ i 1)
+        }
+    }
+    return false
+}
+shadow has_oct_token {
+    assert (has_oct_token "03750 0 БМВ entry ДИСП70" "03750")
+    assert (has_oct_token "мдл   боэк1 43zzzz^наз   015000^зонгп 430475" "015000")
+    assert (has_oct_token "16404 0 ВЫЗОВ entry БОЭК1" "016404")
+    assert (not (has_oct_token "03750 0 БМВ entry ДИСП70" "03751"))
+}
+
+fn trim_ws(s: string) -> string {
+    let n: int = (str_length s)
+    let mut begin: int = 0
+    let mut end: int = n
+    while (and (< begin end) (or (== (char_at s begin) 32) (or (== (char_at s begin) 10) (== (char_at s begin) 13)))) {
+        set begin (+ begin 1)
+    }
+    while (and (> end begin) (or (== (char_at s (- end 1)) 32) (or (== (char_at s (- end 1)) 10) (== (char_at s (- end 1)) 13)))) {
+        set end (- end 1)
+    }
+    return (str_substring s begin (- end begin))
+}
+shadow trim_ws {
+    assert (== (trim_ws "0\n") "0")
+    assert (== (trim_ws "  abc  ") "abc")
+    assert (== (trim_ws "") "")
+}
+
+# std::process step: persist the whole command/exit/stdout/stderr triple.
+fn step(label: string, cmd: string) -> int {
+    let o: Output = (run cmd)
+    let text: string = (join [label, " | CMD: ", cmd, " | EXIT: ", (int_to_string o.code), "\nSTDOUT:\n", o.stdout, "\nSTDERR:\n", o.stderr, "\n"])
+    (append (res_path "SCENARIO.log") text)
+    (println label + " exit=" + (int_to_string o.code))
+    return o.code
+}
+shadow step {
+    let ok: int = (step "shadow-true" "true")
+    assert (== ok 0)
+    let bad: int = (step "shadow-false" "false")
+    assert (== bad 1)
+}
+
+fn sha256_of(path: string) -> string {
+    let o: Output = (run ("sha256sum " + path))
+    return (str_substring o.stdout 0 64)
+}
+shadow sha256_of {
+    let h: string = (sha256_of TAB)
+    assert (== (str_length h) 64)
+    let h2: string = (sha256_of CFG)
+    assert (== (str_length h2) 64)
+}
+
+# Every non-comment row of boot_symbols117a.tab is checked at its own
+# path:line: the source token and the octal address must both be present.
+fn verify_symbols() -> string {
+    let table: string = (read TAB)
+    let n: int = (str_length table)
+    let mut out: string = "owner\tsymbol\taddress\tkind\tsource\tresult\n"
+    let mut ok: int = 0
+    let mut bad: int = 0
+    let mut pos: int = 0
+    while (< pos n) {
+        let end: int = (line_end table pos)
+        let line: string = (str_substring table pos (- end pos))
+        set pos (+ end 1)
+        if (and (> (str_length line) 0) (!= (char_at line 0) 35)) {
+            let owner: string = (field line 0)
+            let symbol: string = (field line 1)
+            let addr: string = (field line 2)
+            let kind: string = (field line 3)
+            let stoken: string = (field line 4)
+            let src: string = (field line 5)
+            let mut verdict: string = "BAD"
+            if (and (> (str_length addr) 0) (and (> (str_length src) 0) (> (str_length stoken) 0))) {
+                let path: string = (source_path src)
+                if (exists path) {
+                    let srcline: string = (line_at path (source_lineno src))
+                    if (and (str_contains srcline stoken) (has_oct_token srcline addr)) {
+                        set verdict "OK"
+                        set ok (+ ok 1)
+                    } else {
+                        set bad (+ bad 1)
+                    }
+                } else {
+                    set bad (+ bad 1)
+                }
+            } else {
+                set bad (+ bad 1)
+            }
+            set out (out + (join [owner, "\t", symbol, "\t", addr, "\t", kind, "\t", src, "\t", verdict, "\n"]))
+        }
+    }
+    (write (res_path "symbols_check.tsv") out)
+    (write (res_path "SYMBOLS_COUNT.txt") "OK " + (int_to_string ok) + " BAD " + (int_to_string bad) + "\n")
+    return out
+}
+shadow verify_symbols {
+    assert (== (octnorm "03750") "3750")
+    assert (has_oct_token (line_at (ROOT + "/disp70.be.tab") 38) "03750")
+    assert (str_contains (read TAB) "ДИСП70\tБМВ\t03750\tentry\tБМВ\tdisp70.be.tab:38\tPROVED")
+}
+
+# Explicit cross-check of the example named in the task and PORT_PLAN.md:132,328.
+fn verify_bmv() -> string {
+    let tabline: string = (line_at (ROOT + "/disp70.be.tab") 38)
+    let lstline: string = (line_at (ROOT + "/disp70.lst") 1498)
+    let mut verdict: string = "BAD"
+    if (and (str_contains tabline "03750 0 БМВ entry ДИСП70")
+           (and (str_contains lstline "03750") (str_contains lstline "БМВ"))) {
+        set verdict "OK"
+    }
+    let out: string = (join ["disp70.be.tab:38 = ", tabline, "\ndisp70.lst:1498 = ", lstline, "\nБМВ CROSS-CHECK ", verdict, "\n"])
+    (write (res_path "BMV_CROSSCHECK.txt") out)
+    return out
+}
+shadow verify_bmv {
+    assert (str_contains (line_at (ROOT + "/disp70.be.tab") 38) "03750")
+    assert (str_contains (line_at (ROOT + "/disp70.lst") 1498) "БМВ")
+}
+
+# config117a.tab must stay explicitly unverified: all 32 cells are comments,
+# with no invented numeric values, and the zero cache is checked separately.
+fn verify_config() -> string {
+    let text: string = (read CFG)
+    let mut out: string = "config117a.tab STATUS CHECK\n"
+    let mut found: int = 0
+    let mut i: int = 0
+    while (< i (array_length CFG_ADDRS)) {
+        let a: string = (at CFG_ADDRS i)
+        if (str_contains text ("# " + a + " ")) {
+            set found (+ found 1)
+        } else {
+            set out (out + "MISSING CELL " + a + "\n")
+        }
+        set i (+ i 1)
+    }
+    set out (out + "CELLS FOUND " + (int_to_string found) + "/32\n")
+    let mut verdict: string = "BAD"
+    if (and (== found 32)
+           (and (str_contains text "STATUS UNVERIFIED")
+                (str_contains text "BLOCKED 71740-71777"))) {
+        set verdict "BLOCKED-VERIFIED"
+    }
+    set out (out + "CONFIG VERDICT " + verdict + "\n")
+    (write (res_path "CONFIG_CHECK.txt") out)
+    return out
+}
+shadow verify_config {
+    let text: string = (read CFG)
+    assert (str_contains text "STATUS UNVERIFIED")
+    assert (str_contains text "BLOCKED 71740-71777")
+    assert (== (array_length CFG_ADDRS) 32)
+}
+
+# Read the 32 configuration words from the G0551-L1 cache through the proven
+# besm_words library; the expected result for -117/A sources is zero nonzero.
+fn cache_zero_count() -> string {
+    let cmd: string = (join ["python3 -c 'import sys;sys.path.insert(0,sys.argv[1]);from besm_words import read_words;w=read_words(sys.argv[2]);print(sum(1 for i in range(0o1740,0o2000) if w[i]!=0))' ", ND, "/tools ", ROOT, "/G0551-L1"])
+    let o: Output = (run cmd)
+    let text: string = (join ["CACHE-ZERO | CMD: ", cmd, " | EXIT: ", (int_to_string o.code), "\nSTDOUT:\n", o.stdout, "\nSTDERR:\n", o.stderr, "\n"])
+    (append (res_path "SCENARIO.log") text)
+    return (trim_ws o.stdout)
+}
+shadow cache_zero_count {
+    assert (== (trim_ws "0\n") "0")
+    assert (== (array_length CFG_ADDRS) 32)
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    (write (res_path "SCENARIO.log") "W3 prerequisite scenario: NanoLang orchestration\n")
+    let h_tab: string = (sha256_of TAB)
+    let h_cfg: string = (sha256_of CFG)
+    (write (res_path "SHA256.txt") (join ["boot_symbols117a.tab ", h_tab, "\nconfig117a.tab ", h_cfg, "\n"]))
+    let e_tab: int = (step "sha256 boot_symbols117a.tab" ("sha256sum " + TAB))
+    let e_cfg: int = (step "sha256 config117a.tab" ("sha256sum " + CFG))
+
+    let symbols: string = (verify_symbols)
+    let bmv: string = (verify_bmv)
+    let config: string = (verify_config)
+    let zero: string = (cache_zero_count)
+
+    let count: string = (read (res_path "SYMBOLS_COUNT.txt"))
+    let symbols_ok: bool = (and (== e_tab 0) (and (== e_cfg 0) (str_contains count "BAD 0")))
+    let bmv_ok: bool = (str_contains bmv "БМВ CROSS-CHECK OK")
+    let config_ok: bool = (str_contains config "CONFIG VERDICT BLOCKED-VERIFIED")
+    let zero_ok: bool = (str_equals zero "0")
+
+    let mut verdict: string = "W3-PREP BLOCKED: symbol, БМВ, config or cache check failed\n"
+    if (and symbols_ok (and bmv_ok (and config_ok zero_ok))) {
+        set verdict "W3-PREP PASS: boot symbols FROZEN; config117a.tab STATUS UNVERIFIED / BLOCKED (32/32 zero cells); no values invented\n"
+    }
+    (write (res_path "VERDICT.txt") verdict)
+    (write (res_path "SYMBOLS_SNAPSHOT.txt") symbols)
+    (write (res_path "BMV.txt") bmv)
+    (write (res_path "CONFIG.txt") config)
+    (println verdict)
+    if (and symbols_ok (and bmv_ok (and config_ok zero_ok))) { return 0 }
+    return 1
+}
+shadow main {
+    assert (== (source_lineno "disp70.be.tab:38") 38)
+    assert (has_oct_token "03750 0 БМВ entry ДИСП70" "03750")
+    assert (== (array_length CFG_ADDRS) 32)
+    assert (str_contains (read CFG) "STATUS UNVERIFIED")
+}

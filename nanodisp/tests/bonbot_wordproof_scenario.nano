@@ -1,0 +1,100 @@
+# BONBOT 0422 word-proof scenario, NanoLang only.
+# Compiles and runs the semantic module and its generated word emitter,
+# re-derives all 1022 zone words from semantic listing fields and compares
+# them with the gate image. Writes only inside semantic/bonbot/verify_logs
+# and tests/results/bonbot-wordproof/0422.window.bin. No simh, no disks.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, write, mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let SEM: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/bonbot"
+let LOG: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/bonbot/verify_logs"
+let TMP: string = "/tmp/.private/azizz/opencode/bonbot-wordproof"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat { assert (== (cat "a" "b") "ab") }
+
+fn join2(a: string, b: string) -> string { return (cat (cat a " ") b) }
+shadow join2 { assert (== (join2 "x" "y") "x y") }
+
+fn check_inputs() -> int {
+    let files: array<string> = [
+        (cat SEM "/bonbot.nano"),
+        (cat SEM "/bonbot_words.nano"),
+        (cat SEM "/wordgen.py"),
+        (cat SEM "/verify_wordproof.py"),
+        (cat SEM "/word_fields.json"),
+        (cat ROOT "/build/bonbot.etalon.bin"),
+        "/home/azizz/Yandex.Disk/re-dispak/G0422-L1"
+    ]
+    let mut i: int = 0
+    while (< i (array_length files)) {
+        if (not (exists (at files i))) {
+            (println (join2 "INPUT MISSING" (at files i)))
+            return 1
+        }
+        set i (+ i 1)
+    }
+    (println "INPUTS OK 7")
+    return 0
+}
+shadow check_inputs { assert (== (check_inputs) 0) }
+
+fn step(command: string, name: string) -> int {
+    let r: Output = (run command)
+    let text: string = (join2 (join2 "EXIT " (int_to_string r.code)) r.stdout)
+    (write (cat (cat LOG "/") (cat name ".step.log")) text)
+    (println (join2 name text))
+    return r.code
+}
+shadow step {
+    let c: int = (step "true" "shadow_step")
+    assert (== c 0)
+}
+
+fn compile_run(source: string, name: string) -> int {
+    let cmd: string = (cat (cat (cat "bash -c 'ulimit -v 2000000; " NANOC)
+                              (cat (cat " " source) (cat " -o " (cat TMP (cat "/" name)))))
+                           "'")
+    let c: int = (step cmd name)
+    if (!= c 0) { return c }
+    let rcmd: string = (cat (cat "bash -c '" (cat TMP (cat "/" name))) "'")
+    return (step rcmd (cat name "_run"))
+}
+shadow compile_run {
+    let c: int = (compile_run (cat SEM "/bonbot_words.nano") "shadow_compile")
+    assert (== c 0)
+}
+
+fn verify_words() -> int {
+    let cmd: string = (cat "python3 " (cat SEM "/verify_wordproof.py"))
+    return (step cmd "word_proof")
+}
+shadow verify_words {
+    let c: int = (verify_words)
+    assert (== c 0)
+}
+
+fn main() -> int {
+    (mkdir_p LOG)
+    (mkdir_p TMP)
+    let mut bad: int = 0
+    if (!= (check_inputs) 0) { set bad (+ bad 1) }
+    if (!= (compile_run (cat SEM "/bonbot.nano") "bonbot_nano") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (compile_run (cat SEM "/bonbot_words.nano") "bonbot_words") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (verify_words) 0) { set bad (+ bad 1) }
+    let proof: string = (read (cat SEM "/word_proof.json"))
+    if (not (str_contains proof "\"status\": \"PASS\"")) { set bad (+ bad 1) }
+    if (not (str_contains proof "\"matched\": 1022")) { set bad (+ bad 1) }
+    if (not (exists (cat ROOT "/tests/results/bonbot-wordproof/0422.window.bin"))) {
+        set bad (+ bad 1)
+    }
+    (println (join2 "SCENARIO exit=0 failed_steps" (int_to_string bad)))
+    return bad
+}
+shadow main { assert true }

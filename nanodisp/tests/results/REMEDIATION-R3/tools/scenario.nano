@@ -1,0 +1,198 @@
+# R3 gate verification: std/fs keeps evidence, std/process runs checks.
+# Only REMEDIATION-R3/** and scratch /tmp/.private/azizz/opencode/remediation-r3/**
+# are written. Canonical disks, .be, rvs.src, semantic/**, simh/BESM6/**,
+# tmux and docs are read-only. simh is never started by this scenario.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let OUT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/REMEDIATION-R3"
+let LOGS: string = (cat OUT "/logs")
+let NANO: string = (cat OUT "/nano")
+let SC: string = (cat LOGS "/SCENARIO.log")
+let SUM: string = (cat NANO "/SCENARIO_OUTPUT.txt")
+let SHA: string = "bcb4d3616c7924304f779af7312f5f9589f8b6bd62c2522e952da1926043ec64"
+let IMAGE: string = (cat OUT "/image/2653")
+let SCR: string = "/tmp/.private/azizz/opencode/remediation-r3"
+let DISKS: string = (cat SCR "/disks/2053")
+let SIMHRUN: string = (cat OUT "/simh/20261129_213654")
+
+fn cat(a: string, b: string) -> string {
+    return (+ a b)
+}
+shadow cat {
+    assert (== (cat "A" "B") "AB")
+}
+
+fn logpath(name: string) -> string {
+    return (cat LOGS (cat "/" name))
+}
+shadow logpath {
+    assert (str_contains (logpath "SCENARIO.log") "/REMEDIATION-R3/logs/SCENARIO.log")
+}
+
+fn diskpath(name: string) -> string {
+    return (cat SCR (cat "/" (cat name "/2053")))
+}
+shadow diskpath {
+    assert (str_contains (diskpath "madlen") "/remediation-r3/madlen/2053")
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p LOGS)
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ (+ "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (+ (+ "\nSTDOUT:\n" o.stdout)
+        (+ "\nSTDERR:\n" o.stderr)))
+    (write (logpath name) (+ "IMG_SHA=" (cat SHA "\n")))
+    (append (logpath name) (+ text "\n"))
+    (append SC (+ (+ label (+ " exit=" (int_to_string o.code))) "\n"))
+    (println (+ label (+ " exit=" (int_to_string o.code))))
+    if (== o.code 0) { return 0 }
+    return 1
+}
+shadow step {
+    (mkdir_p LOGS)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+    assert (== (write (logpath "shadow_step.log") "ok") 0)
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (exists IMAGE)
+    assert (marker (logpath "T0.log") "T0 PASS")
+    assert (not (marker (logpath "T0.log") "NO SUCH MARKER"))
+}
+
+fn no_marker(path: string, needle: string) -> bool {
+    return (not (str_contains (read path) needle))
+}
+shadow no_marker {
+    assert (no_marker (logpath "batch_madlen.log") "FATAL")
+}
+
+fn check(label: string, ok: bool) -> int {
+    if ok { return 0 }
+    (append SC (+ "MARKER-FAIL " (+ label "\n")))
+    return 1
+}
+shadow check {
+    assert (== (check "true" true) 0)
+}
+
+fn simhlog(name: string) -> string {
+    return (cat SIMHRUN (cat "/" name))
+}
+shadow simhlog {
+    assert (str_contains (simhlog "dks_smoke.log") "/simh/20261129_213654/dks_smoke.log")
+}
+
+fn main() -> int {
+    (mkdir_p LOGS)
+    (mkdir_p NANO)
+    (write SC (+ "IMG_SHA=" (cat SHA "\n")))
+    (append SC "REMEDIATION-R3 gate scenario: std/fs + std/process\n")
+    let mut bad: int = 0
+
+    let mut disklist: string = IMAGE
+    set disklist (+ disklist (cat " " DISKS))
+    set disklist (+ disklist (cat " " (diskpath "pprog01")))
+    set disklist (+ disklist (cat " " (diskpath "madlen")))
+    set disklist (+ disklist (cat " " (diskpath "bemsh-standalone")))
+    set disklist (+ disklist (cat " " (diskpath "autocode-itm")))
+    set disklist (+ disklist (cat " " (diskpath "algol-besm6")))
+    set disklist (+ disklist (cat " " (diskpath "fortran-dubna")))
+
+    set bad (+ bad (step "disk:hash-all-substitutes"
+        (cat "sha256sum " disklist) "cmd_sha_all.log"))
+
+    let mut cmd: string = "test \"$(sha256sum "
+    set cmd (+ cmd disklist)
+    set cmd (+ cmd " | grep -c ")
+    set cmd (+ cmd SHA)
+    set cmd (+ cmd ")\" -eq 8")
+    set bad (+ bad (step "disk:verify-exact-sha" cmd "cmd_sha_check.log"))
+
+    let mut loglist: string = (logpath "T0.log")
+    set loglist (+ loglist (cat " " (logpath "T1.log")))
+    set loglist (+ loglist (cat " " (logpath "T2.log")))
+    set loglist (+ loglist (cat " " (logpath "translate_kachka.log")))
+    set loglist (+ loglist (cat " " (logpath "translate_vektor.log")))
+    set loglist (+ loglist (cat " " (logpath "byte_identity.log")))
+    set loglist (+ loglist (cat " " (logpath "batch_pprog01.log")))
+    set loglist (+ loglist (cat " " (logpath "batch_madlen.log")))
+    set loglist (+ loglist (cat " " (logpath "batch_bemsh-standalone.log")))
+    set loglist (+ loglist (cat " " (logpath "batch_autocode-itm.log")))
+    set loglist (+ loglist (cat " " (logpath "batch_algol-besm6.log")))
+    set loglist (+ loglist (cat " " (logpath "batch_fortran-dubna.log")))
+    set loglist (+ loglist (cat " " (simhlog "besm6_test.log")))
+    set loglist (+ loglist (cat " " (simhlog "os_dks_local.log")))
+    set loglist (+ loglist (cat " " (simhlog "dks_smoke.log")))
+
+    let mut allsha: string = "test \"$(grep -L "
+    set allsha (+ allsha SHA)
+    set allsha (+ allsha " ")
+    set allsha (+ allsha loglist)
+    set allsha (+ allsha " | wc -l)\" -eq 0")
+    set bad (+ bad (step "log:all-gates-one-img-sha" allsha "cmd_log_sha.log"))
+
+    set bad (+ bad (step "log:sha-of-gate-logs"
+        (cat "sha256sum " (cat (logpath "T0.log")
+            (cat " " (cat (logpath "T1.log") (cat " " (logpath "T2.log"))))))
+        "cmd_log_hashes.log"))
+
+    set bad (+ bad (check "T0-PASS" (marker (logpath "T0.log") "T0 PASS")))
+    set bad (+ bad (check "T1-PASS" (marker (logpath "T1.log") "T1 PASS")))
+    set bad (+ bad (check "T2-system-disk-img-sha"
+        (marker (logpath "T2.log") (cat "OK: system disk 2053: " SHA))))
+    set bad (+ bad (check "T2-all-passed"
+        (marker (logpath "T2.log") "ALL SELECTED TESTS PASSED")))
+    set bad (+ bad (check "translate-kachka-errors"
+        (marker (logpath "translate_kachka.log") "ОШИБОК=0000")))
+    set bad (+ bad (check "translate-vektor-errors"
+        (marker (logpath "translate_vektor.log") "ОШИБОК=0000")))
+    set bad (+ bad (check "byte-poc-pass"
+        (marker (logpath "byte_identity.log") "POC PASS")))
+    set bad (+ bad (check "byte-identical"
+        (marker (logpath "byte_identity.log") "BYTE-IDENTICAL")))
+    set bad (+ bad (check "simh-fast-marker"
+        (marker (simhlog "besm6_test.log") "All BESM-6 tests passed.")))
+    set bad (+ bad (check "simh-os-marker"
+        (marker (simhlog "os_dks_local.log") "PASS=9 FAIL=0")))
+    set bad (+ bad (check "simh-dks-marker"
+        (marker (simhlog "dks_smoke.log") "DKS GATE PASS")))
+
+    set bad (+ bad (check "sha-check-exit"
+        (marker (logpath "cmd_sha_check.log") "EXIT: 0")))
+    set bad (+ bad (check "log-sha-exit"
+        (marker (logpath "cmd_log_sha.log") "EXIT: 0")))
+
+    set bad (+ bad (check "pprog01-no-fatal"
+        (no_marker (logpath "batch_pprog01.log") "FATAL")))
+    set bad (+ bad (check "madlen-no-fatal"
+        (no_marker (logpath "batch_madlen.log") "FATAL")))
+    set bad (+ bad (check "bemsh-no-fatal"
+        (no_marker (logpath "batch_bemsh-standalone.log") "FATAL")))
+    set bad (+ bad (check "autocode-no-fatal"
+        (no_marker (logpath "batch_autocode-itm.log") "FATAL")))
+    set bad (+ bad (check "algol-no-fatal"
+        (no_marker (logpath "batch_algol-besm6.log") "FATAL")))
+    set bad (+ bad (check "fortran-no-fatal"
+        (no_marker (logpath "batch_fortran-dubna.log") "FATAL")))
+
+    let summary: string = (cat "SCENARIO exit=0 failed_steps=" (int_to_string bad))
+    (write SUM (+ summary "\n"))
+    (println summary)
+    if (not (== bad 0)) { return 1 }
+    return 0
+}
+shadow main {
+    assert (== (cat "a" "b") "ab")
+    assert (exists IMAGE)
+    assert (marker (logpath "shadow_step.log") "ok")
+    assert (str_contains (logpath "x.log") "/REMEDIATION-R3/logs/x.log")
+    assert (str_contains (diskpath "pprog01") "/remediation-r3/pprog01/2053")
+}

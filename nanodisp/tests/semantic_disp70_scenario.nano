@@ -1,0 +1,105 @@
+# Semantic disp70 scenario: NanoLang-only orchestration of the honest port.
+# std/process runs only light verification commands (no nanoc_c, no simh).
+# std/fs persists every observation in tests/results/semantic-disp70/.
+# No .be, .lst, disk, build input, simh or tmux is modified.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import append
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import mkdir_p, read
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import Output
+
+let SEM: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/disp70"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results"
+let RES2: string = (cat RES "/semantic-disp70")
+let LOG: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results"
+let LOGF: string = (cat LOG "/semantic-disp70/SCENARIO.log")
+
+fn cat(a: string, b: string) -> string {
+    return (+ a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+let BUILD: string = (cat RES2 "/bin")
+
+fn rpath(name: string) -> string {
+    return (cat RES2 (cat "/" name))
+}
+shadow rpath {
+    assert (str_contains (rpath "x") "/semantic-disp70/x")
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p RES2)
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ (+ "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (+ (+ "\nSTDOUT:\n" o.stdout)
+        (+ "\nSTDERR:\n" o.stderr)))
+    (append (rpath name) (+ text "\n"))
+    (append LOGF (+ (+ label (+ " exit=" (int_to_string o.code)))
+        "\n"))
+    (println (+ label (+ " exit=" (int_to_string o.code))))
+    return o.code
+}
+shadow step {
+    (mkdir_p RES2)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+    assert (== (write (rpath "shadow_step.log") "ok") 0)
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker (cat SEM "/disp70.nano")
+        "COMMENT-SOURCE disp70.be:1431")
+    assert (not (marker (cat SEM "/disp70.nano") "(emit_word "))
+}
+
+fn main() -> int {
+    (mkdir_p RES2)
+    (write LOGF "")
+    let nano: string = (cat SEM "/disp70.nano")
+    let report: string = (cat RES2 "/REPORT.md")
+    let exe: string = (cat BUILD "/semantic_disp70")
+    let ctext: string = (cat BUILD "/semantic_disp70_keepc.c")
+    let mut bad: int = 0
+    if (!= (step "source"
+        (cat "test -s " nano) "01_source.txt") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step "exe"
+        (cat "test -x " exe) "02_exe.txt") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step "ctext"
+        (cat "test -s " ctext) "03_ctext.txt") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step "report" (cat "test -s " report) "04_report.txt") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step "no-emitter"
+        (cat "grep -L emit_word " nano) "05_no_emitter.txt") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step "shadows"
+        (cat "grep -c '^shadow ' " nano) "06_shadows.txt") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step "comments"
+        (cat "grep -c COMMENT-SOURCE " nano) "07_comments.txt") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step "sha-source" (cat "sha256sum " nano) "08_sha.txt") 0) {
+        set bad (+ bad 1)
+    }
+    (append LOGF (cat "BAD=" (cat (int_to_string bad) "\n")))
+    assert (== bad 0)
+    return 0
+}
+shadow main {
+    assert true
+}

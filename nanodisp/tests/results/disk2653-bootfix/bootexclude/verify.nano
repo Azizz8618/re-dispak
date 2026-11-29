@@ -1,0 +1,91 @@
+# bootexclude gate verification: std/fs + std/process, shadows everywhere.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let RESULTS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/disk2653-bootfix/bootexclude"
+let BUILD: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/disk2653"
+let LOGDIR: string = (cat RESULTS "/nano")
+let LOG: string = (cat RESULTS "/NANO_VERIFY.log")
+let RUN: string = (cat RESULTS "/20261129_145921")
+let IMG: string = (cat BUILD "/2653")
+
+fn cat(a: string, b: string) -> string {
+    return (+ a b)
+}
+shadow cat {
+    assert (== (cat "A" "B") "AB")
+}
+
+fn logpath(name: string) -> string {
+    return (cat LOGDIR (cat "/" name))
+}
+shadow logpath {
+    assert (str_contains (logpath "x.log") "/disk2653-bootfix/bootexclude/nano/x.log")
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p LOGDIR)
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ (+ "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (+ (+ "\nSTDOUT:\n" o.stdout)
+        (+ "\nSTDERR:\n" o.stderr)))
+    (append (logpath name) (+ text "\n"))
+    (append LOG (+ (+ label (+ " exit=" (int_to_string o.code))) "\n"))
+    (println (+ label (+ " exit=" (int_to_string o.code))))
+    if (== o.code 0) { return 0 }
+    return 1
+}
+shadow step {
+    (mkdir_p LOGDIR)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+    assert (== (write (logpath "shadow_step.log") "ok") 0)
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker (cat RESULTS "/REPORT.md") "VERDICT")
+}
+
+fn main() -> int {
+    (mkdir_p LOGDIR)
+    (write LOG "bootexclude verification\n")
+    let mut bad: int = 0
+    set bad (+ bad (step "harness:exit-0"
+        (cat "grep -qx 0 " (cat RESULTS "/HARNESS.exit")) "cmd_exit.log"))
+    set bad (+ bad (step "image:sha"
+        (cat "sha256sum " IMG) "cmd_sha.log"))
+    set bad (+ bad (step "patch:report"
+        (cat "cat " (cat BUILD "/bootexclude_report.json"))
+        "cmd_patch.log"))
+    set bad (+ bad (step "fast:marker"
+        (cat "grep -n 'All BESM-6 tests passed.' " (cat RUN "/besm6_test.log"))
+        "cmd_fast.log"))
+    set bad (+ bad (step "os:gate-pass"
+        (cat "grep -n 'PASS=9 FAIL=0' " (cat RUN "/os_dks_local.log"))
+        "cmd_os.log"))
+    set bad (+ bad (step "dks:gate-pass"
+        (cat "grep -n 'DKS GATE PASS' " (cat RUN "/dks_smoke.log"))
+        "cmd_dks.log"))
+    if (not (marker (cat RUN "/os_dks_local.log") "PASS=9 FAIL=0")) {
+        (append LOG "MARKER-FAIL os gate\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (cat RUN "/dks_smoke.log") "DKS GATE PASS")) {
+        (append LOG "MARKER-FAIL dks gate\n")
+        set bad (+ bad 1)
+    }
+    let summary: string = (cat "SCENARIO exit=0 failed_steps="
+        (int_to_string bad))
+    (write (cat RESULTS "/NANO_VERIFY_OUTPUT.txt") (+ summary "\n"))
+    (println summary)
+    if (not (== bad 0)) { return 1 }
+    return 0
+}
+shadow main {
+    assert (== (cat "a" "b") "ab")
+    assert (str_contains (logpath "x.log") "/disk2653-bootfix/bootexclude/nano/x.log")
+}

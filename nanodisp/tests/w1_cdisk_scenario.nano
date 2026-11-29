@@ -1,0 +1,308 @@
+# NanoLang scenario for W1: NanoLang -> C text -> separate BESM-6 disk -> readback.
+# Every external command is executed through std::process, every log line
+# through std::fs.  Python and shell are used only as individual verified
+# commands invoked by this scenario, never as a replacement scenario.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let SRC: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/sources"
+let NATIVE: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/native"
+let READBACK: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/readback"
+let DISKDIR: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/disks"
+let RESULTS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/w1-cdisk"
+let DISK: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/disks/2360"
+let LOG: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/w1-cdisk/scenario.log"
+let NANOCC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let BT: string = "BESM6_PATH=/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/disks besmtool"
+
+fn log_line(line: string) -> int {
+    let rc: int = (append LOG (+ line "\n"))
+    (print (+ line "\n"))
+    return rc
+}
+shadow log_line {
+    let p: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_texts/sources/shadow_log_line.txt"
+    assert (== (write p "shadow-log") 0)
+    assert (== (read p) "shadow-log")
+}
+
+fn step(label: string, cmd: string) -> int {
+    let o = (run cmd)
+    let text: string = (+ (+ label " | exit=") (+ (int_to_string o.code)
+        (+ " | stdout=" (+ o.stdout (+ " | stderr=" o.stderr)))))
+    (log_line text)
+    return o.code
+}
+shadow step {
+    let ok = (run "true")
+    assert (== ok.code 0)
+    let bad = (run "false")
+    assert (== bad.code 1)
+}
+
+fn sha256_of(path: string) -> string {
+    let o = (run (+ "sha256sum " path))
+    return (str_substring o.stdout 0 64)
+}
+shadow sha256_of {
+    let h: string = (sha256_of "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/w1_cdisk_scenario.nano")
+    assert (== (str_length h) 64)
+}
+
+fn size_of(path: string) -> int {
+    let o = (run (+ "stat -c %s " path))
+    let n: int = (- (str_length o.stdout) 1)
+    return (string_to_int (str_substring o.stdout 0 n))
+}
+shadow size_of {
+    let n: int = (size_of "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/w1_cdisk_scenario.nano")
+    assert (> n 100)
+}
+
+fn zones_for(size: int) -> int {
+    return (/ (+ size 6143) 6144)
+}
+shadow zones_for {
+    assert (== (zones_for 1) 1)
+    assert (== (zones_for 6144) 1)
+    assert (== (zones_for 6145) 2)
+    assert (== (zones_for 12807) 3)
+    assert (== (zones_for 24888) 5)
+}
+
+fn same_hash(expected: string, actual: string) -> int {
+    if (== expected actual) {
+        return 0
+    }
+    return 1
+}
+shadow same_hash {
+    assert (== (same_hash "abc" "abc") 0)
+    assert (== (same_hash "abc" "abd") 1)
+}
+
+fn gen_c(name: string, nano: string, cfile: string, native_bin: string,
+         outbin: string, etalon: string, ref: string) -> int {
+    let cmd: string = (+ (+ NANOCC " --target c --keep-c -o ") (+ cfile (+ " " nano)))
+    if (!= (step (+ name ": target-c") cmd) 0) {
+        return 1
+    }
+    let h: string = (sha256_of cfile)
+    let sz: int = (size_of cfile)
+    (log_line (+ (+ name ": C source sha256=") (+ h (+ " bytes=" (int_to_string sz)))))
+    let nc: string = (+ (+ NANOCC " ") (+ nano (+ " -o " (+ native_bin (+ " -L " (+ SRC " -l nlstdio"))))))
+    if (!= (step (+ name ": native-compile") nc) 0) {
+        return 1
+    }
+    if (!= (step (+ name ": native-run") native_bin) 0) {
+        return 1
+    }
+    let cmp: string = (+ "cmp " (+ etalon (+ " " outbin)))
+    if (!= (step (+ name ": shadow-and-bytes") cmp) 0) {
+        return 1
+    }
+    let cmp_ref: string = (+ "cmp " (+ ref (+ " " outbin)))
+    if (!= (step (+ name ": bytes-vs-build-from-nano") cmp_ref) 0) {
+        return 1
+    }
+    (log_line (+ name ": native shadow + byte-identical PASS"))
+    return 0
+}
+shadow gen_c {
+    assert (== (zones_for 6144) 1)
+    assert (== (str_length (sha256_of "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/w1_cdisk_scenario.nano")) 64)
+}
+
+fn make_disk(nz_kachka: int, nz_vektor: int, nz_kit: int, nz_sostav: int,
+             nz_e60d: int) -> int {
+    let wipe: string = (+ "rm -f " DISK)
+    if (!= (step "disk: remove old scratch image" wipe) 0) {
+        return 1
+    }
+    let make: string = (+ "truncate -s 2113536 " DISK)
+    if (!= (step "disk: create 256-zone image" make) 0) {
+        return 1
+    }
+    let fmt: string = (+ BT " arfa-format 2360 --label=CTEXT")
+    if (!= (step "disk: arfa-format" fmt) 0) {
+        return 1
+    }
+    let a1: string = (+ (+ BT " arfa-create 2360 KACHKA --start=0030 --length=") (int_to_string nz_kachka))
+    if (!= (step "disk: arfa-create KACHKA" a1) 0) {
+        return 1
+    }
+    let a2: string = (+ (+ BT " arfa-create 2360 VEKTOR --start=0034 --length=") (int_to_string nz_vektor))
+    if (!= (step "disk: arfa-create VEKTOR" a2) 0) {
+        return 1
+    }
+    let a3: string = (+ (+ BT " arfa-create 2360 KIT --start=0041 --length=") (int_to_string nz_kit))
+    if (!= (step "disk: arfa-create KIT" a3) 0) {
+        return 1
+    }
+    let a4: string = (+ (+ BT " arfa-create 2360 SOSTAV --start=0047 --length=") (int_to_string nz_sostav))
+    if (!= (step "disk: arfa-create SOSTAV" a4) 0) {
+        return 1
+    }
+    let a5: string = (+ (+ BT " arfa-create 2360 E60D --start=0051 --length=") (int_to_string nz_e60d))
+    if (!= (step "disk: arfa-create E60D" a5) 0) {
+        return 1
+    }
+    let cat: string = (+ (+ BT " arfa 2360") (+ " > " (+ RESULTS "/arfa.catalog")))
+    if (!= (step "disk: arfa catalog result" cat) 0) {
+        return 1
+    }
+    return 0
+}
+shadow make_disk {
+    assert (> (zones_for 2113536) 0)
+}
+
+fn store_and_verify(name: string, cfile: string, start: string,
+                    nz: int, size: int, expected: string) -> int {
+    let w: string = (+ (+ BT " write 2360 --start=") (+ start (+ " --from-file=" cfile)))
+    if (!= (step (+ name ": write C text to disk") w) 0) {
+        return 1
+    }
+    let dump: string = (+ (+ READBACK "/") (+ name "_cemit.disk"))
+    let d: string = (+ (+ BT " dump 2360 --start=") (+ start (+ " --length=" (+ (int_to_string nz) (+ " --to-file=" dump)))))
+    if (!= (step (+ name ": dump from disk") d) 0) {
+        return 1
+    }
+    let trim: string = (+ (+ READBACK "/") (+ name "_cemit.trim"))
+    let redir: string = (+ dump (+ " > " trim))
+    let with_space: string = (+ " " redir)
+    let with_size: string = (+ (int_to_string size) with_space)
+    let cut: string = (+ "head -c " with_size)
+    if (!= (step (+ name ": trim zone padding") cut) 0) {
+        return 1
+    }
+    let cmp: string = (+ "cmp " (+ cfile (+ " " trim)))
+    if (!= (step (+ name ": byte compare") cmp) 0) {
+        return 1
+    }
+    let actual: string = (sha256_of trim)
+    if (!= (same_hash expected actual) 0) {
+        let why: string = (+ expected (+ " vs " actual))
+        (log_line (+ name (+ ": BLOCKED hash mismatch " why)))
+        return 1
+    }
+    let v: string = (+ (+ BT " view 2360 --start=") (+ start " --length=1 --encoding=k"))
+    if (!= (step (+ name ": view from disk") v) 0) {
+        return 1
+    }
+    (log_line (+ (+ name ": PASS sha256=") (+ actual " byte-identical readback")))
+    return 0
+}
+shadow store_and_verify {
+    assert (== (same_hash "aa" "aa") 0)
+}
+
+fn main() -> int {
+    let mut made: int = (mkdir_p NATIVE)
+    set made (mkdir_p READBACK)
+    set made (mkdir_p DISKDIR)
+    set made (mkdir_p RESULTS)
+    (log_line (+ "directory setup rc=" (int_to_string made)))
+    (write LOG "W1 C-text disk scenario: NanoLang orchestration\n")
+
+    let k_c: string = (+ NATIVE "/kachka_cemit")
+    let v_c: string = (+ NATIVE "/vektor_cemit")
+    let kit_c: string = (+ NATIVE "/kit_cemit")
+    let s_c: string = (+ NATIVE "/sostav_cemit")
+    let e_c: string = (+ NATIVE "/e60d_cemit")
+    let k_nano: string = (+ SRC "/kachka_emit_c.nano")
+    let v_nano: string = (+ SRC "/vektor_emit_c.nano")
+    let kit_nano: string = (+ SRC "/kit_emit_c.nano")
+    let s_nano: string = (+ SRC "/sostav_emit_c.nano")
+    let e_nano: string = (+ SRC "/e60d_emit_c.nano")
+    let k_etalon: string = (+ ROOT "/build/kachka.etalon.bin")
+    let v_etalon: string = (+ ROOT "/build/vektor.etalon.bin")
+    let kit_etalon: string = (+ ROOT "/build/kit.etalon.bin")
+    let s_etalon: string = (+ ROOT "/build/sostav.etalon.bin")
+    let e_etalon: string = (+ ROOT "/build/e60d.etalon.bin")
+    let k_ref: string = (+ ROOT "/build/kachka.from_nano.bin")
+    let v_ref: string = (+ ROOT "/build/vektor.from_nano.bin")
+    let kit_ref: string = (+ ROOT "/build/kit.from_nano.bin")
+    let s_ref: string = (+ ROOT "/build/sostav.from_nano.bin")
+    let e_ref: string = (+ ROOT "/build/e60d.from_nano.bin")
+    let k_bin: string = (+ NATIVE "/kachka.from_nano.bin")
+    let v_bin: string = (+ NATIVE "/vektor.from_nano.bin")
+    let kit_bin: string = (+ NATIVE "/kit.from_nano.bin")
+    let s_bin: string = (+ NATIVE "/sostav.from_nano.bin")
+    let e_bin: string = (+ NATIVE "/e60d.from_nano.bin")
+
+    let k_sha: string = "37dd56fed35c7a96bf4180301142282d5153301f3762fbdc04b1837b1c23e479"
+    let v_sha: string = "978ca972305f4d9751438ef10fed1f4c2328252156be0f9655ff0241dd74de82"
+    let kit_sha: string = "2f47774b18c4f808db34cba65ebcc1c40d95af69c29de7b4769ccac257572a71"
+    let s_sha: string = "e9afac15325cea7f006cdcc49054ce92c2e59e05c8433cb7a7294326abc8ac90"
+    let e_sha: string = "869d9841ca9c10f6ae45417f2f6840968ff3ad90d19939f693e09881626730ab"
+
+    if (!= (gen_c "kachka" k_nano k_c (+ NATIVE "/kachka_emit") k_bin k_etalon k_ref) 0) {
+        (log_line "RESULT: BLOCKED (kachka C generation)")
+        return 1
+    }
+    if (!= (gen_c "vektor" v_nano v_c (+ NATIVE "/vektor_emit") v_bin v_etalon v_ref) 0) {
+        (log_line "RESULT: BLOCKED (vektor C generation)")
+        return 1
+    }
+    if (!= (gen_c "kit" kit_nano kit_c (+ NATIVE "/kit_emit") kit_bin kit_etalon kit_ref) 0) {
+        (log_line "RESULT: BLOCKED (kit C generation)")
+        return 1
+    }
+    if (!= (gen_c "sostav" s_nano s_c (+ NATIVE "/sostav_emit") s_bin s_etalon s_ref) 0) {
+        (log_line "RESULT: BLOCKED (sostav C generation)")
+        return 1
+    }
+    if (!= (gen_c "e60d" e_nano e_c (+ NATIVE "/e60d_emit") e_bin e_etalon e_ref) 0) {
+        (log_line "RESULT: BLOCKED (e60d C generation)")
+        return 1
+    }
+
+    let k_size: int = (size_of k_c)
+    let v_size: int = (size_of v_c)
+    let kit_size: int = (size_of kit_c)
+    let s_size: int = (size_of s_c)
+    let e_size: int = (size_of e_c)
+    let k_nz: int = (zones_for k_size)
+    let v_nz: int = (zones_for v_size)
+    let kit_nz: int = (zones_for kit_size)
+    let s_nz: int = (zones_for s_size)
+    let e_nz: int = (zones_for e_size)
+    let z1: string = (+ (+ "disk zones: kachka=" (int_to_string k_nz))
+        (+ (+ " vektor=" (int_to_string v_nz)) (+ " kit=" (int_to_string kit_nz))))
+    let z2: string = (+ (+ " sostav=" (int_to_string s_nz)) (+ " e60d=" (int_to_string e_nz)))
+    (log_line (+ z1 z2))
+    if (!= (make_disk k_nz v_nz kit_nz s_nz e_nz) 0) {
+        (log_line "RESULT: BLOCKED (disk setup)")
+        return 1
+    }
+
+    if (!= (store_and_verify "kachka" k_c "0030" k_nz k_size k_sha) 0) {
+        (log_line "RESULT: BLOCKED (kachka readback)")
+        return 1
+    }
+    if (!= (store_and_verify "vektor" v_c "0034" v_nz v_size v_sha) 0) {
+        (log_line "RESULT: BLOCKED (vektor readback)")
+        return 1
+    }
+    if (!= (store_and_verify "kit" kit_c "0041" kit_nz kit_size kit_sha) 0) {
+        (log_line "RESULT: BLOCKED (kit readback)")
+        return 1
+    }
+    if (!= (store_and_verify "sostav" s_c "0047" s_nz s_size s_sha) 0) {
+        (log_line "RESULT: BLOCKED (sostav readback)")
+        return 1
+    }
+    if (!= (store_and_verify "e60d" e_c "0051" e_nz e_size e_sha) 0) {
+        (log_line "RESULT: BLOCKED (e60d readback)")
+        return 1
+    }
+    (log_line "RESULT: PASS - all 5 C texts written to disk 2360 and read back byte-identically")
+    return 0
+}
+shadow main {
+    assert (== (zones_for 12807) 3)
+    assert (== (same_hash "x" "x") 0)
+}

@@ -1,0 +1,411 @@
+# w2b_scenario.nano -- NanoLang-only orchestration for W2b (ЕСУВВК, БЕНСОН).
+#
+# Both modules have no зонгп in rvs.src, so there is no etalon zone dump and
+# no byte gate.  The gate here is N3: every .lst line that defines an object
+# word is compared with the emitted 48-bit word.  A module can only become
+# LST-IDENTICAL / UNVERIFIED-BY-DISK, never BYTE-IDENTICAL.
+#
+# Orchestration is NanoLang: std/process runs each verified command and
+# std/fs writes every log, fixture and verdict.  Python is used only as the
+# individual N2 library call, the bin-to-text adapter and the proven
+# make_c_variant.py helper (read-only from build/c_texts/sources).
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let RESULTS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/w2b"
+let BUILD: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build"
+let RVS: string = "/home/azizz/Yandex.Disk/re-dispak/rvs.src"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let GENHELP: string = RESULTS + "/gen_w2b.py"
+let MAKER: string = BUILD + "/c_texts/sources/make_c_variant.py"
+
+let MOD_NAMES: array<string> = ["esuvvk", "benson"]
+let MOD_WORDS: array<int> = [68, 202]
+let KNOWN_SHA_RVS: string = "1c6e8a31c53dc3fa7c067cb11915bb0d8e52f5055f32bb093957e3424a9305e1"
+
+struct Step {
+    code: int,
+    so: string,
+    se: string
+}
+
+struct N3Row {
+    gen: string,
+    idx: int,
+    slot: string,
+    expected: string,
+    status: string,
+    cmd: string,
+    per: string,
+    n2ref: string
+}
+
+struct N3Result {
+    total: int,
+    matched: int,
+    hyphen: int,
+    desync: int,
+    evidence: string,
+    hyphen_ev: string,
+    desync_ev: string
+}
+
+struct ModRun {
+    log: string,
+    stage_ok: int
+}
+
+# ------------------------------------------------------------------ helpers
+
+fn append_log(log: string, text: string) -> string {
+    return log + text + "\n"
+}
+shadow append_log {
+    assert (== (append_log "" "a") "a\n")
+    assert (== (append_log "a\n" "b") "a\nb\n")
+}
+
+fn step(command: string) -> Step {
+    let o = (run command)
+    return Step { code: o.code, so: o.stdout, se: o.stderr }
+}
+shadow step {
+    let ok: Step = (step "true")
+    assert (== ok.code 0)
+    let bad: Step = (step "false")
+    assert (== bad.code 1)
+}
+
+fn sha256_of(path: string) -> string {
+    let o: Step = (step "sha256sum " + path)
+    return (str_substring o.so 0 64)
+}
+shadow sha256_of {
+    assert (== (sha256_of RVS) KNOWN_SHA_RVS)
+}
+
+fn octal_digit(ch: int) -> int {
+    if (and (>= ch 48) (<= ch 55)) { return (- ch 48) }
+    return -1
+}
+shadow octal_digit {
+    assert (== (octal_digit 48) 0)
+    assert (== (octal_digit 55) 7)
+    assert (== (octal_digit 65) -1)
+}
+
+fn octal_to_int(text: string) -> int {
+    let n: int = (str_length text)
+    let mut value: int = 0
+    let mut i: int = 0
+    while (< i n) {
+        let d: int = (octal_digit (char_at text i))
+        if (< d 0) { return -1 }
+        set value (+ (* value 8) d)
+        set i (+ i 1)
+    }
+    return value
+}
+shadow octal_to_int {
+    assert (== (octal_to_int "0") 0)
+    assert (== (octal_to_int "7777777777777777") 281474976710655)
+    assert (== (octal_to_int "08") -1)
+}
+
+fn field_at(line: string, wanted: int) -> string {
+    let n: int = (str_length line)
+    let mut start: int = 0
+    let mut field: int = 0
+    let mut i: int = 0
+    while (< i n) {
+        if (== (char_at line i) 9) {
+            if (== field wanted) {
+                return (str_substring line start (- i start))
+            }
+            set field (+ field 1)
+            set start (+ i 1)
+        }
+        set i (+ i 1)
+    }
+    if (== field wanted) {
+        return (str_substring line start (- n start))
+    }
+    return ""
+}
+shadow field_at {
+    assert (== (field_at "0032\t12\tL\tUNRECOGNIZED\tFAIL\t07-000 0016\t+ 0021\t0013-" 3) "UNRECOGNIZED")
+    assert (== (field_at "0032\t12\tL\tUNRECOGNIZED\tFAIL\t07-000 0016\t+ 0021\t0013-" 7) "0013-")
+}
+
+fn parse_words(text: string) -> array<int> {
+    let mut out: array<int> = []
+    let mut line: string = ""
+    let n: int = (str_length text)
+    let mut i: int = 0
+    while (< i n) {
+        let ch: int = (char_at text i)
+        if (== ch 10) {
+            if (and (> (str_length line) 0) (!= (char_at line 0) 35)) {
+                set out (array_push out (octal_to_int (field_at line 1)))
+            }
+            set line ""
+        } else {
+            set line (str_concat line (string_from_char ch))
+        }
+        set i (+ i 1)
+    }
+    return out
+}
+shadow parse_words {
+    let w: array<int> = (parse_words "# idx\tword\n0000\t0000000000000001\n0001\t0000000000000002\n")
+    assert (== (array_length w) 2)
+    assert (== (at w 0) 1)
+    assert (== (at w 1) 2)
+}
+
+fn parse_n3(text: string) -> array<N3Row> {
+    let mut out: array<N3Row> = []
+    let mut line: string = ""
+    let n: int = (str_length text)
+    let mut i: int = 0
+    while (< i n) {
+        let ch: int = (char_at text i)
+        if (== ch 10) {
+            if (and (> (str_length line) 0) (!= (str_substring line 0 3) "GEN")) {
+                let row: N3Row = N3Row {
+                    gen: (field_at line 0),
+                    idx: (string_to_int (field_at line 1)),
+                    slot: (field_at line 2),
+                    expected: (field_at line 3),
+                    status: (field_at line 4),
+                    cmd: (field_at line 5),
+                    per: (field_at line 6),
+                    n2ref: (field_at line 7)
+                }
+                set out (array_push out row)
+            }
+            set line ""
+        } else {
+            set line (str_concat line (string_from_char ch))
+        }
+        set i (+ i 1)
+    }
+    return out
+}
+shadow parse_n3 {
+    let rows: array<N3Row> = (parse_n3 "GEN\tIDX\n0032\t12\tL\tUNRECOGNIZED\tFAIL\t07-000 0016\t+ 0021\t0013-\n")
+    assert (== (array_length rows) 1)
+    assert (== (at rows 0).gen "0032")
+    assert (== (at rows 0).expected "UNRECOGNIZED")
+    assert (== (at rows 0).cmd "07-000 0016")
+}
+
+fn half_of(word: int, slot: string) -> int {
+    if (str_equals slot "F") { return word }
+    if (str_equals slot "L") { return (/ word 16777216) }
+    if (str_equals slot "R") { return (% word 16777216) }
+    return word
+}
+shadow half_of {
+    assert (== (half_of 20015998343868 "L") 1193046)
+    assert (== (half_of 20015998343868 "R") 7903932)
+}
+
+fn n3_compare(rows: array<N3Row>, words: array<int>) -> N3Result {
+    let mut matched: int = 0
+    let mut hyphen: int = 0
+    let mut desync: int = 0
+    let mut evidence: string = ""
+    let mut hyphen_ev: string = ""
+    let mut desync_ev: string = ""
+    let mut i: int = 0
+    while (< i (array_length rows)) {
+        let row: N3Row = (at rows i)
+        let word: int = (at words row.idx)
+        let got: int = (half_of word row.slot)
+        let mut want: int = -1
+        if (!= row.expected "UNRECOGNIZED") {
+            if (!= row.expected "UNRESOLVED") {
+                set want (octal_to_int row.expected)
+            }
+        }
+        let mut ok: int = 0
+        if (str_equals row.slot "Z") {
+            if (== word 0) { set ok 1 }
+        } else {
+            if (== got want) { set ok 1 }
+        }
+        if (== ok 1) {
+            set matched (+ matched 1)
+        } else {
+            let mut cause: string = "CURSOR-DESYNC"
+            if (or (== row.expected "UNRECOGNIZED") (== row.expected "UNRESOLVED")) {
+                set cause "HYPHEN-CMD"
+                set hyphen (+ hyphen 1)
+            } else {
+                set desync (+ desync 1)
+            }
+            let line: string = ("FAIL " + cause + " GEN " + (+ "" row.gen)
+                + " IDX " + (int_to_string row.idx) + " SLOT " + (+ "" row.slot)
+                + " EXPECTED " + (+ "" row.expected) + " ACTUAL " + (int_to_string got)
+                + " CMD [" + (+ "" row.cmd) + "] PER [" + (+ "" row.per) + "] N2REF "
+                + (+ "" row.n2ref) + "\n")
+            set evidence (evidence + line)
+            if (str_equals cause "HYPHEN-CMD") {
+                set hyphen_ev (hyphen_ev + line)
+            } else {
+                set desync_ev (desync_ev + line)
+            }
+        }
+        set i (+ i 1)
+    }
+    return N3Result {
+        total: (array_length rows),
+        matched: matched,
+        hyphen: hyphen,
+        desync: desync,
+        evidence: evidence,
+        hyphen_ev: hyphen_ev,
+        desync_ev: desync_ev
+    }
+}
+shadow n3_compare {
+    let rows: array<N3Row> = (parse_n3 "GEN\tIDX\n0032\t0\tL\t00000001\tPROVED\t00 000 0001\t\t0000L\n0033\t1\tL\tUNRECOGNIZED\tFAIL\t07-000 0016\t+ 0021\t0001-\n")
+    let words: array<int> = [16777216, 0]
+    let r: N3Result = (n3_compare rows words)
+    assert (== r.total 2)
+    assert (== r.matched 1)
+    assert (== r.hyphen 1)
+    assert (== r.desync 0)
+    assert (str_contains r.evidence "HYPHEN-CMD")
+    assert (str_contains r.hyphen_ev "HYPHEN-CMD")
+}
+
+# ------------------------------------------------------------------ scenario
+
+fn stage_fail(name: string, stage: string, code: int, log_in: string) -> ModRun {
+    let log: string = (append_log log_in (name + " STAGE " + stage
+        + " EXIT " + (int_to_string code)))
+    (write RESULTS + "/" + name + ".verdict.txt"
+        name + " STATUS FAIL STAGE " + stage + " EXIT " + (int_to_string code))
+    return ModRun { log: log, stage_ok: 0 }
+}
+shadow stage_fail {
+    assert (== (str_length "STAGE") 5)
+}
+
+fn run_module(i: int, log_in: string) -> ModRun {
+    let mut log: string = log_in
+    let name: string = (at MOD_NAMES i)
+    let count: int = (at MOD_WORDS i)
+    let nano: string = ND + "/tests/" + name + "_emit.nano"
+    let bin: string = BUILD + "/" + name + ".from_nano.bin"
+    let exe: string = RESULTS + "/" + name + "_emit"
+    let n3: string = RESULTS + "/" + name + ".n3.tsv"
+    let actual: string = RESULTS + "/" + name + ".actual.words"
+    let cdir: string = BUILD + "/w2_c_stage/" + name
+    let cvar: string = cdir + "/" + name + "_emit_c.nano"
+    let cfile: string = cdir + "/" + name + "_emit.c"
+
+    (mkdir_p cdir)
+
+    let gen: Step = (step "python3 " + GENHELP)
+    set log (append_log log (name + " N2 GENERATE EXIT " + (int_to_string gen.code)))
+    if (!= gen.code 0) { return (stage_fail name "generate" gen.code log) }
+
+    let cc: Step = (step NANOC + " " + nano + " -o " + exe)
+    set log (append_log log (name + " NANOC NATIVE EXIT " + (int_to_string cc.code)))
+    if (!= cc.code 0) { return (stage_fail name "nanoc-native" cc.code log) }
+
+    let ran: Step = (step exe)
+    set log (append_log log (name + " NATIVE RUN EXIT " + (int_to_string ran.code)))
+    if (!= ran.code 0) { return (stage_fail name "native-run" ran.code log) }
+
+    let conv: Step = (step "python3 " + GENHELP + " --actual " + name)
+    set log (append_log log (name + " BIN TO TEXT EXIT " + (int_to_string conv.code)))
+    if (!= conv.code 0) { return (stage_fail name "bin-to-text" conv.code log) }
+
+    let cvar_step: Step = (step "python3 " + MAKER + " --mod " + name
+        + " --nano " + nano + " --out " + cvar + " --out-path " + bin)
+    set log (append_log log (name + " C VARIANT EXIT " + (int_to_string cvar_step.code)))
+    if (!= cvar_step.code 0) { return (stage_fail name "c-variant" cvar_step.code log) }
+
+    let ctarget: Step = (step NANOC + " --target c --keep-c -o " + cfile + " " + cvar)
+    set log (append_log log (name + " NANOC TARGET-C EXIT " + (int_to_string ctarget.code)))
+    if (!= ctarget.code 0) { return (stage_fail name "nanoc-target-c" ctarget.code log) }
+
+    if (not (exists cfile)) { return (stage_fail name "c-file-missing" 1 log) }
+    let csha: string = (sha256_of cfile)
+    (write RESULTS + "/" + name + ".c.sha256.txt" csha + "  " + cfile + "\n")
+    set log (append_log log (name + " C SHA256 " + csha))
+
+    let rows: array<N3Row> = (parse_n3 (read n3))
+    let words: array<int> = (parse_words (read actual))
+    if (!= (array_length words) count) {
+        set log (append_log log (name + " WORDS FIXTURE EXPECTED "
+            + (int_to_string count) + " GOT " + (int_to_string (array_length words))))
+        return (stage_fail name "words-fixture" 1 log)
+    }
+    let result: N3Result = (n3_compare rows words)
+    (mkdir_p RESULTS + "/clusters")
+    (write RESULTS + "/" + name + ".n3.fail.txt" (+ "" result.evidence))
+    (write RESULTS + "/clusters/" + name + "_HYPHEN-CMD.txt"
+        name + " FAIL CLUSTER HYPHEN-CMD ROWS " + (int_to_string result.hyphen) + "\n"
+        + (+ "" result.hyphen_ev))
+    (write RESULTS + "/clusters/" + name + "_CURSOR-DESYNC.txt"
+        name + " FAIL CLUSTER CURSOR-DESYNC ROWS " + (int_to_string result.desync) + "\n"
+        + (+ "" result.desync_ev))
+
+    let mut status: string = "LST-NONIDENTICAL"
+    if (and (== result.hyphen 0) (== result.desync 0)) {
+        set status "LST-IDENTICAL"
+    }
+    let verdict: string = name + " STATUS " + status
+        + " WORDS " + (int_to_string count)
+        + " LINES " + (int_to_string result.total)
+        + " MATCHED " + (int_to_string result.matched)
+        + " HYPHEN_ROWS " + (int_to_string result.hyphen)
+        + " DESYNC_ROWS " + (int_to_string result.desync)
+        + " UNVERIFIED-BY-DISK BYTE-IDENTICAL=NO C_SHA256 " + csha
+    (write RESULTS + "/" + name + ".verdict.txt" verdict + "\n")
+    set log (append_log log (name + " " + verdict))
+    return ModRun { log: log, stage_ok: 1 }
+}
+shadow run_module {
+    assert (== (array_length MOD_NAMES) 2)
+    assert (== (at MOD_NAMES 0) "esuvvk")
+    assert (== (at MOD_NAMES 1) "benson")
+    assert (== (at MOD_WORDS 0) 68)
+    assert (== (at MOD_WORDS 1) 202)
+}
+
+fn main() -> int {
+    (mkdir_p RESULTS)
+    let log: string = "W2b NanoLang scenario: N3 gate, no зонгп, no byte claim\n"
+    let r0: ModRun = (run_module 0 log)
+    let r1: ModRun = (run_module 1 (+ "" r0.log))
+    (write RESULTS + "/SCENARIO.log" (+ "" r1.log))
+
+    let mut summary: string = "SCENARIO SUMMARY (NanoLang, W2b)\n"
+    let mut stage_ok: int = 0
+    if (and (== r0.stage_ok 1) (== r1.stage_ok 1)) { set stage_ok 1 }
+    let mut i: int = 0
+    while (< i 2) {
+        let name: string = (at MOD_NAMES i)
+        set summary (summary + (read RESULTS + "/" + name + ".verdict.txt"))
+        set i (+ i 1)
+    }
+    set summary (summary + "STAGE_OK " + (int_to_string stage_ok) + "\n")
+    (write RESULTS + "/SCENARIO_SUMMARY.txt" summary)
+    (println summary)
+    if (== stage_ok 0) { return 1 }
+    return 0
+}
+shadow main {
+    assert (== (octal_to_int "00104") 68)
+    assert (== (octal_to_int "00312") 202)
+    assert (== (str_length KNOWN_SHA_RVS) 64)
+}

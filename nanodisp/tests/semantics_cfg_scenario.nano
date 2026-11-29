@@ -1,0 +1,94 @@
+# semantics_cfg_scenario.nano -- R1/D1/D3/D5 gate for disp70 CFG translation.
+# std/fs + std/process only; no disks, no simh, no foreign semantic module.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, mkdir_p, read, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import Output
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let RES: string = (cat ND "/tests/results/semantics-cfg/disp70")
+let LOG: string = (cat RES "/SCENARIO.log")
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn step(label: string, cmd: string) -> int {
+    (mkdir_p RES)
+    let o: Output = (run cmd)
+    let text: string = (cat (cat (cat (cat "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (cat (cat "\nSTDOUT:\n" o.stdout)
+        (cat "\nSTDERR:\n" o.stderr)))
+    (append (cat RES "/SCENARIO_STEPS.log") (cat text "\n"))
+    (append LOG (cat (cat (cat label " exit=") (int_to_string o.code)) "\n"))
+    return o.code
+}
+shadow step {
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn has(s: string, needle: string) -> bool {
+    return (str_contains s needle)
+}
+shadow has {
+    assert (has "abc" "b")
+    assert (not (has "abc" "z"))
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    (write LOG "semantics CFG scenario\n")
+    let mut bad: int = 0
+    let gen: string = (cat "python3 " (cat ND "/tools/gen_cfg_semantic.py"))
+    if (!= (step "generate" gen) 0) { set bad (+ bad 1) }
+    let nano: string = (cat ND "/semantic/disp70/disp70.nano")
+    let trace_nano: string = (cat ND "/semantic/disp70/disp70_trace.nano")
+    let mut c1: string = "bash -c 'ulimit -v 2000000; cd "
+    set c1 (cat c1 ND)
+    set c1 (cat c1 " && /home/azizz/Yandex.Disk/nanolang/bin/nanoc_c ")
+    set c1 (cat c1 "semantic/disp70/disp70.nano -o ")
+    set c1 (cat c1 "/tmp/.private/azizz/opencode/cfg_disp70'")
+    if (!= (step "compile_disp70" c1) 0) { set bad (+ bad 1) }
+    let mut c2: string = "bash -c 'ulimit -v 2000000; cd "
+    set c2 (cat c2 ND)
+    set c2 (cat c2 " && /home/azizz/Yandex.Disk/nanolang/bin/nanoc_c ")
+    set c2 (cat c2 "semantic/disp70/disp70_trace.nano -o ")
+    set c2 (cat c2 "/tmp/.private/azizz/opencode/cfg_disp70_trace'")
+    if (!= (step "compile_trace" c2) 0) { set bad (+ bad 1) }
+    if (!= (step "run_disp70" "/tmp/.private/azizz/opencode/cfg_disp70") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step "run_trace" "/tmp/.private/azizz/opencode/cfg_disp70_trace") 0) {
+        set bad (+ bad 1)
+    }
+    let diff_cmd: string = (cat "diff " (cat (cat RES "/trace.tsv ")
+        (cat RES "/trace.expected.tsv")))
+    if (!= (step "trace_diff" diff_cmd) 0) { set bad (+ bad 1) }
+    let pc_cmd: string = (cat "bash -c \"grep -c 'while (and (== G_PC' "
+        (cat nano " | grep -qx 0\""))
+    if (!= (step "pc_dispatch_count" pc_cmd) 0) { set bad (+ bad 1) }
+    let at_cmd: string = (cat "bash -c \"grep -c 'assert true' "
+        (cat nano " | grep -qx 0\""))
+    if (!= (step "assert_true_count" at_cmd) 0) { set bad (+ bad 1) }
+    let cov: string = (read (cat RES "/coverage.tsv"))
+    if (not (has cov "labels\t216\t216\t0.90\tPASS")) { set bad (+ bad 1) }
+    if (not (has cov "branch_targets\t170\t170\t1.00\tPASS")) { set bad (+ bad 1) }
+    let traces: string = (read (cat RES "/trace.tsv"))
+    if (not (has traces "1431")) { set bad (+ bad 1) }
+    if (not (has traces "2134")) { set bad (+ bad 1) }
+    if (not (has traces "2386")) { set bad (+ bad 1) }
+    let mut sha_cmd: string = "sha256sum "
+    set sha_cmd (cat sha_cmd (cat ND "/tools/gen_cfg_semantic.py "))
+    set sha_cmd (cat sha_cmd (cat nano (cat " " (cat trace_nano " "))))
+    set sha_cmd (cat sha_cmd (cat RES "/coverage.tsv "))
+    set sha_cmd (cat sha_cmd (cat RES "/trace.tsv "))
+    set sha_cmd (cat sha_cmd (cat ND "/tests/semantics_cfg_scenario.nano "))
+    set sha_cmd (cat sha_cmd (cat RES "/REPORT.md"))
+    if (!= (step "sha" sha_cmd) 0) { set bad (+ bad 1) }
+    (append LOG (cat "BAD=" (cat (int_to_string bad) "\n")))
+    return bad
+}
+shadow main {
+    assert (== (array_length (str_split "a,b" ",")) 2)
+}

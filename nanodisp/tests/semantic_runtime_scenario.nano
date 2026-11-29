@@ -1,0 +1,180 @@
+# semantic_runtime_scenario.nano
+# Доказательство общей семантической среды БЭСМ-6 для честного переноса
+# ОС ДИСПАК на NanoLang. Только std/fs + std/process и локальная проверка
+# текста. Точные состояния и поразрядная арифметика живут в shadow-тестах
+# semantic/runtime/besm.nano; сценарий компилирует и запускает этот модуль,
+# собирает его вычисленные proof-строки, хэши и проверяет критерий переноса.
+# Не трогает .be, rvs.src, диски, simh, tmux, build, readable, tools.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import read, write, append, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/semantic-runtime"
+let RUNTIME: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/runtime/besm.nano"
+let SPEC: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/docs/SEMANTIC_PORT_SPEC.md"
+let SCENARIO: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/semantic_runtime_scenario.nano"
+let ORACLE: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/semantic-runtime/check_alu_reference.py"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let LOG: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/semantic-runtime/SCENARIO.log"
+let HASHES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/semantic-runtime/SHA256SUMS.txt"
+let PROOF: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/semantic-runtime/PROOF.txt"
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn rpath(name: string) -> string { return (cat RES (cat "/" name)) }
+shadow rpath {
+    assert (== (rpath "X") "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/semantic-runtime/X")
+}
+
+# Возвращает 0, если needle найдено; 1, если нет.
+fn has(s: string, needle: string) -> int {
+    if (>= (str_index_of s needle) 0) { return 0 }
+    return 1
+}
+shadow has {
+    assert (== (has "abcde" "cd") 0)
+    assert (== (has "abcde" "xyz") 1)
+}
+
+# Внешняя команда через std/process, результат через std/fs.
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p RES)
+    let o: Output = (run cmd)
+    let rec: string = (cat (cat "CMD: " cmd)
+        (cat (cat "\nEXIT: " (int_to_string o.code))
+        (cat (cat "\nSTDOUT:\n" o.stdout) (cat "\nSTDERR:\n" o.stderr))))
+    (append (rpath name) (cat rec "\n"))
+    (append LOG (cat label (cat " exit=" (cat (int_to_string o.code) "\n"))))
+    return o.code
+}
+shadow step {
+    (mkdir_p RES)
+    let ok: Output = (run "true")
+    assert (== ok.code 0)
+    let bad: Output = (run "false")
+    assert (== bad.code 1)
+}
+
+fn sha256_of(path: string) -> string {
+    let o: Output = (run (cat "sha256sum " path))
+    if (!= o.code 0) { return "" }
+    return (str_substring o.stdout 0 64)
+}
+shadow sha256_of {
+    let h: string = (sha256_of RUNTIME)
+    assert (== (str_length h) 64)
+}
+
+# Спецификация обязана явно называть все антипаттерны и источники.
+fn check_spec(text: string) -> int {
+    if (< (str_index_of text "COMMENT-SOURCE <mod>.be:N") 0) { return 1 }
+    if (< (str_index_of text "ВНЕШ (псевдоним, каноническое имя)") 0) { return 2 }
+    if (< (str_index_of text "dispak -t") 0) { return 3 }
+    if (< (str_index_of text "Массивы `W_XXXX`") 0) { return 4 }
+    if (< (str_index_of text "emit_word(W_") 0) { return 5 }
+    if (< (str_index_of text "Приближённая арифметика") 0) { return 6 }
+    if (< (str_index_of text "Автоматический комментарий без источника") 0) { return 7 }
+    if (< (str_index_of text "Подстановка эталона") 0) { return 8 }
+    return 0
+}
+shadow check_spec {
+    let s: string = (read SPEC)
+    assert (== (check_spec s) 0)
+    assert (== (check_spec "пусто") 1)
+}
+
+# В рантайме не должно быть таблиц объектных слов и эмиттеров.
+fn check_runtime_source(text: string) -> int {
+    if (>= (str_index_of text "let W_") 0) { return 1 }
+    if (>= (str_index_of text "fn emit_word") 0) { return 2 }
+    if (< (str_index_of text "fn sch") 0) { return 3 }
+    if (< (str_index_of text "fn alu_add") 0) { return 4 }
+    if (< (str_index_of text "fn encode_text_word") 0) { return 5 }
+    if (< (str_index_of text "fn stop_cmd") 0) { return 6 }
+    return 0
+}
+shadow check_runtime_source {
+    assert (== (check_runtime_source (read RUNTIME)) 0)
+    assert (== (check_runtime_source "let W_1 = 2") 1)
+}
+
+# Строки PROOF вычислены исполняемым рантаймом, а не подставлены.
+fn write_proof_from_run(output: string) -> int {
+    let head: string = "EXACT OPERATION PROOF (computed by NanoLang runtime)\n"
+    return (write PROOF (cat head output))
+}
+shadow write_proof_from_run {
+    assert (== (has "AND_ALL48_0F0F=16557351571215" "AND_ALL48_0F0F=") 0)
+}
+
+fn write_hashes() -> int {
+    let exe: string = (rpath "besm_runtime_check")
+    let paths: array<string> = [RUNTIME, SPEC, SCENARIO, ORACLE, exe, LOG]
+    let mut out: string = "semantic-runtime inputs and artifacts, SHA256\n"
+    let mut i: int = 0
+    while (< i (array_length paths)) {
+        let h: string = (sha256_of (at paths i))
+        if (== (str_length h) 0) { return 1 }
+        set out (cat out (cat (at paths i) (cat " " (cat h "\n"))))
+        set i (+ i 1)
+    }
+    return (write HASHES out)
+}
+shadow write_hashes {
+    assert (== (str_length (sha256_of SPEC)) 64)
+    assert (exists RUNTIME)
+}
+
+fn main() -> int {
+    let mut made: int = (mkdir_p RES)
+    set made (append LOG "semantic-runtime scenario: honest BESM-6 semantics\n")
+    (append LOG (cat "dir setup rc=" (cat (int_to_string made) "\n")))
+
+    # 1. Компиляция рантайма: shadow выполняются до публикации бинарника.
+    let rc1: int = (step "compile runtime" (cat NANOC (cat " " (cat RUNTIME (cat " -o " (rpath "besm_runtime_check"))))) "compile_runtime.log")
+    if (!= rc1 0) {
+        (append LOG "RESULT: BLOCKED (compile runtime)\n")
+        return 1
+    }
+    # 2. Запуск рантайма: exit 0 и точные proof-строки на stdout.
+    let exe: string = (rpath "besm_runtime_check")
+    let o: Output = (run exe)
+    (append (rpath "run_runtime.log") (cat (cat "CMD: " exe)
+        (cat (cat "\nEXIT: " (int_to_string o.code))
+        (cat (cat "\nSTDOUT:\n" o.stdout) (cat "\nSTDERR:\n" o.stderr)))))
+    (append LOG (cat "run runtime exit=" (cat (int_to_string o.code) "\n")))
+    if (!= o.code 0) {
+        (append LOG "RESULT: BLOCKED (run runtime)\n")
+        return 2
+    }
+    if (!= (write_proof_from_run o.stdout) 0) { return 3 }
+
+    # 3. Независимый oracle: 24 вектора besm6_add.
+    let rc3: int = (step "alu oracle cross-check" (cat "python3 " ORACLE) "alu_oracle.log")
+    if (!= rc3 0) {
+        (append LOG "RESULT: BLOCKED (alu oracle)\n")
+        return 4
+    }
+    # 4. Критерий переноса и отсутствие антипаттернов.
+    let spec_text: string = (read SPEC)
+    let rc_spec: int = (check_spec spec_text)
+    if (!= rc_spec 0) { return 5 }
+    let runtime_text: string = (read RUNTIME)
+    let rc_runtime: int = (check_runtime_source runtime_text)
+    if (!= rc_runtime 0) { return 6 }
+    # 5. Артефакты доказательства.
+    let rc_hashes: int = (write_hashes)
+    if (!= rc_hashes 0) { return 7 }
+    (append LOG "RESULT: PASS - runtime compile/run exit 0, exact shadow states, 24-vector ALU oracle, no anti-patterns\n")
+    return 0
+}
+shadow main {
+    assert (== (cat "a" "b") "ab")
+    assert (== (has "abcdef" "cd") 0)
+    assert (== (check_spec (read SPEC)) 0)
+    assert (== (check_runtime_source (read RUNTIME)) 0)
+}

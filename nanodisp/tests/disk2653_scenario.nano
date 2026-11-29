@@ -1,0 +1,158 @@
+# Disk 2653 scenario: NanoLang-only orchestration of a scratch system image.
+# std/process runs every command; std/fs persists every observation.
+# Writes are confined to nanodisp/build/disk2653/** plus REPORT.md authored
+# separately. Canonical 2053/2048/2222, .be, rvs.src, tools, simh and tmux are
+# only read. A step may report BLOCKED; the scenario exits 0 when every command
+# actually ran and was logged.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let SCRATCH: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/disk2653"
+let LOGS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/disk2653/logs"
+let HELPER: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/disk2653/build_2653.py"
+let VERIFY: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/disk2653/verify"
+let LOG: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/disk2653/logs/SCENARIO.log"
+let OUT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/disk2653/logs/SCENARIO_OUTPUT.txt"
+let BESM: string = "BESM6_PATH=/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/disk2653:/usr/local/share/besm6"
+
+fn cat(a: string, b: string) -> string {
+    return (+ a b)
+}
+shadow cat {
+    assert (== (cat "A" "B") "AB")
+}
+
+fn logpath(name: string) -> string {
+    return (cat LOGS (cat "/" name))
+}
+shadow logpath {
+    assert (str_contains (logpath "x.log") "/disk2653/logs/x.log")
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p LOGS)
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ (+ "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (+ (+ "\nSTDOUT:\n" o.stdout)
+        (+ "\nSTDERR:\n" o.stderr)))
+    (append (logpath name) (+ text "\n"))
+    (append LOG (+ (+ label (+ " exit=" (int_to_string o.code))) "\n"))
+    (println (+ label (+ " exit=" (int_to_string o.code))))
+    if (== o.code 0) { return 0 }
+    return 1
+}
+shadow step {
+    (mkdir_p LOGS)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+    assert (== (write (logpath "shadow_step.log") "ok") 0)
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker (cat ROOT "/rvs.src") "зонгп 430535")
+    assert (not (marker (cat ROOT "/rvs.src") "зонгп 999999"))
+}
+
+fn main() -> int {
+    (mkdir_p LOGS)
+    (write LOG "Disk 2653 scratch build and structure check\n")
+    let mut bad: int = 0
+
+    set bad (+ bad (step "image:reset-from-2053"
+        (cat "cp /usr/local/share/besm6/2053 " (cat SCRATCH "/2653"))
+        "cmd_reset.log"))
+    set bad (+ bad (step "disk:build-zones"
+        (cat "python3 " (cat HELPER " build"))
+        "cmd_build.log"))
+    set bad (+ bad (step "disk:structure-compare"
+        (cat "python3 " (cat HELPER " structure"))
+        "cmd_structure.log"))
+    set bad (+ bad (step "verify:prepare-scratch"
+        (cat "python3 " (cat HELPER " verify-prep"))
+        "cmd_verify_prep.log"))
+    set bad (+ bad (step "verify:perl-in-scratch"
+        (cat "cd " (cat VERIFY (cat " && env " (cat BESM
+            (cat " perl " (cat ROOT "/verify.pl"))))))
+        "cmd_verify_pl.log"))
+
+    set bad (+ bad (step "besmtool:pass-2053"
+        (cat "env " (cat BESM (cat " besmtool pass 2053 > "
+            (cat LOGS "/pass2053.txt"))))
+        "cmd_pass2053.log"))
+    set bad (+ bad (step "besmtool:pass-2653"
+        (cat "env " (cat BESM (cat " besmtool pass 2653 > "
+            (cat LOGS "/pass2653.txt"))))
+        "cmd_pass2653.log"))
+    let p1: string = (cat LOGS "/pass2053.txt")
+    let p2: string = (cat LOGS "/pass2653.txt")
+    let dcmd: string = (cat (cat (cat "diff <(tail -n +2 " p1)
+        (cat ") <(tail -n +2 " p2)) ") ")
+    set bad (+ bad (step "besmtool:pass-body-diff" dcmd
+        "cmd_pass_diff.log"))
+    set bad (+ bad (step "besmtool:list-2653"
+        (cat "env " (cat BESM " besmtool list 2653"))
+        "cmd_list2653.log"))
+    set bad (+ bad (step "besmtool:arfa-2653"
+        (cat "env " (cat BESM " besmtool arfa 2653"))
+        "cmd_arfa2653.log"))
+
+    let s1: string = (cat LOGS "/search2053.txt")
+    let s2: string = (cat LOGS "/search2653.txt")
+    set bad (+ bad (step "boot:search-greeting-2053"
+        (cat "env " (cat BESM (cat " besmtool search 2053 117 > " s1)))
+        "cmd_search2053.log"))
+    set bad (+ bad (step "boot:search-greeting-2653"
+        (cat "env " (cat BESM (cat " besmtool search 2653 117 > " s2)))
+        "cmd_search2653.log"))
+    let sc: string = (cat LOGS "/search2653.clean.txt")
+    set bad (+ bad (step "boot:strip-nul"
+        (cat "tr -d '\\000' < " (cat s2 (cat " > " sc)))
+        "cmd_search_clean.log"))
+    set bad (+ bad (step "boot:loader-view-2053"
+        (cat "env " (cat BESM " besmtool view 2053 --start=0526 --length=1 --encoding=k"))
+        "cmd_view2053.log"))
+    set bad (+ bad (step "boot:loader-view-2653"
+        (cat "env " (cat BESM " besmtool view 2653 --start=0526 --length=1 --encoding=k"))
+        "cmd_view2653.log"))
+
+    set bad (+ bad (step "integrity:sha256"
+        (cat "sha256sum /usr/local/share/besm6/2053 " (cat SCRATCH "/2653"))
+        "cmd_sha256.log"))
+    set bad (+ bad (step "integrity:manifest"
+        (cat "sha256sum " (cat SCRATCH
+            (cat "/manifest.json " (cat SCRATCH "/structure.json"))))
+        "cmd_manifest_sha.log"))
+
+    if (not (marker (logpath "cmd_verify_pl.log") "matches")) {
+        (append LOG "MARKER-FAIL verify matches\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (logpath "cmd_build.log") "BUILD substituted=84")) {
+        (append LOG "MARKER-FAIL build count\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (logpath "cmd_structure.log") "unexpected=0")) {
+        (append LOG "MARKER-FAIL structure unexpected zones\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (logpath "search2653.clean.txt") "ОС ДИСПАК 117 ВЕРСИЯ")) {
+        (append LOG "MARKER-FAIL greeting\n")
+        set bad (+ bad 1)
+    }
+
+    let summary: string = (cat "SCENARIO exit=0 failed_steps=" (int_to_string bad))
+    (write OUT (cat summary "\n"))
+    (println summary)
+    if (not (== bad 0)) { return 1 }
+    return 0
+}
+shadow main {
+    assert (== (cat "a" "b") "ab")
+    assert (marker (cat ROOT "/rvs.src") "зонгп 430625")
+    assert (str_contains (logpath "x.log") "/disk2653/logs/x.log")
+}

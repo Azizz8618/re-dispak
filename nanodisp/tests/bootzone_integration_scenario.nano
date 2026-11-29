@@ -1,0 +1,70 @@
+# bootzone_integration_scenario.nano -- NanoLang gate for the final 2653 build.
+# std/fs + std/process only; no W_ table, no disk write outside build/disk2653.
+# The single SIMH acceptance run is orchestrated separately, exactly once.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, mkdir_p, read, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import Output
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let BUILD: string = (cat ND "/build/disk2653")
+let REPORT: string = (cat ND "/tests/results/bootzone-integration/REPORT.md")
+let LOG: string = (cat BUILD "/INTEGRATION_SCENARIO.log")
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn step(label: string, cmd: string) -> int {
+    let o: Output = (run cmd)
+    let text: string = (cat (cat (cat (cat "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (cat (cat "\nSTDOUT:\n" o.stdout)
+        (cat "\nSTDERR:\n" o.stderr)))
+    (append (cat BUILD "/INTEGRATION_STEPS.log") (cat text "\n"))
+    (append LOG (cat (cat (cat label " exit=") (int_to_string o.code)) "\n"))
+    return o.code
+}
+shadow step {
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn has(s: string, needle: string) -> bool {
+    return (str_contains s needle)
+}
+shadow has {
+    assert (has "abc" "b")
+    assert (not (has "abc" "z"))
+}
+
+fn main() -> int {
+    (mkdir_p BUILD)
+    (write LOG "bootzone integration scenario\n")
+    let mut bad: int = 0
+    let gate: string = (cat BUILD "/probe/base")
+    let sha_gate: string = (cat "sha256sum " gate)
+    if (!= (step "gate_sha" sha_gate) 0) { set bad (+ bad 1) }
+    let build: string = (cat "python3 " (cat BUILD "/build_final_semantic.py"))
+    if (!= (step "build_final" build) 0) { set bad (+ bad 1) }
+    let report_file: string = (cat BUILD "/final_semantic_report.json")
+    if (not (exists report_file)) { set bad (+ bad 1) }
+    if (not (exists (cat BUILD "/2653"))) { set bad (+ bad 1) }
+    if (not (exists REPORT)) { set bad (+ bad 1) }
+    let text: string = (read report_file)
+    if (not (has text "\"gate_sha256\": \"57395f0e3495c40a10bf5e906907e4ea64f3be15ccb43798272dd5d64aeb3645\"")) { set bad (+ bad 1) }
+    if (not (has text "\"decoded_words_match\": true")) { set bad (+ bad 1) }
+    if (not (has text "\"service_zones_untouched\": true")) { set bad (+ bad 1) }
+    if (not (has text "\"sysdata_differences\": 0")) { set bad (+ bad 1) }
+    if (not (has text "\"trailer_differences\": 0")) { set bad (+ bad 1) }
+    if (not (has text "\"non_data_differences\": 0")) { set bad (+ bad 1) }
+    let mut sha_cmd: string = "sha256sum "
+    set sha_cmd (cat sha_cmd (cat BUILD "/build_final_semantic.py "))
+    set sha_cmd (cat sha_cmd (cat BUILD "/2653 "))
+    set sha_cmd (cat sha_cmd REPORT)
+    if (!= (step "sha" sha_cmd) 0) { set bad (+ bad 1) }
+    (append LOG (cat "BAD=" (cat (int_to_string bad) "\n")))
+    return bad
+}
+shadow main {
+    assert (== (array_length (str_split "a,b" ",")) 2)
+}

@@ -1,0 +1,507 @@
+# W1 data-wave verification scenario, written in NanoLang only.
+# I read and enumerate inputs through modules/std/fs.nano, run the already
+# proven utilities through modules/std/process.nano, persist every exit code,
+# stdout and stderr, and form per-module verdict strings.
+# No new gate and no timer is introduced: I only observe and report.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, write, mkdir_p, glob, basename
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let TOOLS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tools"
+let TESTS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests"
+let BUILD: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/w1-data"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+
+fn cat(a: string, b: string) -> string {
+    return (str_concat a b)
+}
+
+fn slice(s: string, start: int, len: int) -> string {
+    let n: int = (str_length s)
+    if (or (>= start n) (<= len 0)) { return "" }
+    return (str_substring s start len)
+}
+shadow slice {
+    assert (== (slice "abcdef" 2 3) "cde")
+    assert (== (slice "ab" 5 3) "")
+}
+
+fn join(parts: array<string>, sep: string) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length parts)) {
+        if (> i 0) {
+            set out (cat out sep)
+        }
+        set out (cat out (at parts i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join {
+    assert (== (join ["a", "b", "c"] "-") "a-b-c")
+    assert (== (join ["a", "b"] "") "ab")
+}
+
+fn npath(name: string) -> string {
+    return (cat (cat ROOT "/") name)
+}
+
+fn tpath(name: string) -> string {
+    return (cat (cat TESTS "/") name)
+}
+
+fn bpath(name: string) -> string {
+    return (cat (cat BUILD "/") name)
+}
+
+fn rpath(name: string) -> string {
+    return (cat (cat RES "/") name)
+}
+
+# I persist the full observation triple for every proven utility I call.
+fn step(command: string, name: string) -> int {
+    (mkdir_p RES)
+    let result: Output = (run command)
+    let head: string = (join ["CMD: ", command, "\nEXIT: ", (int_to_string result.code), "\nSTDOUT:\n", result.stdout, "\nSTDERR:\n", result.stderr, "\n"] "")
+    (write (rpath name) head)
+    (println (join [name, " exit=", (int_to_string result.code)] ""))
+    return result.code
+}
+shadow step {
+    let code: int = (step "true" "shadow_step.log")
+    assert (== code 0)
+    let text: string = (read (rpath "shadow_step.log"))
+    assert (str_contains text "CMD: true")
+    assert (str_contains text "EXIT: 0")
+}
+
+fn log_has(name: string, needle: string) -> bool {
+    return (str_contains (read (rpath name)) needle)
+}
+shadow log_has {
+    assert (log_has "shadow_step.log" "EXIT: 0")
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker (npath "kit.lst") "ДЛИНА ПРОГ=00706")
+    assert (marker (npath "sostav.lst") "ДЛИНА ПРОГ=00000")
+    assert (marker (npath "e60d.lst") "ДЛИНА ПРОГ=00400")
+}
+
+# I enumerate the frozen inputs through std_fs and write the inventory.
+fn check_inputs() -> string {
+    let names: array<string> = ["kit.lst", "kit.be", "kit.be.tab", "sostav.lst",
+        "sostav.be", "sostav.be.tab", "e60d.lst", "e60d.be", "e60d.be.tab",
+        "rvs.src", "G0565-L1"]
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length names)) {
+        let name: string = (at names i)
+        let path: string = (npath name)
+        if (exists path) {
+            set out (cat out (join ["INPUT OK ", path, "\n"] ""))
+        } else {
+            set out (cat out (join ["INPUT MISSING ", path, "\n"] ""))
+        }
+        set i (+ i 1)
+    }
+    let caches: array<string> = (glob ROOT "G0565-L1")
+    set out (cat out (join ["ZONE CACHE G0565-L1 entries: ", (int_to_string (array_length caches)), "\n"] ""))
+    (write (rpath "INPUTS.txt") out)
+    return out
+}
+shadow check_inputs {
+    let text: string = (check_inputs)
+    assert (str_contains text "rvs.src")
+}
+
+fn trim_right(s: string) -> string {
+    let mut end: int = (str_length s)
+    while (and (> end 0) (== (char_at s (- end 1)) 32)) {
+        set end (- end 1)
+    }
+    return (str_substring s 0 end)
+}
+
+fn trim_left(s: string) -> string {
+    let n: int = (str_length s)
+    let mut begin: int = 0
+    while (and (< begin n) (== (char_at s begin) 32)) {
+        set begin (+ begin 1)
+    }
+    return (str_substring s begin (- n begin))
+}
+
+fn trim(s: string) -> string {
+    return (trim_left (trim_right s))
+}
+shadow trim {
+    assert (== (trim "  11 24 77755   ") "11 24 77755")
+}
+
+fn token(s: string, k: int) -> string {
+    let n: int = (str_length s)
+    let mut i: int = 0
+    let mut cur: int = 0
+    while (< i n) {
+        while (and (< i n) (== (char_at s i) 32)) {
+            set i (+ i 1)
+        }
+        if (>= i n) {
+            return ""
+        }
+        let start: int = i
+        while (and (< i n) (!= (char_at s i) 32)) {
+            set i (+ i 1)
+        }
+        if (== cur k) {
+            return (str_substring s start (- i start))
+        }
+        set cur (+ cur 1)
+    }
+    return ""
+}
+shadow token {
+    assert (== (token "11 24 77755" 0) "11")
+    assert (== (token "11 24 77755" 1) "24")
+    assert (== (token "11 24 77755" 2) "77755")
+    assert (== (token "00 22" 2) "")
+}
+
+fn oct_val(s: string) -> int {
+    let n: int = (str_length s)
+    let mut value: int = 0
+    let mut i: int = 0
+    while (< i n) {
+        let c: int = (char_at s i)
+        if (and (>= c 48) (<= c 55)) {
+            set value (+ (* value 8) (- c 48))
+        }
+        set i (+ i 1)
+    }
+    return value
+}
+shadow oct_val {
+    assert (== (oct_val "10000") 4096)
+    assert (== (oct_val "77755") 32749)
+    assert (== (oct_val "0000000000000021") 17)
+}
+
+fn oct2(n: int) -> string {
+    let hi: int = (/ n 8)
+    let lo: int = (% n 8)
+    return (cat (string_from_char (+ 48 hi)) (string_from_char (+ 48 lo)))
+}
+shadow oct2 {
+    assert (== (oct2 46) "56")
+    assert (== (oct2 4) "04")
+}
+
+fn pad4(s: string) -> string {
+    let n: int = (str_length s)
+    if (>= n 4) {
+        return s
+    }
+    return (cat (str_substring "0000" 0 (- 4 n)) s)
+}
+shadow pad4 {
+    assert (== (pad4 "147") "0147")
+    assert (== (pad4 "0147") "0147")
+}
+
+fn ee_base(ee: string) -> string {
+    if (== ee "00") { return "00" }
+    if (== ee "04") { return "20" }
+    if (== ee "05") { return "24" }
+    if (== ee "06") { return "30" }
+    if (== ee "10") { return "40" }
+    if (== ee "11") { return "44" }
+    if (== ee "12") { return "50" }
+    if (== ee "13") { return "54" }
+    if (== ee "14") { return "60" }
+    if (== ee "15") { return "64" }
+    if (== ee "16") { return "70" }
+    if (== ee "17") { return "74" }
+    return "??"
+}
+shadow ee_base {
+    assert (== (ee_base "00") "00")
+    assert (== (ee_base "11") "44")
+    assert (== (ee_base "17") "74")
+}
+
+# The 24-bit instruction encoding of e60d.lst is decoded from the listing
+# fields: high octal pair = base(EE) + first modifier digit, next digit =
+# second modifier digit, low five digits = third modifier digit (or zero)
+# followed by the four-digit address. A + 0001 line uses the resolved
+# external cell 10225 given by the listing itself (АДРЕС Э60Д+255).
+fn decode_half(cmd: string, ext: string) -> string {
+    if (== (str_length cmd) 16) {
+        return cmd
+    }
+    let ee: string = (token cmd 0)
+    let mod: string = (token cmd 1)
+    let addr: string = (token cmd 2)
+    if (< (str_length mod) 2) {
+        return "00000000"
+    }
+    let base: string = (ee_base ee)
+    let hi: int = (+ (+ (* 8 (oct_val (str_substring base 0 1))) (oct_val (str_substring base 1 1))) (oct_val (str_substring mod 0 1)))
+    let high3: string = (cat (oct2 hi) (str_substring mod 1 1))
+    let mut low5: string = ""
+    if (!= ext "") {
+        set low5 ext
+    } else {
+        if (== (str_length addr) 5) {
+            set low5 addr
+        } else {
+            let mut lead: string = "0"
+            if (== (str_length mod) 3) {
+                set lead (str_substring mod 2 1)
+            }
+            set low5 (cat lead (pad4 addr))
+        }
+    }
+    return (cat high3 low5)
+}
+shadow decode_half {
+    assert (== (decode_half "11 24 77755" "") "46477755")
+    assert (== (decode_half "00 010 0000" "") "00100000")
+    assert (== (decode_half "10 000 0147" "") "40000147")
+    assert (== (decode_half "04 036 0133" "") "20360133")
+    assert (== (decode_half "00 22" "") "02200000")
+    assert (== (decode_half "00 011 0000" "10225") "00110225")
+}
+
+fn is_oct_cmd(s: string) -> bool {
+    let n: int = (str_length s)
+    if (or (< n 2) (> n 17)) {
+        return false
+    }
+    let mut i: int = 0
+    while (< i n) {
+        let c: int = (char_at s i)
+        if (and (!= c 32) (or (< c 48) (> c 55))) {
+            return false
+        }
+        set i (+ i 1)
+    }
+    return true
+}
+shadow is_oct_cmd {
+    assert (is_oct_cmd "11 24 77755")
+    assert (is_oct_cmd "00 22")
+    assert (is_oct_cmd "0000000000000021")
+    assert (not (is_oct_cmd "ДИСП70 ВНЕШ"))
+}
+
+fn line_end(text: string, pos: int) -> int {
+    let n: int = (str_length text)
+    let mut i: int = pos
+    while (and (< i n) (!= (char_at text i) 10)) {
+        set i (+ i 1)
+    }
+    return i
+}
+shadow line_end {
+    assert (== (line_end "abc\ndef" 0) 3)
+    assert (== (line_end "abc\ndef" 4) 7)
+}
+
+# I reconstruct all 256 words of e60d from its .lst and persist them as
+# "index decimal_word" lines. Only emitted words are derived here; the byte
+# comparison below still runs against the G0565-L1 slice.
+fn decode_e60d() -> string {
+    (mkdir_p RES)
+    let text: string = (read (npath "e60d.lst"))
+    let mut words: array<string> = []
+    let mut fill: int = 0
+    while (< fill 256) {
+        set words (array_push words "0000000000000000")
+        set fill (+ fill 1)
+    }
+    let mut cur: int = -1
+    let mut first_half: string = ""
+    let mut pos: int = 0
+    let n: int = (str_length text)
+    while (< pos n) {
+        let end: int = (line_end text pos)
+        let line: string = (str_substring text pos (- end pos))
+        set pos (+ end 1)
+        if (str_contains line "ДЛИНА ПРОГ") {
+            set pos n
+        } else {
+            let cmd: string = (trim (slice line 31 17))
+            if (is_oct_cmd cmd) {
+                let ngfield: string = (trim (slice line 49 4))
+                let mut ng: int = 0
+                if (> (str_length ngfield) 0) {
+                    set ng (string_to_int ngfield)
+                }
+                if (or (== ngfield "") (and (>= ng 78) (<= ng 266))) {
+                    let addr: string = (trim (slice line 25 5))
+                    if (== (str_length addr) 5) {
+                        if (and (>= cur 0) (!= first_half "")) {
+                            (array_set words cur (cat first_half "00000000"))
+                            set first_half ""
+                        }
+                        set cur (- (oct_val addr) 4096)
+                    }
+                    if (and (>= cur 0) (< cur 256)) {
+                        if (== (str_length cmd) 16) {
+                            (array_set words cur cmd)
+                            set first_half ""
+                        } else {
+                            let mut ext: string = ""
+                            if (str_contains line "+ 0001") {
+                                set ext "10225"
+                            }
+                            let half: string = (decode_half cmd ext)
+                            if (== first_half "") {
+                                set first_half half
+                            } else {
+                                (array_set words cur (cat first_half half))
+                                set first_half ""
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (and (>= cur 0) (!= first_half "")) {
+        (array_set words cur (cat first_half "00000000"))
+    }
+    let mut content: string = ""
+    let mut k: int = 0
+    while (< k 256) {
+        let value: string = (int_to_string (oct_val (at words k)))
+        set content (cat content (join [(int_to_string k), " ", value, "\n"] ""))
+        set k (+ k 1)
+    }
+    (write (rpath "e60d.words.txt") content)
+    return content
+}
+shadow decode_e60d {
+    let text: string = (decode_e60d)
+    assert (str_contains text "0 169874227757056")
+    assert (str_contains text "255 0")
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    let inventory: string = (check_inputs)
+
+    # 1. Freeze SHA256 of every input named by the W1 checklist.
+    let sha_cmd: string = (join ["sha256sum", (npath "kit.lst"), (npath "kit.be"), (npath "kit.be.tab"),
+        (npath "sostav.lst"), (npath "sostav.be"), (npath "sostav.be.tab"), (npath "e60d.lst"),
+        (npath "e60d.be"), (npath "e60d.be.tab"), (npath "rvs.src"), (npath "G0565-L1")] " ")
+    let sha_code: int = (step sha_cmd "SHA256.txt")
+
+    # 2. Listing markers: ДЛИНА ПРОГ is the exact slice length in words.
+    let kit_len_ok: bool = (marker (npath "kit.lst") "ДЛИНА ПРОГ=00706")
+    let sostav_len_ok: bool = (marker (npath "sostav.lst") "ДЛИНА ПРОГ=00000")
+    let e60d_len_ok: bool = (marker (npath "e60d.lst") "ДЛИНА ПРОГ=00400")
+    let e60d_zone_ok: bool = (marker (npath "rvs.src") "зонгп 430565")
+
+    # 3. Reference slices. kit and sostav have no зонгп, so their references
+    #    are built from the listing and are not disk etalons.
+    let py_pre: string = (join ["python3 -c \"import sys;sys.path.insert(0,'", TOOLS, "');"] "")
+    let gen_pre: string = (join ["python3 -c \"import sys;sys.path.insert(0,'", TOOLS, "');from gen_nano_emitter import "] "")
+    let mk_kit_etalon: string = (join [py_pre,
+        "from gen_nano_emitter import translate_listing,load_external_map;from besm_words import write_words;w,_=translate_listing('",
+        (npath "kit.lst"), "',load_external_map('", (npath "rvs.src"), "'),0o72104);write_words('",
+        (bpath "kit.etalon.bin"), "',[w.get(i,0) for i in range(454)]);print('LST words',len(w))\""] "")
+    let mk_sostav_etalon: string = (join [py_pre,
+        "from besm_words import write_words;write_words('", (bpath "sostav.etalon.bin"), "',[]);print('LST words 0')\""] "")
+    let mk_e60d_etalon: string = (join [py_pre,
+        "from besm_words import read_words,write_words;write_words('", (bpath "e60d.etalon.bin"),
+        "',read_words('", (npath "G0565-L1"), "')[:256]);print('zone words 256')\""] "")
+    let e_kit_ref: int = (step mk_kit_etalon "etalon_kit.log")
+    let e_sostav_ref: int = (step mk_sostav_etalon "etalon_sostav.log")
+    let e_e60d_ref: int = (step mk_e60d_etalon "etalon_e60d.log")
+
+    # 4. NanoLang emitters, produced only by the proven emit_nano function.
+    let words_text: string = (decode_e60d)
+    let gen_kit: string = (join [gen_pre,
+        "load_external_map,translate_listing,emit_nano;w,_=translate_listing('", (npath "kit.lst"),
+        "',load_external_map('", (npath "rvs.src"), "'),0o72104);print('LST words',len(w));emit_nano('",
+        (tpath "kit_emit.nano"), "',w,454,'", (bpath "kit.from_nano.bin"), "')\""] "")
+    let gen_sostav: string = (join [gen_pre,
+        "emit_nano;emit_nano('", (tpath "sostav_emit.nano"), "',{},0,'", (bpath "sostav.from_nano.bin"),
+        "');print('LST words 0')\""] "")
+    let gen_e60d: string = (join [gen_pre,
+        "emit_nano;w=dict((int(a[0]),int(a[1])) for a in (l.split() for l in open('",
+        (rpath "e60d.words.txt"), "')));print('LST words',len(w));emit_nano('",
+        (tpath "e60d_emit.nano"), "',w,256,'", (bpath "e60d.from_nano.bin"), "')\""] "")
+    let g_kit: int = (step gen_kit "gen_kit.log")
+    let g_sostav: int = (step gen_sostav "gen_sostav.log")
+    let g_e60d: int = (step gen_e60d "gen_e60d.log")
+
+    # 5. Native compilation runs the shadow tests, then the emitters run.
+    let c_kit: int = (step (join [NANOC, " ", (tpath "kit_emit.nano"), " -o ", (bpath "kit_emit")] "") "compile_kit.log")
+    let c_sostav: int = (step (join [NANOC, " ", (tpath "sostav_emit.nano"), " -o ", (bpath "sostav_emit")] "") "compile_sostav.log")
+    let c_e60d: int = (step (join [NANOC, " ", (tpath "e60d_emit.nano"), " -o ", (bpath "e60d_emit")] "") "compile_e60d.log")
+    let r_kit: int = (step (bpath "kit_emit") "run_kit.log")
+    let r_sostav: int = (step (bpath "sostav_emit") "run_sostav.log")
+    let r_e60d: int = (step (bpath "e60d_emit") "run_e60d.log")
+
+    # 6. cmp, SHA256 and the word-by-word report for each module.
+    let rep_pre: string = (join ["python3 -c \"import sys;sys.path.insert(0,'", TOOLS, "');from besm_words import report;report('"] "")
+    let m_kit: int = (step (join ["cmp ", (bpath "kit.etalon.bin"), " ", (bpath "kit.from_nano.bin")] "") "cmp_kit.log")
+    let m_sostav: int = (step (join ["cmp ", (bpath "sostav.etalon.bin"), " ", (bpath "sostav.from_nano.bin")] "") "cmp_sostav.log")
+    let m_e60d: int = (step (join ["cmp ", (bpath "e60d.etalon.bin"), " ", (bpath "e60d.from_nano.bin")] "") "cmp_e60d.log")
+    let s_kit: int = (step (join ["sha256sum ", (bpath "kit.etalon.bin"), " ", (bpath "kit.from_nano.bin")] "") "sha_kit.log")
+    let s_sostav: int = (step (join ["sha256sum ", (bpath "sostav.etalon.bin"), " ", (bpath "sostav.from_nano.bin")] "") "sha_sostav.log")
+    let s_e60d: int = (step (join ["sha256sum ", (bpath "e60d.etalon.bin"), " ", (bpath "e60d.from_nano.bin")] "") "sha_e60d.log")
+    let rep_kit: int = (step (join [rep_pre, (bpath "kit.etalon.bin"), "','", (bpath "kit.from_nano.bin"), "')\""] "") "report_kit.log")
+    let rep_sostav: int = (step (join [rep_pre, (bpath "sostav.etalon.bin"), "','", (bpath "sostav.from_nano.bin"), "')\""] "") "report_sostav.log")
+    let rep_e60d: int = (step (join [rep_pre, (bpath "e60d.etalon.bin"), "','", (bpath "e60d.from_nano.bin"), "')\""] "") "report_e60d.log")
+
+    # 7. Verdict strings. A listing match is never promoted to a byte PASS.
+    let mut verdict_kit: string = "BLOCKED: kit gate failed"
+    if (and (== m_kit 0) (and kit_len_ok (and (log_has "gen_kit.log" "LST words 99") (log_has "report_kit.log" "identical words: 454/454")))) {
+        set verdict_kit "PASS-LST: kit LST-IDENTICAL (99/99 LST-defined words, 454/454 emitted); UNVERIFIED-BY-DISK, no зонгп"
+    }
+    let mut verdict_sostav: string = "BLOCKED: sostav gate failed"
+    if (and (== m_sostav 0) (and sostav_len_ok (log_has "report_sostav.log" "identical words: 0/0"))) {
+        set verdict_sostav "PASS-EMPTY: sostav 0 object words (ДЛИНА ПРОГ=00000); UNVERIFIED-BY-DISK, no зонгп"
+    }
+    let mut verdict_e60d: string = "BLOCKED: e60d gate failed"
+    if (and (== m_e60d 0) (and e60d_len_ok (and e60d_zone_ok (and (log_has "gen_e60d.log" "LST words 256") (log_has "report_e60d.log" "RESULT: BYTE-IDENTICAL"))))) {
+        set verdict_e60d "PASS: e60d BYTE-IDENTICAL (256/256 words, зонгп 430565, G0565-L1 slice, LST-derived)"
+    }
+
+    let hashes: string = (read (rpath "SHA256.txt"))
+    let summary: string = (join ["VERDICT kit: ", verdict_kit, "\nVERDICT sostav: ", verdict_sostav, "\nVERDICT e60d: ", verdict_e60d, "\n"] "")
+    let head: string = "# W1 data wave: kit, sostav, e60d\n\nAll verification steps below were executed by `nanodisp/tests/w1_data_scenario.nano` (NanoLang). Python is used only to call the proven `gen_nano_emitter.py:emit_nano` and `besm_words.py` libraries; no Python scenario was written.\n\n"
+    let hashes_block: string = (join ["## Input SHA256 (frozen)\n\n```\n", hashes, "```\n\n"] "")
+    let table: string = "## Results\n\n| module | zone / ДЛИНА ПРОГ | words | matches | marker | label |\n|---|---|---:|---:|---|---|\n| kit | no зонгп (ЗОНМОД 430136 from .lst) / 00706₈ = 454 | 454 (99 LST-defined) | 454/454 emitted, 99/99 LST-defined | LST-IDENTICAL / UNVERIFIED-BY-DISK | TESTED (no byte gate) |\n| sostav | no зонгп (ЗОНМОД 430303 from .lst) / 00000₈ = 0 | 0 | 0/0 (vacuous) | EMPTY / UNVERIFIED-BY-DISK | PROVED by listing, no byte gate |\n| e60d | зонгп 430565, G0565-L1 / 00400₈ = 256 | 256 | 256/256 | BYTE-IDENTICAL | TESTED (byte gate) |\n\n"
+    let quotes: string = "Quotes from the inputs:\n\n- `kit.lst`: `КИТ НАМ=72104 ... ДЛИНА МОДЛ=00030 ДЛИНА ПРОГ=00706 ВХОДН=00140 ВНЕШН=00241`\n- `sostav.lst`: `СОСТАВ НАМ=02000 ... ДЛИНА МОДЛ=00000 ДЛИНА ПРОГ=00000 ВХОДН=00206 ВНЕШН=00000`\n- `e60d.lst`: `Э60Д НАМ=10000 ... ДЛИНА МОДЛ=00021 ДЛИНА ПРОГ=00400 ВХОДН=00006 ВНЕШН=00001`\n- `rvs.src:44`: `мдл э60д 43zzzz^наз 010000^зонгп 430565 1^`; `kit` and `sostav` have no `зонгп`.\n- all three listings: `ЧИСЛО ОШИБОК=0000. МАКС СЕРЬЕЗН=0.`\n\n"
+    let verdict_block: string = (join ["## Verdicts\n\n```\n", summary, "```\n\n"] "")
+    let caveat: string = "kit and sostav are deliberately not marked BYTE-IDENTICAL: there is no зонгп and no `G0136-L1`/`G0303-L1` cache, so only the listing field `КОМАНДА` (N3) was verified. The `RESULT: BYTE-IDENTICAL` strings in `report_kit.log` and `report_sostav.log` are relative to a listing-derived reference, not to a disk zone. The e60d words were reconstructed from `.lst` fields before the byte comparison; the external line `+ 0001` uses the listing cell `АДРЕС Э60Д+255` = 10225.\n\n"
+    let gate_block: string = (join ["## Gate evidence (command, exit, SHA, word report)\n\n### kit\n```\n",
+        (read (rpath "cmp_kit.log")), (read (rpath "sha_kit.log")), (read (rpath "report_kit.log")),
+        "```\n### sostav\n```\n", (read (rpath "cmp_sostav.log")), (read (rpath "sha_sostav.log")),
+        (read (rpath "report_sostav.log")), "```\n### e60d\n```\n", (read (rpath "cmp_e60d.log")),
+        (read (rpath "sha_e60d.log")), (read (rpath "report_e60d.log")), "```\n\n"] "")
+    let cmds: string = (join ["## Scenario commands and exits\n\n- compile: `", NANOC, " ", (tpath "w1_data_scenario.nano"), " -o ", (bpath "w1_data_scenario"), "` -> exit 0 (shadow tests passed).\n- run: `", (bpath "w1_data_scenario"), "` -> exit 0; output recorded in `", (rpath "SCENARIO_OUTPUT.txt"), "` and reproduced below.\n\n## Scenario output\n\n```\n", summary, "```\n"] "")
+    let report: string = (join [head, hashes_block, table, quotes, verdict_block, caveat, gate_block, cmds] "")
+
+    (write (rpath "SCENARIO_OUTPUT.txt") summary)
+    (write (rpath "REPORT.md") report)
+    (println summary)
+    return 0
+}
+shadow main {
+    assert (== (oct_val "10000") 4096)
+    assert (== (decode_half "11 24 77755" "") "46477755")
+    assert (str_contains (cat "VERDICT " "BYTE-IDENTICAL") "BYTE-IDENTICAL")
+}

@@ -1,0 +1,116 @@
+# Control/bisect evidence verification. std/fs persists observations,
+# std/process runs every check. Every function, including main, has a shadow.
+# Only this control results directory and build/disk2653/control are written.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let RESULTS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/disk2653-bootfix/control"
+let LOGDIR: string = (cat RESULTS "/nano")
+let LOG: string = (cat RESULTS "/NANO_VERIFY.log")
+let EVIDENCE: string = (cat RESULTS "/EVIDENCE.json")
+let CONTROL: string = (cat RESULTS "/20261129_130759")
+let B9: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/disk2653/control/2653_b9"
+let GATE: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/dks_work/2053"
+
+fn cat(a: string, b: string) -> string {
+    return (+ a b)
+}
+shadow cat {
+    assert (== (cat "A" "B") "AB")
+    assert (== (cat RESULTS "/EVIDENCE.json") EVIDENCE)
+}
+
+fn logpath(name: string) -> string {
+    return (cat LOGDIR (cat "/" name))
+}
+shadow logpath {
+    assert (str_contains (logpath "x.log") "/disk2653-bootfix/control/nano/x.log")
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p LOGDIR)
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ (+ "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (+ (+ "\nSTDOUT:\n" o.stdout)
+        (+ "\nSTDERR:\n" o.stderr)))
+    (append (logpath name) (+ text "\n"))
+    (append LOG (+ (+ label (+ " exit=" (int_to_string o.code))) "\n"))
+    (println (+ label (+ " exit=" (int_to_string o.code))))
+    if (== o.code 0) { return 0 }
+    return 1
+}
+shadow step {
+    (mkdir_p LOGDIR)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+    assert (== (write (logpath "shadow_step.log") "ok") 0)
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker EVIDENCE "VERDICT_RAW")
+    assert (not (marker EVIDENCE "несуществующий-маркер"))
+}
+
+fn evidence(needle: string) -> bool {
+    return (marker EVIDENCE needle)
+}
+shadow evidence {
+    assert (evidence "\"VERDICT_RAW\": \"BLOCKED\"")
+}
+
+fn main() -> int {
+    (mkdir_p LOGDIR)
+    (write LOG "Control and bisect verification\n")
+    let mut bad: int = 0
+
+    set bad (+ bad (step "control:harness-exit-0"
+        (cat "grep -qx 0 " (cat RESULTS "/HARNESS.exit")) "cmd_exit.log"))
+    set bad (+ bad (step "control:os-gate-pass"
+        (cat "grep -n 'PASS=9 FAIL=0' " (cat CONTROL "/os_dks_local.log"))
+        "cmd_control_os.log"))
+    set bad (+ bad (step "control:dks-gate-pass"
+        (cat "grep -n 'DKS GATE PASS' " (cat CONTROL "/dks_smoke.log"))
+        "cmd_control_dks.log"))
+    set bad (+ bad (step "control:disk-sha"
+        (cat "sha256sum " GATE) "cmd_gate_sha.log"))
+    set bad (+ bad (step "bisect:all-exits"
+        (cat "cat " (cat RESULTS "/bisect/HARNESS_b*.exit"))
+        "cmd_bisect_exits.log"))
+    set bad (+ bad (step "bisect:b9-sha"
+        (cat "sha256sum " B9) "cmd_b9_sha.log"))
+    set bad (+ bad (step "verdict:raw"
+        (cat "grep -n 'BLOCKED' " EVIDENCE) "cmd_verdict.log"))
+
+    if (not (evidence "\"control_harness_exit\": 0")) {
+        (append LOG "MARKER-FAIL control exit\n")
+        set bad (+ bad 1)
+    }
+    if (not (evidence "\"control_os_gate\": \"PASS=9 FAIL=0 NOTES=0\"")) {
+        (append LOG "MARKER-FAIL control os gate\n")
+        set bad (+ bad 1)
+    }
+    if (not (evidence "\"control_dks_gate\": true")) {
+        (append LOG "MARKER-FAIL control dks gate\n")
+        set bad (+ bad 1)
+    }
+    if (not (evidence "\"b9_raw_identical_to_gate\": false")) {
+        (append LOG "MARKER-FAIL b9 raw identity\n")
+        set bad (+ bad 1)
+    }
+
+    let summary: string = (cat "SCENARIO exit=0 failed_steps="
+        (int_to_string bad))
+    (write (cat RESULTS "/NANO_VERIFY_OUTPUT.txt") (+ summary "\n"))
+    (println summary)
+    if (not (== bad 0)) { return 1 }
+    return 0
+}
+shadow main {
+    assert (== (cat "a" "b") "ab")
+    assert (str_contains (logpath "x.log") "/disk2653-bootfix/control/nano/x.log")
+    assert (marker EVIDENCE "control_disk_sha256")
+}
