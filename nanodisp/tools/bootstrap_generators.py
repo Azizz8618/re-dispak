@@ -61,12 +61,11 @@ def manifest_modules():
 
 
 def generator_candidates(module):
+    # Only a module-local generator is authoritative. Borrowing another
+    # module's generator is not treated as provenance; those modules fall
+    # back to a pinned payload and are reported BLOCKED-LIVE-GENERATOR.
     local = sorted((ND / "semantic" / module).glob("*gen*.py"))
-    out = [str(p.relative_to(ND)) for p in local]
-    for c in CANDIDATES:
-        if c not in out and (ND / c).exists():
-            out.append(c)
-    return out
+    return [str(p.relative_to(ND)) for p in local]
 
 
 def prepare_scratch(root, module):
@@ -133,7 +132,8 @@ def build_recipes():
             out, status = _prepare_and_run(gen, root, mod)
             if out is None or not out.exists():
                 continue
-            diff = subprocess.run(["diff", "-u", str(target), str(out)],
+            # Patch direction: generated output -> current committed artifact.
+            diff = subprocess.run(["diff", "-u", str(out), str(target)],
                                   stdout=subprocess.PIPE).stdout
             if best is None or len(diff) < len(best[1]):
                 base_copy = SCRATCH_BASE / ("best_" + mod + ".nano")
