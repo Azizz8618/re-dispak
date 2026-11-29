@@ -1,0 +1,6346 @@
+# prik7.nano. Honest semantic NanoLang port of prik7.be.
+# Semantic translation, NOT a byte emitter: no W_XXXX, emit_word,
+# reference-word substitution or approximate arithmetic.
+# Read-only sources: prik7.be, prik7.lst, *.be.tab, rvs.src.
+# SHA256 prik7.be:
+#   b98b7d8b0ec70bddc14c185b2543f2f1a83f7f6034e7f620a8bb6a15c9e63940
+# SHA256 prik7.lst:
+#   1330bbe9cae6a49f3014b6a2486a04d1feae6b4e5baf21dd5ab73b876c463584
+# SHA256 prik7.be.tab:
+#   c3f0a1d6d325d682f37366242fd5eab483cf2576a8fe5b8ede25f2fd8e27795f
+# Primitives reused verbatim from semantic/disp70/disp70.nano
+# (proven compiler/run/shadow path); exact / and % arithmetic.
+let WORD_BITS: int = 48
+let ADDR_BITS: int = 15
+let REG_COUNT: int = 48
+let MEM_WORDS: int = 32768
+let RAU_LOG: int = 4
+let RAU_ADD: int = 16
+let RAU_MULT: int = 8
+let MOD_REG: int = 16
+let RUU_MOD_RK: int = 16
+
+# REUSE semantic/runtime/besm.nano:39 zeros
+fn zeros(n: int) -> array<int> {
+    let mut a: array<int> = []
+    let mut i: int = 0
+    while (< i n) {
+        set a (array_push a 0)
+        set i (+ i 1)
+    }
+    return a
+}
+shadow zeros {
+    assert (== (array_length (zeros 3)) 3)
+}
+# REUSE semantic/runtime/besm.nano:66 pow2
+fn pow2(n: int) -> int {
+    let mut v: int = 1
+    let mut i: int = 0
+    while (< i n) {
+        set v (* v 2)
+        set i (+ i 1)
+    }
+    return v
+}
+shadow pow2 {
+    assert (== (pow2 0) 1)
+    assert (== (pow2 15) 32768)
+    assert (== (pow2 48) 281474976710656)
+}
+# 15-bit address modulo that stays non-negative for negative intermediate.
+fn addr15(v: int) -> int {
+    let m: int = (pow2 ADDR_BITS)
+    return (% (+ (% v m) m) m)
+}
+shadow addr15 {
+    assert (== (addr15 -1) 32767)
+    assert (== (addr15 5) 5)
+}
+# REUSE semantic/runtime/besm.nano:83 low_mask
+fn low_mask(n: int) -> int {
+    return (- (pow2 n) 1)
+}
+shadow low_mask {
+    assert (== (low_mask 8) 255)
+}
+# REUSE semantic/runtime/besm.nano:95 norm48
+fn norm48(x: int) -> int {
+    let b: int = (pow2 WORD_BITS)
+    return (% (+ (% x b) b) b)
+}
+shadow norm48 {
+    assert (== (norm48 (- 1)) 281474976710655)
+}
+# REUSE semantic/runtime/besm.nano:109 shl_mod
+fn shl_mod(v: int, n: int, bits: int) -> int {
+    return (% (* (% v (pow2 (- bits n))) (pow2 n)) (pow2 bits))
+}
+shadow shl_mod {
+    assert (== (shl_mod 1 3 8) 8)
+}
+# REUSE semantic/runtime/besm.nano:107 bit48
+fn bit48(x: int, i: int) -> int {
+    return (% (/ (norm48 x) (pow2 i)) 2)
+}
+shadow bit48 {
+    assert (== (bit48 1 0) 1)
+    assert (== (bit48 281474976710655 47) 1)
+}
+# REUSE semantic/runtime/besm.nano:119 and48
+fn and48(a: int, b: int) -> int {
+    let mut out: int = 0
+    let mut i: int = 0
+    while (< i WORD_BITS) {
+        if (== (* (bit48 a i) (bit48 b i)) 1) {
+            set out (+ out (pow2 i))
+        }
+        set i (+ i 1)
+    }
+    return out
+}
+shadow and48 {
+    assert (== (and48 255 15) 15)
+}
+# REUSE semantic/runtime/besm.nano:137 or48
+fn or48(a: int, b: int) -> int {
+    return (- (+ (norm48 a) (norm48 b)) (and48 a b))
+}
+shadow or48 {
+    assert (== (or48 240 15) 255)
+}
+# REUSE semantic/runtime/besm.nano:145 xor48
+fn xor48(a: int, b: int) -> int {
+    return (- (+ (norm48 a) (norm48 b)) (* 2 (and48 a b)))
+}
+shadow xor48 {
+    assert (== (xor48 255 15) 240)
+}
+# REUSE semantic/runtime/besm.nano:157 ones_complement
+fn ones_complement(x: int, n: int) -> int {
+    return (- (low_mask n) (% (norm48 x) (pow2 n)))
+}
+shadow ones_complement {
+    assert (== (ones_complement 240 8) 15)
+}
+# REUSE semantic/runtime/besm.nano:169 highest_bit
+fn highest_bit(v: int) -> int {
+    let mut x: int = v
+    let mut p: int = 0
+    while (> x 1) {
+        set x (/ x 2)
+        set p (+ p 1)
+    }
+    return (- 48 p)
+}
+shadow highest_bit {
+    assert (== (highest_bit 0) 48)
+    assert (== (highest_bit (pow2 39)) 9)
+}
+# besm6_arith.c:512 count_ones, exact by division.
+fn count_ones(v0: int) -> int {
+    let mut v: int = (norm48 v0)
+    let mut c: int = 0
+    let mut i: int = 0
+    while (< i WORD_BITS) {
+        if (== (bit48 v 0) 1) { set c (+ c 1) }
+        set v (- v (* (bit48 v 0) 1))
+        set v (/ v 2)
+        set i (+ i 1)
+    }
+    return c
+}
+shadow count_ones {
+    assert (== (count_ones 0) 0)
+    assert (== (count_ones 255) 8)
+}
+# besm6_arith.c:525 besm6_shift, exact right/left shift with RMR.
+fn shift48(acc0: int, n: int) -> array<int> {
+    let mut acc: int = (norm48 acc0)
+    let mut rmr: int = 0
+    if (> n 0) {
+        if (< n 48) {
+            set rmr (* (% acc (pow2 n)) (pow2 (- 48 n)))
+            set acc (/ acc (pow2 n))
+        } else {
+            set rmr (/ acc (pow2 (- n 48)))
+            set acc 0
+        }
+    } else {
+        if (< n 0) {
+            let k: int = (- 0 n)
+            if (< k 48) {
+                set rmr (/ acc (pow2 (- 48 k)))
+                set acc (% (* acc (pow2 k)) (pow2 48))
+            } else {
+                set rmr (% (* acc (pow2 (- k 48))) (pow2 48))
+                set acc 0
+            }
+        }
+    }
+    let mut out: array<int> = []
+    set out (array_push out acc)
+    set out (array_push out rmr)
+    return out
+}
+shadow shift48 {
+    let a: array<int> = (shift48 256 4)
+    assert (== (at a 0) 16)
+    assert (== (at a 1) 0)
+    let b: array<int> = (shift48 1 47)
+    assert (== (at b 1) 2)
+}
+# besm6_arith.c:474 pack, exact by division (loop over 48 bits).
+fn pack48(val0: int, mask0: int) -> int {
+    let mut val: int = (norm48 val0)
+    let mut mask: int = (norm48 mask0)
+    let mut result: int = 0
+    let mut i: int = 0
+    while (< i WORD_BITS) {
+        if (== (% mask 2) 1) {
+            set result (/ result 2)
+            if (== (% val 2) 1) {
+                set result (+ result (pow2 47))
+            }
+        }
+        set mask (/ mask 2)
+        set val (/ val 2)
+        set i (+ i 1)
+    }
+    return result
+}
+shadow pack48 {
+    assert (== (pack48 255 15) 263882790666240)
+}
+# besm6_arith.c:491 unpack, exact by multiplication.
+fn unpack48(val0: int, mask0: int) -> int {
+    let mut val: int = (norm48 val0)
+    let mut mask: int = (norm48 mask0)
+    let mut result: int = 0
+    let mut i: int = 0
+    while (< i WORD_BITS) {
+        set result (* result 2)
+        if (and (== (/ mask (pow2 47)) 1)
+                (== (/ val (pow2 47)) 1)) {
+            set result (+ result 1)
+        }
+        set mask (% (* mask 2) (pow2 48))
+        set val (% (* val 2) (pow2 48))
+        set i (+ i 1)
+    }
+    return result
+}
+shadow unpack48 {
+    assert (== (unpack48 15 255) 15)
+}
+# REUSE semantic/runtime/besm.nano:209 alu_mant / alu_exp / alu_negate /
+# alu_normalize / alu_add. Ported here because those functions are private.
+fn alu_mant(word: int) -> int {
+    let m: int = (% (norm48 word) (pow2 41))
+    if (== (bit48 m 40) 1) { return (+ m (pow2 41)) }
+    return m
+}
+shadow alu_mant {
+    assert (== (alu_mant 0) 0)
+    assert (== (alu_mant 141287244169216) 549755813888)
+}
+fn alu_exp(word: int) -> int {
+    return (% (/ (norm48 word) (pow2 41)) 128)
+}
+shadow alu_exp {
+    assert (== (alu_exp 0) 0)
+    assert (== (alu_exp 141287244169216) 64)
+}
+fn alu_is_neg(m: int) -> int {
+    return (bit48 m 40)
+}
+shadow alu_is_neg {
+    assert (== (alu_is_neg 1099511627776) 1)
+}
+fn alu_negate(m0: int, e0: int) -> array<int> {
+    let mut nm: int = m0
+    let mut ne: int = e0
+    if (== (alu_is_neg nm) 1) {
+        if (== (bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
+    }
+    set nm (% (- (pow2 42) nm) (pow2 42))
+    if (== (xor48 (bit48 nm 41) (bit48 nm 40)) 1) {
+        set nm (/ nm 2)
+        set ne (+ ne 1)
+    }
+    if (== (alu_is_neg nm) 1) {
+        if (== (bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
+    }
+    let mut out: array<int> = []
+    set out (array_push out nm)
+    set out (array_push out ne)
+    return out
+}
+shadow alu_negate {
+    let z: array<int> = (alu_negate 0 64)
+    assert (== (at z 0) 0)
+    assert (== (at z 1) 64)
+}
+fn alu_normalize(m0: int, e0: int, mr0: int, rnd0: int,
+                 rau: int, rmr0: int) -> array<int> {
+    let mut m: int = m0
+    let mut e: int = e0
+    let mut mr: int = (% mr0 (pow2 40))
+    let mut rnd: int = rnd0
+    let mut rr: int = 0
+    let mut phase: int = 0
+    if (== (bit48 rau 0) 0) {
+        set phase 1
+        let i: int = (% (/ m (pow2 39)) 4)
+        if (== i 0) {
+            let mut r: int = (% m (pow2 40))
+            if (!= r 0) {
+                let cnt: int = (- (highest_bit r) 9)
+                set r (% (* r (pow2 cnt)) (pow2 40))
+                set rr (/ mr (pow2 (- 40 cnt)))
+                set m (+ r rr)
+                set mr (% (* mr (pow2 cnt)) (pow2 40))
+                set e (- e cnt)
+                set phase 2
+            } else {
+                let mut r2: int = (% mr (pow2 40))
+                if (!= r2 0) {
+                    let cnt: int = (- (highest_bit r2) 9)
+                    set rr mr
+                    set r2 (% (* r2 (pow2 cnt)) (pow2 40))
+                    set m r2
+                    set mr 0
+                    set e (- e (+ 40 cnt))
+                    set phase 2
+                }
+            }
+        } else {
+            if (== i 3) {
+                let mut r: int = (ones_complement m 40)
+                if (!= r 0) {
+                    let cnt: int = (- (highest_bit r) 9)
+                    set r (+ (% (* r (pow2 cnt)) (pow2 40))
+                             (- (pow2 cnt) 1))
+                    set rr (/ mr (pow2 (- 40 cnt)))
+                    set m (+ (+ (pow2 40) (ones_complement r 40)) rr)
+                    set mr (% (* mr (pow2 cnt)) (pow2 40))
+                    set e (- e cnt)
+                    set phase 2
+                } else {
+                    let mut r2: int = (ones_complement mr 40)
+                    if (!= r2 0) {
+                        let cnt: int = (- (highest_bit r2) 9)
+                        set rr mr
+                        set r2 (+ (% (* r2 (pow2 cnt)) (pow2 40))
+                                 (- (pow2 cnt) 1))
+                        set m (+ (pow2 40) (ones_complement r2 40))
+                        set mr 0
+                        set e (- e (+ 40 cnt))
+                        set phase 2
+                    } else {
+                        set rr 1
+                        set m (pow2 41)
+                        set mr 0
+                        set e (- e 80)
+                        set phase 2
+                    }
+                }
+            }
+        }
+    }
+    if (== phase 2) {
+        if (!= rr 0) { set rnd 0 }
+    }
+    let e16: int = (% (+ (% e (pow2 16)) (pow2 16)) (pow2 16))
+    if (== (bit48 e16 15) 1) {
+        let zz: array<int> = [0, 0, 0]
+        return zz
+    }
+    if (and (== (bit48 rau 1) 0) (!= rnd 0)) {
+        if (== (bit48 m 0) 0) { set m (+ m 1) }
+    }
+    if (and (== m 0) (== (bit48 rau 0) 0)) {
+        let zz: array<int> = [0, 0, 0]
+        return zz
+    }
+    let acc: int = (+ (* (% e16 128) (pow2 41)) (% m (pow2 41)))
+    let keep: int = (- rmr0 (% rmr0 (pow2 40)))
+    let rmr_out: int = (+ keep (% mr (pow2 40)))
+    let mut ovf: int = 0
+    if (and (== (bit48 e16 7) 1) (== (bit48 rau 5) 0)) {
+        set ovf 1
+    }
+    let mut out: array<int> = []
+    set out (array_push out acc)
+    set out (array_push out rmr_out)
+    set out (array_push out ovf)
+    return out
+}
+shadow alu_normalize {
+    let z: array<int> = (alu_normalize 0 64 0 0 0 0)
+    assert (== (at z 0) 0)
+}
+
+
+# Machine state. Registers hold 15-bit BESM addresses; G_PC holds the
+# authoritative .be source line of the next instruction (unique per command).
+let mut G_REG: array<int> = (zeros REG_COUNT)
+let mut G_MEM: array<int> = (zeros MEM_WORDS)
+let mut G_ACC: int = 0
+let mut G_RMR: int = 0
+let mut G_RAU: int = 0
+let mut G_RUU: int = 0
+let mut G_PC: int = -1
+let mut G_MOD_VALUE: int = 0
+let mut G_HALTED: int = 0
+let mut G_STEPS: int = 0
+# Interrupt and scheduling state named by disp70.be.
+let mut G_GRP: int = 0        # главный регистр прерываний (РЕГ ’237’)
+let mut G_MGRP: int = 0       # маска ГРП (РЕГ ’036’)
+let mut G_PRP: int = 0        # ПРП (УВВ ’030’)
+let mut G_MPRP: int = 0       # МПРП (УВВ ’034’)
+let mut G_SHKIV: int = 0      # ШКИВ, disp70.be:566
+let mut G_IPZ: array<int> = (zeros 64)   # ИПЗ, слово 36 used by БОЭК1.ВЫЗОВ
+let mut G_EXT_CALL: array<int> = (zeros 8)
+let mut G_EXT_IO: int = 0
+
+
+fn reset_state() -> int {
+    set G_REG (array_new REG_COUNT 0)
+    set G_MEM (array_new MEM_WORDS 0)
+    set G_ACC 0
+    set G_RMR 0
+    set G_RAU 0
+    set G_RUU 0
+    set G_PC -1
+    set G_MOD_VALUE 0
+    set G_HALTED 0
+    set G_STEPS 0
+    set G_GRP 0
+    set G_MGRP 0
+    set G_PRP 0
+    set G_MPRP 0
+    set G_SHKIV 0
+    set G_IPZ (array_new 64 0)
+    set G_EXT_CALL (array_new 8 0)
+    set G_EXT_IO 0
+    return 0
+}
+shadow reset_state {
+    assert (== (reset_state) 0)
+    assert (== (at G_MEM 0) 0)
+    assert (== G_PC -1)
+}
+fn reg_get(i: int) -> int {
+    return (at G_REG (% i REG_COUNT))
+}
+shadow reg_get {
+    assert (== (reg_get 0) 0)
+}
+fn reg_set(i: int, v: int) -> int {
+    (array_set G_REG (% i REG_COUNT) v)
+    return v
+}
+shadow reg_set {
+    (reset_state)
+    assert (== (reg_set 5 17) 17)
+    assert (== (reg_get 5) 17)
+}
+fn ea(reg: int, addr: int) -> int {
+    let mut a: int = (% (+ addr (reg_get reg)) (pow2 ADDR_BITS))
+    if (== (bit48 G_RUU 4) 1) {
+        set a (% (+ a (reg_get MOD_REG)) (pow2 ADDR_BITS))
+        (array_set G_REG MOD_REG G_MOD_VALUE)
+        set G_RUU (- G_RUU RUU_MOD_RK)
+    }
+    return a
+}
+shadow ea {
+    (reset_state)
+    (reg_set 3 5)
+    assert (== (ea 3 2) 7)
+}
+fn rd(a: int) -> int {
+    return (at G_MEM (% a MEM_WORDS))
+}
+shadow rd {
+    (reset_state)
+    (array_set G_MEM 9 4321)
+    assert (== (rd 9) 4321)
+}
+fn wr(a: int, v: int) -> int {
+    (array_set G_MEM (% a MEM_WORDS) v)
+    return v
+}
+shadow wr {
+    (reset_state)
+    assert (== (wr 11 999) 999)
+    assert (== (rd 11) 999)
+}
+fn rau_set(mode: int) -> int {
+    set G_RAU (+ (- G_RAU (% G_RAU 28)) mode)
+    return G_RAU
+}
+shadow rau_set {
+    (reset_state)
+    assert (== (rau_set RAU_LOG) 4)
+}
+fn alu_add(x: int, y: int, nx: int, ny: int) -> array<int> {
+    let mut am: int = (alu_mant x)
+    let mut ae: int = (alu_exp x)
+    let mut wm: int = (alu_mant y)
+    let mut we: int = (alu_exp y)
+    if (== nx 1) {
+        if (== ny 0) {
+            let n: array<int> = (alu_negate am ae)
+            set am (at n 0)
+            set ae (at n 1)
+        } else {
+            if (== (alu_is_neg am) 1) {
+                let n: array<int> = (alu_negate am ae)
+                set am (at n 0)
+                set ae (at n 1)
+            }
+            if (== (alu_is_neg wm) 0) {
+                let n: array<int> = (alu_negate wm we)
+                set wm (at n 0)
+                set we (at n 1)
+            }
+        }
+    } else {
+        if (== ny 1) {
+            let n: array<int> = (alu_negate wm we)
+            set wm (at n 0)
+            set we (at n 1)
+        }
+    }
+    let diff0: int = (- ae we)
+    let mut diff: int = diff0
+    let mut a1m: int = am
+    let mut a2m: int = wm
+    let mut a2e: int = we
+    if (< diff0 0) {
+        set diff (- 0 diff0)
+        set a1m am
+        set a2m wm
+        set a2e we
+    } else {
+        set a1m wm
+        set a2m am
+        set a2e ae
+    }
+    let mut mr: int = 0
+    let mut rnd: int = 0
+    let nflag: int = (alu_is_neg a1m)
+    if (== diff 0) {
+        set mr 0
+    } else {
+        if (<= diff 40) {
+            set mr (shl_mod a1m (- 40 diff) 40)
+            if (!= mr 0) { set rnd 1 }
+            let mut fill: int = 0
+            if (== nflag 1) {
+                set fill (- (low_mask 42) (low_mask (- 40 diff)))
+            }
+            set a1m (% (or48 (/ a1m (pow2 diff)) fill) (pow2 42))
+        } else {
+            if (<= diff 80) {
+                set diff (- diff 40)
+                if (!= a1m 0) { set rnd 1 }
+                let mut fill: int = 0
+                if (== nflag 1) {
+                    set fill (- (low_mask 42) (low_mask (- 40 diff)))
+                }
+                set mr (% (or48 (/ a1m (pow2 diff)) fill) (pow2 40))
+                if (== nflag 1) {
+                    set a1m (low_mask 42)
+                } else {
+                    set a1m 0
+                }
+            } else {
+                if (!= a1m 0) { set rnd 1 }
+                if (== nflag 1) {
+                    set mr (low_mask 40)
+                    set a1m (low_mask 42)
+                } else {
+                    set mr 0
+                    set a1m 0
+                }
+            }
+        }
+    }
+    let mut m: int = (+ a1m a2m)
+    let mut e: int = a2e
+    let sw: int = (% (/ m (pow2 40)) 4)
+    if (or (== sw 1) (== sw 2)) {
+        if (or (!= rnd 0) (== (% m 2) 1)) { set rnd 1 }
+        set mr (+ (/ mr 2) (* (% m 2) (pow2 39)))
+        set m (/ m 2)
+        set e (+ e 1)
+    }
+    return (alu_normalize m e mr rnd G_RAU G_RMR)
+}
+shadow alu_add {
+    let a: int = 141287244169216
+    let b: int = 141836999983104
+    let c: int = 143486267424768
+    let s: array<int> = (alu_add a a 0 0)
+    assert (== (at s 0) c)
+    assert (== (at s 1) 0)
+    assert (== (at s 2) 0)
+}
+# besm6_arith.c:388 besm6_multiply, exact via integer products of 20-bit
+# mantissa halves and the proven alu_normalize.
+fn alu_multiply(x: int, y: int) -> array<int> {
+    if (or (== x 0) (== y 0)) {
+        let z: array<int> = [0, 0, 0]
+        return z
+    }
+    let mut neg: int = 0
+    let mut a: int = (alu_mant x)
+    let mut b: int = (alu_mant y)
+    let mut ae: int = (alu_exp x)
+    let mut be: int = (alu_exp y)
+    if (== (alu_is_neg a) 1) {
+        set neg 1
+        let n: array<int> = (alu_negate a ae)
+        set a (at n 0)
+        set ae (at n 1)
+    }
+    if (== (alu_is_neg b) 1) {
+        set neg (- 1 neg)
+        let n: array<int> = (alu_negate b be)
+        set b (at n 0)
+        set be (at n 1)
+    }
+    let e: int = (- (+ ae be) 64)
+    let alo: int = (% a (pow2 20))
+    let ahi: int = (/ a (pow2 20))
+    let blo: int = (% b (pow2 20))
+    let bhi: int = (/ b (pow2 20))
+    let l: int = (+ (* alo blo) (* (+ (* alo bhi) (* ahi blo)) (pow2 20)))
+    let mr: int = (% l (pow2 40))
+    let mh: int = (+ (/ l (pow2 40)) (* ahi bhi))
+    let mut mm: int = mh
+    let mut mr2: int = mr
+    if (and (== neg 1) (!= (+ mm mr2) 0)) {
+        set mr2 (+ (- (low_mask 40) mr2) 1)
+        set mm (+ (+ (- (low_mask 40) mm) (/ mr2 (pow2 40))) (pow2 41))
+        set mr2 (% mr2 (pow2 40))
+    }
+    let rnd: int = (cond ((!= mr2 0) 1) (else 0))
+    return (alu_normalize mm e mr2 rnd G_RAU G_RMR)
+}
+shadow alu_multiply {
+    (reset_state)
+    let z: array<int> = (alu_multiply 0 0)
+    assert (== (at z 0) 0)
+}
+# besm6_arith.c:360 besm6_divide, exact integer mantissa division.
+fn alu_divide(x: int, y: int) -> array<int> {
+    let d: int = (alu_mant y)
+    if (== (% (+ d (% d (pow2 40))) (pow2 41)) 0) {
+        let z: array<int> = [0, 0, 0]
+        return z
+    }
+    let n: int = (alu_mant x)
+    let mut q: int = (/ (* n (pow2 40)) d)
+    let e: int = (- (+ (alu_exp x) 64) (alu_exp y))
+    if (== (% (+ (/ q 2) (% q (pow2 41))) (pow2 42)) 0) {
+        set q (+ (% q (pow2 41)) (* (% q (pow2 41)) 2))
+    }
+    return (alu_normalize q e 0 0 G_RAU G_RMR)
+}
+shadow alu_divide {
+    (reset_state)
+    let z: array<int> = (alu_divide 0 141287244169216)
+    assert (== (at z 0) 0)
+}
+# simh besm6_cpu.c command bodies, translated to arithmetic primitives.
+fn cmd_zp(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    (wr a G_ACC)
+    if (and (== addr 0) (== reg 17)) {
+        (reg_set 17 (% (+ (reg_get 17) 1) (pow2 ADDR_BITS)))
+    }
+    return 0
+}
+shadow cmd_zp {
+    (reset_state)
+    set G_ACC 9
+    (cmd_zp 0 5)
+    assert (== (rd 5) 9)
+}
+fn cmd_zpm(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    (wr a G_ACC)
+    (reg_set 17 (addr15 (- (reg_get 17) 1)))
+    set G_ACC (rd (reg_get 17))
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_zpm {
+    (reset_state)
+    set G_ACC 7
+    (cmd_zpm 0 5)
+    assert (== (rd 5) 7)
+}
+fn cmd_reg(addr: int) -> int {
+    if (== addr 159) {
+        set G_ACC G_GRP
+        return 0
+    }
+    if (== addr 30) {
+        set G_MGRP G_ACC
+        return 0
+    }
+    if (== addr 31) {
+        set G_GRP (and48 G_GRP G_ACC)
+        return 0
+    }
+    if (== addr 28) {
+        set G_MPRP (% G_ACC (pow2 31))
+        return 0
+    }
+    if (and (>= addr 64) (<= addr 95)) {
+        if (== (% addr 2) 1) {
+            set G_RUU (+ G_RUU 1)
+        } else {
+            set G_RUU (- G_RUU (% G_RUU 1))
+        }
+        return 0
+    }
+    set G_ACC 0
+    return 0
+}
+shadow cmd_reg {
+    (reset_state)
+    set G_GRP 5
+    (cmd_reg 159)
+    assert (== G_ACC 5)
+}
+fn cmd_stk_push() -> int {
+    (wr (reg_get 17) G_ACC)
+    (reg_set 17 (% (+ (reg_get 17) 1) (pow2 ADDR_BITS)))
+    return 0
+}
+shadow cmd_stk_push {
+    (reset_state)
+    (reg_set 17 40)
+    set G_ACC 3
+    (cmd_stk_push)
+    assert (== (rd 40) 3)
+}
+fn cmd_schm(reg: int, addr: int) -> int {
+    (cmd_stk_push)
+    let a: int = (ea reg addr)
+    set G_ACC (rd a)
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_schm {
+    (reset_state)
+    (reg_set 17 40)
+    (wr 9 11)
+    (cmd_schm 0 9)
+    assert (== G_ACC 11)
+}
+fn cmd_add(reg: int, addr: int, nx: int, ny: int, log: int) -> int {
+    let a: int = (ea reg addr)
+    if (and (== addr 0) (== reg 17)) {
+        (reg_set 17 (addr15 (- (reg_get 17) 1)))
+    }
+    let r: array<int> = (alu_add G_ACC (rd a) nx ny)
+    set G_ACC (at r 0)
+    set G_RMR (at r 1)
+    if (== log 0) { (rau_set RAU_ADD) } else { (rau_set RAU_LOG) }
+    return 0
+}
+shadow cmd_add {
+    (reset_state)
+    (wr 4 141287244169216)
+    set G_ACC 141287244169216
+    (cmd_add 0 4 0 0 0)
+    assert (== G_ACC 143486267424768)
+}
+fn cmd_sch(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (rd a)
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_sch {
+    (reset_state)
+    (wr 4 77)
+    (cmd_sch 0 4)
+    assert (== G_ACC 77)
+}
+fn cmd_i(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (and48 G_ACC (rd a))
+    set G_RMR 0
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_i {
+    (reset_state)
+    set G_ACC 255
+    (wr 4 15)
+    (cmd_i 0 4)
+    assert (== G_ACC 15)
+}
+fn cmd_ntzh(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_RMR G_ACC
+    set G_ACC (xor48 G_ACC (rd a))
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_ntzh {
+    (reset_state)
+    set G_ACC 255
+    (wr 4 15)
+    (cmd_ntzh 0 4)
+    assert (== G_ACC 240)
+}
+fn cmd_slts(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (% (+ G_ACC (rd a)) (pow2 49))
+    if (== (bit48 G_ACC 48) 1) {
+        set G_ACC (% (+ G_ACC 1) (pow2 48))
+    }
+    set G_RMR 0
+    (rau_set RAU_MULT)
+    return 0
+}
+shadow cmd_slts {
+    (reset_state)
+    set G_ACC 1
+    (wr 4 2)
+    (cmd_slts 0 4)
+    assert (== G_ACC 3)
+}
+fn cmd_znak(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    let neg: int = (% (/ (rd a) (pow2 40)) 2)
+    let m: int = (alu_mant G_ACC)
+    let mut nm: int = m
+    if (== neg 1) {
+        let n: array<int> = (alu_negate m (alu_exp G_ACC))
+        set nm (at n 0)
+    }
+    let nr: array<int> = (alu_normalize nm (alu_exp G_ACC) 0 0 G_RAU G_RMR)
+    set G_ACC (at nr 0)
+    set G_RMR 0
+    (rau_set RAU_ADD)
+    return 0
+}
+shadow cmd_znak {
+    (reset_state)
+    (cmd_znak 0 0)
+    assert (== G_ACC 0)
+}
+fn cmd_or(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (or48 G_ACC (rd a))
+    set G_RMR 0
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_or {
+    (reset_state)
+    set G_ACC 240
+    (wr 4 15)
+    (cmd_or 0 4)
+    assert (== G_ACC 255)
+}
+fn cmd_div(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    let r: array<int> = (alu_divide G_ACC (rd a))
+    set G_ACC (at r 0)
+    (rau_set RAU_MULT)
+    return 0
+}
+shadow cmd_div {
+    (reset_state)
+    (cmd_div 0 0)
+    assert (== G_ACC 0)
+}
+fn cmd_mul(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    let r: array<int> = (alu_multiply G_ACC (rd a))
+    set G_ACC (at r 0)
+    set G_RMR (at r 1)
+    (rau_set RAU_MULT)
+    return 0
+}
+shadow cmd_mul {
+    (reset_state)
+    (cmd_mul 0 0)
+    assert (== G_ACC 0)
+}
+fn cmd_pack(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (pack48 G_ACC (rd a))
+    set G_RMR 0
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_pack {
+    (reset_state)
+    set G_ACC 255
+    (wr 4 15)
+    (cmd_pack 0 4)
+    assert (== G_ACC 263882790666240)
+}
+fn cmd_unpack(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (unpack48 G_ACC (rd a))
+    set G_RMR 0
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_unpack {
+    (reset_state)
+    set G_ACC 15
+    (wr 4 255)
+    (cmd_unpack 0 4)
+    assert (== G_ACC 15)
+}
+fn cmd_ch(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    let c: int = (count_ones G_ACC)
+    set G_ACC (% (+ c (rd a)) (pow2 49))
+    if (== (bit48 G_ACC 48) 1) {
+        set G_ACC (% (+ G_ACC 1) (pow2 48))
+    }
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_ch {
+    (reset_state)
+    set G_ACC 15
+    (cmd_ch 0 0)
+    assert (== G_ACC 4)
+}
+fn cmd_ned(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    if (!= G_ACC 0) {
+        let n: int = (highest_bit G_ACC)
+        let s: array<int> = (shift48 G_ACC (- 48 n))
+        set G_ACC (at s 0)
+        set G_RMR (at s 1)
+        set G_ACC (% (+ n (rd a)) (pow2 49))
+        if (== (bit48 G_ACC 48) 1) {
+            set G_ACC (% (+ G_ACC 1) (pow2 48))
+        }
+    } else {
+        set G_RMR 0
+        set G_ACC (rd a)
+    }
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_ned {
+    (reset_state)
+    set G_ACC 256
+    (cmd_ned 0 0)
+    assert (== G_ACC 40)
+}
+fn cmd_slpa(addr: int, from_mem: int, sub: int) -> int {
+    let mut e: int = 0
+    if (== from_mem 1) {
+        set e (- (% (/ (rd (ea 0 addr)) (pow2 41)) 128) 64)
+    } else {
+        set e (- (% addr 128) 64)
+    }
+    if (== sub 1) { set e (- 0 e) }
+    let acc: array<int> = (alu_normalize (alu_mant G_ACC)
+                                          (+ (alu_exp G_ACC) e) 0 0
+                                          G_RAU G_RMR)
+    set G_ACC (at acc 0)
+    set G_RMR 0
+    (rau_set RAU_MULT)
+    return 0
+}
+shadow cmd_slpa {
+    (reset_state)
+    set G_ACC 141287244169216
+    (cmd_slpa 64 0 0)
+    assert (== G_ACC 141287244169216)
+}
+fn cmd_sd(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    let n: int = (- (% (/ (rd a) (pow2 41)) 128) 64)
+    let s: array<int> = (shift48 G_ACC n)
+    set G_ACC (at s 0)
+    set G_RMR (at s 1)
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_sd {
+    (reset_state)
+    set G_ACC 256
+    (wr 4 142936511610880)
+    (cmd_sd 0 4)
+    assert (== G_ACC 128)
+}
+fn cmd_rzh(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_RAU (% (/ (rd a) (pow2 41)) 64)
+    return 0
+}
+shadow cmd_rzh {
+    (reset_state)
+    (wr 4 141287244169216)
+    (cmd_rzh 0 4)
+    assert (== G_RAU 0)
+}
+fn cmd_schrzh(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (* (% (and48 G_RAU a) 127) (pow2 41))
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_schrzh {
+    (reset_state)
+    set G_RAU 65
+    (cmd_schrzh 0 1)
+    assert (== G_ACC 2199023255552)
+}
+fn cmd_schmr(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    if (== (% G_RAU 28) RAU_LOG) {
+        set G_ACC G_RMR
+    } else {
+        let e: int = (- (% a 128) 64)
+        set G_ACC (+ (% G_ACC (- (pow2 48) (pow2 41)))
+                     (% G_RMR (pow2 40)))
+        let r: array<int> = (alu_normalize (alu_mant G_ACC)
+                                           (+ (alu_exp G_ACC) e) 0 0
+                                           G_RAU G_RMR)
+        set G_ACC (at r 0)
+    }
+    return 0
+}
+shadow cmd_schmr {
+    (reset_state)
+    (rau_set RAU_LOG)
+    set G_RMR 12
+    (cmd_schmr 0 0)
+    assert (== G_ACC 12)
+}
+fn cmd_ui(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    (reg_set (% a 31) (% G_ACC (pow2 ADDR_BITS)))
+    (reg_set 0 0)
+    return 0
+}
+shadow cmd_ui {
+    (reset_state)
+    set G_ACC 15
+    (cmd_ui 0 5)
+    assert (== (reg_get 5) 15)
+}
+fn cmd_uia(reg: int, addr: int) -> int {
+    (reg_set reg (% addr (pow2 ADDR_BITS)))
+    (reg_set 0 0)
+    return 0
+}
+shadow cmd_uia {
+    (reset_state)
+    (cmd_uia 16 41)
+    assert (== (reg_get 16) 41)
+}
+fn cmd_uia_pc(reg: int, pc: int) -> int {
+    (reg_set reg pc)
+    (reg_set 0 0)
+    return 0
+}
+shadow cmd_uia_pc {
+    (reset_state)
+    (cmd_uia_pc 16 77)
+    assert (== (reg_get 16) 77)
+}
+fn cmd_uim(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    let rg: int = (% a 31)
+    let ad: int = (% G_ACC (pow2 ADDR_BITS))
+    if (!= rg 17) {
+        (reg_set 17 (addr15 (- (reg_get 17) 1)))
+        set G_ACC (rd (reg_get 17))
+    }
+    (reg_set rg ad)
+    (reg_set 0 0)
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_uim {
+    (reset_state)
+    set G_ACC 22
+    (cmd_uim 0 5)
+    assert (== (reg_get 5) 22)
+}
+fn cmd_schi(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (% (reg_get (% a 31)) (pow2 ADDR_BITS))
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_schi {
+    (reset_state)
+    (reg_set 5 99)
+    (cmd_schi 0 5)
+    assert (== G_ACC 99)
+}
+fn cmd_schim(reg: int, addr: int) -> int {
+    (cmd_stk_push)
+    let a: int = (ea reg addr)
+    set G_ACC (% (reg_get (% a 31)) (pow2 ADDR_BITS))
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_schim {
+    (reset_state)
+    (reg_set 5 99)
+    (cmd_schim 0 5)
+    assert (== G_ACC 99)
+}
+fn cmd_uii(dst: int, src: int) -> int {
+    (reg_set dst (reg_get src))
+    (reg_set 0 0)
+    return 0
+}
+shadow cmd_uii {
+    (reset_state)
+    (reg_set 5 61)
+    (cmd_uii 6 5)
+    assert (== (reg_get 6) 61)
+}
+fn cmd_sli(dst: int, src: int) -> int {
+    (reg_set dst (% (+ (reg_get dst) (reg_get src)) (pow2 ADDR_BITS)))
+    (reg_set 0 0)
+    return 0
+}
+shadow cmd_sli {
+    (reset_state)
+    (reg_set 5 7)
+    (reg_set 6 3)
+    (cmd_sli 6 5)
+    assert (== (reg_get 6) 10)
+}
+fn cmd_rau_a(addr: int) -> int {
+    set G_RAU (% addr 64)
+    return 0
+}
+shadow cmd_rau_a {
+    (reset_state)
+    (cmd_rau_a 67)
+    assert (== G_RAU 3)
+}
+fn cmd_moda(a: int) -> int {
+    set G_MOD_VALUE a
+    (reg_set MOD_REG a)
+    set G_RUU (+ G_RUU RUU_MOD_RK)
+    return 0
+}
+shadow cmd_moda {
+    (reset_state)
+    (cmd_moda 17)
+    assert (== (reg_get MOD_REG) 17)
+}
+fn cmd_mod(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    (cmd_moda (rd a))
+    return 0
+}
+shadow cmd_mod {
+    (reset_state)
+    (wr 30 321)
+    (cmd_mod 0 30)
+    assert (== (reg_get MOD_REG) 321)
+}
+# Exact branch predicates, simh besm6_cpu.c:1625-1663.
+fn take_po() -> int {
+    let mode: int = (% G_RAU 28)
+    if (== mode RAU_LOG) {
+        if (!= G_ACC 0) { return 1 }
+    } else {
+        if (== mode RAU_ADD) {
+            if (== (bit48 G_ACC 40) 0) { return 1 }
+        } else {
+            if (== mode RAU_MULT) {
+                if (== (bit48 G_ACC 47) 0) { return 1 }
+            }
+        }
+    }
+    return 0
+}
+shadow take_po {
+    (reset_state)
+    (rau_set RAU_LOG)
+    assert (== (take_po) 0)
+    set G_ACC 1
+    assert (== (take_po) 1)
+}
+fn take_pe() -> int {
+    let mode: int = (% G_RAU 28)
+    if (== mode RAU_LOG) {
+        if (== G_ACC 0) { return 1 }
+    } else {
+        if (== mode RAU_ADD) {
+            if (== (bit48 G_ACC 40) 1) { return 1 }
+        } else {
+            if (== mode RAU_MULT) {
+                if (== (bit48 G_ACC 47) 1) { return 1 }
+            }
+        }
+    }
+    return 0
+}
+shadow take_pe {
+    (reset_state)
+    (rau_set RAU_LOG)
+    assert (== (take_pe) 1)
+}
+
+# Owner-qualified symbols. Addresses come from *.be.tab/rvs.src;
+# no address in this file was written by hand. Source line follows.
+let S_BOP1_P: int = 4229
+# SYMBOL-SOURCE bop1.be.tab:120
+let S_PRIK7_G21463: int = 9011
+# SYMBOL-SOURCE prik7.be.tab:132
+let S_PRIK7_E1: int = 114
+# SYMBOL-SOURCE prik7.be.tab:12
+let S_PRIK7_E13P8: int = 9149
+# SYMBOL-SOURCE prik7.be.tab:5
+let S_PRIK7_E14: int = 101
+# SYMBOL-SOURCE prik7.be.tab:6
+let S_PRIK7_E2: int = 113
+# SYMBOL-SOURCE prik7.be.tab:23
+let S_PRIK7_E25: int = 90
+# SYMBOL-SOURCE prik7.be.tab:18
+let S_PRIK7_E26: int = 89
+# SYMBOL-SOURCE prik7.be.tab:19
+let S_PRIK7_E27: int = 88
+# SYMBOL-SOURCE prik7.be.tab:20
+let S_PRIK7_E28: int = 87
+# SYMBOL-SOURCE prik7.be.tab:21
+let S_PRIK7_E3: int = 112
+# SYMBOL-SOURCE prik7.be.tab:34
+let S_PRIK7_E4: int = 111
+# SYMBOL-SOURCE prik7.be.tab:44
+let S_PRIK7_E45: int = 70
+# SYMBOL-SOURCE prik7.be.tab:40
+let S_PRIK7_E46: int = 69
+# SYMBOL-SOURCE prik7.be.tab:41
+let S_PRIK7_E47: int = 68
+# SYMBOL-SOURCE prik7.be.tab:42
+let S_PRIK7_E48: int = 67
+# SYMBOL-SOURCE prik7.be.tab:43
+let S_PRIK7_INFA: int = 9000
+# SYMBOL-SOURCE prik7.be.tab:51
+let S_PRIK7_INFI: int = 9012
+# SYMBOL-SOURCE prik7.be.tab:52
+let S_PRIK7_M10: int = 8
+# SYMBOL-SOURCE prik7.be.tab:53
+let S_PRIK7_M11: int = 9
+# SYMBOL-SOURCE prik7.be.tab:54
+let S_PRIK7_M13: int = 11
+# SYMBOL-SOURCE prik7.be.tab:56
+let S_PRIK7_M14: int = 12
+# SYMBOL-SOURCE prik7.be.tab:57
+let S_PRIK7_M2: int = 2
+# SYMBOL-SOURCE prik7.be.tab:65
+let S_PRIK7_M3: int = 3
+# SYMBOL-SOURCE prik7.be.tab:70
+let S_PRIK7_M4: int = 4
+# SYMBOL-SOURCE prik7.be.tab:71
+let S_PRIK7_M5: int = 5
+# SYMBOL-SOURCE prik7.be.tab:72
+let S_PRIK7_M6: int = 6
+# SYMBOL-SOURCE prik7.be.tab:73
+let S_PRIK7_NNN377: int = 9151
+# SYMBOL-SOURCE prik7.be.tab:76
+let S_PRIK7_NNNN77: int = 9150
+# SYMBOL-SOURCE prik7.be.tab:77
+let S_PRIK7_NOM1: int = 8971
+# SYMBOL-SOURCE prik7.be.tab:78
+let S_PRIK7_NOM2: int = 8972
+# SYMBOL-SOURCE prik7.be.tab:79
+let S_PRIK7_NOM3: int = 8973
+# SYMBOL-SOURCE prik7.be.tab:80
+let S_PRIK7_NOM4: int = 8977
+# SYMBOL-SOURCE prik7.be.tab:81
+let S_PRIK7_NOM5: int = 8984
+# SYMBOL-SOURCE prik7.be.tab:82
+let S_PRIK7_NOM6: int = 8985
+# SYMBOL-SOURCE prik7.be.tab:83
+let S_PRIK7_NOM7: int = 8988
+# SYMBOL-SOURCE prik7.be.tab:84
+let S_PRIK7_NOM8: int = 8989
+# SYMBOL-SOURCE prik7.be.tab:85
+let S_PRIK7_NOM9: int = 8990
+# SYMBOL-SOURCE prik7.be.tab:86
+let S_PRIK7_NOMV: int = 9054
+# SYMBOL-SOURCE prik7.be.tab:90
+let S_PRIK7_NOMV0: int = 9057
+# SYMBOL-SOURCE prik7.be.tab:88
+let S_PRIK7_NOMV1: int = 9121
+# SYMBOL-SOURCE prik7.be.tab:89
+let S_PRIK7_NOMVA: int = 9070
+# SYMBOL-SOURCE prik7.be.tab:91
+let S_PRIK7_NOMVB: int = 9073
+# SYMBOL-SOURCE prik7.be.tab:93
+let S_PRIK7_NOMVB1: int = 9077
+# SYMBOL-SOURCE prik7.be.tab:92
+let S_PRIK7_NOMVD: int = 9085
+# SYMBOL-SOURCE prik7.be.tab:94
+let S_PRIK7_NOMVE: int = 9090
+# SYMBOL-SOURCE prik7.be.tab:100
+let S_PRIK7_NOMVE1: int = 9125
+# SYMBOL-SOURCE prik7.be.tab:95
+let S_PRIK7_NOMVE2: int = 9104
+# SYMBOL-SOURCE prik7.be.tab:96
+let S_PRIK7_NOMVE3: int = 9097
+# SYMBOL-SOURCE prik7.be.tab:97
+let S_PRIK7_NOMVE4: int = 9127
+# SYMBOL-SOURCE prik7.be.tab:98
+let S_PRIK7_NOMVE5: int = 9102
+# SYMBOL-SOURCE prik7.be.tab:99
+let S_PRIK7_NOMVZH: int = 9114
+# SYMBOL-SOURCE prik7.be.tab:101
+let S_PRIK7_NOMVHH: int = 9022
+# SYMBOL-SOURCE prik7.be.tab:102
+let S_PRIK7_NOMVYV: int = 9045
+# SYMBOL-SOURCE prik7.be.tab:103
+let S_PRIK7_NOMI: int = 9032
+# SYMBOL-SOURCE prik7.be.tab:104
+let S_PRIK7_NOML: int = 9034
+# SYMBOL-SOURCE prik7.be.tab:105
+let S_PRIK7_NOMO: int = 9036
+# SYMBOL-SOURCE prik7.be.tab:106
+let S_PRIK7_NOMPECH: int = 9030
+# SYMBOL-SOURCE prik7.be.tab:107
+let S_PRIK7_OCHKL: int = 948
+# SYMBOL-SOURCE prik7.be.tab:108
+let S_PRIK7_PER: int = 9130
+# SYMBOL-SOURCE prik7.be.tab:112
+let S_PRIK7_PER1: int = 9134
+# SYMBOL-SOURCE prik7.be.tab:109
+let S_PRIK7_PER2: int = 9138
+# SYMBOL-SOURCE prik7.be.tab:110
+let S_PRIK7_PER3: int = 9142
+# SYMBOL-SOURCE prik7.be.tab:111
+let S_PRIK7_PERECH: int = 9129
+# SYMBOL-SOURCE prik7.be.tab:113
+let S_PRIK7_RYA1P7: int = 9143
+# SYMBOL-SOURCE prik7.be.tab:116
+let S_PRIK7_RYA2P7: int = 9144
+# SYMBOL-SOURCE prik7.be.tab:117
+let S_PRIK7_SV: int = 934
+# SYMBOL-SOURCE prik7.be.tab:118
+let S_PRIK7_STR: int = 9148
+# SYMBOL-SOURCE prik7.be.tab:119
+let S_PRIK7_TNIDEN: int = 9157
+# SYMBOL-SOURCE prik7.be.tab:129
+let S_PRIK7_TA: int = 9160
+# SYMBOL-SOURCE prik7.be.tab:120
+let S_PRIK7_TATSPU: int = 9152
+# SYMBOL-SOURCE prik7.be.tab:121
+let S_PRIK7_TKOLVO: int = 9159
+# SYMBOL-SOURCE prik7.be.tab:123
+let S_PRIK7_TNETP: int = 9166
+# SYMBOL-SOURCE prik7.be.tab:124
+let S_PRIK7_TPIPL: int = 9162
+# SYMBOL-SOURCE prik7.be.tab:125
+let S_PRIK7_TPLYUS: int = 9165
+# SYMBOL-SOURCE prik7.be.tab:126
+let S_PRIK7_TSBOY: int = 9167
+# SYMBOL-SOURCE prik7.be.tab:127
+let S_PRIK7_TEVM: int = 9156
+# SYMBOL-SOURCE prik7.be.tab:128
+let S_PRIK7_SHABLO: int = 9145
+# SYMBOL-SOURCE prik7.be.tab:130
+let S_PRIK7_SHOCH: int = 957
+# SYMBOL-SOURCE prik7.be.tab:131
+let S_VZU_FIZOBM: int = 2686
+# SYMBOL-SOURCE vzu.be.tab:318
+let S_DISP70_VSEED: int = 115
+# SYMBOL-SOURCE disp70.be.tab:73
+let S_DISP70_GOD: int = 145
+# SYMBOL-SOURCE disp70.be.tab:82
+let S_DISP70_E44E43: int = 313
+# SYMBOL-SOURCE disp70.be.tab:178
+let S_DISP70_E48P25: int = 1447
+# SYMBOL-SOURCE disp70.be.tab:196
+let S_DISP70_E48P37: int = 149
+# SYMBOL-SOURCE disp70.be.tab:197
+let S_DISP70_E48P43: int = 337
+# SYMBOL-SOURCE disp70.be.tab:198
+let S_DISP70_KSD1: int = 64
+# SYMBOL-SOURCE disp70.be.tab:344
+let S_DISP70_KUS545: int = 1600
+# SYMBOL-SOURCE disp70.be.tab:353
+let S_DISP70_KUSVYV: int = 1603
+# SYMBOL-SOURCE disp70.be.tab:355
+let S_DISP70_MGRP: int = 813
+# SYMBOL-SOURCE disp70.be.tab:402
+let S_DISP70_NOMML1: int = 390
+# SYMBOL-SOURCE disp70.be.tab:453
+let S_DISP70_P17: int = 286
+# SYMBOL-SOURCE disp70.be.tab:502
+let S_DISP70_P177: int = 357
+# SYMBOL-SOURCE disp70.be.tab:501
+let S_DISP70_P1777: int = 153
+# SYMBOL-SOURCE disp70.be.tab:500
+let S_DISP70_P3: int = 331
+# SYMBOL-SOURCE disp70.be.tab:514
+let S_DISP70_P37: int = 333
+# SYMBOL-SOURCE disp70.be.tab:513
+let S_DISP70_P377: int = 358
+# SYMBOL-SOURCE disp70.be.tab:512
+let S_DISP70_P7: int = 627
+# SYMBOL-SOURCE disp70.be.tab:526
+let S_DISP70_P77777: int = 118
+# SYMBOL-SOURCE disp70.be.tab:522
+let S_DISP70_PREDEL: int = 1056
+# SYMBOL-SOURCE disp70.be.tab:545
+let S_DISP70_PRIP: int = 1051
+# SYMBOL-SOURCE disp70.be.tab:546
+let S_DISP70_TBUF: int = 2382
+# SYMBOL-SOURCE disp70.be.tab:676
+let S_DISP70_SHIFRATS: int = 384
+# SYMBOL-SOURCE disp70.be.tab:786
+let S_KONFUS_MASPR7: int = 29621
+# SYMBOL-SOURCE konfus.be.tab:113
+let S_MOTT_PROB6: int = 32388
+# SYMBOL-SOURCE mott.be.tab:297
+let S_PRIKAZ_DPOLE: int = 4508
+# SYMBOL-SOURCE prikaz.be.tab:39
+let S_PRIKAZ_ZVR2: int = 4557
+# SYMBOL-SOURCE prikaz.be.tab:99
+let S_PRIKAZ_K1: int = 4475
+# SYMBOL-SOURCE prikaz.be.tab:114
+let S_PRIKAZ_KONVYD: int = 4559
+# SYMBOL-SOURCE prikaz.be.tab:122
+let S_PRIKAZ_KOPR: int = 4480
+# SYMBOL-SOURCE prikaz.be.tab:132
+let S_PRIKAZ_KUS: int = 4492
+# SYMBOL-SOURCE prikaz.be.tab:136
+let S_PRIKAZ_POLE: int = 4493
+# SYMBOL-SOURCE prikaz.be.tab:211
+let S_PRIKAZ_PR1A: int = 4428
+# SYMBOL-SOURCE prikaz.be.tab:213
+let S_PRIKAZ_PRIKAZ: int = 4096
+# SYMBOL-SOURCE prikaz.be.tab:220
+let S_PRIKAZ_PUSTO: int = 4536
+# SYMBOL-SOURCE prikaz.be.tab:229
+let S_PRIKAZ_TVYP: int = 4553
+# SYMBOL-SOURCE prikaz.be.tab:244
+let S_PRIKAZ_TNET: int = 4380
+# SYMBOL-SOURCE prikaz.be.tab:253
+let S_PRIKAZ_TR4: int = 4822
+# SYMBOL-SOURCE prikaz.be.tab:260
+let S_PRIKAZ_TR5: int = 4823
+# SYMBOL-SOURCE prikaz.be.tab:262
+let S_PRIKAZ_TR6: int = 4824
+# SYMBOL-SOURCE prikaz.be.tab:264
+let S_PRIKAZ_CHTKAT2: int = 4415
+# SYMBOL-SOURCE prikaz.be.tab:279
+let S_SOSTAV_EZAPRV: int = 100
+# SYMBOL-SOURCE sostav.be.tab:67
+let S_SOSTAV_EPRIK: int = 90
+# SYMBOL-SOURCE sostav.be.tab:90
+
+# PC constants: N ИСХ from prik7.lst (unique per instruction).
+let L_19: int = 19
+let L_20: int = 20
+let L_21: int = 21
+let L_22: int = 22
+let L_23: int = 23
+let L_24: int = 24
+let L_26: int = 26
+let L_27: int = 27
+let L_28: int = 28
+let L_29: int = 29
+let L_30: int = 30
+let L_31: int = 31
+let L_32: int = 32
+let L_33: int = 33
+let L_34: int = 34
+let L_35: int = 35
+let L_36: int = 36
+let L_37: int = 37
+let L_38: int = 38
+let L_39: int = 39
+let L_40: int = 40
+let L_41: int = 41
+let L_42: int = 42
+let L_43: int = 43
+let L_44: int = 44
+let L_45: int = 45
+let L_46: int = 46
+let L_47: int = 47
+let L_48: int = 48
+let L_49: int = 49
+let L_50: int = 50
+let L_51: int = 51
+let L_52: int = 52
+let L_53: int = 53
+let L_61: int = 61
+let L_62: int = 62
+let L_65: int = 65
+let L_66: int = 66
+let L_67: int = 67
+let L_68: int = 68
+let L_69: int = 69
+let L_70: int = 70
+let L_71: int = 71
+let L_72: int = 72
+let L_73: int = 73
+let L_74: int = 74
+let L_75: int = 75
+let L_76: int = 76
+let L_77: int = 77
+let L_79: int = 79
+let L_80: int = 80
+let L_81: int = 81
+let L_85: int = 85
+let L_86: int = 86
+let L_87: int = 87
+let L_88: int = 88
+let L_89: int = 89
+let L_90: int = 90
+let L_92: int = 92
+let L_93: int = 93
+let L_94: int = 94
+let L_96: int = 96
+let L_97: int = 97
+let L_98: int = 98
+let L_99: int = 99
+let L_100: int = 100
+let L_102: int = 102
+let L_103: int = 103
+let L_104: int = 104
+let L_105: int = 105
+let L_106: int = 106
+let L_107: int = 107
+let L_110: int = 110
+let L_112: int = 112
+let L_113: int = 113
+let L_114: int = 114
+let L_115: int = 115
+let L_116: int = 116
+let L_118: int = 118
+let L_119: int = 119
+let L_121: int = 121
+let L_122: int = 122
+let L_124: int = 124
+let L_126: int = 126
+let L_127: int = 127
+let L_128: int = 128
+let L_129: int = 129
+let L_130: int = 130
+let L_132: int = 132
+let L_133: int = 133
+let L_135: int = 135
+let L_136: int = 136
+let L_139: int = 139
+let L_141: int = 141
+let L_142: int = 142
+let L_143: int = 143
+let L_144: int = 144
+let L_145: int = 145
+let L_146: int = 146
+let L_147: int = 147
+let L_148: int = 148
+let L_149: int = 149
+let L_150: int = 150
+let L_152: int = 152
+let L_153: int = 153
+let L_154: int = 154
+let L_155: int = 155
+let L_156: int = 156
+let L_157: int = 157
+let L_170: int = 170
+let L_171: int = 171
+let L_172: int = 172
+let L_173: int = 173
+let L_174: int = 174
+let L_176: int = 176
+let L_177: int = 177
+let L_178: int = 178
+let L_180: int = 180
+let L_181: int = 181
+let L_182: int = 182
+let L_184: int = 184
+let L_185: int = 185
+let L_186: int = 186
+let L_187: int = 187
+let L_188: int = 188
+let L_189: int = 189
+let L_190: int = 190
+let L_194: int = 194
+let L_195: int = 195
+let L_196: int = 196
+let L_197: int = 197
+let L_201: int = 201
+let L_202: int = 202
+let L_203: int = 203
+let L_204: int = 204
+let L_206: int = 206
+let L_207: int = 207
+let L_208: int = 208
+let L_209: int = 209
+let L_212: int = 212
+let L_213: int = 213
+let L_214: int = 214
+let L_215: int = 215
+let L_216: int = 216
+let L_217: int = 217
+let L_218: int = 218
+let L_219: int = 219
+let L_220: int = 220
+let L_221: int = 221
+let L_224: int = 224
+let L_225: int = 225
+let L_226: int = 226
+let L_227: int = 227
+let L_228: int = 228
+let L_230: int = 230
+let L_231: int = 231
+let L_232: int = 232
+let L_233: int = 233
+let L_234: int = 234
+let L_235: int = 235
+let L_236: int = 236
+let L_237: int = 237
+let L_238: int = 238
+let L_239: int = 239
+let L_240: int = 240
+let L_245: int = 245
+let L_250: int = 250
+let L_251: int = 251
+let L_252: int = 252
+let L_253: int = 253
+let L_254: int = 254
+let L_255: int = 255
+let L_256: int = 256
+let L_258: int = 258
+let L_259: int = 259
+let L_260: int = 260
+let L_261: int = 261
+let L_265: int = 265
+let L_269: int = 269
+let L_271: int = 271
+let L_273: int = 273
+let L_274: int = 274
+let L_275: int = 275
+let L_276: int = 276
+let L_277: int = 277
+let L_278: int = 278
+let L_279: int = 279
+let L_280: int = 280
+let L_281: int = 281
+let L_282: int = 282
+let L_285: int = 285
+let L_286: int = 286
+let L_287: int = 287
+let L_288: int = 288
+let L_289: int = 289
+let L_292: int = 292
+let L_293: int = 293
+let L_294: int = 294
+let L_295: int = 295
+let L_296: int = 296
+let L_297: int = 297
+let L_298: int = 298
+let L_299: int = 299
+let L_301: int = 301
+let L_302: int = 302
+let L_303: int = 303
+let L_304: int = 304
+let L_305: int = 305
+let L_307: int = 307
+let L_308: int = 308
+let L_310: int = 310
+let L_311: int = 311
+let L_312: int = 312
+let L_313: int = 313
+let L_314: int = 314
+let L_315: int = 315
+let L_317: int = 317
+let L_318: int = 318
+let L_319: int = 319
+let L_320: int = 320
+let L_323: int = 323
+let L_325: int = 325
+let L_326: int = 326
+let L_327: int = 327
+let L_331: int = 331
+let L_332: int = 332
+let L_333: int = 333
+let L_334: int = 334
+let L_336: int = 336
+let L_337: int = 337
+let L_338: int = 338
+let L_340: int = 340
+let L_342: int = 342
+let L_343: int = 343
+let L_345: int = 345
+let L_348: int = 348
+let L_349: int = 349
+let L_350: int = 350
+let L_351: int = 351
+let L_352: int = 352
+let L_358: int = 358
+let L_363: int = 363
+let L_365: int = 365
+let L_368: int = 368
+let L_370: int = 370
+let L_371: int = 371
+let L_372: int = 372
+let L_374: int = 374
+let L_376: int = 376
+let L_377: int = 377
+let L_378: int = 378
+let L_381: int = 381
+let L_382: int = 382
+let L_386: int = 386
+let L_387: int = 387
+let L_388: int = 388
+let L_389: int = 389
+let L_390: int = 390
+let L_394: int = 394
+let L_395: int = 395
+let L_396: int = 396
+let L_403: int = 403
+let L_404: int = 404
+let L_406: int = 406
+let L_407: int = 407
+let L_408: int = 408
+let L_409: int = 409
+let L_410: int = 410
+let L_414: int = 414
+let L_415: int = 415
+let L_418: int = 418
+let L_419: int = 419
+let L_421: int = 421
+let L_423: int = 423
+let L_425: int = 425
+let L_426: int = 426
+let L_427: int = 427
+let L_432: int = 432
+let L_433: int = 433
+let L_434: int = 434
+let L_435: int = 435
+let L_436: int = 436
+let L_437: int = 437
+let L_438: int = 438
+let L_439: int = 439
+let L_441: int = 441
+let L_442: int = 442
+let L_443: int = 443
+let L_445: int = 445
+let L_446: int = 446
+let L_448: int = 448
+let L_449: int = 449
+let L_451: int = 451
+let L_452: int = 452
+let L_453: int = 453
+let L_454: int = 454
+let L_455: int = 455
+let L_456: int = 456
+let L_458: int = 458
+let L_459: int = 459
+
+# Address -> N ИСХ, taken from prik7.lst ADDR/N ИСХ.
+let mut G_PC_ADDR: array<int> = [
+    8960, 8961, 8962, 8964, 8965, 8966, 8967, 8968, 8969, 8970, 8971, 8972,
+    8973, 8974, 8975, 8976, 8977, 8978, 8979, 8980, 8981, 8982, 8983, 8984,
+    8985, 8987, 8988, 8989, 8990, 8992, 8994, 8995, 8997, 8998, 8999, 9000,
+    9001, 9002, 9003, 9004, 9006, 9007, 9008, 9009, 9010, 9011, 9012, 9013,
+    9014, 9015, 9016, 9018, 9019, 9020, 9021, 9022, 9023, 9024, 9025, 9026,
+    9027, 9029, 9030, 9031, 9032, 9033, 9034, 9035, 9036, 9037, 9038, 9040,
+    9042, 9044, 9045, 9046, 9047, 9048, 9049, 9050, 9051, 9052, 9053, 9054,
+    9055, 9056, 9057, 9058, 9059, 9064, 9065, 9066, 9067, 9068, 9070, 9071,
+    9072, 9073, 9074, 9075, 9076, 9077, 9078, 9079, 9080, 9082, 9083, 9084,
+    9085, 9086, 9089, 9090, 9091, 9093, 9094, 9095, 9097, 9099, 9100, 9101,
+    9104, 9105, 9108, 9109, 9111, 9112, 9113, 9115, 9119, 9120, 9121, 9122,
+    9124, 9125, 9126, 9127, 9128, 9129, 9130, 9131, 9132, 9133, 9134, 9135,
+    9137, 9138, 9139, 9141, 9142,
+]
+let mut G_PC_LINE: array<int> = [
+    19, 21, 23, 27, 29, 31, 33, 35, 37, 39, 40, 42,
+    44, 46, 48, 50, 51, 53, 62, 66, 68, 70, 72, 74,
+    76, 80, 85, 87, 89, 93, 97, 99, 103, 105, 107, 110,
+    112, 114, 116, 119, 124, 126, 128, 130, 133, 135, 139, 141,
+    143, 145, 147, 150, 152, 154, 156, 170, 172, 174, 177, 180,
+    182, 186, 187, 189, 194, 196, 201, 203, 206, 208, 212, 215,
+    218, 221, 224, 226, 228, 231, 233, 235, 237, 239, 245, 250,
+    252, 254, 255, 258, 260, 273, 275, 277, 279, 281, 285, 287,
+    289, 292, 294, 296, 298, 301, 303, 305, 307, 311, 313, 315,
+    317, 319, 326, 331, 333, 337, 340, 342, 345, 349, 351, 358,
+    368, 371, 377, 381, 386, 388, 390, 395, 406, 408, 409, 414,
+    419, 421, 423, 425, 427, 432, 434, 436, 438, 441, 443, 445,
+    449, 451, 453, 456, 458,
+]
+fn addr_to_pc(a: int) -> int {
+    let mut i: int = 0
+    while (< i (array_length G_PC_ADDR)) {
+        if (== (at G_PC_ADDR i) a) {
+            return (at G_PC_LINE i)
+        }
+        set i (+ i 1)
+    }
+    return -1
+}
+shadow addr_to_pc {
+    assert (== (addr_to_pc -1) -1)
+}
+
+# GOST-10859 encoder: texts are strings of six tokens, one per byte.
+# Codes: canonical dispak/encoding.c:gost_to_unicode_cyr inverse.
+# SHA256 dispak/encoding.c:
+#   745985ffe35c19176086552e76fae87c6a8530496a28caede8a23e68c6d450fa
+# SP = byte 15 (space), _ = zero byte, ^ suffix = high bit.
+fn gost_token(tok: string) -> int {
+    if (== tok "SP") { return 15 }
+    if (== tok "B0") { return 0 }
+    if (== tok "B77") { return 63 }
+    if (== tok "B143") { return 99 }
+    if (== tok "B377") { return 255 }
+    if (== tok "0") { return 0 }
+    if (== tok "_") { return 0 }
+    if (== tok "1") { return 1 }
+    if (== tok "2") { return 2 }
+    if (== tok "3") { return 3 }
+    if (== tok "7") { return 7 }
+    if (== tok "+") { return 10 }
+    if (== tok ".") { return 14 }
+    if (== tok "↑") { return 17 }
+    if (== tok ":") { return 31 }
+    if (== tok "А") { return 32 }
+    if (== tok "Б") { return 33 }
+    if (== tok "Е") { return 37 }
+    if (== tok "И") { return 40 }
+    if (== tok "Й") { return 41 }
+    if (== tok "Л") { return 43 }
+    if (== tok "Н") { return 45 }
+    if (== tok "О") { return 46 }
+    if (== tok "П") { return 47 }
+    if (== tok "С") { return 49 }
+    if (== tok "Т") { return 50 }
+    if (== tok "Э") { return 60 }
+    assert (== tok "UNKNOWN GOST TOKEN")
+    return 0
+}
+shadow gost_token {
+    assert (== (gost_token "SP") 15)
+    assert (== (gost_token "_") 0)
+    assert (== (gost_token "2") 2)
+    assert (== (gost_token "О") 46)
+    assert (== (gost_token "Т") 50)
+    assert (== (gost_token "↑") 17)
+    assert (== (gost_token "А") 32)
+    assert (== (gost_token "Е") 37)
+}
+
+# Token idx of s (separator is a plain space). Reused verbatim from
+# semantic/runtime/besm.nano:1046 (str_split is unreliable there).
+fn text_token(s: string, idx: int) -> string {
+    let mut pos: int = 0
+    let mut k: int = 0
+    while (< k idx) {
+        let tail: string = (str_substring s pos (- (str_length s) pos))
+        let j: int = (str_index_of tail " ")
+        if (< j 0) { return "" }
+        set pos (+ pos (+ j 1))
+        set k (+ k 1)
+    }
+    let rest: string = (str_substring s pos (- (str_length s) pos))
+    let j: int = (str_index_of rest " ")
+    if (< j 0) { return rest }
+    return (str_substring rest 0 j)
+}
+shadow text_token {
+    assert (== (text_token "2 О Т Л . ↑" 0) "2")
+    assert (== (text_token "2 О Т Л . ↑" 5) "↑")
+}
+
+# Six GOST bytes packed big-endian with *256 only, no shifts.
+fn encode_text_word(s: string) -> int {
+    let mut w: int = 0
+    let mut i: int = 0
+    while (< i 6) {
+        set w (* w 256)
+        set w (+ w (gost_token (text_token s i)))
+        set i (+ i 1)
+    }
+    return w
+}
+shadow encode_text_word {
+    assert (== (encode_text_word "_ _ _ _ _ _") 0)
+    assert (== (encode_text_word "_ _ _ _ _ 2") 2)
+    assert (== (encode_text_word "2 О Т Л . ↑") 2397433433617)
+}
+
+# Data directives of prik7.be: КОНД/КОНК/ТЕКСТ/ПАМ/ЭКВИВ become named
+# constants or strings. Every declaration carries COMMENT-SOURCE.
+let PAM_401: int = 9117
+# COMMENT-SOURCE prik7.be:401 ПАМ ПАМ
+let PAM_469: int = 9143
+# COMMENT-SOURCE prik7.be:469 ПАМ ПАМ
+let PAM_470: int = 9144
+# COMMENT-SOURCE prik7.be:470 ПАМ ПАМ
+let PAM_471: int = 9145
+# COMMENT-SOURCE prik7.be:471 ПАМ ПАМ
+let TXT_472_0: string = "_ _ _ _ _ B0"
+# COMMENT-SOURCE prik7.be:472 КОНД КОНД
+let TXT_473_0: string = "SP SP 0 0 0 ↑"
+# COMMENT-SOURCE prik7.be:473 КОНД КОНД
+let TXT_474_0: string = "_ _ _ _ _ B77"
+# COMMENT-SOURCE prik7.be:474 КОНД КОНД
+let TXT_475_0: string = "0 0 0 0 7 7"
+# COMMENT-SOURCE prik7.be:475 КОНД КОНД
+let TXT_476_0: string = "0 0 0 3 7 7"
+# COMMENT-SOURCE prik7.be:476 КОНД КОНД
+let TXT_478_0: string = "SP B143 B143 B143 А 0"
+# COMMENT-SOURCE prik7.be:478 КОНД КОНД
+let TXT_479_0: string = "B143 B143 SP П И 0"
+# COMMENT-SOURCE prik7.be:479 КОНД КОНД
+let TXT_480_0: string = "B143 B143 SP П Л 0"
+# COMMENT-SOURCE prik7.be:480 КОНД КОНД
+let TXT_481_0: string = "B143 B143 SP П Л 0"
+# COMMENT-SOURCE prik7.be:481 КОНД КОНД
+let TXT_482_0: string = "SP B143 B143 B143 Э 0"
+# COMMENT-SOURCE prik7.be:482 КОНД КОНД
+let TXT_483_0: string = "SP B143 B143 B143 0 0"
+# COMMENT-SOURCE prik7.be:483 КОНД КОНД
+let TXT_484_0: string = "B143 B143 B143 B143 SP +"
+# COMMENT-SOURCE prik7.be:484 КОНД КОНД
+let TXT_485_0: string = "SP SP B143 0 0 0"
+# COMMENT-SOURCE prik7.be:485 КОНД КОНД
+let TXT_486_0: string = "SP А 0 SP B143 B143"
+# COMMENT-SOURCE prik7.be:486 КОНД КОНД
+let TXT_487_0: string = "SP А 1 SP B143 B143"
+# COMMENT-SOURCE prik7.be:487 КОНД КОНД
+let TXT_488_0: string = "SP П И SP B143 B143"
+# COMMENT-SOURCE prik7.be:488 КОНД КОНД
+let TXT_489_0: string = "SP П Л SP B143 B143"
+# COMMENT-SOURCE prik7.be:489 КОНД КОНД
+# COMMENT-SOURCE prik7.be:490 КОНД: 4-ПЛ
+let TXT_490_0: string = "SP П Л SP B143 B143"
+# COMMENT-SOURCE prik7.be:490 КОНД КОНД
+let TXT_491_0: string = "+ B377 SP SP SP SP"
+# COMMENT-SOURCE prik7.be:491 КОНД КОНД
+let TXT_492_0: string = "SP Н Е Т SP :"
+# COMMENT-SOURCE prik7.be:492 КОНД КОНД
+let TXT_493_0: string = "SP С Б О Й :"
+# COMMENT-SOURCE prik7.be:493 КОНД КОНД
+# COMMENT-SOURCE prik7.be:503 ЭКВИВ: ПРИК7),(ОЧКЛ,’1664’),(ШОЧ,’1675’)
+let EQUIV_503_0: int = 0
+# COMMENT-SOURCE prik7.be:503 ЭКВИВ ЭКВИВ ПР7
+let EQUIV_503_1: int = 1
+# COMMENT-SOURCE prik7.be:503 ЭКВИВ ЭКВИВ ОЧКЛ
+let EQUIV_503_2: int = 2
+# COMMENT-SOURCE prik7.be:503 ЭКВИВ ЭКВИВ ШОЧ
+# COMMENT-SOURCE prik7.be:504 ЭКВИВ: ’1646’)
+let EQUIV_504_0: int = 0
+# COMMENT-SOURCE prik7.be:504 ЭКВИВ ЭКВИВ СВ
+
+fn init_data() -> int {
+# COMMENT-SOURCE prik7.be:472 КОНД
+    (wr 9147 (encode_text_word TXT_472_0))
+# COMMENT-SOURCE prik7.be:473 КОНД
+    (wr 9148 (encode_text_word TXT_473_0))
+# COMMENT-SOURCE prik7.be:474 КОНД
+    (wr 9149 (encode_text_word TXT_474_0))
+# COMMENT-SOURCE prik7.be:475 КОНД
+    (wr 9150 (encode_text_word TXT_475_0))
+# COMMENT-SOURCE prik7.be:476 КОНД
+    (wr 9151 (encode_text_word TXT_476_0))
+# COMMENT-SOURCE prik7.be:478 КОНД
+    (wr 9152 (encode_text_word TXT_478_0))
+# COMMENT-SOURCE prik7.be:479 КОНД
+    (wr 9153 (encode_text_word TXT_479_0))
+# COMMENT-SOURCE prik7.be:480 КОНД
+    (wr 9154 (encode_text_word TXT_480_0))
+# COMMENT-SOURCE prik7.be:481 КОНД
+    (wr 9155 (encode_text_word TXT_481_0))
+# COMMENT-SOURCE prik7.be:482 КОНД
+    (wr 9156 (encode_text_word TXT_482_0))
+# COMMENT-SOURCE prik7.be:483 КОНД
+    (wr 9157 (encode_text_word TXT_483_0))
+# COMMENT-SOURCE prik7.be:484 КОНД
+    (wr 9158 (encode_text_word TXT_484_0))
+# COMMENT-SOURCE prik7.be:485 КОНД
+    (wr 9159 (encode_text_word TXT_485_0))
+# COMMENT-SOURCE prik7.be:486 КОНД
+    (wr 9160 (encode_text_word TXT_486_0))
+# COMMENT-SOURCE prik7.be:487 КОНД
+    (wr 9161 (encode_text_word TXT_487_0))
+# COMMENT-SOURCE prik7.be:488 КОНД
+    (wr 9162 (encode_text_word TXT_488_0))
+# COMMENT-SOURCE prik7.be:489 КОНД
+    (wr 9163 (encode_text_word TXT_489_0))
+# COMMENT-SOURCE prik7.be:490 КОНД
+    (wr 9164 (encode_text_word TXT_490_0))
+# COMMENT-SOURCE prik7.be:491 КОНД
+    (wr 9165 (encode_text_word TXT_491_0))
+# COMMENT-SOURCE prik7.be:492 КОНД
+    (wr 9166 (encode_text_word TXT_492_0))
+# COMMENT-SOURCE prik7.be:493 КОНД
+    (wr 9167 (encode_text_word TXT_493_0))
+    return 0
+}
+shadow init_data {
+    (reset_state)
+    (init_data)
+    assert (== (rd 9147) 0)
+    assert (== (rd 9148) 16557098926097)
+    assert (== (rd 9149) 63)
+    assert (== (rd 9150) 1799)
+    assert (== (rd 9151) 198407)
+    assert (== (rd 9152) 16919543619584)
+    assert (== (rd 9153) 109277107660800)
+    assert (== (rd 9154) 109277107661568)
+    assert (== (rd 9155) 109277107661568)
+    assert (== (rd 9156) 16919543626752)
+    assert (== (rd 9157) 16919543611392)
+    assert (== (rd 9158) 109278520348426)
+    assert (== (rd 9159) 16558759870464)
+    assert (== (rd 9160) 16630114378595)
+    assert (== (rd 9161) 16630131155811)
+    assert (== (rd 9162) 16695209976675)
+    assert (== (rd 9163) 16695260308323)
+    assert (== (rd 9164) 16695260308323)
+    assert (== (rd 9165) 12090585583375)
+    assert (== (rd 9166) 16686571982623)
+    assert (== (rd 9167) 16703684487455)
+}
+
+fn cmd_link(reg: int, pc: int) -> int {
+    (reg_set reg pc)
+    (reg_set 0 0)
+    return 0
+}
+shadow cmd_link {
+    (reset_state)
+    (cmd_link 16 77)
+    assert (== (reg_get 16) 77)
+}
+fn cmd_stop() -> int {
+    set G_HALTED 1
+    return 0
+}
+shadow cmd_stop {
+    (reset_state)
+    (cmd_stop)
+    assert (== G_HALTED 1)
+}
+fn cmd_iret(reg: int) -> int {
+    let a: int = (% (+ reg 3) 4)
+    set G_PC (addr_to_pc (reg_get a))
+    return 0
+}
+shadow cmd_iret {
+    (reset_state)
+    (cmd_iret 0)
+    assert (== G_PC -1)
+}
+fn cmd_uvv(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_EXT_IO a
+    if (== (% a 128) 24) { set G_PRP G_ACC }
+    if (== (% a 128) 28) { set G_MPRP (% G_ACC (pow2 31)) }
+    return 0
+}
+shadow cmd_uvv {
+    (reset_state)
+    (cmd_uvv 0 24)
+    assert (== G_EXT_IO 24)
+}
+fn vozvrat(reg: int) -> int {
+    set G_PC (reg_get reg)
+    (reg_set 0 0)
+    return 0
+}
+shadow vozvrat {
+    (reset_state)
+    (reg_set 3 55)
+    (vozvrat 3)
+    assert (== G_PC 55)
+}
+
+# External transfers: owner-qualified target from *.be.tab/rvs.src.
+# Bodies live in their own modules; only the boundary transition
+# is modelled here (ASSUMED until 117/A boot).
+fn ext_DISP70_VSEED() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_VSEED)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_VSEED {
+    (reset_state)
+    (ext_DISP70_VSEED)
+    assert (== G_PC -1)
+}
+fn ext_DISP70_GOD() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_GOD)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_GOD {
+    (reset_state)
+    (ext_DISP70_GOD)
+    assert (== G_PC -1)
+}
+fn ext_PRIKAZ_DPOLE() -> int {
+    (array_set G_EXT_CALL 1 S_PRIKAZ_DPOLE)
+    set G_PC -1
+    return 0
+}
+shadow ext_PRIKAZ_DPOLE {
+    (reset_state)
+    (ext_PRIKAZ_DPOLE)
+    assert (== G_PC -1)
+}
+fn ext_DISP70_E44E43() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_E44E43)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_E44E43 {
+    (reset_state)
+    (ext_DISP70_E44E43)
+    assert (== G_PC -1)
+}
+fn ext_DISP70_E48P25() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_E48P25)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_E48P25 {
+    (reset_state)
+    (ext_DISP70_E48P25)
+    assert (== G_PC -1)
+}
+fn ext_DISP70_E48P37() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_E48P37)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_E48P37 {
+    (reset_state)
+    (ext_DISP70_E48P37)
+    assert (== G_PC -1)
+}
+fn ext_DISP70_E48P43() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_E48P43)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_E48P43 {
+    (reset_state)
+    (ext_DISP70_E48P43)
+    assert (== G_PC -1)
+}
+fn ext_PRIKAZ_ZVR2() -> int {
+    (array_set G_EXT_CALL 1 S_PRIKAZ_ZVR2)
+    set G_PC -1
+    return 0
+}
+shadow ext_PRIKAZ_ZVR2 {
+    (reset_state)
+    (ext_PRIKAZ_ZVR2)
+    assert (== G_PC -1)
+}
+fn ext_PRIKAZ_K1() -> int {
+    (array_set G_EXT_CALL 1 S_PRIKAZ_K1)
+    set G_PC -1
+    return 0
+}
+shadow ext_PRIKAZ_K1 {
+    (reset_state)
+    (ext_PRIKAZ_K1)
+    assert (== G_PC -1)
+}
+fn ext_PRIKAZ_KOPR() -> int {
+    (array_set G_EXT_CALL 1 S_PRIKAZ_KOPR)
+    set G_PC -1
+    return 0
+}
+shadow ext_PRIKAZ_KOPR {
+    (reset_state)
+    (ext_PRIKAZ_KOPR)
+    assert (== G_PC -1)
+}
+fn ext_DISP70_KSD1() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_KSD1)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_KSD1 {
+    (reset_state)
+    (ext_DISP70_KSD1)
+    assert (== G_PC -1)
+}
+fn ext_PRIKAZ_KUS() -> int {
+    (array_set G_EXT_CALL 1 S_PRIKAZ_KUS)
+    set G_PC -1
+    return 0
+}
+shadow ext_PRIKAZ_KUS {
+    (reset_state)
+    (ext_PRIKAZ_KUS)
+    assert (== G_PC -1)
+}
+fn ext_DISP70_KUS545() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_KUS545)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_KUS545 {
+    (reset_state)
+    (ext_DISP70_KUS545)
+    assert (== G_PC -1)
+}
+fn ext_DISP70_KUSVYV() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_KUSVYV)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_KUSVYV {
+    (reset_state)
+    (ext_DISP70_KUSVYV)
+    assert (== G_PC -1)
+}
+fn ext_KONFUS_MASPR7() -> int {
+    (array_set G_EXT_CALL 1 S_KONFUS_MASPR7)
+    set G_PC -1
+    return 0
+}
+shadow ext_KONFUS_MASPR7 {
+    (reset_state)
+    (ext_KONFUS_MASPR7)
+    assert (== G_PC -1)
+}
+fn ext_DISP70_MGRP() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_MGRP)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_MGRP {
+    (reset_state)
+    (ext_DISP70_MGRP)
+    assert (== G_PC -1)
+}
+fn ext_DISP70_NOMML1() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_NOMML1)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_NOMML1 {
+    (reset_state)
+    (ext_DISP70_NOMML1)
+    assert (== G_PC -1)
+}
+fn ext_PRIKAZ_P() -> int {
+    (array_set G_EXT_CALL 1 S_BOP1_P)
+    set G_PC -1
+    return 0
+}
+shadow ext_PRIKAZ_P {
+    (reset_state)
+    (ext_PRIKAZ_P)
+    assert (== G_PC -1)
+}
+fn ext_DISP70_P17() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_P17)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_P17 {
+    (reset_state)
+    (ext_DISP70_P17)
+    assert (== G_PC -1)
+}
+fn ext_DISP70_P177() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_P177)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_P177 {
+    (reset_state)
+    (ext_DISP70_P177)
+    assert (== G_PC -1)
+}
+fn ext_DISP70_P1777() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_P1777)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_P1777 {
+    (reset_state)
+    (ext_DISP70_P1777)
+    assert (== G_PC -1)
+}
+fn ext_DISP70_P3() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_P3)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_P3 {
+    (reset_state)
+    (ext_DISP70_P3)
+    assert (== G_PC -1)
+}
+fn ext_DISP70_P37() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_P37)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_P37 {
+    (reset_state)
+    (ext_DISP70_P37)
+    assert (== G_PC -1)
+}
+fn ext_DISP70_P377() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_P377)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_P377 {
+    (reset_state)
+    (ext_DISP70_P377)
+    assert (== G_PC -1)
+}
+fn ext_DISP70_P7() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_P7)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_P7 {
+    (reset_state)
+    (ext_DISP70_P7)
+    assert (== G_PC -1)
+}
+fn ext_DISP70_P77777() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_P77777)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_P77777 {
+    (reset_state)
+    (ext_DISP70_P77777)
+    assert (== G_PC -1)
+}
+fn ext_PRIKAZ_POLE() -> int {
+    (array_set G_EXT_CALL 1 S_PRIKAZ_POLE)
+    set G_PC -1
+    return 0
+}
+shadow ext_PRIKAZ_POLE {
+    (reset_state)
+    (ext_PRIKAZ_POLE)
+    assert (== G_PC -1)
+}
+fn ext_PRIKAZ_PR1A() -> int {
+    (array_set G_EXT_CALL 1 S_PRIKAZ_PR1A)
+    set G_PC -1
+    return 0
+}
+shadow ext_PRIKAZ_PR1A {
+    (reset_state)
+    (ext_PRIKAZ_PR1A)
+    assert (== G_PC -1)
+}
+fn ext_MOTT_PROB6() -> int {
+    (array_set G_EXT_CALL 1 S_MOTT_PROB6)
+    set G_PC -1
+    return 0
+}
+shadow ext_MOTT_PROB6 {
+    (reset_state)
+    (ext_MOTT_PROB6)
+    assert (== G_PC -1)
+}
+fn ext_PRIKAZ_PUSTO() -> int {
+    (array_set G_EXT_CALL 1 S_PRIKAZ_PUSTO)
+    set G_PC -1
+    return 0
+}
+shadow ext_PRIKAZ_PUSTO {
+    (reset_state)
+    (ext_PRIKAZ_PUSTO)
+    assert (== G_PC -1)
+}
+fn ext_DISP70_TBUF() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_TBUF)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_TBUF {
+    (reset_state)
+    (ext_DISP70_TBUF)
+    assert (== G_PC -1)
+}
+fn ext_PRIKAZ_TNET() -> int {
+    (array_set G_EXT_CALL 1 S_PRIKAZ_TNET)
+    set G_PC -1
+    return 0
+}
+shadow ext_PRIKAZ_TNET {
+    (reset_state)
+    (ext_PRIKAZ_TNET)
+    assert (== G_PC -1)
+}
+fn ext_PRIKAZ_TR4() -> int {
+    (array_set G_EXT_CALL 1 S_PRIKAZ_TR4)
+    set G_PC -1
+    return 0
+}
+shadow ext_PRIKAZ_TR4 {
+    (reset_state)
+    (ext_PRIKAZ_TR4)
+    assert (== G_PC -1)
+}
+fn ext_PRIKAZ_TR5() -> int {
+    (array_set G_EXT_CALL 1 S_PRIKAZ_TR5)
+    set G_PC -1
+    return 0
+}
+shadow ext_PRIKAZ_TR5 {
+    (reset_state)
+    (ext_PRIKAZ_TR5)
+    assert (== G_PC -1)
+}
+fn ext_VZU_FIZOBM() -> int {
+    (array_set G_EXT_CALL 1 S_VZU_FIZOBM)
+    set G_PC -1
+    return 0
+}
+shadow ext_VZU_FIZOBM {
+    (reset_state)
+    (ext_VZU_FIZOBM)
+    assert (== G_PC -1)
+}
+fn ext_PRIKAZ_ChTKAT2() -> int {
+    (array_set G_EXT_CALL 1 S_PRIKAZ_CHTKAT2)
+    set G_PC -1
+    return 0
+}
+shadow ext_PRIKAZ_ChTKAT2 {
+    (reset_state)
+    (ext_PRIKAZ_ChTKAT2)
+    assert (== G_PC -1)
+}
+fn ext_DISP70_ShIFRATs() -> int {
+    (array_set G_EXT_CALL 1 S_DISP70_SHIFRATS)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_ShIFRATs {
+    (reset_state)
+    (ext_DISP70_ShIFRATs)
+    assert (== G_PC -1)
+}
+fn ext_prik7_EK62() -> int {
+    (array_set G_EXT_CALL 1 0)
+    set G_PC -1
+    return 0
+}
+shadow ext_prik7_EK62 {
+    (reset_state)
+    (ext_prik7_EK62)
+    assert (== G_PC -1)
+}
+fn ext_prik7_EK64() -> int {
+    (array_set G_EXT_CALL 1 0)
+    set G_PC -1
+    return 0
+}
+shadow ext_prik7_EK64 {
+    (reset_state)
+    (ext_prik7_EK64)
+    assert (== G_PC -1)
+}
+fn ext_prik7_EK70() -> int {
+    (array_set G_EXT_CALL 1 0)
+    set G_PC -1
+    return 0
+}
+shadow ext_prik7_EK70 {
+    (reset_state)
+    (ext_prik7_EK70)
+    assert (== G_PC -1)
+}
+
+fn f_NOM() -> int {
+    while (and (== G_PC L_19) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:34
+        (cmd_uia 5 0)
+        set G_PC L_20
+    }
+    while (and (== G_PC L_20) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:35
+        (cmd_uia 0 3)
+        set G_PC L_21
+    }
+    while (and (== G_PC L_21) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:36
+# SYMBOL-RESOLVED ПРИКАЗ.ТР4@11326/prikaz.be.tab:260; BO FROM-LST 36
+        (cmd_sch 7 593)
+        set G_PC L_22
+    }
+    while (and (== G_PC L_22) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:37
+# SYMBOL-RESOLVED PRIK7.Е48@00103/prik7.be.tab:43 FROM-LST 37
+        (cmd_i 0 67)
+        set G_PC L_23
+    }
+    while (and (== G_PC L_23) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# COMMENT-SOURCE prik7.be:23: ПИ,ПЛ
+# SYMBOL-RESOLVED PRIK7.НОМВХХ@21476/prik7.be.tab:102 FROM-LST 38
+        set G_RMR G_ACC
+        if (== (take_pe) 1) {
+            set G_PC L_170
+        } else {
+            set G_PC L_24
+        }
+    }
+    while (and (== G_PC L_24) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:39
+        (cmd_sch 0 0)
+        set G_PC L_26
+    }
+    while (and (== G_PC L_26) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:41
+# SYMBOL-RESOLVED PRIK7.НОМ3@21415/prik7.be.tab:80 FROM-LST 41
+        (cmd_moda (ea 0 8973))
+        set G_PC L_27
+    }
+    while (and (== G_PC L_27) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:42
+        (cmd_uia 12 0)
+        set G_PC L_28
+    }
+    while (and (== G_PC L_28) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:43
+# SYMBOL-RESOLVED ПРИКАЗ.ТР5@11327/prikaz.be.tab:262; BO FROM-LST 43
+        (cmd_sch 7 594)
+        set G_PC L_29
+    }
+    while (and (== G_PC L_29) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:44
+        (cmd_sd 0 32)
+        set G_PC L_30
+    }
+    while (and (== G_PC L_30) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:45
+# SYMBOL-RESOLVED PRIK7.РЯ1П7@21667/prik7.be.tab:116 FROM-LST 45
+        (cmd_zp 0 9143)
+        set G_PC L_31
+    }
+    while (and (== G_PC L_31) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:46
+# SYMBOL-RESOLVED PRIK7.НОМ1@21413/prik7.be.tab:78 FROM-LST 46
+        set G_RMR G_ACC
+        if (== (take_pe) 1) {
+            set G_PC L_40
+        } else {
+            set G_PC L_32
+        }
+    }
+    while (and (== G_PC L_32) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:47
+# SYMBOL-RESOLVED UNRESOLVED: FROM-LST 47
+        (cmd_uia 5 32760)
+        set G_PC L_33
+    }
+    while (and (== G_PC L_33) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:48
+# SYMBOL-RESOLVED ПРИКАЗ.ТР4@11326/prikaz.be.tab:260; BO FROM-LST 48
+        (cmd_sch 7 593)
+        set G_PC L_34
+    }
+    while (and (== G_PC L_34) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:49
+# SYMBOL-RESOLVED ДИСП70.П37@00515/disp70.be.tab:513 FROM-LST 49
+        (cmd_i 0 333)
+        set G_PC L_35
+    }
+    while (and (== G_PC L_35) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:50
+        (cmd_sd 0 61)
+        set G_PC L_36
+    }
+    while (and (== G_PC L_36) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:51
+# SYMBOL-RESOLVED PRIK7.М4@00004/prik7.be.tab:71 FROM-LST 51
+        (cmd_ui 0 4)
+        set G_PC L_37
+    }
+    while (and (== G_PC L_37) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:52
+# SYMBOL-RESOLVED UNRESOLVED: FROM-LST 52
+        (cmd_uia 4 (ea 4 32513))
+        set G_PC L_38
+    }
+    while (and (== G_PC L_38) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:53
+# SYMBOL-RESOLVED ДИСП70.КУС545@03100/disp70.be.tab:353 FROM-LST 53
+        (cmd_sch 0 1600)
+        set G_PC L_39
+    }
+    while (and (== G_PC L_39) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:54
+# SYMBOL-RESOLVED PRIK7.НОМ2@21414/prik7.be.tab:79 FROM-LST 54
+        set G_PC L_42
+    }
+    return 0
+}
+shadow f_NOM {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_19
+    (f_NOM)
+    let mut ok: int = 0
+    if (== G_PC L_40) { set ok 1 }
+    if (== G_PC L_42) { set ok 1 }
+    if (== G_PC L_170) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOM1() -> int {
+    while (and (== G_PC L_40) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:56
+# SYMBOL-RESOLVED ДИСП70.КУС545@03100/disp70.be.tab:353 FROM-LST 56
+        (cmd_sch 0 1600)
+        set G_PC L_41
+    }
+    while (and (== G_PC L_41) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:57
+# SYMBOL-RESOLVED UNRESOLVED: FROM-LST 57
+        (cmd_uia 4 32513)
+        set G_PC L_42
+    }
+    return 0
+}
+shadow f_NOM1 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_40
+    (f_NOM1)
+    let mut ok: int = 0
+    if (== G_PC L_42) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOM2() -> int {
+    while (and (== G_PC L_42) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:58
+# SYMBOL-RESOLVED ПРИКАЗ.КУС@10614/prikaz.be.tab:136; BO FROM-LST 58
+        (cmd_zp 7 263)
+        set G_PC L_43
+    }
+    while (and (== G_PC L_43) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:59
+# SYMBOL-RESOLVED ПРИКАЗ.ЧТКАТ2@10477/prikaz.be.tab:279; FROM-LST 59
+        (ext_PRIKAZ_ChTKAT2)
+        set G_PC -1
+    }
+    return 0
+}
+shadow f_NOM2 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_42
+    (f_NOM2)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOM3() -> int {
+    while (and (== G_PC L_44) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:60
+# SYMBOL-RESOLVED PRIK7.М14@00014/prik7.be.tab:57 FROM-LST 60
+        (cmd_uii 12 2)
+        set G_PC L_45
+    }
+    while (and (== G_PC L_45) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:61
+# SYMBOL-RESOLVED PRIK7.М4@00004/prik7.be.tab:71 FROM-LST 61
+        (cmd_schi 0 4)
+        set G_PC L_46
+    }
+    while (and (== G_PC L_46) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:62
+# SYMBOL-RESOLVED ДИСП70.П177@00545/disp70.be.tab:501 FROM-LST 62
+        (cmd_slts 0 357)
+        set G_PC L_47
+    }
+    while (and (== G_PC L_47) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:63
+# SYMBOL-RESOLVED ДИСП70.П77777@00166/disp70.be.tab:522 FROM-LST 63
+        (cmd_i 0 118)
+        set G_PC L_48
+    }
+    while (and (== G_PC L_48) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:64
+        (cmd_sd 0 71)
+        set G_PC L_49
+    }
+    while (and (== G_PC L_49) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:65
+# SYMBOL-RESOLVED PRIK7.НОМ4@21421/prik7.be.tab:81 FROM-LST 65
+        set G_RMR G_ACC
+        if (== (take_pe) 1) {
+            set G_PC L_51
+        } else {
+            set G_PC L_50
+        }
+    }
+    while (and (== G_PC L_50) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:66
+        (cmd_uia 14 (ea 14 128))
+        set G_PC L_51
+    }
+    return 0
+}
+shadow f_NOM3 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_44
+    (f_NOM3)
+    let mut ok: int = 0
+    if (== G_PC L_51) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOM4() -> int {
+    while (and (== G_PC L_51) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:68
+        (cmd_moda (ea 14 0))
+        set G_PC L_52
+    }
+    while (and (== G_PC L_52) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:69
+        (cmd_sch 4 255)
+        set G_PC L_53
+    }
+    while (and (== G_PC L_53) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:70
+# SYMBOL-RESOLVED PRIK7.РЯ2П7@21670/prik7.be.tab:117 FROM-LST 70
+        (cmd_zp 0 9144)
+        set G_PC L_61
+    }
+    while (and (== G_PC L_61) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# COMMENT-SOURCE prik7.be:61: К-71 было РЯ1П7
+# SYMBOL-RESOLVED КОНФУС.МАСПР7@71665/konfus.be.tab:113 FROM-LST 74
+        (cmd_ntzh 0 29621)
+        set G_PC L_62
+    }
+    while (and (== G_PC L_62) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:75
+        (cmd_sd 0 48)
+        set G_PC L_65
+    }
+    while (and (== G_PC L_65) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:78
+# SYMBOL-RESOLVED PRIK7.НОМ5@21430/prik7.be.tab:82 FROM-LST 78
+        set G_RMR G_ACC
+        if (== (take_po) 1) {
+            set G_PC L_74
+        } else {
+            set G_PC L_66
+        }
+    }
+    while (and (== G_PC L_66) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:81
+# SYMBOL-RESOLVED PRIK7.РЯ2П7@21670/prik7.be.tab:117 FROM-LST 81
+        (cmd_sch 0 9144)
+        set G_PC L_67
+    }
+    while (and (== G_PC L_67) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:82
+# SYMBOL-RESOLVED PRIK7.РЯ1П7@21667/prik7.be.tab:116 FROM-LST 82
+        (cmd_ntzh 0 9143)
+        set G_PC L_68
+    }
+    while (and (== G_PC L_68) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:83
+        (cmd_sd 0 96)
+        set G_PC L_69
+    }
+    while (and (== G_PC L_69) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:84
+# SYMBOL-RESOLVED PRIK7.НОМ7@21434/prik7.be.tab:84 FROM-LST 84
+        set G_RMR G_ACC
+        if (== (take_po) 1) {
+            set G_PC L_85
+        } else {
+            set G_PC L_70
+        }
+    }
+    while (and (== G_PC L_70) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:85
+# SYMBOL-RESOLVED PRIK7.НОМ8@21435/prik7.be.tab:85 FROM-LST 85
+        (cmd_moda (ea 0 8989))
+        set G_PC L_71
+    }
+    while (and (== G_PC L_71) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:86
+        if (!= (reg_get 5) 0) {
+            set G_PC -1
+        } else {
+            set G_PC L_72
+        }
+    }
+    while (and (== G_PC L_72) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:87
+# SYMBOL-RESOLVED PRIK7.РЯ1П7@21667/prik7.be.tab:116 FROM-LST 87
+        (cmd_sch 0 9143)
+        set G_PC L_73
+    }
+    while (and (== G_PC L_73) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:88
+# SYMBOL-RESOLVED PRIK7.НОМ6@21431/prik7.be.tab:83 FROM-LST 88
+        set G_RMR G_ACC
+        if (== (take_po) 1) {
+            set G_PC L_76
+        } else {
+            set G_PC L_74
+        }
+    }
+    return 0
+}
+shadow f_NOM4 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_51
+    (f_NOM4)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    if (== G_PC L_74) { set ok 1 }
+    if (== G_PC L_76) { set ok 1 }
+    if (== G_PC L_85) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOM5() -> int {
+    while (and (== G_PC L_74) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:89
+# SYMBOL-RESOLVED PRIK7.НОМ3@21415/prik7.be.tab:80 FROM-LST 89
+        (cmd_moda (ea 0 8973))
+        set G_PC L_75
+    }
+    while (and (== G_PC L_75) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:90
+        if (!= (reg_get 4) 0) {
+            (reg_set 4 (% (+ (reg_get 4) 1) (pow2 ADDR_BITS)))
+            set G_PC -1
+        } else {
+            set G_PC L_76
+        }
+    }
+    return 0
+}
+shadow f_NOM5 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_74
+    (f_NOM5)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    if (== G_PC L_76) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOM6() -> int {
+    while (and (== G_PC L_76) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:91
+# SYMBOL-RESOLVED ПРИКАЗ.КУС@10614/prikaz.be.tab:136; BO FROM-LST 91
+        (cmd_sch 7 263)
+        set G_PC L_77
+    }
+    while (and (== G_PC L_77) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:92
+# SYMBOL-RESOLVED ДИСП70.ТБУФ@04516/disp70.be.tab:676 FROM-LST 92
+        (cmd_link 15 L_79)
+        (ext_DISP70_TBUF)
+        set G_PC L_79
+    }
+    while (and (== G_PC L_79) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:94
+# SYMBOL-RESOLVED ДИСП70.Е48П43@00521/disp70.be.tab:198 FROM-LST 94
+        (cmd_i 0 337)
+        set G_PC L_80
+    }
+    while (and (== G_PC L_80) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:95
+# SYMBOL-RESOLVED ПРИКАЗ.ТНЕТ@10434/prikaz.be.tab:253; B FROM-LST 95
+        set G_RMR G_ACC
+        if (== (take_po) 1) {
+            (ext_PRIKAZ_TNET)
+            set G_PC -1
+        } else {
+            set G_PC L_81
+        }
+    }
+    while (and (== G_PC L_81) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:96
+# SYMBOL-RESOLVED ПРИКАЗ.ПР1А@10514/prikaz.be.tab:213; B FROM-LST 96
+        (ext_PRIKAZ_PR1A)
+        set G_PC -1
+    }
+    return 0
+}
+shadow f_NOM6 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_76
+    (f_NOM6)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOM7() -> int {
+    while (and (== G_PC L_85) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:100
+# SYMBOL-RESOLVED PRIK7.РЯ1П7@21667/prik7.be.tab:116 FROM-LST 100
+        (cmd_sch 0 9143)
+        set G_PC L_86
+    }
+    while (and (== G_PC L_86) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:101
+# SYMBOL-RESOLVED PRIK7.НОМ5@21430/prik7.be.tab:82 FROM-LST 101
+        set G_RMR G_ACC
+        if (== (take_po) 1) {
+            set G_PC L_74
+        } else {
+            set G_PC L_87
+        }
+    }
+    return 0
+}
+shadow f_NOM7 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_85
+    (f_NOM7)
+    let mut ok: int = 0
+    if (== G_PC L_74) { set ok 1 }
+    if (== G_PC L_87) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOM8() -> int {
+    while (and (== G_PC L_87) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:102
+# SYMBOL-RESOLVED PRIK7.НОМ9@21436/prik7.be.tab:86 FROM-LST 102
+        (cmd_moda (ea 0 8990))
+        set G_PC L_88
+    }
+    while (and (== G_PC L_88) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:103
+        if (!= (reg_get 5) 0) {
+            (reg_set 5 (% (+ (reg_get 5) 1) (pow2 ADDR_BITS)))
+            set G_PC -1
+        } else {
+            set G_PC L_89
+        }
+    }
+    return 0
+}
+shadow f_NOM8 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_87
+    (f_NOM8)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    if (== G_PC L_89) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOM9() -> int {
+    while (and (== G_PC L_89) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:104
+# SYMBOL-RESOLVED PRIK7.РЯ2П7@21670/prik7.be.tab:117 FROM-LST 104
+        (cmd_sch 0 9144)
+        set G_PC L_90
+    }
+    while (and (== G_PC L_90) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:105
+# SYMBOL-RESOLVED МОТТ.ПРОБ6@77204/mott.be.tab:297 FROM-LST 105
+        (cmd_unpack 0 32388)
+        set G_PC L_92
+    }
+    while (and (== G_PC L_92) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:107
+# SYMBOL-RESOLVED PRIK7.РЯ2П7@21670/prik7.be.tab:117 FROM-LST 107
+        (cmd_sch 0 9144)
+        set G_PC L_93
+    }
+    while (and (== G_PC L_93) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:108
+        (cmd_sd 0 40)
+        set G_PC L_94
+    }
+    while (and (== G_PC L_94) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:109
+# SYMBOL-RESOLVED МОТТ.ПРОБ6@77204/mott.be.tab:297 FROM-LST 109
+        (cmd_unpack 0 32388)
+        set G_PC L_96
+    }
+    while (and (== G_PC L_96) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:111
+# SYMBOL-RESOLVED PRIK7.М4@00004/prik7.be.tab:71 FROM-LST 111
+        (cmd_schi 0 4)
+        set G_PC L_97
+    }
+    while (and (== G_PC L_97) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:112
+# SYMBOL-RESOLVED ДИСП70.П377@00546/disp70.be.tab:512 FROM-LST 112
+        (cmd_slts 0 358)
+        set G_PC L_98
+    }
+    while (and (== G_PC L_98) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:113
+        (cmd_sd 0 31)
+        set G_PC L_99
+    }
+    while (and (== G_PC L_99) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:114
+# SYMBOL-RESOLVED ПРИКАЗ.К1@10573/prikaz.be.tab:114; BOP FROM-LST 114
+        (cmd_unpack 7 246)
+        set G_PC L_100
+    }
+    while (and (== G_PC L_100) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:115
+# SYMBOL-RESOLVED PRIK7.СТР@21674/prik7.be.tab:119 FROM-LST 115
+        (cmd_or 0 9148)
+        set G_PC L_102
+    }
+    while (and (== G_PC L_102) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:117
+# SYMBOL-RESOLVED ПРИКАЗ.КОПР@10600/prikaz.be.tab:132; B FROM-LST 117
+        (cmd_sch 7 251)
+        set G_PC L_103
+    }
+    while (and (== G_PC L_103) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:118
+# SYMBOL-RESOLVED ПРИКАЗ.ПОЛЕ@10615/prikaz.be.tab:211; B FROM-LST 118
+        (cmd_zp 7 264)
+        set G_PC L_104
+    }
+    while (and (== G_PC L_104) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:119
+# SYMBOL-RESOLVED ПРИКАЗ.ПОЛЕ@10615/prikaz.be.tab:211; B FROM-LST 119
+        (cmd_uia 16 264)
+        set G_PC L_105
+    }
+    while (and (== G_PC L_105) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:120
+# SYMBOL-RESOLVED ПРИКАЗ.ЗВР2@10715/prikaz.be.tab:99; BO FROM-LST 120
+        (cmd_moda (ea 7 328))
+        set G_PC L_106
+    }
+    while (and (== G_PC L_106) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:121
+        (cmd_link 17 L_107)
+        (dispatch_addr (addr_to_pc (reg_get 17)))
+        set G_PC L_107
+    }
+    while (and (== G_PC L_107) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:122
+# SYMBOL-RESOLVED PRIK7.НОМ5@21430/prik7.be.tab:82 FROM-LST 122
+        set G_PC L_74
+    }
+    return 0
+}
+shadow f_NOM9 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_89
+    (f_NOM9)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    if (== G_PC L_74) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_INFA() -> int {
+    while (and (== G_PC L_110) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:126
+# SYMBOL-RESOLVED PRIK7.ТНЕТП@21716/prik7.be.tab:124 FROM-LST 126
+        (cmd_sch 0 9166)
+        set G_PC L_112
+    }
+    while (and (== G_PC L_112) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:128
+# SYMBOL-RESOLVED ДИСП70.МГРП@01455/disp70.be.tab:402 FROM-LST 128
+        (cmd_uia 4 813)
+        set G_PC L_113
+    }
+    while (and (== G_PC L_113) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:129
+# SYMBOL-RESOLVED PRIK7.Е1@00162/prik7.be.tab:12 FROM-LST 129
+        (cmd_sch 0 114)
+        set G_PC L_114
+    }
+    while (and (== G_PC L_114) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:130
+# SYMBOL-RESOLVED PRIK7.ШАБЛО@21671/prik7.be.tab:130 FROM-LST 130
+        (cmd_zp 0 9145)
+        set G_PC L_115
+    }
+    while (and (== G_PC L_115) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:131
+# SYMBOL-RESOLVED PRIK7.Е3@00160/prik7.be.tab:34 FROM-LST 131
+        (cmd_sch 0 112)
+        set G_PC L_116
+    }
+    while (and (== G_PC L_116) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:132
+# SYMBOL-RESOLVED PRIK7.ШАБЛО@21671/prik7.be.tab:130 FROM-LST 132
+        (cmd_zp 0 9146)
+        set G_PC L_118
+    }
+    while (and (== G_PC L_118) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:134
+# SYMBOL-RESOLVED PRIK7.ТА@21710/prik7.be.tab:120 FROM-LST 134
+        (cmd_moda (ea 0 9160))
+        set G_PC L_119
+    }
+    while (and (== G_PC L_119) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:135
+        (cmd_uia 6 0)
+        set G_PC L_121
+    }
+    while (and (== G_PC L_121) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:137
+# SYMBOL-RESOLVED PRIK7.ПЕРЕЧ@21651/prik7.be.tab:113 FROM-LST 137
+        (cmd_moda (ea 0 9129))
+        set G_PC L_122
+    }
+    while (and (== G_PC L_122) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:139
+        (cmd_link 13 L_124)
+        (dispatch_addr (addr_to_pc (reg_get 13)))
+        set G_PC L_124
+    }
+    while (and (== G_PC L_124) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:141
+# SYMBOL-RESOLVED PRIK7.ТСБОЙ@21717/prik7.be.tab:127 FROM-LST 141
+        (cmd_sch 0 9167)
+        set G_PC L_126
+    }
+    while (and (== G_PC L_126) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:143
+# SYMBOL-RESOLVED ДИСП70.ШИФРАЦ@00600/disp70.be.tab:786 FROM-LST 143
+        (cmd_uia 4 384)
+        set G_PC L_127
+    }
+    while (and (== G_PC L_127) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:146
+# SYMBOL-RESOLVED PRIK7.Е25@00132/prik7.be.tab:18 FROM-LST 146
+        (cmd_sch 0 90)
+        set G_PC L_128
+    }
+    while (and (== G_PC L_128) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:147
+# SYMBOL-RESOLVED PRIK7.ШАБЛО@21671/prik7.be.tab:130 FROM-LST 147
+        (cmd_zp 0 9145)
+        set G_PC L_129
+    }
+    while (and (== G_PC L_129) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:148
+# SYMBOL-RESOLVED PRIK7.Е27@00130/prik7.be.tab:20 FROM-LST 148
+        (cmd_sch 0 88)
+        set G_PC L_130
+    }
+    return 0
+}
+shadow f_INFA {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_110
+    (f_INFA)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    if (== G_PC L_130) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_IN() -> int {
+    while (and (== G_PC L_130) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:149
+# SYMBOL-RESOLVED PRIK7.ШАБЛО@21671/prik7.be.tab:130 FROM-LST 149
+        (cmd_zp 0 9146)
+        set G_PC L_132
+    }
+    while (and (== G_PC L_132) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:151
+# SYMBOL-RESOLVED PRIK7.ТА@21710/prik7.be.tab:120 FROM-LST 151
+        (cmd_moda (ea 0 9160))
+        set G_PC L_133
+    }
+    while (and (== G_PC L_133) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:152
+        (cmd_uia 6 0)
+        set G_PC L_135
+    }
+    return 0
+}
+shadow f_IN {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_130
+    (f_IN)
+    let mut ok: int = 0
+    if (== G_PC L_135) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_G21463() -> int {
+    while (and (== G_PC L_135) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:155
+# SYMBOL-RESOLVED PRIK7.М13@00013/prik7.be.tab:56 FROM-LST 155
+        (cmd_uii 11 12)
+        set G_PC L_136
+    }
+    while (and (== G_PC L_136) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:156
+# SYMBOL-RESOLVED PRIK7.ПЕРЕЧ@21651/prik7.be.tab:113 FROM-LST 156
+        set G_PC L_432
+    }
+    return 0
+}
+shadow f_G21463 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_135
+    (f_G21463)
+    let mut ok: int = 0
+    if (== G_PC L_432) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_INFI() -> int {
+    while (and (== G_PC L_139) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:159
+# SYMBOL-RESOLVED PRIK7.ТНЕТП@21716/prik7.be.tab:124 FROM-LST 159
+        (cmd_sch 0 9166)
+        set G_PC L_141
+    }
+    while (and (== G_PC L_141) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:161
+# SYMBOL-RESOLVED ДИСП70.МГРП@01455/disp70.be.tab:402 FROM-LST 161
+        (cmd_uia 4 813)
+        set G_PC L_142
+    }
+    while (and (== G_PC L_142) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:162
+# SYMBOL-RESOLVED PRIK7.Е2@00161/prik7.be.tab:23 FROM-LST 162
+        (cmd_sch 0 113)
+        set G_PC L_143
+    }
+    while (and (== G_PC L_143) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:163
+# SYMBOL-RESOLVED PRIK7.ШАБЛО@21671/prik7.be.tab:130 FROM-LST 163
+        (cmd_zp 0 9145)
+        set G_PC L_144
+    }
+    while (and (== G_PC L_144) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:164
+# SYMBOL-RESOLVED PRIK7.Е4@00157/prik7.be.tab:44 FROM-LST 164
+        (cmd_sch 0 111)
+        set G_PC L_145
+    }
+    while (and (== G_PC L_145) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:165
+# SYMBOL-RESOLVED PRIK7.ШАБЛО@21671/prik7.be.tab:130 FROM-LST 165
+        (cmd_zp 0 9146)
+        set G_PC L_146
+    }
+    while (and (== G_PC L_146) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:166
+# SYMBOL-RESOLVED PRIK7.ТПИПЛ@21712/prik7.be.tab:125 FROM-LST 166
+        (cmd_moda (ea 0 9162))
+        set G_PC L_147
+    }
+    while (and (== G_PC L_147) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:167
+        (cmd_uia 6 0)
+        set G_PC L_148
+    }
+    while (and (== G_PC L_148) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:168
+# SYMBOL-RESOLVED PRIK7.ПЕРЕЧ@21651/prik7.be.tab:113 FROM-LST 168
+        (cmd_moda (ea 0 9129))
+        set G_PC L_149
+    }
+    while (and (== G_PC L_149) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:170
+        (cmd_link 13 L_150)
+        (dispatch_addr (addr_to_pc (reg_get 13)))
+        set G_PC L_150
+    }
+    while (and (== G_PC L_150) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:171
+# SYMBOL-RESOLVED PRIK7.ТСБОЙ@21717/prik7.be.tab:127 FROM-LST 171
+        (cmd_sch 0 9167)
+        set G_PC L_152
+    }
+    while (and (== G_PC L_152) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:173
+# SYMBOL-RESOLVED ДИСП70.ШИФРАЦ@00600/disp70.be.tab:786 FROM-LST 173
+        (cmd_uia 4 384)
+        set G_PC L_153
+    }
+    while (and (== G_PC L_153) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:174
+# SYMBOL-RESOLVED PRIK7.Е26@00131/prik7.be.tab:19 FROM-LST 174
+        (cmd_sch 0 89)
+        set G_PC L_154
+    }
+    while (and (== G_PC L_154) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:175
+# SYMBOL-RESOLVED PRIK7.ШАБЛО@21671/prik7.be.tab:130 FROM-LST 175
+        (cmd_zp 0 9145)
+        set G_PC L_155
+    }
+    while (and (== G_PC L_155) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:176
+# SYMBOL-RESOLVED PRIK7.Е28@00127/prik7.be.tab:21 FROM-LST 176
+        (cmd_sch 0 87)
+        set G_PC L_156
+    }
+    while (and (== G_PC L_156) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:177
+# SYMBOL-RESOLVED PRIK7.ШАБЛО@21671/prik7.be.tab:130 FROM-LST 177
+        (cmd_zp 0 9146)
+        set G_PC L_157
+    }
+    while (and (== G_PC L_157) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:178
+# SYMBOL-RESOLVED PRIK7.G21463@21463/prik7.be.tab:132 FROM-LST 178
+        set G_PC L_135
+    }
+    return 0
+}
+shadow f_INFI {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_139
+    (f_INFI)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    if (== G_PC L_135) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOMVHH() -> int {
+    while (and (== G_PC L_170) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:191
+# SYMBOL-RESOLVED ПРИКАЗ.КОПР@10600/prikaz.be.tab:132; B FROM-LST 191
+        (cmd_sch 7 251)
+        set G_PC L_171
+    }
+    while (and (== G_PC L_171) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:192
+# SYMBOL-RESOLVED ПРИКАЗ.ДПОЛЕ@10634/prikaz.be.tab:39; B FROM-LST 192
+        (cmd_zp 7 279)
+        set G_PC L_172
+    }
+    while (and (== G_PC L_172) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:193
+# SYMBOL-RESOLVED ПРИКАЗ.ТР4@11326/prikaz.be.tab:260; BO FROM-LST 193
+        (cmd_sch 7 593)
+        set G_PC L_173
+    }
+    while (and (== G_PC L_173) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:194
+# SYMBOL-RESOLVED PRIK7.Е47@00104/prik7.be.tab:42 FROM-LST 194
+        (cmd_i 0 68)
+        set G_PC L_174
+    }
+    while (and (== G_PC L_174) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:195
+# SYMBOL-RESOLVED PRIK7.НОМИ@21510/prik7.be.tab:104 FROM-LST 195
+        set G_RMR G_ACC
+        if (== (take_pe) 1) {
+            set G_PC L_194
+        } else {
+            set G_PC L_176
+        }
+    }
+    while (and (== G_PC L_176) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:197
+# SYMBOL-RESOLVED ПРИКАЗ.ТР4@11326/prikaz.be.tab:260; BO FROM-LST 197
+        (cmd_sch 7 593)
+        set G_PC L_177
+    }
+    while (and (== G_PC L_177) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:198
+# SYMBOL-RESOLVED PRIK7.Е46@00105/prik7.be.tab:41 FROM-LST 198
+        (cmd_i 0 69)
+        set G_PC L_178
+    }
+    while (and (== G_PC L_178) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:199
+# SYMBOL-RESOLVED PRIK7.НОМЛ@21512/prik7.be.tab:105 FROM-LST 199
+        set G_RMR G_ACC
+        if (== (take_pe) 1) {
+            set G_PC L_201
+        } else {
+            set G_PC L_180
+        }
+    }
+    while (and (== G_PC L_180) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:201
+# SYMBOL-RESOLVED ПРИКАЗ.ТР4@11326/prikaz.be.tab:260; BO FROM-LST 201
+        (cmd_sch 7 593)
+        set G_PC L_181
+    }
+    while (and (== G_PC L_181) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:202
+# SYMBOL-RESOLVED PRIK7.Е45@00106/prik7.be.tab:40 FROM-LST 202
+        (cmd_i 0 70)
+        set G_PC L_182
+    }
+    while (and (== G_PC L_182) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:203
+# SYMBOL-RESOLVED PRIK7.НОМО@21514/prik7.be.tab:106 FROM-LST 203
+        set G_RMR G_ACC
+        if (== (take_pe) 1) {
+            set G_PC L_206
+        } else {
+            set G_PC L_184
+        }
+    }
+    while (and (== G_PC L_184) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:205
+# SYMBOL-RESOLVED PRIK7.ИНФА@21450/prik7.be.tab:51 FROM-LST 205
+        (cmd_moda (ea 0 9000))
+        set G_PC L_185
+    }
+    while (and (== G_PC L_185) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:207
+        (cmd_link 12 L_186)
+        (dispatch_addr (addr_to_pc (reg_get 12)))
+        set G_PC L_186
+    }
+    while (and (== G_PC L_186) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:208
+        (cmd_uia 4 1)
+        set G_PC L_187
+    }
+    return 0
+}
+shadow f_NOMVHH {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_170
+    (f_NOMVHH)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    if (== G_PC L_187) { set ok 1 }
+    if (== G_PC L_194) { set ok 1 }
+    if (== G_PC L_201) { set ok 1 }
+    if (== G_PC L_206) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOMPECh() -> int {
+    while (and (== G_PC L_187) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:212
+# SYMBOL-RESOLVED PRIK7.НОМВЫВ@21525/prik7.be.tab:103 FROM-LST 212
+        (cmd_moda (ea 0 9045))
+        set G_PC L_188
+    }
+    while (and (== G_PC L_188) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:213
+        (cmd_link 12 L_189)
+        (dispatch_addr (addr_to_pc (reg_get 12)))
+        set G_PC L_189
+    }
+    while (and (== G_PC L_189) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:214
+# SYMBOL-RESOLVED ПРИКАЗ.ТНЕТ@10434/prikaz.be.tab:253; B FROM-LST 214
+        set G_RMR G_ACC
+        if (== (take_po) 1) {
+            (ext_PRIKAZ_TNET)
+            set G_PC -1
+        } else {
+            set G_PC L_190
+        }
+    }
+    while (and (== G_PC L_190) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:215
+# SYMBOL-RESOLVED ПРИКАЗ.ПР1А@10514/prikaz.be.tab:213; B FROM-LST 215
+        (ext_PRIKAZ_PR1A)
+        set G_PC -1
+    }
+    return 0
+}
+shadow f_NOMPECh {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_187
+    (f_NOMPECh)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOMI() -> int {
+    while (and (== G_PC L_194) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:219
+# SYMBOL-RESOLVED PRIK7.ИНФИ@21464/prik7.be.tab:52 FROM-LST 219
+        (cmd_moda (ea 0 9012))
+        set G_PC L_195
+    }
+    while (and (== G_PC L_195) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:220
+        (cmd_link 12 L_196)
+        (dispatch_addr (addr_to_pc (reg_get 12)))
+        set G_PC L_196
+    }
+    while (and (== G_PC L_196) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:221
+        (cmd_uia 4 2)
+        set G_PC L_197
+    }
+    while (and (== G_PC L_197) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:222
+# SYMBOL-RESOLVED PRIK7.НОМПЕЧ@21506/prik7.be.tab:107 FROM-LST 222
+        set G_PC L_187
+    }
+    return 0
+}
+shadow f_NOMI {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_194
+    (f_NOMI)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    if (== G_PC L_187) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOML() -> int {
+    while (and (== G_PC L_201) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:226
+# SYMBOL-RESOLVED PRIK7.ИНФИ@21464/prik7.be.tab:52 FROM-LST 226
+        (cmd_moda (ea 0 9012))
+        set G_PC L_202
+    }
+    while (and (== G_PC L_202) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:227
+        (cmd_link 12 L_203)
+        (dispatch_addr (addr_to_pc (reg_get 12)))
+        set G_PC L_203
+    }
+    while (and (== G_PC L_203) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:228
+        (cmd_uia 4 4)
+        set G_PC L_204
+    }
+    while (and (== G_PC L_204) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:229
+# SYMBOL-RESOLVED PRIK7.НОМПЕЧ@21506/prik7.be.tab:107 FROM-LST 229
+        set G_PC L_187
+    }
+    return 0
+}
+shadow f_NOML {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_201
+    (f_NOML)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    if (== G_PC L_187) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOMO() -> int {
+    while (and (== G_PC L_206) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:231
+# SYMBOL-RESOLVED PRIK7.ИНФА@21450/prik7.be.tab:51 FROM-LST 231
+        (cmd_moda (ea 0 9000))
+        set G_PC L_207
+    }
+    while (and (== G_PC L_207) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:232
+        (cmd_link 12 L_208)
+        (dispatch_addr (addr_to_pc (reg_get 12)))
+        set G_PC L_208
+    }
+    while (and (== G_PC L_208) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:233
+# SYMBOL-RESOLVED PRIK7.ИНФИ@21464/prik7.be.tab:52 FROM-LST 233
+        (cmd_moda (ea 0 9012))
+        set G_PC L_209
+    }
+    while (and (== G_PC L_209) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:234
+        (cmd_link 12 L_212)
+        (dispatch_addr (addr_to_pc (reg_get 12)))
+        set G_PC L_212
+    }
+    while (and (== G_PC L_212) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:237
+        (cmd_uia 4 1)
+        set G_PC L_213
+    }
+    while (and (== G_PC L_213) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:238
+# SYMBOL-RESOLVED PRIK7.НОМВЫВ@21525/prik7.be.tab:103 FROM-LST 238
+        (cmd_moda (ea 0 9045))
+        set G_PC L_214
+    }
+    while (and (== G_PC L_214) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:240
+        (cmd_link 12 L_215)
+        (dispatch_addr (addr_to_pc (reg_get 12)))
+        set G_PC L_215
+    }
+    while (and (== G_PC L_215) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:241
+        (cmd_uia 4 2)
+        set G_PC L_216
+    }
+    while (and (== G_PC L_216) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:242
+# SYMBOL-RESOLVED PRIK7.НОМВЫВ@21525/prik7.be.tab:103 FROM-LST 242
+        (cmd_moda (ea 0 9045))
+        set G_PC L_217
+    }
+    while (and (== G_PC L_217) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:244
+        (cmd_link 12 L_218)
+        (dispatch_addr (addr_to_pc (reg_get 12)))
+        set G_PC L_218
+    }
+    while (and (== G_PC L_218) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:245
+        (cmd_uia 4 4)
+        set G_PC L_219
+    }
+    while (and (== G_PC L_219) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:246
+# SYMBOL-RESOLVED PRIK7.НОМВЫВ@21525/prik7.be.tab:103 FROM-LST 246
+        (cmd_moda (ea 0 9045))
+        set G_PC L_220
+    }
+    while (and (== G_PC L_220) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:248
+        (cmd_link 12 L_221)
+        (dispatch_addr (addr_to_pc (reg_get 12)))
+        set G_PC L_221
+    }
+    while (and (== G_PC L_221) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:249
+# SYMBOL-RESOLVED ПРИКАЗ.ПР1А@10514/prikaz.be.tab:213; B FROM-LST 249
+        (ext_PRIKAZ_PR1A)
+        set G_PC -1
+    }
+    while (and (== G_PC L_224) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:253
+# SYMBOL-RESOLVED PRIK7.М10@00010/prik7.be.tab:53 FROM-LST 253
+        (cmd_uii 8 4)
+        set G_PC L_225
+    }
+    while (and (== G_PC L_225) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:254
+# SYMBOL-RESOLVED UNRESOLVED: FROM-LST 254
+        (cmd_uia 10 (ea 10 32767))
+        set G_PC L_226
+    }
+    while (and (== G_PC L_226) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:255
+# SYMBOL-RESOLVED ПРИКАЗ.КОПР@10600/prikaz.be.tab:132; B FROM-LST 255
+        (cmd_sch 7 251)
+        set G_PC L_227
+    }
+    while (and (== G_PC L_227) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:256
+# SYMBOL-RESOLVED ПРИКАЗ.ПОЛЕ@10615/prikaz.be.tab:211; B FROM-LST 256
+        (cmd_zp 7 264)
+        set G_PC L_228
+    }
+    while (and (== G_PC L_228) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:257
+# SYMBOL-RESOLVED ПРИКАЗ.ДПОЛЕ@10634/prikaz.be.tab:39; B FROM-LST 257
+        (cmd_zp 7 279)
+        set G_PC L_230
+    }
+    while (and (== G_PC L_230) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:259
+        (cmd_uia 0 3)
+        set G_PC L_231
+    }
+    while (and (== G_PC L_231) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:260
+        (cmd_sch 0 0)
+        set G_PC L_232
+    }
+    while (and (== G_PC L_232) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:261
+# SYMBOL-RESOLVED ДИСП70.ТБУФ@04516/disp70.be.tab:676 FROM-LST 261
+        (cmd_link 15 L_233)
+        (ext_DISP70_TBUF)
+        set G_PC L_233
+    }
+    while (and (== G_PC L_233) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:262
+        (cmd_uia 0 3)
+        set G_PC L_234
+    }
+    while (and (== G_PC L_234) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:263
+        (cmd_sd 0 56)
+        set G_PC L_235
+    }
+    while (and (== G_PC L_235) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:264
+# SYMBOL-RESOLVED PRIK7.М2@00002/prik7.be.tab:65 FROM-LST 264
+        (cmd_ui 0 2)
+        set G_PC L_236
+    }
+    while (and (== G_PC L_236) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:265
+        (cmd_sd 0 62)
+        set G_PC L_237
+    }
+    while (and (== G_PC L_237) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:266
+# SYMBOL-RESOLVED ДИСП70.НОММЛ1@00606/disp70.be.tab:453 FROM-LST 266
+        (cmd_or 0 390)
+        set G_PC L_238
+    }
+    while (and (== G_PC L_238) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:267
+# SYMBOL-RESOLVED ДИСП70.КУСВЫВ@03103/disp70.be.tab:355 FROM-LST 267
+        (cmd_slts 0 1603)
+        set G_PC L_239
+    }
+    while (and (== G_PC L_239) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:268
+# SYMBOL-RESOLVED ПРИКАЗ.КУС@10614/prikaz.be.tab:136; BO FROM-LST 268
+        (cmd_zp 7 263)
+        set G_PC L_240
+    }
+    while (and (== G_PC L_240) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:269
+# SYMBOL-RESOLVED ВЗУ.ФИЗОБМ@05176/vzu.be.tab:318 FROM-LST 269
+        (cmd_link 16 L_245)
+        (ext_VZU_FIZOBM)
+        set G_PC L_245
+    }
+    while (and (== G_PC L_245) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:276
+# SYMBOL-RESOLVED UNRESOLVED: FROM-LST 276
+        (cmd_uia 15 32760)
+        set G_PC L_250
+    }
+    while (and (== G_PC L_250) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:282
+        (cmd_moda (ea 2 0))
+        set G_PC L_251
+    }
+    while (and (== G_PC L_251) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:283
+# SYMBOL-RESOLVED PRIK7.ОЧКЛ@01664/prik7.be.tab:108 FROM-LST 283
+        (cmd_sch 15 956)
+        set G_PC L_252
+    }
+    while (and (== G_PC L_252) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:284
+# SYMBOL-RESOLVED ДИСП70.Е48П37@00225/disp70.be.tab:197 FROM-LST 284
+        (cmd_i 4 148)
+        set G_PC L_253
+    }
+    while (and (== G_PC L_253) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:285
+# SYMBOL-RESOLVED PRIK7.НОМВ1@21641/prik7.be.tab:89 FROM-LST 285
+        set G_RMR G_ACC
+        if (== (take_po) 1) {
+            set G_PC L_409
+        } else {
+            set G_PC L_254
+        }
+    }
+    while (and (== G_PC L_254) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:286
+# SYMBOL-RESOLVED ДИСП70.КСД1@00100/disp70.be.tab:344 FROM-LST 286
+        (cmd_sd 4 63)
+        set G_PC L_255
+    }
+    return 0
+}
+shadow f_NOMO {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_206
+    (f_NOMO)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOMV0() -> int {
+    while (and (== G_PC L_255) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:288
+# SYMBOL-RESOLVED PRIK7.М3@00003/prik7.be.tab:70 FROM-LST 288
+        (cmd_ui 0 3)
+        set G_PC L_256
+    }
+    while (and (== G_PC L_256) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:289
+# SYMBOL-RESOLVED PRIK7.РЯ2П7@21670/prik7.be.tab:117 FROM-LST 289
+        (cmd_zp 0 9144)
+        set G_PC L_258
+    }
+    while (and (== G_PC L_258) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:291
+# SYMBOL-RESOLVED PRIK7.М3@00003/prik7.be.tab:70 FROM-LST 291
+        (cmd_sli 3 2)
+        set G_PC L_259
+    }
+    while (and (== G_PC L_259) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:292
+# SYMBOL-RESOLVED PRIK7.ШОЧ@01675/prik7.be.tab:131 FROM-LST 292
+        (cmd_sch 3 957)
+        set G_PC L_260
+    }
+    while (and (== G_PC L_260) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:293
+# SYMBOL-RESOLVED ДИСП70.Е48П25@02647/disp70.be.tab:196 FROM-LST 293
+        (cmd_i 0 1447)
+        set G_PC L_261
+    }
+    while (and (== G_PC L_261) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:294
+# SYMBOL-RESOLVED МОТТ.ПРОБ6@77204/mott.be.tab:297 FROM-LST 294
+        (cmd_unpack 0 32388)
+        set G_PC L_265
+    }
+    while (and (== G_PC L_265) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:298
+# SYMBOL-RESOLVED ПРИКАЗ.ПУСТО@10670/prikaz.be.tab:229;  FROM-LST 298
+        (cmd_sch 7 307)
+        set G_PC L_269
+    }
+    while (and (== G_PC L_269) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:302
+# SYMBOL-RESOLVED ДИСП70.ВСЕЕД@00163/disp70.be.tab:73 FROM-LST 302
+        (cmd_sch 0 115)
+        set G_PC L_271
+    }
+    while (and (== G_PC L_271) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:304
+        (cmd_uia 5 0)
+        set G_PC L_273
+    }
+    while (and (== G_PC L_273) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:306
+# SYMBOL-RESOLVED PRIK7.ШОЧ@01675/prik7.be.tab:131 FROM-LST 306
+        (cmd_sch 3 957)
+        set G_PC L_274
+    }
+    while (and (== G_PC L_274) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:307
+# SYMBOL-RESOLVED PRIK7.Е13П8@21675/prik7.be.tab:5 FROM-LST 307
+        (cmd_i 0 9149)
+        set G_PC L_275
+    }
+    while (and (== G_PC L_275) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:308
+# SYMBOL-RESOLVED PRIK7.НОМВБ@21561/prik7.be.tab:93 FROM-LST 308
+        set G_RMR G_ACC
+        if (== (take_po) 1) {
+            set G_PC L_292
+        } else {
+            set G_PC L_276
+        }
+    }
+    while (and (== G_PC L_276) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:309
+        (cmd_sd 0 71)
+        set G_PC L_277
+    }
+    while (and (== G_PC L_277) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:310
+# SYMBOL-RESOLVED PRIK7.РЯ1П7@21667/prik7.be.tab:116 FROM-LST 310
+        (cmd_zp 0 9143)
+        set G_PC L_278
+    }
+    while (and (== G_PC L_278) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:311
+# SYMBOL-RESOLVED ДИСП70.П7@01163/disp70.be.tab:526 FROM-LST 311
+        (cmd_i 0 627)
+        set G_PC L_279
+    }
+    while (and (== G_PC L_279) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:312
+# SYMBOL-RESOLVED PRIK7.НОМВА@21556/prik7.be.tab:91 FROM-LST 312
+        set G_RMR G_ACC
+        if (== (take_po) 1) {
+            set G_PC L_285
+        } else {
+            set G_PC L_280
+        }
+    }
+    while (and (== G_PC L_280) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:313
+        (cmd_sd 0 65)
+        set G_PC L_281
+    }
+    while (and (== G_PC L_281) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:314
+# SYMBOL-RESOLVED UNRESOLVED: FROM-LST 314
+        (cmd_moda (ea 4 32767))
+        set G_PC L_282
+    }
+    while (and (== G_PC L_282) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:315
+# SYMBOL-RESOLVED PRIK7.ТАЦПУ@21700/prik7.be.tab:121 FROM-LST 315
+        (cmd_or 0 9152)
+        set G_PC L_285
+    }
+    return 0
+}
+shadow f_NOMV0 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_255
+    (f_NOMV0)
+    let mut ok: int = 0
+    if (== G_PC L_285) { set ok 1 }
+    if (== G_PC L_292) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOMVA() -> int {
+    while (and (== G_PC L_285) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:319
+# SYMBOL-RESOLVED PRIK7.РЯ1П7@21667/prik7.be.tab:116 FROM-LST 319
+        (cmd_sch 0 9143)
+        set G_PC L_286
+    }
+    while (and (== G_PC L_286) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:320
+        (cmd_sd 0 67)
+        set G_PC L_287
+    }
+    while (and (== G_PC L_287) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:321
+# SYMBOL-RESOLVED ДИСП70.П7@01163/disp70.be.tab:526 FROM-LST 321
+        (cmd_i 0 627)
+        set G_PC L_288
+    }
+    while (and (== G_PC L_288) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:322
+# SYMBOL-RESOLVED PRIK7.НОМВБ@21561/prik7.be.tab:93 FROM-LST 322
+        set G_RMR G_ACC
+        if (== (take_po) 1) {
+            set G_PC L_292
+        } else {
+            set G_PC L_289
+        }
+    }
+    while (and (== G_PC L_289) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:323
+# SYMBOL-RESOLVED PRIK7.ТЭВМ@21704/prik7.be.tab:128 FROM-LST 323
+        (cmd_or 0 9156)
+        set G_PC L_292
+    }
+    return 0
+}
+shadow f_NOMVA {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_285
+    (f_NOMVA)
+    let mut ok: int = 0
+    if (== G_PC L_292) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOMVB() -> int {
+    while (and (== G_PC L_292) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:326
+# SYMBOL-RESOLVED PRIK7.ШОЧ@01675/prik7.be.tab:131 FROM-LST 326
+        (cmd_sch 3 957)
+        set G_PC L_293
+    }
+    while (and (== G_PC L_293) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:327
+# SYMBOL-RESOLVED PRIK7.Е14@00145/prik7.be.tab:6 FROM-LST 327
+        (cmd_i 0 101)
+        set G_PC L_294
+    }
+    while (and (== G_PC L_294) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# COMMENT-SOURCE prik7.be:294: А НЕ ВЫДАЕМ НА АЦПУ
+# SYMBOL-RESOLVED PRIK7.НОМВД@21575/prik7.be.tab:94 FROM-LST 328
+        set G_RMR G_ACC
+        if (== (take_po) 1) {
+            set G_PC L_317
+        } else {
+            set G_PC L_295
+        }
+    }
+    while (and (== G_PC L_295) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:329
+# SYMBOL-RESOLVED UNRESOLVED: FROM-LST 329
+        (cmd_uia 11 32767)
+        set G_PC L_296
+    }
+    while (and (== G_PC L_296) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:330
+# SYMBOL-RESOLVED ДИСП70.ГОД@00221/disp70.be.tab:82 FROM-LST 330
+        (cmd_sch 0 145)
+        set G_PC L_297
+    }
+    while (and (== G_PC L_297) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:331
+# SYMBOL-RESOLVED ДИСП70.П7@01163/disp70.be.tab:526 FROM-LST 331
+        (cmd_i 0 627)
+        set G_PC L_298
+    }
+    while (and (== G_PC L_298) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:332
+        (cmd_sd 0 63)
+        set G_PC L_299
+    }
+    while (and (== G_PC L_299) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:333
+# SYMBOL-RESOLVED PRIK7.М5@00005/prik7.be.tab:72 FROM-LST 333
+        (cmd_ui 0 5)
+        set G_PC L_301
+    }
+    return 0
+}
+shadow f_NOMVB {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_292
+    (f_NOMVB)
+    let mut ok: int = 0
+    if (== G_PC L_301) { set ok 1 }
+    if (== G_PC L_317) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOMVB1() -> int {
+    while (and (== G_PC L_301) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:335
+        (cmd_moda (ea 5 0))
+        set G_PC L_302
+    }
+    while (and (== G_PC L_302) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:336
+# SYMBOL-RESOLVED PRIK7.СВ@01646/prik7.be.tab:118 FROM-LST 336
+        (cmd_sch 2 932)
+        set G_PC L_303
+    }
+    while (and (== G_PC L_303) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:337
+# SYMBOL-RESOLVED ДИСП70.Е48П37@00225/disp70.be.tab:197 FROM-LST 337
+        (cmd_i 4 148)
+        set G_PC L_304
+    }
+    while (and (== G_PC L_304) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:338
+# SYMBOL-RESOLVED ДИСП70.КСД1@00100/disp70.be.tab:344 FROM-LST 338
+        (cmd_sd 4 63)
+        set G_PC L_305
+    }
+    while (and (== G_PC L_305) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:341
+        (cmd_moda (ea 4 0))
+        set G_PC L_307
+    }
+    while (and (== G_PC L_307) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:343
+# SYMBOL-RESOLVED ДИСП70.П1777@00231/disp70.be.tab:500 FROM-LST 343
+        (cmd_i 0 153)
+        set G_PC L_308
+    }
+    while (and (== G_PC L_308) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:344
+        (cmd_moda (ea 4 0))
+        set G_PC L_310
+    }
+    while (and (== G_PC L_310) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# COMMENT-SOURCE prik7.be:310: ПЛ
+# SYMBOL-RESOLVED PRIK7.НОМВД@21575/prik7.be.tab:94 FROM-LST 346
+        (cmd_moda (ea 0 9085))
+        set G_PC L_311
+    }
+    while (and (== G_PC L_311) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:347
+        if (!= (reg_get 10) 0) {
+            set G_PC -1
+        } else {
+            set G_PC L_312
+        }
+    }
+    while (and (== G_PC L_312) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:348
+        (cmd_uia 4 (ea 4 2))
+        set G_PC L_313
+    }
+    while (and (== G_PC L_313) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:349
+# SYMBOL-RESOLVED PRIK7.НОМВБ1@21565/prik7.be.tab:92 FROM-LST 349
+        (cmd_moda (ea 0 9077))
+        set G_PC L_314
+    }
+    while (and (== G_PC L_314) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:350
+        if (!= (reg_get 11) 0) {
+            (reg_set 11 (% (+ (reg_get 11) 1) (pow2 ADDR_BITS)))
+            set G_PC -1
+        } else {
+            set G_PC L_315
+        }
+    }
+    while (and (== G_PC L_315) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:351
+        (cmd_uia 4 1)
+        set G_PC L_317
+    }
+    return 0
+}
+shadow f_NOMVB1 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_301
+    (f_NOMVB1)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    if (== G_PC L_317) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOMVD() -> int {
+    while (and (== G_PC L_317) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:354
+# SYMBOL-RESOLVED PRIK7.РЯ2П7@21670/prik7.be.tab:117 FROM-LST 354
+        (cmd_sch 0 9144)
+        set G_PC L_318
+    }
+    while (and (== G_PC L_318) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:355
+        (cmd_sd 0 22)
+        set G_PC L_319
+    }
+    while (and (== G_PC L_319) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:356
+# SYMBOL-RESOLVED PRIK7.НННН77@21676/prik7.be.tab:77 FROM-LST 356
+        (cmd_unpack 0 9150)
+        set G_PC L_320
+    }
+    while (and (== G_PC L_320) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:357
+# SYMBOL-RESOLVED PRIK7.ТNИДЕН@21705/prik7.be.tab:129 FROM-LST 357
+        (cmd_or 0 9157)
+        set G_PC L_323
+    }
+    while (and (== G_PC L_323) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:360
+        (cmd_sch 0 0)
+        set G_PC L_325
+    }
+    while (and (== G_PC L_325) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:362
+# SYMBOL-RESOLVED PRIK7.ШОЧ@01675/prik7.be.tab:131 FROM-LST 362
+        (cmd_sch 3 957)
+        set G_PC L_326
+    }
+    while (and (== G_PC L_326) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:363
+        (cmd_sd 0 78)
+        set G_PC L_327
+    }
+    while (and (== G_PC L_327) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:364
+# SYMBOL-RESOLVED ДИСП70.П1777@00231/disp70.be.tab:500 FROM-LST 364
+        (cmd_i 0 153)
+        set G_PC L_331
+    }
+    return 0
+}
+shadow f_NOMVD {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_317
+    (f_NOMVD)
+    let mut ok: int = 0
+    if (== G_PC L_331) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOMVE() -> int {
+    while (and (== G_PC L_331) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:368
+# SYMBOL-RESOLVED PRIK7.М6@00006/prik7.be.tab:73 FROM-LST 368
+        (cmd_ui 0 6)
+        set G_PC L_332
+    }
+    while (and (== G_PC L_332) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:369
+# SYMBOL-RESOLVED PRIK7.НОМВЕ2@21620/prik7.be.tab:96 FROM-LST 369
+        (cmd_moda (ea 0 9104))
+        set G_PC L_333
+    }
+    while (and (== G_PC L_333) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:370
+        if (== (reg_get 5) 0) {
+            set G_PC -1
+        } else {
+            set G_PC L_334
+        }
+    }
+    while (and (== G_PC L_334) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:371
+        (cmd_moda (ea 4 0))
+        set G_PC L_336
+    }
+    while (and (== G_PC L_336) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:373
+# SYMBOL-RESOLVED PRIK7.НОМВЕ1@21645/prik7.be.tab:95 FROM-LST 373
+        set G_RMR G_ACC
+        if (== (take_po) 1) {
+            set G_PC L_421
+        } else {
+            set G_PC L_337
+        }
+    }
+    while (and (== G_PC L_337) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:374
+# SYMBOL-RESOLVED PRIK7.НОМВЕ2@21620/prik7.be.tab:96 FROM-LST 374
+        (cmd_moda (ea 0 9104))
+        set G_PC L_338
+    }
+    while (and (== G_PC L_338) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:375
+        if (!= (reg_get 10) 0) {
+            set G_PC -1
+        } else {
+            set G_PC L_340
+        }
+    }
+    while (and (== G_PC L_340) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:377
+# SYMBOL-RESOLVED PRIK7.М6@00006/prik7.be.tab:73 FROM-LST 377
+        (cmd_schi 0 6)
+        set G_PC L_342
+    }
+    while (and (== G_PC L_342) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:379
+# SYMBOL-RESOLVED PRIK7.НОМВЕ2@21620/prik7.be.tab:96 FROM-LST 379
+        set G_RMR G_ACC
+        if (== (take_pe) 1) {
+            set G_PC L_368
+        } else {
+            set G_PC L_343
+        }
+    }
+    while (and (== G_PC L_343) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:380
+        (cmd_uia 11 1)
+        set G_PC L_345
+    }
+    return 0
+}
+shadow f_NOMVE {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_331
+    (f_NOMVE)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    if (== G_PC L_345) { set ok 1 }
+    if (== G_PC L_368) { set ok 1 }
+    if (== G_PC L_421) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOMVE3() -> int {
+    while (and (== G_PC L_345) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:383
+# SYMBOL-RESOLVED PRIK7.РЯ2П7@21670/prik7.be.tab:117 FROM-LST 383
+        (cmd_zp 0 9144)
+        set G_PC L_348
+    }
+    while (and (== G_PC L_348) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:386
+# SYMBOL-RESOLVED PRIK7.РЯ2П7@21670/prik7.be.tab:117 FROM-LST 386
+        (cmd_sch 0 9144)
+        set G_PC L_349
+    }
+    while (and (== G_PC L_349) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:387
+        (cmd_sd 0 74)
+        set G_PC L_350
+    }
+    while (and (== G_PC L_350) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:388
+# SYMBOL-RESOLVED PRIK7.РЯ2П7@21670/prik7.be.tab:117 FROM-LST 388
+        (cmd_zp 0 9144)
+        set G_PC L_351
+    }
+    while (and (== G_PC L_351) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:389
+# SYMBOL-RESOLVED PRIK7.НОМВЕ4@21647/prik7.be.tab:98 FROM-LST 389
+        (cmd_moda (ea 0 9127))
+        set G_PC L_352
+    }
+    while (and (== G_PC L_352) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:390
+        if (!= (reg_get 10) 0) {
+            set G_PC -1
+        } else {
+            set G_PC L_358
+        }
+    }
+    while (and (== G_PC L_358) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:396
+# SYMBOL-RESOLVED PRIK7.М11@00011/prik7.be.tab:54 FROM-LST 396
+        (cmd_schi 0 9)
+        set G_PC L_363
+    }
+    while (and (== G_PC L_363) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:401
+# SYMBOL-RESOLVED PRIK7.ТАЦПУ@21700/prik7.be.tab:121 FROM-LST 401
+        (cmd_or 0 9152)
+        set G_PC L_365
+    }
+    while (and (== G_PC L_365) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:403
+# SYMBOL-RESOLVED PRIK7.ТПЛЮС@21715/prik7.be.tab:126 FROM-LST 403
+        (cmd_sch 0 9165)
+        set G_PC L_368
+    }
+    return 0
+}
+shadow f_NOMVE3 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_345
+    (f_NOMVE3)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    if (== G_PC L_368) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOMVE2() -> int {
+    while (and (== G_PC L_368) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:409
+# SYMBOL-RESOLVED PRIK7.М6@00006/prik7.be.tab:73 FROM-LST 409
+        (cmd_sli 6 2)
+        set G_PC L_370
+    }
+    while (and (== G_PC L_370) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:411
+        (cmd_sch 6 0)
+        set G_PC L_371
+    }
+    while (and (== G_PC L_371) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:412
+# SYMBOL-RESOLVED ДИСП70.Е44Е43@00471/disp70.be.tab:178 FROM-LST 412
+        (cmd_i 0 313)
+        set G_PC L_372
+    }
+    while (and (== G_PC L_372) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:413
+        (cmd_sd 0 106)
+        set G_PC L_374
+    }
+    while (and (== G_PC L_374) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:415
+# SYMBOL-RESOLVED PRIK7.Е1@00162/prik7.be.tab:12 FROM-LST 415
+        (cmd_slts 0 114)
+        set G_PC L_376
+    }
+    while (and (== G_PC L_376) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:417
+        (cmd_sch 6 0)
+        set G_PC L_377
+    }
+    while (and (== G_PC L_377) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:418
+# SYMBOL-RESOLVED ДИСП70.П1777@00231/disp70.be.tab:500 FROM-LST 418
+        (cmd_i 0 153)
+        set G_PC L_378
+    }
+    while (and (== G_PC L_378) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:419
+# SYMBOL-RESOLVED PRIK7.НОМВЕ@21602/prik7.be.tab:100 FROM-LST 419
+        set G_RMR G_ACC
+        if (== (take_pe) 1) {
+            set G_PC L_331
+        } else {
+            set G_PC L_381
+        }
+    }
+    while (and (== G_PC L_381) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:422
+# SYMBOL-RESOLVED PRIK7.НОМВЖ@21632/prik7.be.tab:101 FROM-LST 422
+        (cmd_moda (ea 0 9114))
+        set G_PC L_382
+    }
+    while (and (== G_PC L_382) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:423
+        if (== (reg_get 5) 0) {
+            set G_PC -1
+        } else {
+            set G_PC L_386
+        }
+    }
+    while (and (== G_PC L_386) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:427
+# SYMBOL-RESOLVED PRIK7.РЯ2П7@21670/prik7.be.tab:117 FROM-LST 427
+        (cmd_add 0 9144 0 1 0)
+        set G_PC L_387
+    }
+    while (and (== G_PC L_387) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:428
+        (cmd_sd 0 24)
+        set G_PC L_388
+    }
+    while (and (== G_PC L_388) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:429
+# SYMBOL-RESOLVED PRIK7.ННН377@21677/prik7.be.tab:76 FROM-LST 429
+        (cmd_unpack 0 9151)
+        set G_PC L_389
+    }
+    while (and (== G_PC L_389) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:430
+# SYMBOL-RESOLVED PRIK7.ТКОЛВО@21707/prik7.be.tab:123 FROM-LST 430
+        (cmd_or 0 9159)
+        set G_PC L_390
+    }
+    while (and (== G_PC L_390) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:431
+# SYMBOL-RESOLVED UNRESOLVED:=М40В’3’М32В’154’ FROM-LST 431
+        (cmd_ntzh 0 0)
+        set G_PC L_394
+    }
+    while (and (== G_PC L_394) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:435
+        (cmd_sd 0 24)
+        set G_PC L_395
+    }
+    while (and (== G_PC L_395) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:436
+# SYMBOL-RESOLVED PRIK7.ННН377@21677/prik7.be.tab:76 FROM-LST 436
+        (cmd_unpack 0 9151)
+        set G_PC L_396
+    }
+    while (and (== G_PC L_396) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:437
+# SYMBOL-RESOLVED PRIK7.ТКОЛВО@21707/prik7.be.tab:123 FROM-LST 437
+        (cmd_or 0 9159)
+        set G_PC L_403
+    }
+    while (and (== G_PC L_403) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:445
+# SYMBOL-RESOLVED ПРИКАЗ.ЗВР2@10715/prikaz.be.tab:99; BO FROM-LST 445
+        (cmd_moda (ea 7 328))
+        set G_PC L_404
+    }
+    while (and (== G_PC L_404) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:447
+        (cmd_link 17 L_406)
+        (dispatch_addr (addr_to_pc (reg_get 17)))
+        set G_PC L_406
+    }
+    while (and (== G_PC L_406) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:449
+# SYMBOL-RESOLVED PRIK7.ШОЧ@01675/prik7.be.tab:131 FROM-LST 449
+        (cmd_sch 3 957)
+        set G_PC L_407
+    }
+    while (and (== G_PC L_407) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:450
+# SYMBOL-RESOLVED ДИСП70.П177@00545/disp70.be.tab:501 FROM-LST 450
+        (cmd_i 0 357)
+        set G_PC L_408
+    }
+    while (and (== G_PC L_408) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:451
+# SYMBOL-RESOLVED PRIK7.НОМВ0@21541/prik7.be.tab:88 FROM-LST 451
+        set G_RMR G_ACC
+        if (== (take_pe) 1) {
+            set G_PC L_255
+        } else {
+            set G_PC L_409
+        }
+    }
+    return 0
+}
+shadow f_NOMVE2 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_368
+    (f_NOMVE2)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    if (== G_PC L_255) { set ok 1 }
+    if (== G_PC L_331) { set ok 1 }
+    if (== G_PC L_409) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOMV1() -> int {
+    while (and (== G_PC L_409) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:453
+# SYMBOL-RESOLVED PRIK7.НОМВ@21536/prik7.be.tab:90 FROM-LST 453
+        (cmd_moda (ea 0 9054))
+        set G_PC L_410
+    }
+    while (and (== G_PC L_410) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:454
+        if (!= (reg_get 15) 0) {
+            (reg_set 15 (% (+ (reg_get 15) 1) (pow2 ADDR_BITS)))
+            set G_PC -1
+        } else {
+            set G_PC L_414
+        }
+    }
+    while (and (== G_PC L_414) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:458
+# SYMBOL-RESOLVED ПРИКАЗ.КУС@10614/prikaz.be.tab:136; BO FROM-LST 458
+        (cmd_sch 7 263)
+        set G_PC L_415
+    }
+    while (and (== G_PC L_415) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:459
+# SYMBOL-RESOLVED ДИСП70.ТБУФ@04516/disp70.be.tab:676 FROM-LST 459
+        (cmd_link 15 L_418)
+        (ext_DISP70_TBUF)
+        set G_PC L_418
+    }
+    while (and (== G_PC L_418) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:462
+# SYMBOL-RESOLVED ДИСП70.ВСЕЕД@00163/disp70.be.tab:73 FROM-LST 462
+        (cmd_ntzh 0 115)
+        set G_PC L_419
+    }
+    while (and (== G_PC L_419) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:463
+        set G_PC (addr_to_pc (reg_get 12))
+    }
+    return 0
+}
+shadow f_NOMV1 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_409
+    (f_NOMV1)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOMVE1() -> int {
+    while (and (== G_PC L_421) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:466
+        (cmd_moda (ea 4 0))
+        set G_PC L_423
+    }
+    while (and (== G_PC L_423) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:468
+# SYMBOL-RESOLVED PRIK7.НОМВЕ3@21611/prik7.be.tab:97 FROM-LST 468
+        set G_PC L_345
+    }
+    return 0
+}
+shadow f_NOMVE1 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_421
+    (f_NOMVE1)
+    let mut ok: int = 0
+    if (== G_PC L_345) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_NOMVE4() -> int {
+    while (and (== G_PC L_425) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:473
+        (cmd_moda (ea 4 0))
+        set G_PC L_426
+    }
+    while (and (== G_PC L_426) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:474
+# SYMBOL-RESOLVED PRIK7.ТА@21710/prik7.be.tab:120 FROM-LST 474
+        (cmd_sch 0 9160)
+        set G_PC L_427
+    }
+    while (and (== G_PC L_427) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:475
+# SYMBOL-RESOLVED PRIK7.НОМВЕ5@21616/prik7.be.tab:99 FROM-LST 475
+# BOUNDARY-FROM-LST 475: external transfer ASSUMED
+        set G_PC -1
+    }
+    return 0
+}
+shadow f_NOMVE4 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_425
+    (f_NOMVE4)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_PERECh() -> int {
+    while (and (== G_PC L_432) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:481
+        (cmd_uia 3 0)
+        set G_PC L_433
+    }
+    while (and (== G_PC L_433) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:482
+        (cmd_uia 5 0)
+        set G_PC L_434
+    }
+    return 0
+}
+shadow f_PERECh {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_432
+    (f_PERECh)
+    let mut ok: int = 0
+    if (== G_PC L_434) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_PER() -> int {
+    while (and (== G_PC L_434) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:483
+        (cmd_moda (ea 5 0))
+        set G_PC L_435
+    }
+    while (and (== G_PC L_435) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:484
+# SYMBOL-RESOLVED PRIK7.ШАБЛО@21671/prik7.be.tab:130 FROM-LST 484
+        (cmd_sch 0 9145)
+        set G_PC L_436
+    }
+    while (and (== G_PC L_436) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:485
+# SYMBOL-RESOLVED PRIK7.ПЕР2@21662/prik7.be.tab:110 FROM-LST 485
+        set G_RMR G_ACC
+        if (== (take_po) 1) {
+            set G_PC L_451
+        } else {
+            set G_PC L_437
+        }
+    }
+    while (and (== G_PC L_437) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:486
+        (cmd_i 4 0)
+        set G_PC L_438
+    }
+    while (and (== G_PC L_438) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:487
+# SYMBOL-RESOLVED PRIK7.ПЕР3@21666/prik7.be.tab:111 FROM-LST 487
+        set G_RMR G_ACC
+        if (== (take_po) 1) {
+            set G_PC L_458
+        } else {
+            set G_PC L_439
+        }
+    }
+    while (and (== G_PC L_439) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:488
+        (cmd_uia 3 (ea 3 1))
+        set G_PC L_441
+    }
+    while (and (== G_PC L_441) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:490
+        (cmd_moda (ea 5 0))
+        set G_PC L_442
+    }
+    while (and (== G_PC L_442) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:491
+        (cmd_sch 6 0)
+        set G_PC L_443
+    }
+    return 0
+}
+shadow f_PER {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_434
+    (f_PER)
+    let mut ok: int = 0
+    if (== G_PC L_443) { set ok 1 }
+    if (== G_PC L_451) { set ok 1 }
+    if (== G_PC L_458) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_PER1() -> int {
+    while (and (== G_PC L_443) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:492
+        (cmd_moda (ea 5 0))
+        set G_PC L_445
+    }
+    while (and (== G_PC L_445) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:494
+# SYMBOL-RESOLVED ДИСП70.ВСЕЕД@00163/disp70.be.tab:73 FROM-LST 494
+        (cmd_sch 0 115)
+        set G_PC L_446
+    }
+    while (and (== G_PC L_446) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:495
+        (cmd_moda (ea 5 0))
+        set G_PC L_448
+    }
+    while (and (== G_PC L_448) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:497
+        (cmd_uia 5 (ea 5 1))
+        set G_PC L_449
+    }
+    while (and (== G_PC L_449) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:498
+# SYMBOL-RESOLVED PRIK7.ПЕР@21652/prik7.be.tab:112 FROM-LST 498
+        set G_PC L_434
+    }
+    return 0
+}
+shadow f_PER1 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_443
+    (f_PER1)
+    let mut ok: int = 0
+    if (== G_PC L_434) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_PER2() -> int {
+    while (and (== G_PC L_451) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:501
+        (cmd_moda (ea 13 0))
+        set G_PC L_452
+    }
+    while (and (== G_PC L_452) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:502
+        if (== (reg_get 3) 0) {
+            set G_PC -1
+        } else {
+            set G_PC L_453
+        }
+    }
+    while (and (== G_PC L_453) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:503
+# SYMBOL-RESOLVED ПРИКАЗ.ДПОЛЕ@10634/prikaz.be.tab:39; B FROM-LST 503
+        (cmd_uia 16 279)
+        set G_PC L_454
+    }
+    while (and (== G_PC L_454) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:504
+# SYMBOL-RESOLVED ПРИКАЗ.ЗВР2@10715/prikaz.be.tab:99; BO FROM-LST 504
+        (cmd_moda (ea 7 328))
+        set G_PC L_455
+    }
+    while (and (== G_PC L_455) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:506
+        (cmd_link 17 L_456)
+        (dispatch_addr (addr_to_pc (reg_get 17)))
+        set G_PC L_456
+    }
+    while (and (== G_PC L_456) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:507
+        set G_PC (addr_to_pc (reg_get 13))
+    }
+    return 0
+}
+shadow f_PER2 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_451
+    (f_PER2)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_PER3() -> int {
+    while (and (== G_PC L_458) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:510
+# SYMBOL-RESOLVED ПРИКАЗ.ПУСТО@10670/prikaz.be.tab:229;  FROM-LST 510
+        (cmd_sch 7 307)
+        set G_PC L_459
+    }
+    while (and (== G_PC L_459) (< G_STEPS 64)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST prik7.lst:511
+# SYMBOL-RESOLVED PRIK7.ПЕР1@21656/prik7.be.tab:109 FROM-LST 511
+        set G_PC L_443
+    }
+    return 0
+}
+shadow f_PER3 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_458
+    (f_PER3)
+    let mut ok: int = 0
+    if (== G_PC L_443) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn dispatch_addr(a: int) -> int {
+    let pc: int = (addr_to_pc a)
+    set G_PC pc
+    return pc
+}
+shadow dispatch_addr {
+    (reset_state)
+    assert (== (dispatch_addr -1) -1)
+}
+fn step_one() -> int {
+    set G_STEPS 0
+    if (== G_PC L_19) {
+        (f_NOM)
+        return 0
+    }
+    if (== G_PC L_20) {
+        (f_NOM)
+        return 0
+    }
+    if (== G_PC L_21) {
+        (f_NOM)
+        return 0
+    }
+    if (== G_PC L_22) {
+        (f_NOM)
+        return 0
+    }
+    if (== G_PC L_23) {
+        (f_NOM)
+        return 0
+    }
+    if (== G_PC L_24) {
+        (f_NOM)
+        return 0
+    }
+    if (== G_PC L_26) {
+        (f_NOM)
+        return 0
+    }
+    if (== G_PC L_27) {
+        (f_NOM)
+        return 0
+    }
+    if (== G_PC L_28) {
+        (f_NOM)
+        return 0
+    }
+    if (== G_PC L_29) {
+        (f_NOM)
+        return 0
+    }
+    if (== G_PC L_30) {
+        (f_NOM)
+        return 0
+    }
+    if (== G_PC L_31) {
+        (f_NOM)
+        return 0
+    }
+    if (== G_PC L_32) {
+        (f_NOM)
+        return 0
+    }
+    if (== G_PC L_33) {
+        (f_NOM)
+        return 0
+    }
+    if (== G_PC L_34) {
+        (f_NOM)
+        return 0
+    }
+    if (== G_PC L_35) {
+        (f_NOM)
+        return 0
+    }
+    if (== G_PC L_36) {
+        (f_NOM)
+        return 0
+    }
+    if (== G_PC L_37) {
+        (f_NOM)
+        return 0
+    }
+    if (== G_PC L_38) {
+        (f_NOM)
+        return 0
+    }
+    if (== G_PC L_39) {
+        (f_NOM)
+        return 0
+    }
+    if (== G_PC L_40) {
+        (f_NOM1)
+        return 0
+    }
+    if (== G_PC L_41) {
+        (f_NOM1)
+        return 0
+    }
+    if (== G_PC L_42) {
+        (f_NOM2)
+        return 0
+    }
+    if (== G_PC L_43) {
+        (f_NOM2)
+        return 0
+    }
+    if (== G_PC L_44) {
+        (f_NOM3)
+        return 0
+    }
+    if (== G_PC L_45) {
+        (f_NOM3)
+        return 0
+    }
+    if (== G_PC L_46) {
+        (f_NOM3)
+        return 0
+    }
+    if (== G_PC L_47) {
+        (f_NOM3)
+        return 0
+    }
+    if (== G_PC L_48) {
+        (f_NOM3)
+        return 0
+    }
+    if (== G_PC L_49) {
+        (f_NOM3)
+        return 0
+    }
+    if (== G_PC L_50) {
+        (f_NOM3)
+        return 0
+    }
+    if (== G_PC L_51) {
+        (f_NOM4)
+        return 0
+    }
+    if (== G_PC L_52) {
+        (f_NOM4)
+        return 0
+    }
+    if (== G_PC L_53) {
+        (f_NOM4)
+        return 0
+    }
+    if (== G_PC L_61) {
+        (f_NOM4)
+        return 0
+    }
+    if (== G_PC L_62) {
+        (f_NOM4)
+        return 0
+    }
+    if (== G_PC L_65) {
+        (f_NOM4)
+        return 0
+    }
+    if (== G_PC L_66) {
+        (f_NOM4)
+        return 0
+    }
+    if (== G_PC L_67) {
+        (f_NOM4)
+        return 0
+    }
+    if (== G_PC L_68) {
+        (f_NOM4)
+        return 0
+    }
+    if (== G_PC L_69) {
+        (f_NOM4)
+        return 0
+    }
+    if (== G_PC L_70) {
+        (f_NOM4)
+        return 0
+    }
+    if (== G_PC L_71) {
+        (f_NOM4)
+        return 0
+    }
+    if (== G_PC L_72) {
+        (f_NOM4)
+        return 0
+    }
+    if (== G_PC L_73) {
+        (f_NOM4)
+        return 0
+    }
+    if (== G_PC L_74) {
+        (f_NOM5)
+        return 0
+    }
+    if (== G_PC L_75) {
+        (f_NOM5)
+        return 0
+    }
+    if (== G_PC L_76) {
+        (f_NOM6)
+        return 0
+    }
+    if (== G_PC L_77) {
+        (f_NOM6)
+        return 0
+    }
+    if (== G_PC L_79) {
+        (f_NOM6)
+        return 0
+    }
+    if (== G_PC L_80) {
+        (f_NOM6)
+        return 0
+    }
+    if (== G_PC L_81) {
+        (f_NOM6)
+        return 0
+    }
+    if (== G_PC L_85) {
+        (f_NOM7)
+        return 0
+    }
+    if (== G_PC L_86) {
+        (f_NOM7)
+        return 0
+    }
+    if (== G_PC L_87) {
+        (f_NOM8)
+        return 0
+    }
+    if (== G_PC L_88) {
+        (f_NOM8)
+        return 0
+    }
+    if (== G_PC L_89) {
+        (f_NOM9)
+        return 0
+    }
+    if (== G_PC L_90) {
+        (f_NOM9)
+        return 0
+    }
+    if (== G_PC L_92) {
+        (f_NOM9)
+        return 0
+    }
+    if (== G_PC L_93) {
+        (f_NOM9)
+        return 0
+    }
+    if (== G_PC L_94) {
+        (f_NOM9)
+        return 0
+    }
+    if (== G_PC L_96) {
+        (f_NOM9)
+        return 0
+    }
+    if (== G_PC L_97) {
+        (f_NOM9)
+        return 0
+    }
+    if (== G_PC L_98) {
+        (f_NOM9)
+        return 0
+    }
+    if (== G_PC L_99) {
+        (f_NOM9)
+        return 0
+    }
+    if (== G_PC L_100) {
+        (f_NOM9)
+        return 0
+    }
+    if (== G_PC L_102) {
+        (f_NOM9)
+        return 0
+    }
+    if (== G_PC L_103) {
+        (f_NOM9)
+        return 0
+    }
+    if (== G_PC L_104) {
+        (f_NOM9)
+        return 0
+    }
+    if (== G_PC L_105) {
+        (f_NOM9)
+        return 0
+    }
+    if (== G_PC L_106) {
+        (f_NOM9)
+        return 0
+    }
+    if (== G_PC L_107) {
+        (f_NOM9)
+        return 0
+    }
+    if (== G_PC L_110) {
+        (f_INFA)
+        return 0
+    }
+    if (== G_PC L_112) {
+        (f_INFA)
+        return 0
+    }
+    if (== G_PC L_113) {
+        (f_INFA)
+        return 0
+    }
+    if (== G_PC L_114) {
+        (f_INFA)
+        return 0
+    }
+    if (== G_PC L_115) {
+        (f_INFA)
+        return 0
+    }
+    if (== G_PC L_116) {
+        (f_INFA)
+        return 0
+    }
+    if (== G_PC L_118) {
+        (f_INFA)
+        return 0
+    }
+    if (== G_PC L_119) {
+        (f_INFA)
+        return 0
+    }
+    if (== G_PC L_121) {
+        (f_INFA)
+        return 0
+    }
+    if (== G_PC L_122) {
+        (f_INFA)
+        return 0
+    }
+    if (== G_PC L_124) {
+        (f_INFA)
+        return 0
+    }
+    if (== G_PC L_126) {
+        (f_INFA)
+        return 0
+    }
+    if (== G_PC L_127) {
+        (f_INFA)
+        return 0
+    }
+    if (== G_PC L_128) {
+        (f_INFA)
+        return 0
+    }
+    if (== G_PC L_129) {
+        (f_INFA)
+        return 0
+    }
+    if (== G_PC L_130) {
+        (f_IN)
+        return 0
+    }
+    if (== G_PC L_132) {
+        (f_IN)
+        return 0
+    }
+    if (== G_PC L_133) {
+        (f_IN)
+        return 0
+    }
+    if (== G_PC L_135) {
+        (f_G21463)
+        return 0
+    }
+    if (== G_PC L_136) {
+        (f_G21463)
+        return 0
+    }
+    if (== G_PC L_139) {
+        (f_INFI)
+        return 0
+    }
+    if (== G_PC L_141) {
+        (f_INFI)
+        return 0
+    }
+    if (== G_PC L_142) {
+        (f_INFI)
+        return 0
+    }
+    if (== G_PC L_143) {
+        (f_INFI)
+        return 0
+    }
+    if (== G_PC L_144) {
+        (f_INFI)
+        return 0
+    }
+    if (== G_PC L_145) {
+        (f_INFI)
+        return 0
+    }
+    if (== G_PC L_146) {
+        (f_INFI)
+        return 0
+    }
+    if (== G_PC L_147) {
+        (f_INFI)
+        return 0
+    }
+    if (== G_PC L_148) {
+        (f_INFI)
+        return 0
+    }
+    if (== G_PC L_149) {
+        (f_INFI)
+        return 0
+    }
+    if (== G_PC L_150) {
+        (f_INFI)
+        return 0
+    }
+    if (== G_PC L_152) {
+        (f_INFI)
+        return 0
+    }
+    if (== G_PC L_153) {
+        (f_INFI)
+        return 0
+    }
+    if (== G_PC L_154) {
+        (f_INFI)
+        return 0
+    }
+    if (== G_PC L_155) {
+        (f_INFI)
+        return 0
+    }
+    if (== G_PC L_156) {
+        (f_INFI)
+        return 0
+    }
+    if (== G_PC L_157) {
+        (f_INFI)
+        return 0
+    }
+    if (== G_PC L_170) {
+        (f_NOMVHH)
+        return 0
+    }
+    if (== G_PC L_171) {
+        (f_NOMVHH)
+        return 0
+    }
+    if (== G_PC L_172) {
+        (f_NOMVHH)
+        return 0
+    }
+    if (== G_PC L_173) {
+        (f_NOMVHH)
+        return 0
+    }
+    if (== G_PC L_174) {
+        (f_NOMVHH)
+        return 0
+    }
+    if (== G_PC L_176) {
+        (f_NOMVHH)
+        return 0
+    }
+    if (== G_PC L_177) {
+        (f_NOMVHH)
+        return 0
+    }
+    if (== G_PC L_178) {
+        (f_NOMVHH)
+        return 0
+    }
+    if (== G_PC L_180) {
+        (f_NOMVHH)
+        return 0
+    }
+    if (== G_PC L_181) {
+        (f_NOMVHH)
+        return 0
+    }
+    if (== G_PC L_182) {
+        (f_NOMVHH)
+        return 0
+    }
+    if (== G_PC L_184) {
+        (f_NOMVHH)
+        return 0
+    }
+    if (== G_PC L_185) {
+        (f_NOMVHH)
+        return 0
+    }
+    if (== G_PC L_186) {
+        (f_NOMVHH)
+        return 0
+    }
+    if (== G_PC L_187) {
+        (f_NOMPECh)
+        return 0
+    }
+    if (== G_PC L_188) {
+        (f_NOMPECh)
+        return 0
+    }
+    if (== G_PC L_189) {
+        (f_NOMPECh)
+        return 0
+    }
+    if (== G_PC L_190) {
+        (f_NOMPECh)
+        return 0
+    }
+    if (== G_PC L_194) {
+        (f_NOMI)
+        return 0
+    }
+    if (== G_PC L_195) {
+        (f_NOMI)
+        return 0
+    }
+    if (== G_PC L_196) {
+        (f_NOMI)
+        return 0
+    }
+    if (== G_PC L_197) {
+        (f_NOMI)
+        return 0
+    }
+    if (== G_PC L_201) {
+        (f_NOML)
+        return 0
+    }
+    if (== G_PC L_202) {
+        (f_NOML)
+        return 0
+    }
+    if (== G_PC L_203) {
+        (f_NOML)
+        return 0
+    }
+    if (== G_PC L_204) {
+        (f_NOML)
+        return 0
+    }
+    if (== G_PC L_206) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_207) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_208) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_209) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_212) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_213) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_214) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_215) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_216) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_217) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_218) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_219) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_220) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_221) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_224) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_225) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_226) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_227) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_228) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_230) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_231) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_232) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_233) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_234) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_235) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_236) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_237) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_238) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_239) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_240) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_245) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_250) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_251) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_252) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_253) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_254) {
+        (f_NOMO)
+        return 0
+    }
+    if (== G_PC L_255) {
+        (f_NOMV0)
+        return 0
+    }
+    if (== G_PC L_256) {
+        (f_NOMV0)
+        return 0
+    }
+    if (== G_PC L_258) {
+        (f_NOMV0)
+        return 0
+    }
+    if (== G_PC L_259) {
+        (f_NOMV0)
+        return 0
+    }
+    if (== G_PC L_260) {
+        (f_NOMV0)
+        return 0
+    }
+    if (== G_PC L_261) {
+        (f_NOMV0)
+        return 0
+    }
+    if (== G_PC L_265) {
+        (f_NOMV0)
+        return 0
+    }
+    if (== G_PC L_269) {
+        (f_NOMV0)
+        return 0
+    }
+    if (== G_PC L_271) {
+        (f_NOMV0)
+        return 0
+    }
+    if (== G_PC L_273) {
+        (f_NOMV0)
+        return 0
+    }
+    if (== G_PC L_274) {
+        (f_NOMV0)
+        return 0
+    }
+    if (== G_PC L_275) {
+        (f_NOMV0)
+        return 0
+    }
+    if (== G_PC L_276) {
+        (f_NOMV0)
+        return 0
+    }
+    if (== G_PC L_277) {
+        (f_NOMV0)
+        return 0
+    }
+    if (== G_PC L_278) {
+        (f_NOMV0)
+        return 0
+    }
+    if (== G_PC L_279) {
+        (f_NOMV0)
+        return 0
+    }
+    if (== G_PC L_280) {
+        (f_NOMV0)
+        return 0
+    }
+    if (== G_PC L_281) {
+        (f_NOMV0)
+        return 0
+    }
+    if (== G_PC L_282) {
+        (f_NOMV0)
+        return 0
+    }
+    if (== G_PC L_285) {
+        (f_NOMVA)
+        return 0
+    }
+    if (== G_PC L_286) {
+        (f_NOMVA)
+        return 0
+    }
+    if (== G_PC L_287) {
+        (f_NOMVA)
+        return 0
+    }
+    if (== G_PC L_288) {
+        (f_NOMVA)
+        return 0
+    }
+    if (== G_PC L_289) {
+        (f_NOMVA)
+        return 0
+    }
+    if (== G_PC L_292) {
+        (f_NOMVB)
+        return 0
+    }
+    if (== G_PC L_293) {
+        (f_NOMVB)
+        return 0
+    }
+    if (== G_PC L_294) {
+        (f_NOMVB)
+        return 0
+    }
+    if (== G_PC L_295) {
+        (f_NOMVB)
+        return 0
+    }
+    if (== G_PC L_296) {
+        (f_NOMVB)
+        return 0
+    }
+    if (== G_PC L_297) {
+        (f_NOMVB)
+        return 0
+    }
+    if (== G_PC L_298) {
+        (f_NOMVB)
+        return 0
+    }
+    if (== G_PC L_299) {
+        (f_NOMVB)
+        return 0
+    }
+    if (== G_PC L_301) {
+        (f_NOMVB1)
+        return 0
+    }
+    if (== G_PC L_302) {
+        (f_NOMVB1)
+        return 0
+    }
+    if (== G_PC L_303) {
+        (f_NOMVB1)
+        return 0
+    }
+    if (== G_PC L_304) {
+        (f_NOMVB1)
+        return 0
+    }
+    if (== G_PC L_305) {
+        (f_NOMVB1)
+        return 0
+    }
+    if (== G_PC L_307) {
+        (f_NOMVB1)
+        return 0
+    }
+    if (== G_PC L_308) {
+        (f_NOMVB1)
+        return 0
+    }
+    if (== G_PC L_310) {
+        (f_NOMVB1)
+        return 0
+    }
+    if (== G_PC L_311) {
+        (f_NOMVB1)
+        return 0
+    }
+    if (== G_PC L_312) {
+        (f_NOMVB1)
+        return 0
+    }
+    if (== G_PC L_313) {
+        (f_NOMVB1)
+        return 0
+    }
+    if (== G_PC L_314) {
+        (f_NOMVB1)
+        return 0
+    }
+    if (== G_PC L_315) {
+        (f_NOMVB1)
+        return 0
+    }
+    if (== G_PC L_317) {
+        (f_NOMVD)
+        return 0
+    }
+    if (== G_PC L_318) {
+        (f_NOMVD)
+        return 0
+    }
+    if (== G_PC L_319) {
+        (f_NOMVD)
+        return 0
+    }
+    if (== G_PC L_320) {
+        (f_NOMVD)
+        return 0
+    }
+    if (== G_PC L_323) {
+        (f_NOMVD)
+        return 0
+    }
+    if (== G_PC L_325) {
+        (f_NOMVD)
+        return 0
+    }
+    if (== G_PC L_326) {
+        (f_NOMVD)
+        return 0
+    }
+    if (== G_PC L_327) {
+        (f_NOMVD)
+        return 0
+    }
+    if (== G_PC L_331) {
+        (f_NOMVE)
+        return 0
+    }
+    if (== G_PC L_332) {
+        (f_NOMVE)
+        return 0
+    }
+    if (== G_PC L_333) {
+        (f_NOMVE)
+        return 0
+    }
+    if (== G_PC L_334) {
+        (f_NOMVE)
+        return 0
+    }
+    if (== G_PC L_336) {
+        (f_NOMVE)
+        return 0
+    }
+    if (== G_PC L_337) {
+        (f_NOMVE)
+        return 0
+    }
+    if (== G_PC L_338) {
+        (f_NOMVE)
+        return 0
+    }
+    if (== G_PC L_340) {
+        (f_NOMVE)
+        return 0
+    }
+    if (== G_PC L_342) {
+        (f_NOMVE)
+        return 0
+    }
+    if (== G_PC L_343) {
+        (f_NOMVE)
+        return 0
+    }
+    if (== G_PC L_345) {
+        (f_NOMVE3)
+        return 0
+    }
+    if (== G_PC L_348) {
+        (f_NOMVE3)
+        return 0
+    }
+    if (== G_PC L_349) {
+        (f_NOMVE3)
+        return 0
+    }
+    if (== G_PC L_350) {
+        (f_NOMVE3)
+        return 0
+    }
+    if (== G_PC L_351) {
+        (f_NOMVE3)
+        return 0
+    }
+    if (== G_PC L_352) {
+        (f_NOMVE3)
+        return 0
+    }
+    if (== G_PC L_358) {
+        (f_NOMVE3)
+        return 0
+    }
+    if (== G_PC L_363) {
+        (f_NOMVE3)
+        return 0
+    }
+    if (== G_PC L_365) {
+        (f_NOMVE3)
+        return 0
+    }
+    if (== G_PC L_368) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_370) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_371) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_372) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_374) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_376) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_377) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_378) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_381) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_382) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_386) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_387) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_388) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_389) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_390) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_394) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_395) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_396) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_403) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_404) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_406) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_407) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_408) {
+        (f_NOMVE2)
+        return 0
+    }
+    if (== G_PC L_409) {
+        (f_NOMV1)
+        return 0
+    }
+    if (== G_PC L_410) {
+        (f_NOMV1)
+        return 0
+    }
+    if (== G_PC L_414) {
+        (f_NOMV1)
+        return 0
+    }
+    if (== G_PC L_415) {
+        (f_NOMV1)
+        return 0
+    }
+    if (== G_PC L_418) {
+        (f_NOMV1)
+        return 0
+    }
+    if (== G_PC L_419) {
+        (f_NOMV1)
+        return 0
+    }
+    if (== G_PC L_421) {
+        (f_NOMVE1)
+        return 0
+    }
+    if (== G_PC L_423) {
+        (f_NOMVE1)
+        return 0
+    }
+    if (== G_PC L_425) {
+        (f_NOMVE4)
+        return 0
+    }
+    if (== G_PC L_426) {
+        (f_NOMVE4)
+        return 0
+    }
+    if (== G_PC L_427) {
+        (f_NOMVE4)
+        return 0
+    }
+    if (== G_PC L_432) {
+        (f_PERECh)
+        return 0
+    }
+    if (== G_PC L_433) {
+        (f_PERECh)
+        return 0
+    }
+    if (== G_PC L_434) {
+        (f_PER)
+        return 0
+    }
+    if (== G_PC L_435) {
+        (f_PER)
+        return 0
+    }
+    if (== G_PC L_436) {
+        (f_PER)
+        return 0
+    }
+    if (== G_PC L_437) {
+        (f_PER)
+        return 0
+    }
+    if (== G_PC L_438) {
+        (f_PER)
+        return 0
+    }
+    if (== G_PC L_439) {
+        (f_PER)
+        return 0
+    }
+    if (== G_PC L_441) {
+        (f_PER)
+        return 0
+    }
+    if (== G_PC L_442) {
+        (f_PER)
+        return 0
+    }
+    if (== G_PC L_443) {
+        (f_PER1)
+        return 0
+    }
+    if (== G_PC L_445) {
+        (f_PER1)
+        return 0
+    }
+    if (== G_PC L_446) {
+        (f_PER1)
+        return 0
+    }
+    if (== G_PC L_448) {
+        (f_PER1)
+        return 0
+    }
+    if (== G_PC L_449) {
+        (f_PER1)
+        return 0
+    }
+    if (== G_PC L_451) {
+        (f_PER2)
+        return 0
+    }
+    if (== G_PC L_452) {
+        (f_PER2)
+        return 0
+    }
+    if (== G_PC L_453) {
+        (f_PER2)
+        return 0
+    }
+    if (== G_PC L_454) {
+        (f_PER2)
+        return 0
+    }
+    if (== G_PC L_455) {
+        (f_PER2)
+        return 0
+    }
+    if (== G_PC L_456) {
+        (f_PER2)
+        return 0
+    }
+    if (== G_PC L_458) {
+        (f_PER3)
+        return 0
+    }
+    if (== G_PC L_459) {
+        (f_PER3)
+        return 0
+    }
+    set G_PC -1
+    return 0
+}
+shadow step_one {
+    (reset_state)
+    set G_PC -1
+    (step_one)
+    assert (== G_PC -1)
+}
+fn main() -> int {
+    (reset_state)
+    (init_data)
+    set G_PC L_19
+    let mut guard: int = 0
+    while (and (!= G_PC -1) (< guard 20000)) {
+        (step_one)
+        set guard (+ guard 1)
+    }
+    return 0
+}
+shadow main {
+    assert true
+}

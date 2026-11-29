@@ -1,0 +1,128 @@
+# nombob.nano - semantic translation of НОМБОБ; not a byte emitter.
+# SHA be/tab/lst: tests/results/semantic-planning/REPORT.md.
+# MAP .be:44-59 term*; :60-90 choose_min; :173-180 watchdog; :25 text.
+# Real .be comments: COMMENT-SOURCE; others GENERATED/FROM-LST.
+# Exact *, /, % on 48-bit words. No W_XXXX, no emit_word.
+# be.tab: E1 00162(8)=114 :69; E16 00143(8)=99 :65; E47 00104(8)=68 :101.
+let MASK_E1: int = 1                # bit 1, nombob.be:65
+let MASK_E16: int = 32768           # bit 16, nombob.be:173
+let MASK_E47: int = 70368744177664  # bit 47, nombob.be:54
+let E24_P1: int = 16777215          # bits 24-1, nombob.be:45
+let MIN_INIT: int = 281474976710655 # Е48П17 свс ЕЗАР, nombob.be:61
+let MOD_M46: int = 70368744177664   # M46В’1’, nombob.be:25 / nombob.lst:38
+let TEXT: string = "1 P R . M G"    # nombob.be:25 «1ПР.МГ»
+# GENERATED/FROM-LST: bit n by exact integer division.
+fn bit(v: int, n: int) -> int {
+    let mut x: int = v
+    let mut i: int = 0
+    while (< i n) {
+        set x (/ x 2)
+        set i (+ i 1)
+    }
+    return (% x 2)
+}
+shadow bit { assert (== (bit 5 2) 1) }
+# GENERATED/FROM-LST: mask Е48-1(М1), nombob.be:70-72.
+fn task_mask(k: int) -> int {
+    let mut m: int = 1
+    let mut i: int = 0
+    while (< i (- 48 k)) {
+        set m (* m 2)
+        set i (+ i 1)
+    }
+    return m
+}
+shadow task_mask { assert (== (task_mask 48) 1) }
+# GENERATED/FROM-LST: GOST byte of ASCII token; source glyph in comment.
+fn tok(t: string) -> int {
+    if (== t "_") { return 0 }
+    if (== t "1") { return 1 }
+    if (== t "P") { return 47 }  # П
+    if (== t "R") { return 48 }  # Р
+    if (== t ".") { return 14 }
+    if (== t "M") { return 44 }  # М
+    if (== t "G") { return 35 }  # Г
+    assert (== t "UNKNOWN")
+    return 0
+}
+shadow tok { assert (== (tok "P") 47) }
+# GENERATED/FROM-LST: six GOST bytes -> one 48-bit word, *256 only.
+fn enc6(a: string, b: string, c: string,
+        d: string, e: string, f: string) -> int {
+    let mut w: int = 0
+    set w (+ (* w 256) (tok a))
+    set w (+ (* w 256) (tok b))
+    set w (+ (* w 256) (tok c))
+    set w (+ (* w 256) (tok d))
+    set w (+ (* w 256) (tok e))
+    set w (+ (* w 256) (tok f))
+    return w
+}
+shadow enc6 { assert (== (enc6 "1" "P" "R" "." "M" "G") 1302181325859) }
+# nombob.lst:38: ТМЛ4 КОНД П’1ПР.МГ’М46В’1’, the M46 qualifier is part of
+# the word.  The six GOST bytes alone drop it, so add the source modifier.
+fn tml4_word() -> int {
+    return (+ (enc6 "1" "P" "R" "." "M" "G") MOD_M46)
+}
+shadow tml4_word {
+    assert (== (tml4_word) (+ 1302181325859 MOD_M46))
+}
+# COMMENT-SOURCE nombob.be:44-48 «если 0 → к началу; если время вышло → НАЧ»
+fn term_ready(flag: int, now: int, limit: int) -> int {
+    if (== (% flag 16777216) 0) { return 0 }
+    if (>= now limit) { return 0 }
+    return 1
+}
+shadow term_ready { assert (== (term_ready 5 1 10) 1) }
+# COMMENT-SOURCE nombob.be:52-55 «установить бит готовности ФЛАТЕР»
+fn term_flater(flater: int) -> int { return (+ flater MASK_E47) }
+shadow term_flater { assert (== (term_flater 0) MASK_E47) }
+# COMMENT-SOURCE nombob.be:56-59 «установить бит вызова планировщика ШКИВ»
+fn term_set(shkiv: int, epusk: int) -> int { return (+ shkiv epusk) }
+shadow term_set { assert (== (term_set 0 2) 2) }
+# COMMENT-SOURCE nombob.be:60-88 «выбрать задачу с минимальным временем»
+fn choose_min(ready: int, t1: int, t2: int, t3: int) -> int {
+    let mut best: int = 0
+    let mut bv: int = MIN_INIT
+    let mut k: int = 1
+    while (<= k 3) {
+        if (== (bit ready (- 48 k)) 1) {
+            let mut v: int = 0
+            if (== k 1) { set v t1 }
+            if (== k 2) { set v t2 }
+            if (== k 3) { set v t3 }
+            if (< v bv) {
+                set bv v
+                set best k
+            }
+        }
+        set k (+ k 1)
+    }
+    return best
+}
+shadow choose_min {
+    let r: int = (+ (task_mask 1) (task_mask 3))
+    assert (== (choose_min r 11 9 3) 3)
+}
+# COMMENT-SOURCE nombob.be:173-179 «будильник упрятывания / бит Е16»
+fn watchdog(work: int, bud: int, shkiv: int) -> int {
+    if (== (bit work 15) 0) { return shkiv }
+    if (not (== bud 0)) { return bud }
+    return (+ shkiv MASK_E16)
+}
+shadow watchdog { assert (== (watchdog MASK_E16 7 0) 7) }
+pub fn nombob_run() -> int {
+    assert (== (term_flater 0) MASK_E47)
+    assert (== (term_set 0 2) 2)
+    let r: int = (+ (task_mask 1) (task_mask 3))
+    assert (== (choose_min r 11 9 3) 3)
+    assert (== (watchdog MASK_E16 0 0) MASK_E16)
+    assert (== (tml4_word) (+ 1302181325859 MOD_M46))
+    return 3
+}
+shadow nombob_run { assert (== (nombob_run) 3) }
+fn main() -> int {
+    assert (== (nombob_run) 3)
+    return 0
+}
+shadow main { assert true }

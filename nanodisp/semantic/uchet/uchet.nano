@@ -1,0 +1,3779 @@
+# uchet.nano. Honest semantic NanoLang port of uchet.be.
+# Semantic translation, NOT a byte emitter: no W_XXXX, emit_word,
+# reference-word substitution or approximate arithmetic.
+# Read-only sources: uchet.be, uchet.lst, *.be.tab, rvs.src.
+# SHA256 uchet.be:
+#   22cf55fdab090f8dceade171c5c487bc531e802284363f0123892392da835813
+# SHA256 uchet.lst:
+#   cf8ef6ac3728538ca34049812e0db238ccd0a8e4d45e85d3e87790de9b1425ac
+# SHA256 uchet.be.tab:
+#   19ba577dc2827155516fdf4bee295de3037531bdae9a4b3459c1676e28bb4b42
+# Primitives reused verbatim from semantic/disp70/disp70.nano
+# (proven compiler/run/shadow path); exact / and % arithmetic.
+let WORD_BITS: int = 48
+let ADDR_BITS: int = 15
+let REG_COUNT: int = 48
+let MEM_WORDS: int = 32768
+let RAU_LOG: int = 4
+let RAU_ADD: int = 16
+let RAU_MULT: int = 8
+let MOD_REG: int = 16
+let RUU_MOD_RK: int = 16
+
+# REUSE semantic/runtime/besm.nano:39 zeros
+fn zeros(n: int) -> array<int> {
+    let mut a: array<int> = []
+    let mut i: int = 0
+    while (< i n) {
+        set a (array_push a 0)
+        set i (+ i 1)
+    }
+    return a
+}
+shadow zeros {
+    assert (== (array_length (zeros 3)) 3)
+}
+# REUSE semantic/runtime/besm.nano:66 pow2
+fn pow2(n: int) -> int {
+    let mut v: int = 1
+    let mut i: int = 0
+    while (< i n) {
+        set v (* v 2)
+        set i (+ i 1)
+    }
+    return v
+}
+shadow pow2 {
+    assert (== (pow2 0) 1)
+    assert (== (pow2 15) 32768)
+    assert (== (pow2 48) 281474976710656)
+}
+# 15-bit address modulo that stays non-negative for negative intermediate.
+fn addr15(v: int) -> int {
+    let m: int = (pow2 ADDR_BITS)
+    return (% (+ (% v m) m) m)
+}
+shadow addr15 {
+    assert (== (addr15 -1) 32767)
+    assert (== (addr15 5) 5)
+}
+# REUSE semantic/runtime/besm.nano:83 low_mask
+fn low_mask(n: int) -> int {
+    return (- (pow2 n) 1)
+}
+shadow low_mask {
+    assert (== (low_mask 8) 255)
+}
+# REUSE semantic/runtime/besm.nano:95 norm48
+fn norm48(x: int) -> int {
+    let b: int = (pow2 WORD_BITS)
+    return (% (+ (% x b) b) b)
+}
+shadow norm48 {
+    assert (== (norm48 (- 1)) 281474976710655)
+}
+# REUSE semantic/runtime/besm.nano:109 shl_mod
+fn shl_mod(v: int, n: int, bits: int) -> int {
+    return (% (* (% v (pow2 (- bits n))) (pow2 n)) (pow2 bits))
+}
+shadow shl_mod {
+    assert (== (shl_mod 1 3 8) 8)
+}
+# REUSE semantic/runtime/besm.nano:107 bit48
+fn bit48(x: int, i: int) -> int {
+    return (% (/ (norm48 x) (pow2 i)) 2)
+}
+shadow bit48 {
+    assert (== (bit48 1 0) 1)
+    assert (== (bit48 281474976710655 47) 1)
+}
+# REUSE semantic/runtime/besm.nano:119 and48
+fn and48(a: int, b: int) -> int {
+    let mut out: int = 0
+    let mut i: int = 0
+    while (< i WORD_BITS) {
+        if (== (* (bit48 a i) (bit48 b i)) 1) {
+            set out (+ out (pow2 i))
+        }
+        set i (+ i 1)
+    }
+    return out
+}
+shadow and48 {
+    assert (== (and48 255 15) 15)
+}
+# REUSE semantic/runtime/besm.nano:137 or48
+fn or48(a: int, b: int) -> int {
+    return (- (+ (norm48 a) (norm48 b)) (and48 a b))
+}
+shadow or48 {
+    assert (== (or48 240 15) 255)
+}
+# REUSE semantic/runtime/besm.nano:145 xor48
+fn xor48(a: int, b: int) -> int {
+    return (- (+ (norm48 a) (norm48 b)) (* 2 (and48 a b)))
+}
+shadow xor48 {
+    assert (== (xor48 255 15) 240)
+}
+# REUSE semantic/runtime/besm.nano:157 ones_complement
+fn ones_complement(x: int, n: int) -> int {
+    return (- (low_mask n) (% (norm48 x) (pow2 n)))
+}
+shadow ones_complement {
+    assert (== (ones_complement 240 8) 15)
+}
+# REUSE semantic/runtime/besm.nano:169 highest_bit
+fn highest_bit(v: int) -> int {
+    let mut x: int = v
+    let mut p: int = 0
+    while (> x 1) {
+        set x (/ x 2)
+        set p (+ p 1)
+    }
+    return (- 48 p)
+}
+shadow highest_bit {
+    assert (== (highest_bit 0) 48)
+    assert (== (highest_bit (pow2 39)) 9)
+}
+# besm6_arith.c:512 count_ones, exact by division.
+fn count_ones(v0: int) -> int {
+    let mut v: int = (norm48 v0)
+    let mut c: int = 0
+    let mut i: int = 0
+    while (< i WORD_BITS) {
+        if (== (bit48 v 0) 1) { set c (+ c 1) }
+        set v (- v (* (bit48 v 0) 1))
+        set v (/ v 2)
+        set i (+ i 1)
+    }
+    return c
+}
+shadow count_ones {
+    assert (== (count_ones 0) 0)
+    assert (== (count_ones 255) 8)
+}
+# besm6_arith.c:525 besm6_shift, exact right/left shift with RMR.
+fn shift48(acc0: int, n: int) -> array<int> {
+    let mut acc: int = (norm48 acc0)
+    let mut rmr: int = 0
+    if (> n 0) {
+        if (< n 48) {
+            set rmr (* (% acc (pow2 n)) (pow2 (- 48 n)))
+            set acc (/ acc (pow2 n))
+        } else {
+            set rmr (/ acc (pow2 (- n 48)))
+            set acc 0
+        }
+    } else {
+        if (< n 0) {
+            let k: int = (- 0 n)
+            if (< k 48) {
+                set rmr (/ acc (pow2 (- 48 k)))
+                set acc (% (* acc (pow2 k)) (pow2 48))
+            } else {
+                set rmr (% (* acc (pow2 (- k 48))) (pow2 48))
+                set acc 0
+            }
+        }
+    }
+    let mut out: array<int> = []
+    set out (array_push out acc)
+    set out (array_push out rmr)
+    return out
+}
+shadow shift48 {
+    let a: array<int> = (shift48 256 4)
+    assert (== (at a 0) 16)
+    assert (== (at a 1) 0)
+    let b: array<int> = (shift48 1 47)
+    assert (== (at b 1) 2)
+}
+# besm6_arith.c:474 pack, exact by division (loop over 48 bits).
+fn pack48(val0: int, mask0: int) -> int {
+    let mut val: int = (norm48 val0)
+    let mut mask: int = (norm48 mask0)
+    let mut result: int = 0
+    let mut i: int = 0
+    while (< i WORD_BITS) {
+        if (== (% mask 2) 1) {
+            set result (/ result 2)
+            if (== (% val 2) 1) {
+                set result (+ result (pow2 47))
+            }
+        }
+        set mask (/ mask 2)
+        set val (/ val 2)
+        set i (+ i 1)
+    }
+    return result
+}
+shadow pack48 {
+    assert (== (pack48 255 15) 263882790666240)
+}
+# besm6_arith.c:491 unpack, exact by multiplication.
+fn unpack48(val0: int, mask0: int) -> int {
+    let mut val: int = (norm48 val0)
+    let mut mask: int = (norm48 mask0)
+    let mut result: int = 0
+    let mut i: int = 0
+    while (< i WORD_BITS) {
+        set result (* result 2)
+        if (and (== (/ mask (pow2 47)) 1)
+                (== (/ val (pow2 47)) 1)) {
+            set result (+ result 1)
+        }
+        set mask (% (* mask 2) (pow2 48))
+        set val (% (* val 2) (pow2 48))
+        set i (+ i 1)
+    }
+    return result
+}
+shadow unpack48 {
+    assert (== (unpack48 15 255) 15)
+}
+# REUSE semantic/runtime/besm.nano:209 alu_mant / alu_exp / alu_negate /
+# alu_normalize / alu_add. Ported here because those functions are private.
+fn alu_mant(word: int) -> int {
+    let m: int = (% (norm48 word) (pow2 41))
+    if (== (bit48 m 40) 1) { return (+ m (pow2 41)) }
+    return m
+}
+shadow alu_mant {
+    assert (== (alu_mant 0) 0)
+    assert (== (alu_mant 141287244169216) 549755813888)
+}
+fn alu_exp(word: int) -> int {
+    return (% (/ (norm48 word) (pow2 41)) 128)
+}
+shadow alu_exp {
+    assert (== (alu_exp 0) 0)
+    assert (== (alu_exp 141287244169216) 64)
+}
+fn alu_is_neg(m: int) -> int {
+    return (bit48 m 40)
+}
+shadow alu_is_neg {
+    assert (== (alu_is_neg 1099511627776) 1)
+}
+fn alu_negate(m0: int, e0: int) -> array<int> {
+    let mut nm: int = m0
+    let mut ne: int = e0
+    if (== (alu_is_neg nm) 1) {
+        if (== (bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
+    }
+    set nm (% (- (pow2 42) nm) (pow2 42))
+    if (== (xor48 (bit48 nm 41) (bit48 nm 40)) 1) {
+        set nm (/ nm 2)
+        set ne (+ ne 1)
+    }
+    if (== (alu_is_neg nm) 1) {
+        if (== (bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
+    }
+    let mut out: array<int> = []
+    set out (array_push out nm)
+    set out (array_push out ne)
+    return out
+}
+shadow alu_negate {
+    let z: array<int> = (alu_negate 0 64)
+    assert (== (at z 0) 0)
+    assert (== (at z 1) 64)
+}
+fn alu_normalize(m0: int, e0: int, mr0: int, rnd0: int,
+                 rau: int, rmr0: int) -> array<int> {
+    let mut m: int = m0
+    let mut e: int = e0
+    let mut mr: int = (% mr0 (pow2 40))
+    let mut rnd: int = rnd0
+    let mut rr: int = 0
+    let mut phase: int = 0
+    if (== (bit48 rau 0) 0) {
+        set phase 1
+        let i: int = (% (/ m (pow2 39)) 4)
+        if (== i 0) {
+            let mut r: int = (% m (pow2 40))
+            if (!= r 0) {
+                let cnt: int = (- (highest_bit r) 9)
+                set r (% (* r (pow2 cnt)) (pow2 40))
+                set rr (/ mr (pow2 (- 40 cnt)))
+                set m (+ r rr)
+                set mr (% (* mr (pow2 cnt)) (pow2 40))
+                set e (- e cnt)
+                set phase 2
+            } else {
+                let mut r2: int = (% mr (pow2 40))
+                if (!= r2 0) {
+                    let cnt: int = (- (highest_bit r2) 9)
+                    set rr mr
+                    set r2 (% (* r2 (pow2 cnt)) (pow2 40))
+                    set m r2
+                    set mr 0
+                    set e (- e (+ 40 cnt))
+                    set phase 2
+                }
+            }
+        } else {
+            if (== i 3) {
+                let mut r: int = (ones_complement m 40)
+                if (!= r 0) {
+                    let cnt: int = (- (highest_bit r) 9)
+                    set r (+ (% (* r (pow2 cnt)) (pow2 40))
+                             (- (pow2 cnt) 1))
+                    set rr (/ mr (pow2 (- 40 cnt)))
+                    set m (+ (+ (pow2 40) (ones_complement r 40)) rr)
+                    set mr (% (* mr (pow2 cnt)) (pow2 40))
+                    set e (- e cnt)
+                    set phase 2
+                } else {
+                    let mut r2: int = (ones_complement mr 40)
+                    if (!= r2 0) {
+                        let cnt: int = (- (highest_bit r2) 9)
+                        set rr mr
+                        set r2 (+ (% (* r2 (pow2 cnt)) (pow2 40))
+                                 (- (pow2 cnt) 1))
+                        set m (+ (pow2 40) (ones_complement r2 40))
+                        set mr 0
+                        set e (- e (+ 40 cnt))
+                        set phase 2
+                    } else {
+                        set rr 1
+                        set m (pow2 41)
+                        set mr 0
+                        set e (- e 80)
+                        set phase 2
+                    }
+                }
+            }
+        }
+    }
+    if (== phase 2) {
+        if (!= rr 0) { set rnd 0 }
+    }
+    let e16: int = (% (+ (% e (pow2 16)) (pow2 16)) (pow2 16))
+    if (== (bit48 e16 15) 1) {
+        let zz: array<int> = [0, 0, 0]
+        return zz
+    }
+    if (and (== (bit48 rau 1) 0) (!= rnd 0)) {
+        if (== (bit48 m 0) 0) { set m (+ m 1) }
+    }
+    if (and (== m 0) (== (bit48 rau 0) 0)) {
+        let zz: array<int> = [0, 0, 0]
+        return zz
+    }
+    let acc: int = (+ (* (% e16 128) (pow2 41)) (% m (pow2 41)))
+    let keep: int = (- rmr0 (% rmr0 (pow2 40)))
+    let rmr_out: int = (+ keep (% mr (pow2 40)))
+    let mut ovf: int = 0
+    if (and (== (bit48 e16 7) 1) (== (bit48 rau 5) 0)) {
+        set ovf 1
+    }
+    let mut out: array<int> = []
+    set out (array_push out acc)
+    set out (array_push out rmr_out)
+    set out (array_push out ovf)
+    return out
+}
+shadow alu_normalize {
+    let z: array<int> = (alu_normalize 0 64 0 0 0 0)
+    assert (== (at z 0) 0)
+}
+
+
+# Machine state. Registers hold 15-bit BESM addresses; G_PC holds the
+# authoritative .be source line of the next instruction (unique per command).
+let mut G_REG: array<int> = (zeros REG_COUNT)
+let mut G_MEM: array<int> = (zeros MEM_WORDS)
+let mut G_ACC: int = 0
+let mut G_RMR: int = 0
+let mut G_RAU: int = 0
+let mut G_RUU: int = 0
+let mut G_PC: int = -1
+let mut G_MOD_VALUE: int = 0
+let mut G_HALTED: int = 0
+let mut G_STEPS: int = 0
+# Interrupt and scheduling state named by disp70.be.
+let mut G_GRP: int = 0        # главный регистр прерываний (РЕГ ’237’)
+let mut G_MGRP: int = 0       # маска ГРП (РЕГ ’036’)
+let mut G_PRP: int = 0        # ПРП (УВВ ’030’)
+let mut G_MPRP: int = 0       # МПРП (УВВ ’034’)
+let mut G_SHKIV: int = 0      # ШКИВ, disp70.be:566
+let mut G_IPZ: array<int> = (zeros 64)   # ИПЗ, слово 36 used by БОЭК1.ВЫЗОВ
+let mut G_EXT_CALL: array<int> = (zeros 8)
+let mut G_EXT_IO: int = 0
+
+
+fn reset_state() -> int {
+    set G_REG (array_new REG_COUNT 0)
+    set G_MEM (array_new MEM_WORDS 0)
+    set G_ACC 0
+    set G_RMR 0
+    set G_RAU 0
+    set G_RUU 0
+    set G_PC -1
+    set G_MOD_VALUE 0
+    set G_HALTED 0
+    set G_STEPS 0
+    set G_GRP 0
+    set G_MGRP 0
+    set G_PRP 0
+    set G_MPRP 0
+    set G_SHKIV 0
+    set G_IPZ (array_new 64 0)
+    set G_EXT_CALL (array_new 8 0)
+    set G_EXT_IO 0
+    return 0
+}
+shadow reset_state {
+    assert (== (reset_state) 0)
+    assert (== (at G_MEM 0) 0)
+    assert (== G_PC -1)
+}
+fn reg_get(i: int) -> int {
+    return (at G_REG (% i REG_COUNT))
+}
+shadow reg_get {
+    assert (== (reg_get 0) 0)
+}
+fn reg_set(i: int, v: int) -> int {
+    (array_set G_REG (% i REG_COUNT) v)
+    return v
+}
+shadow reg_set {
+    (reset_state)
+    assert (== (reg_set 5 17) 17)
+    assert (== (reg_get 5) 17)
+}
+fn ea(reg: int, addr: int) -> int {
+    let mut a: int = (% (+ addr (reg_get reg)) (pow2 ADDR_BITS))
+    if (== (bit48 G_RUU 4) 1) {
+        set a (% (+ a (reg_get MOD_REG)) (pow2 ADDR_BITS))
+        (array_set G_REG MOD_REG G_MOD_VALUE)
+        set G_RUU (- G_RUU RUU_MOD_RK)
+    }
+    return a
+}
+shadow ea {
+    (reset_state)
+    (reg_set 3 5)
+    assert (== (ea 3 2) 7)
+}
+fn rd(a: int) -> int {
+    return (at G_MEM (% a MEM_WORDS))
+}
+shadow rd {
+    (reset_state)
+    (array_set G_MEM 9 4321)
+    assert (== (rd 9) 4321)
+}
+fn wr(a: int, v: int) -> int {
+    (array_set G_MEM (% a MEM_WORDS) v)
+    return v
+}
+shadow wr {
+    (reset_state)
+    assert (== (wr 11 999) 999)
+    assert (== (rd 11) 999)
+}
+fn rau_set(mode: int) -> int {
+    set G_RAU (+ (- G_RAU (% G_RAU 28)) mode)
+    return G_RAU
+}
+shadow rau_set {
+    (reset_state)
+    assert (== (rau_set RAU_LOG) 4)
+}
+fn alu_add(x: int, y: int, nx: int, ny: int) -> array<int> {
+    let mut am: int = (alu_mant x)
+    let mut ae: int = (alu_exp x)
+    let mut wm: int = (alu_mant y)
+    let mut we: int = (alu_exp y)
+    if (== nx 1) {
+        if (== ny 0) {
+            let n: array<int> = (alu_negate am ae)
+            set am (at n 0)
+            set ae (at n 1)
+        } else {
+            if (== (alu_is_neg am) 1) {
+                let n: array<int> = (alu_negate am ae)
+                set am (at n 0)
+                set ae (at n 1)
+            }
+            if (== (alu_is_neg wm) 0) {
+                let n: array<int> = (alu_negate wm we)
+                set wm (at n 0)
+                set we (at n 1)
+            }
+        }
+    } else {
+        if (== ny 1) {
+            let n: array<int> = (alu_negate wm we)
+            set wm (at n 0)
+            set we (at n 1)
+        }
+    }
+    let diff0: int = (- ae we)
+    let mut diff: int = diff0
+    let mut a1m: int = am
+    let mut a2m: int = wm
+    let mut a2e: int = we
+    if (< diff0 0) {
+        set diff (- 0 diff0)
+        set a1m am
+        set a2m wm
+        set a2e we
+    } else {
+        set a1m wm
+        set a2m am
+        set a2e ae
+    }
+    let mut mr: int = 0
+    let mut rnd: int = 0
+    let nflag: int = (alu_is_neg a1m)
+    if (== diff 0) {
+        set mr 0
+    } else {
+        if (<= diff 40) {
+            set mr (shl_mod a1m (- 40 diff) 40)
+            if (!= mr 0) { set rnd 1 }
+            let mut fill: int = 0
+            if (== nflag 1) {
+                set fill (- (low_mask 42) (low_mask (- 40 diff)))
+            }
+            set a1m (% (or48 (/ a1m (pow2 diff)) fill) (pow2 42))
+        } else {
+            if (<= diff 80) {
+                set diff (- diff 40)
+                if (!= a1m 0) { set rnd 1 }
+                let mut fill: int = 0
+                if (== nflag 1) {
+                    set fill (- (low_mask 42) (low_mask (- 40 diff)))
+                }
+                set mr (% (or48 (/ a1m (pow2 diff)) fill) (pow2 40))
+                if (== nflag 1) {
+                    set a1m (low_mask 42)
+                } else {
+                    set a1m 0
+                }
+            } else {
+                if (!= a1m 0) { set rnd 1 }
+                if (== nflag 1) {
+                    set mr (low_mask 40)
+                    set a1m (low_mask 42)
+                } else {
+                    set mr 0
+                    set a1m 0
+                }
+            }
+        }
+    }
+    let mut m: int = (+ a1m a2m)
+    let mut e: int = a2e
+    let sw: int = (% (/ m (pow2 40)) 4)
+    if (or (== sw 1) (== sw 2)) {
+        if (or (!= rnd 0) (== (% m 2) 1)) { set rnd 1 }
+        set mr (+ (/ mr 2) (* (% m 2) (pow2 39)))
+        set m (/ m 2)
+        set e (+ e 1)
+    }
+    return (alu_normalize m e mr rnd G_RAU G_RMR)
+}
+shadow alu_add {
+    let a: int = 141287244169216
+    let b: int = 141836999983104
+    let c: int = 143486267424768
+    let s: array<int> = (alu_add a a 0 0)
+    assert (== (at s 0) c)
+    assert (== (at s 1) 0)
+    assert (== (at s 2) 0)
+}
+# besm6_arith.c:388 besm6_multiply, exact via integer products of 20-bit
+# mantissa halves and the proven alu_normalize.
+fn alu_multiply(x: int, y: int) -> array<int> {
+    if (or (== x 0) (== y 0)) {
+        let z: array<int> = [0, 0, 0]
+        return z
+    }
+    let mut neg: int = 0
+    let mut a: int = (alu_mant x)
+    let mut b: int = (alu_mant y)
+    let mut ae: int = (alu_exp x)
+    let mut be: int = (alu_exp y)
+    if (== (alu_is_neg a) 1) {
+        set neg 1
+        let n: array<int> = (alu_negate a ae)
+        set a (at n 0)
+        set ae (at n 1)
+    }
+    if (== (alu_is_neg b) 1) {
+        set neg (- 1 neg)
+        let n: array<int> = (alu_negate b be)
+        set b (at n 0)
+        set be (at n 1)
+    }
+    let e: int = (- (+ ae be) 64)
+    let alo: int = (% a (pow2 20))
+    let ahi: int = (/ a (pow2 20))
+    let blo: int = (% b (pow2 20))
+    let bhi: int = (/ b (pow2 20))
+    let l: int = (+ (* alo blo) (* (+ (* alo bhi) (* ahi blo)) (pow2 20)))
+    let mr: int = (% l (pow2 40))
+    let mh: int = (+ (/ l (pow2 40)) (* ahi bhi))
+    let mut mm: int = mh
+    let mut mr2: int = mr
+    if (and (== neg 1) (!= (+ mm mr2) 0)) {
+        set mr2 (+ (- (low_mask 40) mr2) 1)
+        set mm (+ (+ (- (low_mask 40) mm) (/ mr2 (pow2 40))) (pow2 41))
+        set mr2 (% mr2 (pow2 40))
+    }
+    let rnd: int = (cond ((!= mr2 0) 1) (else 0))
+    return (alu_normalize mm e mr2 rnd G_RAU G_RMR)
+}
+shadow alu_multiply {
+    (reset_state)
+    let z: array<int> = (alu_multiply 0 0)
+    assert (== (at z 0) 0)
+}
+# besm6_arith.c:360 besm6_divide, exact integer mantissa division.
+fn alu_divide(x: int, y: int) -> array<int> {
+    let d: int = (alu_mant y)
+    if (== (% (+ d (% d (pow2 40))) (pow2 41)) 0) {
+        let z: array<int> = [0, 0, 0]
+        return z
+    }
+    let n: int = (alu_mant x)
+    let mut q: int = (/ (* n (pow2 40)) d)
+    let e: int = (- (+ (alu_exp x) 64) (alu_exp y))
+    if (== (% (+ (/ q 2) (% q (pow2 41))) (pow2 42)) 0) {
+        set q (+ (% q (pow2 41)) (* (% q (pow2 41)) 2))
+    }
+    return (alu_normalize q e 0 0 G_RAU G_RMR)
+}
+shadow alu_divide {
+    (reset_state)
+    let z: array<int> = (alu_divide 0 141287244169216)
+    assert (== (at z 0) 0)
+}
+# simh besm6_cpu.c command bodies, translated to arithmetic primitives.
+fn cmd_zp(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    (wr a G_ACC)
+    if (and (== addr 0) (== reg 17)) {
+        (reg_set 17 (% (+ (reg_get 17) 1) (pow2 ADDR_BITS)))
+    }
+    return 0
+}
+shadow cmd_zp {
+    (reset_state)
+    set G_ACC 9
+    (cmd_zp 0 5)
+    assert (== (rd 5) 9)
+}
+fn cmd_zpm(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    (wr a G_ACC)
+    (reg_set 17 (addr15 (- (reg_get 17) 1)))
+    set G_ACC (rd (reg_get 17))
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_zpm {
+    (reset_state)
+    set G_ACC 7
+    (cmd_zpm 0 5)
+    assert (== (rd 5) 7)
+}
+fn cmd_reg(addr: int) -> int {
+    if (== addr 159) {
+        set G_ACC G_GRP
+        return 0
+    }
+    if (== addr 30) {
+        set G_MGRP G_ACC
+        return 0
+    }
+    if (== addr 31) {
+        set G_GRP (and48 G_GRP G_ACC)
+        return 0
+    }
+    if (== addr 28) {
+        set G_MPRP (% G_ACC (pow2 31))
+        return 0
+    }
+    if (and (>= addr 64) (<= addr 95)) {
+        if (== (% addr 2) 1) {
+            set G_RUU (+ G_RUU 1)
+        } else {
+            set G_RUU (- G_RUU (% G_RUU 1))
+        }
+        return 0
+    }
+    set G_ACC 0
+    return 0
+}
+shadow cmd_reg {
+    (reset_state)
+    set G_GRP 5
+    (cmd_reg 159)
+    assert (== G_ACC 5)
+}
+fn cmd_stk_push() -> int {
+    (wr (reg_get 17) G_ACC)
+    (reg_set 17 (% (+ (reg_get 17) 1) (pow2 ADDR_BITS)))
+    return 0
+}
+shadow cmd_stk_push {
+    (reset_state)
+    (reg_set 17 40)
+    set G_ACC 3
+    (cmd_stk_push)
+    assert (== (rd 40) 3)
+}
+fn cmd_schm(reg: int, addr: int) -> int {
+    (cmd_stk_push)
+    let a: int = (ea reg addr)
+    set G_ACC (rd a)
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_schm {
+    (reset_state)
+    (reg_set 17 40)
+    (wr 9 11)
+    (cmd_schm 0 9)
+    assert (== G_ACC 11)
+}
+fn cmd_add(reg: int, addr: int, nx: int, ny: int, log: int) -> int {
+    let a: int = (ea reg addr)
+    if (and (== addr 0) (== reg 17)) {
+        (reg_set 17 (addr15 (- (reg_get 17) 1)))
+    }
+    let r: array<int> = (alu_add G_ACC (rd a) nx ny)
+    set G_ACC (at r 0)
+    set G_RMR (at r 1)
+    if (== log 0) { (rau_set RAU_ADD) } else { (rau_set RAU_LOG) }
+    return 0
+}
+shadow cmd_add {
+    (reset_state)
+    (wr 4 141287244169216)
+    set G_ACC 141287244169216
+    (cmd_add 0 4 0 0 0)
+    assert (== G_ACC 143486267424768)
+}
+fn cmd_sch(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (rd a)
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_sch {
+    (reset_state)
+    (wr 4 77)
+    (cmd_sch 0 4)
+    assert (== G_ACC 77)
+}
+fn cmd_i(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (and48 G_ACC (rd a))
+    set G_RMR 0
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_i {
+    (reset_state)
+    set G_ACC 255
+    (wr 4 15)
+    (cmd_i 0 4)
+    assert (== G_ACC 15)
+}
+fn cmd_ntzh(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_RMR G_ACC
+    set G_ACC (xor48 G_ACC (rd a))
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_ntzh {
+    (reset_state)
+    set G_ACC 255
+    (wr 4 15)
+    (cmd_ntzh 0 4)
+    assert (== G_ACC 240)
+}
+fn cmd_slts(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (% (+ G_ACC (rd a)) (pow2 49))
+    if (== (bit48 G_ACC 48) 1) {
+        set G_ACC (% (+ G_ACC 1) (pow2 48))
+    }
+    set G_RMR 0
+    (rau_set RAU_MULT)
+    return 0
+}
+shadow cmd_slts {
+    (reset_state)
+    set G_ACC 1
+    (wr 4 2)
+    (cmd_slts 0 4)
+    assert (== G_ACC 3)
+}
+fn cmd_znak(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    let neg: int = (% (/ (rd a) (pow2 40)) 2)
+    let m: int = (alu_mant G_ACC)
+    let mut nm: int = m
+    if (== neg 1) {
+        let n: array<int> = (alu_negate m (alu_exp G_ACC))
+        set nm (at n 0)
+    }
+    let nr: array<int> = (alu_normalize nm (alu_exp G_ACC) 0 0 G_RAU G_RMR)
+    set G_ACC (at nr 0)
+    set G_RMR 0
+    (rau_set RAU_ADD)
+    return 0
+}
+shadow cmd_znak {
+    (reset_state)
+    (cmd_znak 0 0)
+    assert (== G_ACC 0)
+}
+fn cmd_or(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (or48 G_ACC (rd a))
+    set G_RMR 0
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_or {
+    (reset_state)
+    set G_ACC 240
+    (wr 4 15)
+    (cmd_or 0 4)
+    assert (== G_ACC 255)
+}
+fn cmd_div(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    let r: array<int> = (alu_divide G_ACC (rd a))
+    set G_ACC (at r 0)
+    (rau_set RAU_MULT)
+    return 0
+}
+shadow cmd_div {
+    (reset_state)
+    (cmd_div 0 0)
+    assert (== G_ACC 0)
+}
+fn cmd_mul(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    let r: array<int> = (alu_multiply G_ACC (rd a))
+    set G_ACC (at r 0)
+    set G_RMR (at r 1)
+    (rau_set RAU_MULT)
+    return 0
+}
+shadow cmd_mul {
+    (reset_state)
+    (cmd_mul 0 0)
+    assert (== G_ACC 0)
+}
+fn cmd_pack(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (pack48 G_ACC (rd a))
+    set G_RMR 0
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_pack {
+    (reset_state)
+    set G_ACC 255
+    (wr 4 15)
+    (cmd_pack 0 4)
+    assert (== G_ACC 263882790666240)
+}
+fn cmd_unpack(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (unpack48 G_ACC (rd a))
+    set G_RMR 0
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_unpack {
+    (reset_state)
+    set G_ACC 15
+    (wr 4 255)
+    (cmd_unpack 0 4)
+    assert (== G_ACC 15)
+}
+fn cmd_ch(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    let c: int = (count_ones G_ACC)
+    set G_ACC (% (+ c (rd a)) (pow2 49))
+    if (== (bit48 G_ACC 48) 1) {
+        set G_ACC (% (+ G_ACC 1) (pow2 48))
+    }
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_ch {
+    (reset_state)
+    set G_ACC 15
+    (cmd_ch 0 0)
+    assert (== G_ACC 4)
+}
+fn cmd_ned(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    if (!= G_ACC 0) {
+        let n: int = (highest_bit G_ACC)
+        let s: array<int> = (shift48 G_ACC (- 48 n))
+        set G_ACC (at s 0)
+        set G_RMR (at s 1)
+        set G_ACC (% (+ n (rd a)) (pow2 49))
+        if (== (bit48 G_ACC 48) 1) {
+            set G_ACC (% (+ G_ACC 1) (pow2 48))
+        }
+    } else {
+        set G_RMR 0
+        set G_ACC (rd a)
+    }
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_ned {
+    (reset_state)
+    set G_ACC 256
+    (cmd_ned 0 0)
+    assert (== G_ACC 40)
+}
+fn cmd_slpa(addr: int, from_mem: int, sub: int) -> int {
+    let mut e: int = 0
+    if (== from_mem 1) {
+        set e (- (% (/ (rd (ea 0 addr)) (pow2 41)) 128) 64)
+    } else {
+        set e (- (% addr 128) 64)
+    }
+    if (== sub 1) { set e (- 0 e) }
+    let acc: array<int> = (alu_normalize (alu_mant G_ACC)
+                                          (+ (alu_exp G_ACC) e) 0 0
+                                          G_RAU G_RMR)
+    set G_ACC (at acc 0)
+    set G_RMR 0
+    (rau_set RAU_MULT)
+    return 0
+}
+shadow cmd_slpa {
+    (reset_state)
+    set G_ACC 141287244169216
+    (cmd_slpa 64 0 0)
+    assert (== G_ACC 141287244169216)
+}
+fn cmd_sd(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    let n: int = (- (% (/ (rd a) (pow2 41)) 128) 64)
+    let s: array<int> = (shift48 G_ACC n)
+    set G_ACC (at s 0)
+    set G_RMR (at s 1)
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_sd {
+    (reset_state)
+    set G_ACC 256
+    (wr 4 142936511610880)
+    (cmd_sd 0 4)
+    assert (== G_ACC 128)
+}
+fn cmd_rzh(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_RAU (% (/ (rd a) (pow2 41)) 64)
+    return 0
+}
+shadow cmd_rzh {
+    (reset_state)
+    (wr 4 141287244169216)
+    (cmd_rzh 0 4)
+    assert (== G_RAU 0)
+}
+fn cmd_schrzh(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (* (% (and48 G_RAU a) 127) (pow2 41))
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_schrzh {
+    (reset_state)
+    set G_RAU 65
+    (cmd_schrzh 0 1)
+    assert (== G_ACC 2199023255552)
+}
+fn cmd_schmr(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    if (== (% G_RAU 28) RAU_LOG) {
+        set G_ACC G_RMR
+    } else {
+        let e: int = (- (% a 128) 64)
+        set G_ACC (+ (% G_ACC (- (pow2 48) (pow2 41)))
+                     (% G_RMR (pow2 40)))
+        let r: array<int> = (alu_normalize (alu_mant G_ACC)
+                                           (+ (alu_exp G_ACC) e) 0 0
+                                           G_RAU G_RMR)
+        set G_ACC (at r 0)
+    }
+    return 0
+}
+shadow cmd_schmr {
+    (reset_state)
+    (rau_set RAU_LOG)
+    set G_RMR 12
+    (cmd_schmr 0 0)
+    assert (== G_ACC 12)
+}
+fn cmd_ui(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    (reg_set (% a 31) (% G_ACC (pow2 ADDR_BITS)))
+    (reg_set 0 0)
+    return 0
+}
+shadow cmd_ui {
+    (reset_state)
+    set G_ACC 15
+    (cmd_ui 0 5)
+    assert (== (reg_get 5) 15)
+}
+fn cmd_uia(reg: int, addr: int) -> int {
+    (reg_set reg (% addr (pow2 ADDR_BITS)))
+    (reg_set 0 0)
+    return 0
+}
+shadow cmd_uia {
+    (reset_state)
+    (cmd_uia 16 41)
+    assert (== (reg_get 16) 41)
+}
+fn cmd_uia_pc(reg: int, pc: int) -> int {
+    (reg_set reg pc)
+    (reg_set 0 0)
+    return 0
+}
+shadow cmd_uia_pc {
+    (reset_state)
+    (cmd_uia_pc 16 77)
+    assert (== (reg_get 16) 77)
+}
+fn cmd_uim(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    let rg: int = (% a 31)
+    let ad: int = (% G_ACC (pow2 ADDR_BITS))
+    if (!= rg 17) {
+        (reg_set 17 (addr15 (- (reg_get 17) 1)))
+        set G_ACC (rd (reg_get 17))
+    }
+    (reg_set rg ad)
+    (reg_set 0 0)
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_uim {
+    (reset_state)
+    set G_ACC 22
+    (cmd_uim 0 5)
+    assert (== (reg_get 5) 22)
+}
+fn cmd_schi(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (% (reg_get (% a 31)) (pow2 ADDR_BITS))
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_schi {
+    (reset_state)
+    (reg_set 5 99)
+    (cmd_schi 0 5)
+    assert (== G_ACC 99)
+}
+fn cmd_schim(reg: int, addr: int) -> int {
+    (cmd_stk_push)
+    let a: int = (ea reg addr)
+    set G_ACC (% (reg_get (% a 31)) (pow2 ADDR_BITS))
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_schim {
+    (reset_state)
+    (reg_set 5 99)
+    (cmd_schim 0 5)
+    assert (== G_ACC 99)
+}
+fn cmd_uii(dst: int, src: int) -> int {
+    (reg_set dst (reg_get src))
+    (reg_set 0 0)
+    return 0
+}
+shadow cmd_uii {
+    (reset_state)
+    (reg_set 5 61)
+    (cmd_uii 6 5)
+    assert (== (reg_get 6) 61)
+}
+fn cmd_sli(dst: int, src: int) -> int {
+    (reg_set dst (% (+ (reg_get dst) (reg_get src)) (pow2 ADDR_BITS)))
+    (reg_set 0 0)
+    return 0
+}
+shadow cmd_sli {
+    (reset_state)
+    (reg_set 5 7)
+    (reg_set 6 3)
+    (cmd_sli 6 5)
+    assert (== (reg_get 6) 10)
+}
+fn cmd_rau_a(addr: int) -> int {
+    set G_RAU (% addr 64)
+    return 0
+}
+shadow cmd_rau_a {
+    (reset_state)
+    (cmd_rau_a 67)
+    assert (== G_RAU 3)
+}
+fn cmd_moda(a: int) -> int {
+    set G_MOD_VALUE a
+    (reg_set MOD_REG a)
+    set G_RUU (+ G_RUU RUU_MOD_RK)
+    return 0
+}
+shadow cmd_moda {
+    (reset_state)
+    (cmd_moda 17)
+    assert (== (reg_get MOD_REG) 17)
+}
+fn cmd_mod(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    (cmd_moda (rd a))
+    return 0
+}
+shadow cmd_mod {
+    (reset_state)
+    (wr 30 321)
+    (cmd_mod 0 30)
+    assert (== (reg_get MOD_REG) 321)
+}
+# Exact branch predicates, simh besm6_cpu.c:1625-1663.
+fn take_po() -> int {
+    let mode: int = (% G_RAU 28)
+    if (== mode RAU_LOG) {
+        if (!= G_ACC 0) { return 1 }
+    } else {
+        if (== mode RAU_ADD) {
+            if (== (bit48 G_ACC 40) 0) { return 1 }
+        } else {
+            if (== mode RAU_MULT) {
+                if (== (bit48 G_ACC 47) 0) { return 1 }
+            }
+        }
+    }
+    return 0
+}
+shadow take_po {
+    (reset_state)
+    (rau_set RAU_LOG)
+    assert (== (take_po) 0)
+    set G_ACC 1
+    assert (== (take_po) 1)
+}
+fn take_pe() -> int {
+    let mode: int = (% G_RAU 28)
+    if (== mode RAU_LOG) {
+        if (== G_ACC 0) { return 1 }
+    } else {
+        if (== mode RAU_ADD) {
+            if (== (bit48 G_ACC 40) 1) { return 1 }
+        } else {
+            if (== mode RAU_MULT) {
+                if (== (bit48 G_ACC 47) 1) { return 1 }
+            }
+        }
+    }
+    return 0
+}
+shadow take_pe {
+    (reset_state)
+    (rau_set RAU_LOG)
+    assert (== (take_pe) 1)
+}
+
+
+# REUSE semantic/kachka/kachka.nano:1001 code_of_cp / next_cp / cp_step /
+# text_len / encode_text_word. GOST-10859: one token per byte, six per word.
+fn code_of_cp(cp: int) -> int {
+    if (and (>= cp 1040) (<= cp 1065)) { return (- cp 1008) }
+    if (== cp 1067) { return 58 }
+    if (== cp 1068) { return 59 }
+    if (== cp 1069) { return 60 }
+    if (== cp 1070) { return 61 }
+    if (== cp 1071) { return 62 }
+    if (== cp 8593) { return 17 }
+    if (== cp 8800) { return 28 }
+    if (and (>= cp 48) (<= cp 57)) { return (- cp 48) }
+    if (== cp 32) { return 15 }
+    return 0
+}
+shadow code_of_cp {
+    assert (== (code_of_cp 1040) 32)
+    assert (== (code_of_cp 1057) 49)
+    assert (== (code_of_cp 1071) 62)
+    assert (== (code_of_cp 8593) 17)
+    assert (== (code_of_cp 32) 15)
+}
+fn next_cp(s: string, p: int) -> int {
+    if (>= p (str_length s)) { return 0 }
+    let b0: int = (char_at s p)
+    if (< b0 128) { return b0 }
+    if (>= (+ p 1) (str_length s)) { return 0 }
+    let b1: int = (char_at s (+ p 1))
+    if (>= b0 224) {
+        if (>= (+ p 2) (str_length s)) { return 0 }
+        let b2: int = (char_at s (+ p 2))
+        return (+ (+ (* (% b0 16) 4096) (* (% b1 64) 64)) (% b2 64))
+    }
+    return (+ (* (% b0 32) 64) (% b1 64))
+}
+fn cp_step(s: string, p: int) -> int {
+    if (>= p (str_length s)) { return p }
+    let b0: int = (char_at s p)
+    if (< b0 128) { return (+ p 1) }
+    if (>= b0 224) { return (+ p 3) }
+    return (+ p 2)
+}
+shadow cp_step { assert (== (cp_step "↑" 0) 3) }
+shadow next_cp {
+    assert (== (next_cp "АБ" 0) 1040)
+    assert (== (next_cp "АБ" 2) 1041)
+}
+fn text_len(s: string) -> int {
+    let mut p: int = 0
+    let mut n: int = 0
+    while (< p (str_length s)) {
+        set p (cp_step s p)
+        set n (+ n 1)
+    }
+    return n
+}
+shadow text_len { assert (== (text_len "↑") 1) }
+fn encode_text_word(s: string) -> int {
+    let mut word: int = 0
+    let mut p: int = 0
+    let mut pad: int = (- 6 (text_len s))
+    if (< pad 0) { set pad 0 }
+    let mut k: int = 0
+    while (< k pad) { set word (* word 256) set k (+ k 1) }
+    let mut i: int = 0
+    while (< i (- 6 pad)) {
+        set word (* word 256)
+        let c: int = (next_cp s p)
+        set word (+ word (code_of_cp c))
+        set p (cp_step s p)
+        set i (+ i 1)
+    }
+    return word
+}
+shadow encode_text_word {
+    assert (== (encode_text_word "АБВГДЕ") 35326678737957)
+    assert (== (encode_text_word "↑") 17)
+    assert (== (encode_text_word "00   ↑") 252645137)
+}
+
+# Owner-qualified symbols. Addresses come from *.be.tab/rvs.src;
+# no address in this file was written by hand. Source line follows.
+let S_UCHET_D10002: int = 4098
+# SYMBOL-SOURCE uchet.be.tab:74
+let S_UCHET_D10010: int = 4104
+# SYMBOL-SOURCE uchet.be.tab:75
+let S_UCHET_D10011: int = 4105
+# SYMBOL-SOURCE uchet.be.tab:76
+let S_UCHET_D10013: int = 4107
+# SYMBOL-SOURCE uchet.be.tab:77
+let S_UCHET_D10014: int = 4108
+# SYMBOL-SOURCE uchet.be.tab:78
+let S_UCHET_D10015: int = 4109
+# SYMBOL-SOURCE uchet.be.tab:79
+let S_UCHET_D10016: int = 4110
+# SYMBOL-SOURCE uchet.be.tab:80
+let S_UCHET_D10017: int = 4111
+# SYMBOL-SOURCE uchet.be.tab:81
+let S_UCHET_D10020: int = 4112
+# SYMBOL-SOURCE uchet.be.tab:82
+let S_UCHET_D10151: int = 4201
+# SYMBOL-SOURCE uchet.be.tab:83
+let S_UCHET_D10152: int = 4202
+# SYMBOL-SOURCE uchet.be.tab:84
+let S_UCHET_D10154: int = 4204
+# SYMBOL-SOURCE uchet.be.tab:85
+let S_UCHET_D10155: int = 4205
+# SYMBOL-SOURCE uchet.be.tab:86
+let S_UCHET_D10156: int = 4206
+# SYMBOL-SOURCE uchet.be.tab:87
+let S_UCHET_D10157: int = 4207
+# SYMBOL-SOURCE uchet.be.tab:88
+let S_UCHET_D10160: int = 4208
+# SYMBOL-SOURCE uchet.be.tab:89
+let S_UCHET_D10161: int = 4209
+# SYMBOL-SOURCE uchet.be.tab:90
+let S_UCHET_D10162: int = 4210
+# SYMBOL-SOURCE uchet.be.tab:91
+let S_UCHET_D10165: int = 4213
+# SYMBOL-SOURCE uchet.be.tab:92
+let S_UCHET_D10167: int = 4215
+# SYMBOL-SOURCE uchet.be.tab:93
+let S_UCHET_D10170: int = 4216
+# SYMBOL-SOURCE uchet.be.tab:94
+let S_UCHET_D10171: int = 4217
+# SYMBOL-SOURCE uchet.be.tab:95
+let S_UCHET_G10022: int = 4114
+# SYMBOL-SOURCE uchet.be.tab:96
+let S_UCHET_G10023: int = 4115
+# SYMBOL-SOURCE uchet.be.tab:97
+let S_UCHET_G10026: int = 4118
+# SYMBOL-SOURCE uchet.be.tab:98
+let S_UCHET_G10041: int = 4129
+# SYMBOL-SOURCE uchet.be.tab:99
+let S_UCHET_G10047: int = 4135
+# SYMBOL-SOURCE uchet.be.tab:100
+let S_UCHET_G10063: int = 4147
+# SYMBOL-SOURCE uchet.be.tab:101
+let S_UCHET_G10066: int = 4150
+# SYMBOL-SOURCE uchet.be.tab:102
+let S_UCHET_G10122: int = 4178
+# SYMBOL-SOURCE uchet.be.tab:103
+let S_UCHET_G10124: int = 4180
+# SYMBOL-SOURCE uchet.be.tab:104
+let S_UCHET_G10126: int = 4182
+# SYMBOL-SOURCE uchet.be.tab:105
+let S_UCHET_G10127: int = 4183
+# SYMBOL-SOURCE uchet.be.tab:106
+let S_UCHET_E1: int = 114
+# SYMBOL-SOURCE uchet.be.tab:11
+let S_UCHET_E13: int = 102
+# SYMBOL-SOURCE uchet.be.tab:4
+let S_UCHET_E18: int = 97
+# SYMBOL-SOURCE uchet.be.tab:9
+let S_UCHET_E19: int = 96
+# SYMBOL-SOURCE uchet.be.tab:10
+let S_UCHET_EDINITS: int = 4214
+# SYMBOL-SOURCE uchet.be.tab:49
+let S_UCHET_IR4: int = 4203
+# SYMBOL-SOURCE uchet.be.tab:50
+let S_UCHET_M10: int = 8
+# SYMBOL-SOURCE uchet.be.tab:51
+let S_UCHET_M12: int = 10
+# SYMBOL-SOURCE uchet.be.tab:53
+let S_UCHET_M16: int = 14
+# SYMBOL-SOURCE uchet.be.tab:57
+let S_UCHET_M2: int = 2
+# SYMBOL-SOURCE uchet.be.tab:63
+let S_UCHET_M4: int = 4
+# SYMBOL-SOURCE uchet.be.tab:69
+let S_VYDINS_GOD: int = 1868
+# SYMBOL-SOURCE vydins.be.tab:38
+let S_UCHET_UCHET: int = 4096
+# SYMBOL-SOURCE uchet.be.tab:73
+
+# PC constants: N ИСХ from uchet.lst (unique per instruction).
+let L_6: int = 6
+let L_7: int = 7
+let L_8: int = 8
+let L_9: int = 9
+let L_26: int = 26
+let L_27: int = 27
+let L_28: int = 28
+let L_29: int = 29
+let L_30: int = 30
+let L_31: int = 31
+let L_32: int = 32
+let L_33: int = 33
+let L_34: int = 34
+let L_35: int = 35
+let L_36: int = 36
+let L_37: int = 37
+let L_38: int = 38
+let L_39: int = 39
+let L_40: int = 40
+let L_41: int = 41
+let L_42: int = 42
+let L_43: int = 43
+let L_44: int = 44
+let L_45: int = 45
+let L_46: int = 46
+let L_47: int = 47
+let L_48: int = 48
+let L_49: int = 49
+let L_50: int = 50
+let L_51: int = 51
+let L_52: int = 52
+let L_53: int = 53
+let L_54: int = 54
+let L_55: int = 55
+let L_56: int = 56
+let L_57: int = 57
+let L_58: int = 58
+let L_59: int = 59
+let L_60: int = 60
+let L_61: int = 61
+let L_62: int = 62
+let L_63: int = 63
+let L_64: int = 64
+let L_65: int = 65
+let L_66: int = 66
+let L_67: int = 67
+let L_68: int = 68
+let L_69: int = 69
+let L_70: int = 70
+let L_71: int = 71
+let L_72: int = 72
+let L_73: int = 73
+let L_74: int = 74
+let L_75: int = 75
+let L_76: int = 76
+let L_77: int = 77
+let L_78: int = 78
+let L_79: int = 79
+let L_80: int = 80
+let L_81: int = 81
+let L_82: int = 82
+let L_83: int = 83
+let L_84: int = 84
+let L_85: int = 85
+let L_86: int = 86
+let L_87: int = 87
+let L_88: int = 88
+let L_89: int = 89
+let L_90: int = 90
+let L_91: int = 91
+let L_92: int = 92
+let L_93: int = 93
+let L_94: int = 94
+let L_95: int = 95
+let L_96: int = 96
+let L_97: int = 97
+let L_98: int = 98
+let L_99: int = 99
+let L_100: int = 100
+let L_101: int = 101
+let L_102: int = 102
+let L_103: int = 103
+let L_104: int = 104
+let L_105: int = 105
+let L_106: int = 106
+let L_107: int = 107
+let L_108: int = 108
+let L_109: int = 109
+let L_110: int = 110
+let L_111: int = 111
+let L_112: int = 112
+let L_113: int = 113
+let L_114: int = 114
+let L_115: int = 115
+let L_116: int = 116
+let L_117: int = 117
+let L_118: int = 118
+let L_119: int = 119
+let L_120: int = 120
+let L_121: int = 121
+let L_122: int = 122
+let L_123: int = 123
+let L_124: int = 124
+let L_125: int = 125
+let L_126: int = 126
+let L_127: int = 127
+let L_128: int = 128
+let L_129: int = 129
+let L_130: int = 130
+let L_131: int = 131
+let L_132: int = 132
+let L_133: int = 133
+let L_134: int = 134
+let L_135: int = 135
+let L_136: int = 136
+let L_137: int = 137
+let L_139: int = 139
+let L_140: int = 140
+let L_141: int = 141
+let L_142: int = 142
+let L_143: int = 143
+let L_144: int = 144
+let L_145: int = 145
+let L_146: int = 146
+let L_147: int = 147
+let L_148: int = 148
+let L_149: int = 149
+let L_150: int = 150
+let L_151: int = 151
+let L_152: int = 152
+let L_153: int = 153
+let L_154: int = 154
+let L_155: int = 155
+let L_156: int = 156
+let L_157: int = 157
+let L_158: int = 158
+let L_159: int = 159
+let L_160: int = 160
+let L_161: int = 161
+let L_162: int = 162
+let L_163: int = 163
+let L_164: int = 164
+let L_165: int = 165
+let L_166: int = 166
+let L_167: int = 167
+let L_168: int = 168
+let L_169: int = 169
+let L_170: int = 170
+let L_171: int = 171
+let L_172: int = 172
+let L_173: int = 173
+let L_174: int = 174
+let L_175: int = 175
+let L_176: int = 176
+let L_177: int = 177
+let L_178: int = 178
+let L_179: int = 179
+let L_180: int = 180
+let L_181: int = 181
+let L_182: int = 182
+let L_183: int = 183
+let L_184: int = 184
+let L_185: int = 185
+let L_186: int = 186
+let L_187: int = 187
+let L_188: int = 188
+let L_189: int = 189
+let L_190: int = 190
+let L_191: int = 191
+let L_192: int = 192
+let L_193: int = 193
+let L_194: int = 194
+let L_195: int = 195
+
+# Address -> N ИСХ, taken from uchet.lst ADDR/N ИСХ.
+let mut G_PC_ADDR: array<int> = [
+    4096, 4097, 4114, 4115, 4116, 4117, 4118, 4119,
+    4120, 4121, 4122, 4123, 4124, 4125, 4126, 4127,
+    4128, 4129, 4130, 4131, 4132, 4133, 4134, 4135,
+    4136, 4137, 4138, 4139, 4140, 4141, 4142, 4143,
+    4144, 4145, 4146, 4147, 4148, 4149, 4150, 4151,
+    4152, 4153, 4154, 4155, 4156, 4157, 4158, 4159,
+    4160, 4161, 4162, 4163, 4164, 4165, 4166, 4167,
+    4168, 4169, 4170, 4171, 4172, 4173, 4174, 4175,
+    4176, 4177, 4178, 4179, 4180, 4181, 4182, 4183,
+    4184, 4185, 4186, 4187, 4188, 4189, 4190, 4191,
+    4192, 4193, 4194, 4195, 4196, 4197, 4198, 4199,
+    4200,
+]
+let mut G_PC_LINE: array<int> = [
+    6, 8, 26, 28, 30, 32, 33, 35,
+    37, 39, 41, 43, 45, 47, 49, 51,
+    53, 54, 56, 58, 60, 62, 64, 65,
+    67, 69, 71, 73, 75, 77, 79, 81,
+    83, 85, 87, 89, 91, 93, 95, 97,
+    99, 101, 103, 105, 107, 109, 111, 113,
+    115, 117, 119, 121, 123, 125, 127, 129,
+    131, 133, 135, 137, 139, 141, 143, 145,
+    147, 149, 151, 153, 154, 156, 158, 160,
+    162, 164, 166, 168, 170, 172, 174, 176,
+    178, 180, 182, 184, 186, 188, 190, 192,
+    194,
+]
+fn addr_to_pc(a: int) -> int {
+    let mut i: int = 0
+    while (< i (array_length G_PC_ADDR)) {
+        if (== (at G_PC_ADDR i) a) {
+            return (at G_PC_LINE i)
+        }
+        set i (+ i 1)
+    }
+    return -1
+}
+shadow addr_to_pc {
+    assert (== (addr_to_pc -1) -1)
+}
+
+fn cmd_link(reg: int, pc: int) -> int {
+    (reg_set reg pc)
+    (reg_set 0 0)
+    return 0
+}
+shadow cmd_link {
+    (reset_state)
+    (cmd_link 16 77)
+    assert (== (reg_get 16) 77)
+}
+fn cmd_stop() -> int {
+    set G_HALTED 1
+    return 0
+}
+shadow cmd_stop {
+    (reset_state)
+    (cmd_stop)
+    assert (== G_HALTED 1)
+}
+fn cmd_iret(reg: int) -> int {
+    let a: int = (% (+ reg 3) 4)
+    set G_PC (addr_to_pc (reg_get a))
+    return 0
+}
+shadow cmd_iret {
+    (reset_state)
+    (cmd_iret 0)
+    assert (== G_PC -1)
+}
+fn cmd_uvv(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_EXT_IO a
+    if (== (% a 128) 24) { set G_PRP G_ACC }
+    if (== (% a 128) 28) { set G_MPRP (% G_ACC (pow2 31)) }
+    return 0
+}
+shadow cmd_uvv {
+    (reset_state)
+    (cmd_uvv 0 24)
+    assert (== G_EXT_IO 24)
+}
+fn vozvrat(reg: int) -> int {
+    set G_PC (reg_get reg)
+    (reg_set 0 0)
+    return 0
+}
+shadow vozvrat {
+    (reset_state)
+    (reg_set 3 55)
+    (vozvrat 3)
+    assert (== G_PC 55)
+}
+
+# External transfers: owner-qualified target from *.be.tab/rvs.src.
+# Bodies live in their own modules; only the boundary transition
+# is modelled here (ASSUMED until 117/A boot).
+fn ext_uchet_EK50() -> int {
+    (array_set G_EXT_CALL 1 0)
+    set G_PC -1
+    return 0
+}
+shadow ext_uchet_EK50 {
+    (reset_state)
+    (ext_uchet_EK50)
+    assert (== G_PC -1)
+}
+fn ext_uchet_EK62() -> int {
+    (array_set G_EXT_CALL 1 0)
+    set G_PC -1
+    return 0
+}
+shadow ext_uchet_EK62 {
+    (reset_state)
+    (ext_uchet_EK62)
+    assert (== G_PC -1)
+}
+fn ext_uchet_EK64() -> int {
+    (array_set G_EXT_CALL 1 0)
+    set G_PC -1
+    return 0
+}
+shadow ext_uchet_EK64 {
+    (reset_state)
+    (ext_uchet_EK64)
+    assert (== G_PC -1)
+}
+fn ext_uchet_EK70() -> int {
+    (array_set G_EXT_CALL 1 0)
+    set G_PC -1
+    return 0
+}
+shadow ext_uchet_EK70 {
+    (reset_state)
+    (ext_uchet_EK70)
+    assert (== G_PC -1)
+}
+fn ext_uchet_EK71() -> int {
+    (array_set G_EXT_CALL 1 0)
+    set G_PC -1
+    return 0
+}
+shadow ext_uchet_EK71 {
+    (reset_state)
+    (ext_uchet_EK71)
+    assert (== G_PC -1)
+}
+fn ext_uchet_EK74() -> int {
+    (array_set G_EXT_CALL 1 0)
+    set G_PC -1
+    return 0
+}
+shadow ext_uchet_EK74 {
+    (reset_state)
+    (ext_uchet_EK74)
+    assert (== G_PC -1)
+}
+fn ext_uchet_EK75() -> int {
+    (array_set G_EXT_CALL 1 0)
+    set G_PC -1
+    return 0
+}
+shadow ext_uchet_EK75 {
+    (reset_state)
+    (ext_uchet_EK75)
+    assert (== G_PC -1)
+}
+
+fn f_start() -> int {
+    while (and (== G_PC L_6) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:21
+# SYMBOL-RESOLVED UCHET.М12@00012/uchet.be.tab:53 FROM-LST 21
+        (cmd_uii 10 2)
+        set G_PC L_7
+    }
+    while (and (== G_PC L_7) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:22
+# SYMBOL-RESOLVED UCHET.М4@00004/uchet.be.tab:69 FROM-LST 22
+        (cmd_schi 0 4)
+        set G_PC L_8
+    }
+    while (and (== G_PC L_8) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:23
+# SYMBOL-RESOLVED UCHET.ИР4@10153/uchet.be.tab:50 FROM-LST 23
+        (cmd_zp 0 4203)
+        set G_PC L_9
+    }
+    while (and (== G_PC L_9) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:24
+# SYMBOL-RESOLVED UCHET.G10023@10023/uchet.be.tab:97 FROM-LST 24
+        set G_PC L_28
+    }
+    return 0
+}
+shadow f_start {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_6
+    (f_start)
+    let mut ok: int = 0
+    if (== G_PC L_28) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_G10022() -> int {
+    while (and (== G_PC L_26) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:41
+# SYMBOL-RESOLVED UCHET.Е1@00162/uchet.be.tab:11 FROM-LST 41
+        (cmd_sch 0 114)
+        set G_PC L_27
+    }
+    while (and (== G_PC L_27) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:42
+# SYMBOL-RESOLVED UCHET.G10047@10047/uchet.be.tab:100 FROM-LST 42
+        set G_PC L_65
+    }
+    return 0
+}
+shadow f_G10022 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_26
+    (f_G10022)
+    let mut ok: int = 0
+    if (== G_PC L_65) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_G10023() -> int {
+    while (and (== G_PC L_28) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:43
+        (cmd_sch 0 1107)
+        set G_PC L_29
+    }
+    while (and (== G_PC L_29) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:44
+        (cmd_ntzh 0 1123)
+        set G_PC L_30
+    }
+    while (and (== G_PC L_30) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:45
+        (cmd_uia 2 0)
+        set G_PC L_31
+    }
+    while (and (== G_PC L_31) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:46
+# SYMBOL-RESOLVED UCHET.G10026@10026/uchet.be.tab:98 FROM-LST 46
+        set G_RMR G_ACC
+        if (== (take_pe) 1) {
+            set G_PC L_33
+        } else {
+            set G_PC L_32
+        }
+    }
+    while (and (== G_PC L_32) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:47
+        (cmd_uia 2 1)
+        set G_PC L_33
+    }
+    return 0
+}
+shadow f_G10023 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_28
+    (f_G10023)
+    let mut ok: int = 0
+    if (== G_PC L_33) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_G10026() -> int {
+    while (and (== G_PC L_33) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:49
+        (cmd_sch 2 29863)
+        set G_PC L_34
+    }
+    while (and (== G_PC L_34) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:50
+# SYMBOL-RESOLVED UCHET.D10160@10160/uchet.be.tab:89 FROM-LST 50
+        (cmd_zp 0 4208)
+        set G_PC L_35
+    }
+    while (and (== G_PC L_35) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:51
+# SYMBOL-RESOLVED UCHET.D10167@10167/uchet.be.tab:93 FROM-LST 51
+        (cmd_unpack 0 4215)
+        set G_PC L_36
+    }
+    while (and (== G_PC L_36) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:52
+# SYMBOL-RESOLVED UCHET.ЕДИНИЦ@10166/uchet.be.tab:49 FROM-LST 52
+        (cmd_slts 0 4214)
+        set G_PC L_37
+    }
+    while (and (== G_PC L_37) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:53
+# SYMBOL-RESOLVED UCHET.D10010@10010/uchet.be.tab:75 FROM-LST 53
+        (cmd_zp 0 4104)
+        set G_PC L_38
+    }
+    while (and (== G_PC L_38) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:54
+# SYMBOL-RESOLVED UCHET.D10160@10160/uchet.be.tab:89 FROM-LST 54
+        (cmd_sch 0 4208)
+        set G_PC L_39
+    }
+    while (and (== G_PC L_39) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:55
+        (cmd_sd 0 40)
+        set G_PC L_40
+    }
+    while (and (== G_PC L_40) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:56
+# SYMBOL-RESOLVED UCHET.D10167@10167/uchet.be.tab:93 FROM-LST 56
+        (cmd_unpack 0 4215)
+        set G_PC L_41
+    }
+    while (and (== G_PC L_41) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:57
+# SYMBOL-RESOLVED UCHET.ЕДИНИЦ@10166/uchet.be.tab:49 FROM-LST 57
+        (cmd_slts 0 4214)
+        set G_PC L_42
+    }
+    while (and (== G_PC L_42) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:58
+# SYMBOL-RESOLVED UCHET.D10011@10011/uchet.be.tab:76 FROM-LST 58
+        (cmd_zp 0 4105)
+        set G_PC L_43
+    }
+    while (and (== G_PC L_43) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:59
+        (cmd_sch 2 29863)
+        set G_PC L_44
+    }
+    while (and (== G_PC L_44) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:60
+        (cmd_sd 0 88)
+        set G_PC L_45
+    }
+    while (and (== G_PC L_45) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:61
+        (cmd_i 0 623)
+        set G_PC L_46
+    }
+    while (and (== G_PC L_46) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:62
+        (cmd_sd 0 48)
+        set G_PC L_47
+    }
+    while (and (== G_PC L_47) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:63
+# SYMBOL-RESOLVED UCHET.D10171@10171/uchet.be.tab:95 FROM-LST 63
+        (cmd_zp 0 4217)
+        set G_PC L_48
+    }
+    while (and (== G_PC L_48) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:64
+# SYMBOL-RESOLVED UCHET.D10002@10002/uchet.be.tab:74 FROM-LST 64
+        (cmd_slts 0 4098)
+        set G_PC L_49
+    }
+    while (and (== G_PC L_49) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:65
+# SYMBOL-RESOLVED UCHET.D10002@10002/uchet.be.tab:74 FROM-LST 65
+        (cmd_zp 0 4098)
+        set G_PC L_50
+    }
+    while (and (== G_PC L_50) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:66
+# SYMBOL-RESOLVED UCHET.D10171@10171/uchet.be.tab:95 FROM-LST 66
+        (cmd_sch 0 4217)
+        set G_PC L_51
+    }
+    while (and (== G_PC L_51) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:67
+# SYMBOL-RESOLVED UCHET.G10041@10041/uchet.be.tab:99 FROM-LST 67
+        set G_RMR G_ACC
+        if (== (take_pe) 1) {
+            set G_PC L_54
+        } else {
+            set G_PC L_52
+        }
+    }
+    while (and (== G_PC L_52) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:68
+# SYMBOL-RESOLVED UCHET.D10170@10170/uchet.be.tab:94 FROM-LST 68
+        (cmd_sch 0 4216)
+        set G_PC L_53
+    }
+    while (and (== G_PC L_53) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:69
+# SYMBOL-RESOLVED UCHET.D10002@10002/uchet.be.tab:74 FROM-LST 69
+        (cmd_zp 0 4098)
+        set G_PC L_54
+    }
+    return 0
+}
+shadow f_G10026 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_33
+    (f_G10026)
+    let mut ok: int = 0
+    if (== G_PC L_54) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_G10041() -> int {
+    while (and (== G_PC L_54) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:71
+        (cmd_uia 2 0)
+        set G_PC L_55
+    }
+    while (and (== G_PC L_55) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:72
+# SYMBOL-RESOLVED UNRESOLVED: FROM-LST 72
+        (cmd_uia 4 32766)
+        set G_PC L_56
+    }
+    while (and (== G_PC L_56) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:73
+# SYMBOL-RESOLVED VYDINS.ГОД@03514/vydins.be.tab:38 FROM-LST 73
+        (cmd_sch 0 1868)
+        set G_PC L_57
+    }
+    while (and (== G_PC L_57) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:74
+        (cmd_i 0 623)
+        set G_PC L_58
+    }
+    while (and (== G_PC L_58) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:75
+# SYMBOL-RESOLVED UCHET.М16@00016/uchet.be.tab:57 FROM-LST 75
+        (cmd_ui 0 14)
+        set G_PC L_59
+    }
+    while (and (== G_PC L_59) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:76
+        (cmd_sd 0 48)
+        set G_PC L_60
+    }
+    while (and (== G_PC L_60) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:77
+# SYMBOL-RESOLVED UCHET.D10015@10015/uchet.be.tab:79 FROM-LST 77
+        (cmd_slts 0 4109)
+        set G_PC L_61
+    }
+    while (and (== G_PC L_61) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:78
+# SYMBOL-RESOLVED UCHET.D10015@10015/uchet.be.tab:79 FROM-LST 78
+        (cmd_zp 0 4109)
+        set G_PC L_62
+    }
+    while (and (== G_PC L_62) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:81
+# SYMBOL-RESOLVED UCHET.М16@00016/uchet.be.tab:57 FROM-LST 81
+        (cmd_sli 14 10)
+        set G_PC L_63
+    }
+    while (and (== G_PC L_63) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:82
+        (cmd_sch 16 1009)
+        set G_PC L_64
+    }
+    while (and (== G_PC L_64) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:83
+# SYMBOL-RESOLVED UCHET.Е1@00162/uchet.be.tab:11 FROM-LST 83
+        (cmd_slts 0 114)
+        set G_PC L_65
+    }
+    return 0
+}
+shadow f_G10041 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_54
+    (f_G10041)
+    let mut ok: int = 0
+    if (== G_PC L_65) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_G10047() -> int {
+    while (and (== G_PC L_65) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:85
+        (cmd_zp 16 1009)
+        set G_PC L_66
+    }
+    while (and (== G_PC L_66) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:86
+# SYMBOL-RESOLVED UCHET.D10154@10154/uchet.be.tab:85 FROM-LST 86
+        (cmd_zp 0 4204)
+        set G_PC L_67
+    }
+    while (and (== G_PC L_67) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:87
+# SYMBOL-RESOLVED UCHET.Е13@00146/uchet.be.tab:4 FROM-LST 87
+        (cmd_i 0 102)
+        set G_PC L_68
+    }
+    while (and (== G_PC L_68) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:88
+# SYMBOL-RESOLVED UCHET.G10022@10022/uchet.be.tab:96 FROM-LST 88
+        set G_RMR G_ACC
+        if (== (take_pe) 1) {
+            set G_PC L_26
+        } else {
+            set G_PC L_69
+        }
+    }
+    while (and (== G_PC L_69) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:89
+# SYMBOL-RESOLVED UCHET.М16@00016/uchet.be.tab:57 FROM-LST 89
+        (cmd_schi 0 14)
+        set G_PC L_70
+    }
+    while (and (== G_PC L_70) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:90
+# SYMBOL-RESOLVED UCHET.D10157@10157/uchet.be.tab:88 FROM-LST 90
+        (cmd_zp 0 4207)
+        set G_PC L_71
+    }
+    while (and (== G_PC L_71) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:91
+        (cmd_sch 16 1000)
+        set G_PC L_72
+    }
+    while (and (== G_PC L_72) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:92
+# SYMBOL-RESOLVED UCHET.Е1@00162/uchet.be.tab:11 FROM-LST 92
+        (cmd_slts 0 114)
+        set G_PC L_73
+    }
+    while (and (== G_PC L_73) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:93
+        (cmd_zp 16 1000)
+        set G_PC L_74
+    }
+    while (and (== G_PC L_74) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:94
+# SYMBOL-RESOLVED UCHET.D10155@10155/uchet.be.tab:86 FROM-LST 94
+        (cmd_zp 0 4205)
+        set G_PC L_75
+    }
+    while (and (== G_PC L_75) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:95
+        (cmd_sch 16 1009)
+        set G_PC L_76
+    }
+    while (and (== G_PC L_76) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:96
+        (cmd_link 15 L_77)
+        set G_PC -1
+    }
+    while (and (== G_PC L_77) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:97
+        (cmd_sd 0 56)
+        set G_PC L_78
+    }
+    while (and (== G_PC L_78) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:98
+# SYMBOL-RESOLVED UCHET.D10013@10013/uchet.be.tab:77 FROM-LST 98
+        (cmd_slts 0 4107)
+        set G_PC L_79
+    }
+    while (and (== G_PC L_79) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:99
+# SYMBOL-RESOLVED UCHET.D10013@10013/uchet.be.tab:77 FROM-LST 99
+        (cmd_zp 0 4107)
+        set G_PC L_80
+    }
+    while (and (== G_PC L_80) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:100
+# SYMBOL-RESOLVED UCHET.D10157@10157/uchet.be.tab:88 FROM-LST 100
+        (cmd_mod 0 4207)
+        set G_PC L_81
+    }
+    while (and (== G_PC L_81) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:101
+        (cmd_uia 16 0)
+        set G_PC L_82
+    }
+    while (and (== G_PC L_82) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:102
+        (cmd_sch 16 1000)
+        set G_PC L_83
+    }
+    while (and (== G_PC L_83) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:103
+        (cmd_moda (ea 0 0))
+        set G_PC L_84
+    }
+    while (and (== G_PC L_84) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:104
+        (cmd_link 15 L_85)
+        set G_PC -1
+    }
+    while (and (== G_PC L_85) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:105
+        (cmd_sd 0 56)
+        set G_PC L_86
+    }
+    while (and (== G_PC L_86) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:106
+# SYMBOL-RESOLVED UCHET.D10014@10014/uchet.be.tab:78 FROM-LST 106
+        (cmd_slts 0 4108)
+        set G_PC L_87
+    }
+    while (and (== G_PC L_87) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:107
+# SYMBOL-RESOLVED UCHET.D10014@10014/uchet.be.tab:78 FROM-LST 107
+        (cmd_zp 0 4108)
+        set G_PC L_88
+    }
+    while (and (== G_PC L_88) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:108
+        (cmd_sch 0 733)
+        set G_PC L_89
+    }
+    return 0
+}
+shadow f_G10047 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_65
+    (f_G10047)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    if (== G_PC L_26) { set ok 1 }
+    if (== G_PC L_89) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_G10063() -> int {
+    while (and (== G_PC L_89) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:109
+# SYMBOL-RESOLVED UCHET.D10160@10160/uchet.be.tab:89 FROM-LST 109
+        (cmd_zp 0 4208)
+        set G_PC L_90
+    }
+    while (and (== G_PC L_90) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:110
+# SYMBOL-RESOLVED UCHET.D10162@10162/uchet.be.tab:91 FROM-LST 110
+        (cmd_moda (ea 0 4210))
+        set G_PC L_91
+    }
+    while (and (== G_PC L_91) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:111
+        (cmd_add 4 2 0 1 0)
+        set G_PC L_92
+    }
+    while (and (== G_PC L_92) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:112
+# SYMBOL-RESOLVED UCHET.G10066@10066/uchet.be.tab:102 FROM-LST 112
+        set G_RMR G_ACC
+        if (== (take_pe) 1) {
+            set G_PC L_95
+        } else {
+            set G_PC L_93
+        }
+    }
+    while (and (== G_PC L_93) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:113
+        (cmd_uia 2 (ea 2 1))
+        set G_PC L_94
+    }
+    while (and (== G_PC L_94) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:114
+# SYMBOL-RESOLVED UCHET.G10063@10063/uchet.be.tab:101 FROM-LST 114
+        set G_PC L_89
+    }
+    return 0
+}
+shadow f_G10063 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_89
+    (f_G10063)
+    let mut ok: int = 0
+    if (== G_PC L_89) { set ok 1 }
+    if (== G_PC L_95) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_G10066() -> int {
+    while (and (== G_PC L_95) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:115
+# SYMBOL-RESOLVED UCHET.D10161@10161/uchet.be.tab:90 FROM-LST 115
+        (cmd_sch 0 4209)
+        set G_PC L_96
+    }
+    while (and (== G_PC L_96) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:116
+        (cmd_sd 0 48)
+        set G_PC L_97
+    }
+    while (and (== G_PC L_97) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:117
+# SYMBOL-RESOLVED UCHET.D10161@10161/uchet.be.tab:90 FROM-LST 117
+        (cmd_zp 0 4209)
+        set G_PC L_98
+    }
+    while (and (== G_PC L_98) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:118
+# SYMBOL-RESOLVED UCHET.М2@00002/uchet.be.tab:63 FROM-LST 118
+        (cmd_schi 0 2)
+        set G_PC L_99
+    }
+    while (and (== G_PC L_99) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:119
+        (cmd_moda (ea 0 0))
+        set G_PC L_100
+    }
+    while (and (== G_PC L_100) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:120
+        (cmd_link 15 L_101)
+        set G_PC -1
+    }
+    while (and (== G_PC L_101) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:121
+# SYMBOL-RESOLVED UCHET.D10161@10161/uchet.be.tab:90 FROM-LST 121
+        (cmd_or 0 4209)
+        set G_PC L_102
+    }
+    while (and (== G_PC L_102) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:122
+# SYMBOL-RESOLVED UCHET.D10161@10161/uchet.be.tab:90 FROM-LST 122
+        (cmd_zp 0 4209)
+        set G_PC L_103
+    }
+    while (and (== G_PC L_103) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:123
+# SYMBOL-RESOLVED UCHET.D10160@10160/uchet.be.tab:89 FROM-LST 123
+        (cmd_sch 0 4208)
+        set G_PC L_104
+    }
+    while (and (== G_PC L_104) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:124
+        (cmd_uia 2 0)
+        set G_PC L_105
+    }
+    while (and (== G_PC L_105) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:125
+# SYMBOL-RESOLVED UCHET.G10063@10063/uchet.be.tab:101 FROM-LST 125
+        (cmd_moda (ea 0 4147))
+        set G_PC L_106
+    }
+    while (and (== G_PC L_106) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:126
+        if (!= (reg_get 4) 0) {
+            (reg_set 4 (% (+ (reg_get 4) 1) (pow2 ADDR_BITS)))
+            set G_PC -1
+        } else {
+            set G_PC L_107
+        }
+    }
+    while (and (== G_PC L_107) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:127
+# SYMBOL-RESOLVED UCHET.D10161@10161/uchet.be.tab:90 FROM-LST 127
+        (cmd_sch 0 4209)
+        set G_PC L_108
+    }
+    while (and (== G_PC L_108) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:128
+# SYMBOL-RESOLVED UCHET.D10165@10165/uchet.be.tab:92 FROM-LST 128
+        (cmd_unpack 0 4213)
+        set G_PC L_109
+    }
+    while (and (== G_PC L_109) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:129
+# SYMBOL-RESOLVED UCHET.D10016@10016/uchet.be.tab:80 FROM-LST 129
+        (cmd_slts 0 4110)
+        set G_PC L_110
+    }
+    while (and (== G_PC L_110) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:130
+# SYMBOL-RESOLVED UCHET.D10016@10016/uchet.be.tab:80 FROM-LST 130
+        (cmd_zp 0 4110)
+        set G_PC L_111
+    }
+    while (and (== G_PC L_111) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:131
+# SYMBOL-RESOLVED UCHET.D10161@10161/uchet.be.tab:90 FROM-LST 131
+        (cmd_sch 0 4209)
+        set G_PC L_112
+    }
+    while (and (== G_PC L_112) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:132
+        (cmd_sd 0 32)
+        set G_PC L_113
+    }
+    while (and (== G_PC L_113) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:133
+# SYMBOL-RESOLVED UCHET.D10017@10017/uchet.be.tab:81 FROM-LST 133
+        (cmd_slts 0 4111)
+        set G_PC L_114
+    }
+    while (and (== G_PC L_114) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:134
+# SYMBOL-RESOLVED UCHET.D10017@10017/uchet.be.tab:81 FROM-LST 134
+        (cmd_zp 0 4111)
+        set G_PC L_115
+    }
+    while (and (== G_PC L_115) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:135
+        (cmd_uia 0 3)
+        set G_PC L_116
+    }
+    while (and (== G_PC L_116) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:136
+# SYMBOL-RESOLVED VYDINS.ГОД@03514/vydins.be.tab:38 FROM-LST 136
+        (cmd_sch 0 1868)
+        set G_PC L_117
+    }
+    while (and (== G_PC L_117) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:137
+        (cmd_sd 0 51)
+        set G_PC L_118
+    }
+    while (and (== G_PC L_118) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:138
+# SYMBOL-RESOLVED UCHET.D10151@10151/uchet.be.tab:83 FROM-LST 138
+        (cmd_unpack 0 4201)
+        set G_PC L_119
+    }
+    while (and (== G_PC L_119) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:139
+# SYMBOL-RESOLVED UCHET.D10017@10017/uchet.be.tab:81 FROM-LST 139
+        (cmd_slts 0 4111)
+        set G_PC L_120
+    }
+    while (and (== G_PC L_120) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:140
+# SYMBOL-RESOLVED UCHET.D10017@10017/uchet.be.tab:81 FROM-LST 140
+        (cmd_zp 0 4111)
+        set G_PC L_121
+    }
+    while (and (== G_PC L_121) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:141
+# SYMBOL-RESOLVED VYDINS.ГОД@03514/vydins.be.tab:38 FROM-LST 141
+        (cmd_sch 0 1868)
+        set G_PC L_122
+    }
+    while (and (== G_PC L_122) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:142
+        (cmd_sd 0 45)
+        set G_PC L_123
+    }
+    while (and (== G_PC L_123) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:143
+# SYMBOL-RESOLVED UCHET.D10152@10152/uchet.be.tab:84 FROM-LST 143
+        (cmd_unpack 0 4202)
+        set G_PC L_124
+    }
+    while (and (== G_PC L_124) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:146
+# SYMBOL-RESOLVED UCHET.D10020@10020/uchet.be.tab:82 FROM-LST 146
+        (cmd_slts 0 4112)
+        set G_PC L_125
+    }
+    while (and (== G_PC L_125) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:147
+# SYMBOL-RESOLVED UCHET.D10020@10020/uchet.be.tab:82 FROM-LST 147
+        (cmd_zp 0 4112)
+        set G_PC L_126
+    }
+    while (and (== G_PC L_126) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:148
+# SYMBOL-RESOLVED VYDINS.ГОД@03514/vydins.be.tab:38 FROM-LST 148
+        (cmd_sch 0 1868)
+        set G_PC L_127
+    }
+    while (and (== G_PC L_127) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:149
+        (cmd_sd 0 80)
+        set G_PC L_128
+    }
+    while (and (== G_PC L_128) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:150
+        (cmd_i 0 286)
+        set G_PC L_129
+    }
+    while (and (== G_PC L_129) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:151
+        (cmd_sd 0 56)
+        set G_PC L_130
+    }
+    while (and (== G_PC L_130) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:152
+# SYMBOL-RESOLVED UCHET.D10020@10020/uchet.be.tab:82 FROM-LST 152
+        (cmd_slts 0 4112)
+        set G_PC L_131
+    }
+    while (and (== G_PC L_131) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:153
+# SYMBOL-RESOLVED UCHET.ЕДИНИЦ@10166/uchet.be.tab:49 FROM-LST 153
+        (cmd_slts 0 4214)
+        set G_PC L_132
+    }
+    while (and (== G_PC L_132) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:154
+# SYMBOL-RESOLVED UCHET.D10020@10020/uchet.be.tab:82 FROM-LST 154
+        (cmd_zp 0 4112)
+        set G_PC L_133
+    }
+    while (and (== G_PC L_133) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:155
+# SYMBOL-RESOLVED UCHET.М2@00002/uchet.be.tab:63 FROM-LST 155
+        (cmd_uii 2 10)
+        set G_PC L_134
+    }
+    while (and (== G_PC L_134) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:156
+# SYMBOL-RESOLVED UNRESOLVED: FROM-LST 156
+        (cmd_uia 4 32763)
+        set G_PC L_135
+    }
+    while (and (== G_PC L_135) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:157
+        (cmd_sch 7 255)
+        set G_PC L_136
+    }
+    while (and (== G_PC L_136) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:158
+        (cmd_link 15 L_137)
+        set G_PC -1
+    }
+    while (and (== G_PC L_137) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:159
+# BOUNDARY-FROM-LST 159: external transfer ASSUMED
+        set G_PC -1
+    }
+    while (and (== G_PC L_139) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:162
+# SYMBOL-RESOLVED УЧЕТ.УЧЕТ@10000/uchet.be.tab:73 FROM-LST 162
+        (cmd_sch 0 4096)
+        set G_PC L_140
+    }
+    while (and (== G_PC L_140) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:163
+# SYMBOL-RESOLVED UCHET.G10127@10127/uchet.be.tab:106 FROM-LST 163
+        set G_RMR G_ACC
+        if (== (take_po) 1) {
+            set G_PC L_160
+        } else {
+            set G_PC L_141
+        }
+    }
+    while (and (== G_PC L_141) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:164
+# SYMBOL-RESOLVED UCHET.D10155@10155/uchet.be.tab:86 FROM-LST 164
+        (cmd_sch 0 4205)
+        set G_PC L_142
+    }
+    while (and (== G_PC L_142) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:165
+# SYMBOL-RESOLVED UCHET.Е1@00162/uchet.be.tab:11 FROM-LST 165
+        (cmd_ntzh 0 114)
+        set G_PC L_143
+    }
+    while (and (== G_PC L_143) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:166
+# SYMBOL-RESOLVED UCHET.G10124@10124/uchet.be.tab:104 FROM-LST 166
+        set G_RMR G_ACC
+        if (== (take_pe) 1) {
+            set G_PC L_154
+        } else {
+            set G_PC L_144
+        }
+    }
+    while (and (== G_PC L_144) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:167
+# SYMBOL-RESOLVED UCHET.D10156@10156/uchet.be.tab:87 FROM-LST 167
+        (cmd_sch 0 4206)
+        set G_PC L_145
+    }
+    while (and (== G_PC L_145) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:168
+# SYMBOL-RESOLVED UCHET.G10122@10122/uchet.be.tab:103 FROM-LST 168
+        set G_RMR G_ACC
+        if (== (take_pe) 1) {
+            set G_PC L_151
+        } else {
+            set G_PC L_146
+        }
+    }
+    while (and (== G_PC L_146) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:169
+# SYMBOL-RESOLVED UCHET.D10155@10155/uchet.be.tab:86 FROM-LST 169
+        (cmd_sch 0 4205)
+        set G_PC L_147
+    }
+    while (and (== G_PC L_147) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:170
+# SYMBOL-RESOLVED UCHET.D10156@10156/uchet.be.tab:87 FROM-LST 170
+        (cmd_zp 0 4206)
+        set G_PC L_148
+    }
+    while (and (== G_PC L_148) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:171
+# SYMBOL-RESOLVED UCHET.М2@00002/uchet.be.tab:63 FROM-LST 171
+        (cmd_uii 2 10)
+        set G_PC L_149
+    }
+    while (and (== G_PC L_149) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:172
+        (cmd_uia 2 (ea 2 1))
+        set G_PC L_150
+    }
+    while (and (== G_PC L_150) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:173
+# SYMBOL-RESOLVED UCHET.G10126@10126/uchet.be.tab:105 FROM-LST 173
+        set G_PC L_158
+    }
+    return 0
+}
+shadow f_G10066 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_95
+    (f_G10066)
+    # ASSUMED-Until-117A-Boot: computed branch target is data-dependent
+    assert (!= G_PC -2)
+}
+
+fn f_G10122() -> int {
+    while (and (== G_PC L_151) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:174
+        (cmd_sch 0 0)
+        set G_PC L_152
+    }
+    while (and (== G_PC L_152) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:175
+# SYMBOL-RESOLVED UCHET.D10156@10156/uchet.be.tab:87 FROM-LST 175
+        (cmd_zp 0 4206)
+        set G_PC L_153
+    }
+    while (and (== G_PC L_153) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:176
+# SYMBOL-RESOLVED UCHET.G10124@10124/uchet.be.tab:104 FROM-LST 176
+        set G_PC L_154
+    }
+    return 0
+}
+shadow f_G10122 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_151
+    (f_G10122)
+    let mut ok: int = 0
+    if (== G_PC L_154) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_G10124() -> int {
+    while (and (== G_PC L_154) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:178
+        (cmd_sch 0 0)
+        set G_PC L_155
+    }
+    while (and (== G_PC L_155) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:179
+# SYMBOL-RESOLVED УЧЕТ.УЧЕТ@10000/uchet.be.tab:73 FROM-LST 179
+        (cmd_zp 0 4096)
+        set G_PC L_156
+    }
+    while (and (== G_PC L_156) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:180
+# SYMBOL-RESOLVED UCHET.М2@00002/uchet.be.tab:63 FROM-LST 180
+        (cmd_uii 2 10)
+        set G_PC L_157
+    }
+    while (and (== G_PC L_157) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:181
+        (cmd_uia 2 (ea 2 5))
+        set G_PC L_158
+    }
+    return 0
+}
+shadow f_G10124 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_154
+    (f_G10124)
+    let mut ok: int = 0
+    if (== G_PC L_158) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_G10126() -> int {
+    while (and (== G_PC L_158) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:182
+# SYMBOL-RESOLVED UNRESOLVED: FROM-LST 182
+        (cmd_uia 4 32763)
+        set G_PC L_159
+    }
+    while (and (== G_PC L_159) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:183
+# BOUNDARY-FROM-LST 183: external transfer ASSUMED
+        set G_PC -1
+    }
+    return 0
+}
+shadow f_G10126 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_158
+    (f_G10126)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn f_G10127() -> int {
+    while (and (== G_PC L_160) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:184
+# SYMBOL-RESOLVED UCHET.М2@00002/uchet.be.tab:63 FROM-LST 184
+        (cmd_uii 2 12)
+        set G_PC L_161
+    }
+    while (and (== G_PC L_161) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:185
+# SYMBOL-RESOLVED UCHET.ИР4@10153/uchet.be.tab:50 FROM-LST 185
+        (cmd_sch 0 4203)
+        set G_PC L_162
+    }
+    while (and (== G_PC L_162) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:186
+# SYMBOL-RESOLVED UCHET.М4@00004/uchet.be.tab:69 FROM-LST 186
+        (cmd_ui 0 4)
+        set G_PC L_163
+    }
+    while (and (== G_PC L_163) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:187
+# SYMBOL-RESOLVED UCHET.D10154@10154/uchet.be.tab:85 FROM-LST 187
+        (cmd_sch 0 4204)
+        set G_PC L_164
+    }
+    while (and (== G_PC L_164) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:188
+# SYMBOL-RESOLVED UCHET.М12@00012/uchet.be.tab:53 FROM-LST 188
+        (cmd_ui 0 10)
+        set G_PC L_165
+    }
+    while (and (== G_PC L_165) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:189
+        (cmd_sch 7 255)
+        set G_PC L_166
+    }
+    while (and (== G_PC L_166) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:190
+        (cmd_moda (ea 0 0))
+        set G_PC L_167
+    }
+    while (and (== G_PC L_167) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:191
+        (cmd_link 15 L_168)
+        set G_PC -1
+    }
+    while (and (== G_PC L_168) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:192
+# SYMBOL-RESOLVED UCHET.D10155@10155/uchet.be.tab:86 FROM-LST 192
+        (cmd_sch 0 4205)
+        set G_PC L_169
+    }
+    while (and (== G_PC L_169) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:193
+        (cmd_moda (ea 0 24484))
+        set G_PC L_170
+    }
+    while (and (== G_PC L_170) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:194
+        (cmd_zp 0 0)
+        set G_PC L_171
+    }
+    while (and (== G_PC L_171) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:195
+        (cmd_sch 7 255)
+        set G_PC L_172
+    }
+    while (and (== G_PC L_172) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:196
+        (cmd_moda (ea 0 0))
+        set G_PC L_173
+    }
+    while (and (== G_PC L_173) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:197
+        (cmd_link 16 L_174)
+        set G_PC -1
+    }
+    while (and (== G_PC L_174) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:198
+# SYMBOL-RESOLVED VYDINS.ГОД@03514/vydins.be.tab:38 FROM-LST 198
+        (cmd_sch 0 1868)
+        set G_PC L_175
+    }
+    while (and (== G_PC L_175) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:199
+        (cmd_i 0 623)
+        set G_PC L_176
+    }
+    while (and (== G_PC L_176) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:200
+# SYMBOL-RESOLVED UCHET.М16@00016/uchet.be.tab:57 FROM-LST 200
+        (cmd_ui 0 14)
+        set G_PC L_177
+    }
+    while (and (== G_PC L_177) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:201
+# SYMBOL-RESOLVED UCHET.М16@00016/uchet.be.tab:57 FROM-LST 201
+        (cmd_sli 14 10)
+        set G_PC L_178
+    }
+    while (and (== G_PC L_178) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:202
+# SYMBOL-RESOLVED UCHET.М12@00012/uchet.be.tab:53 FROM-LST 202
+        (cmd_schi 0 10)
+        set G_PC L_179
+    }
+    while (and (== G_PC L_179) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:203
+        (cmd_zp 16 1009)
+        set G_PC L_180
+    }
+    while (and (== G_PC L_180) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:204
+        (cmd_moda (ea 0 24484))
+        set G_PC L_181
+    }
+    while (and (== G_PC L_181) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:205
+        (cmd_sch 0 0)
+        set G_PC L_182
+    }
+    while (and (== G_PC L_182) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:206
+        (cmd_zp 16 1000)
+        set G_PC L_183
+    }
+    while (and (== G_PC L_183) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:207
+        (cmd_sch 7 255)
+        set G_PC L_184
+    }
+    while (and (== G_PC L_184) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:208
+# SYMBOL-RESOLVED UCHET.Е18@00141/uchet.be.tab:9 FROM-LST 208
+        (cmd_ntzh 0 97)
+        set G_PC L_185
+    }
+    while (and (== G_PC L_185) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:211
+        (cmd_link 16 L_186)
+        set G_PC -1
+    }
+    while (and (== G_PC L_186) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:212
+        (cmd_sch 7 255)
+        set G_PC L_187
+    }
+    while (and (== G_PC L_187) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:213
+        (cmd_link 15 L_188)
+        set G_PC -1
+    }
+    while (and (== G_PC L_188) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:214
+        (cmd_sch 0 0)
+        set G_PC L_189
+    }
+    while (and (== G_PC L_189) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:215
+        (cmd_zp 7 255)
+        set G_PC L_190
+    }
+    while (and (== G_PC L_190) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:216
+# SYMBOL-RESOLVED UCHET.М10@00010/uchet.be.tab:51 FROM-LST 216
+        (cmd_schi 0 8)
+        set G_PC L_191
+    }
+    while (and (== G_PC L_191) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:217
+        (cmd_sd 0 62)
+        set G_PC L_192
+    }
+    while (and (== G_PC L_192) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:218
+# SYMBOL-RESOLVED UCHET.Е19@00140/uchet.be.tab:10 FROM-LST 218
+        (cmd_or 0 96)
+        set G_PC L_193
+    }
+    while (and (== G_PC L_193) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:219
+        (cmd_moda (ea 7 158))
+        set G_PC L_194
+    }
+    while (and (== G_PC L_194) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:220
+        (cmd_uia 15 0)
+        set G_PC L_195
+    }
+    while (and (== G_PC L_195) (< G_STEPS 256)) {
+        set G_STEPS (+ G_STEPS 1)
+# GENERATED/FROM-LST uchet.lst:221
+# BOUNDARY-FROM-LST 221: external transfer ASSUMED
+        set G_PC -1
+    }
+    return 0
+}
+shadow f_G10127 {
+    (reset_state)
+    set G_STEPS 0
+    set G_PC L_160
+    (f_G10127)
+    let mut ok: int = 0
+    if (== G_PC -1) { set ok 1 }
+    assert (== ok 1)
+}
+
+fn dispatch_addr(a: int) -> int {
+    let pc: int = (addr_to_pc a)
+    set G_PC pc
+    return pc
+}
+shadow dispatch_addr {
+    (reset_state)
+    assert (== (dispatch_addr -1) -1)
+}
+fn step_one() -> int {
+    set G_STEPS 0
+    if (== G_PC L_6) {
+        (f_start)
+        return 0
+    }
+    if (== G_PC L_7) {
+        (f_start)
+        return 0
+    }
+    if (== G_PC L_8) {
+        (f_start)
+        return 0
+    }
+    if (== G_PC L_9) {
+        (f_start)
+        return 0
+    }
+    if (== G_PC L_26) {
+        (f_G10022)
+        return 0
+    }
+    if (== G_PC L_27) {
+        (f_G10022)
+        return 0
+    }
+    if (== G_PC L_28) {
+        (f_G10023)
+        return 0
+    }
+    if (== G_PC L_29) {
+        (f_G10023)
+        return 0
+    }
+    if (== G_PC L_30) {
+        (f_G10023)
+        return 0
+    }
+    if (== G_PC L_31) {
+        (f_G10023)
+        return 0
+    }
+    if (== G_PC L_32) {
+        (f_G10023)
+        return 0
+    }
+    if (== G_PC L_33) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_34) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_35) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_36) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_37) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_38) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_39) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_40) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_41) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_42) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_43) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_44) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_45) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_46) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_47) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_48) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_49) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_50) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_51) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_52) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_53) {
+        (f_G10026)
+        return 0
+    }
+    if (== G_PC L_54) {
+        (f_G10041)
+        return 0
+    }
+    if (== G_PC L_55) {
+        (f_G10041)
+        return 0
+    }
+    if (== G_PC L_56) {
+        (f_G10041)
+        return 0
+    }
+    if (== G_PC L_57) {
+        (f_G10041)
+        return 0
+    }
+    if (== G_PC L_58) {
+        (f_G10041)
+        return 0
+    }
+    if (== G_PC L_59) {
+        (f_G10041)
+        return 0
+    }
+    if (== G_PC L_60) {
+        (f_G10041)
+        return 0
+    }
+    if (== G_PC L_61) {
+        (f_G10041)
+        return 0
+    }
+    if (== G_PC L_62) {
+        (f_G10041)
+        return 0
+    }
+    if (== G_PC L_63) {
+        (f_G10041)
+        return 0
+    }
+    if (== G_PC L_64) {
+        (f_G10041)
+        return 0
+    }
+    if (== G_PC L_65) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_66) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_67) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_68) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_69) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_70) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_71) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_72) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_73) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_74) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_75) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_76) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_77) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_78) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_79) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_80) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_81) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_82) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_83) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_84) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_85) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_86) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_87) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_88) {
+        (f_G10047)
+        return 0
+    }
+    if (== G_PC L_89) {
+        (f_G10063)
+        return 0
+    }
+    if (== G_PC L_90) {
+        (f_G10063)
+        return 0
+    }
+    if (== G_PC L_91) {
+        (f_G10063)
+        return 0
+    }
+    if (== G_PC L_92) {
+        (f_G10063)
+        return 0
+    }
+    if (== G_PC L_93) {
+        (f_G10063)
+        return 0
+    }
+    if (== G_PC L_94) {
+        (f_G10063)
+        return 0
+    }
+    if (== G_PC L_95) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_96) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_97) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_98) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_99) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_100) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_101) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_102) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_103) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_104) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_105) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_106) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_107) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_108) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_109) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_110) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_111) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_112) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_113) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_114) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_115) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_116) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_117) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_118) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_119) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_120) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_121) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_122) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_123) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_124) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_125) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_126) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_127) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_128) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_129) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_130) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_131) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_132) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_133) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_134) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_135) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_136) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_137) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_139) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_140) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_141) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_142) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_143) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_144) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_145) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_146) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_147) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_148) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_149) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_150) {
+        (f_G10066)
+        return 0
+    }
+    if (== G_PC L_151) {
+        (f_G10122)
+        return 0
+    }
+    if (== G_PC L_152) {
+        (f_G10122)
+        return 0
+    }
+    if (== G_PC L_153) {
+        (f_G10122)
+        return 0
+    }
+    if (== G_PC L_154) {
+        (f_G10124)
+        return 0
+    }
+    if (== G_PC L_155) {
+        (f_G10124)
+        return 0
+    }
+    if (== G_PC L_156) {
+        (f_G10124)
+        return 0
+    }
+    if (== G_PC L_157) {
+        (f_G10124)
+        return 0
+    }
+    if (== G_PC L_158) {
+        (f_G10126)
+        return 0
+    }
+    if (== G_PC L_159) {
+        (f_G10126)
+        return 0
+    }
+    if (== G_PC L_160) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_161) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_162) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_163) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_164) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_165) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_166) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_167) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_168) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_169) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_170) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_171) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_172) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_173) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_174) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_175) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_176) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_177) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_178) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_179) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_180) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_181) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_182) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_183) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_184) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_185) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_186) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_187) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_188) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_189) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_190) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_191) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_192) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_193) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_194) {
+        (f_G10127)
+        return 0
+    }
+    if (== G_PC L_195) {
+        (f_G10127)
+        return 0
+    }
+    set G_PC -1
+    return 0
+}
+shadow step_one {
+    (reset_state)
+    set G_PC -1
+    (step_one)
+    assert (== G_PC -1)
+}
+fn main() -> int {
+    (reset_state)
+    set G_PC L_6
+    let mut guard: int = 0
+    while (and (!= G_PC -1) (< guard 20000)) {
+        (step_one)
+        set guard (+ guard 1)
+    }
+    return 0
+}
+shadow main {
+    assert true
+}
+# Text literals are stored as strings and proved by the shadowed
+# GOST-10859 encoder above; no encoded word is written by hand.

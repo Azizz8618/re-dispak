@@ -1,0 +1,82 @@
+# kanal.nano - semantic translation of КАНАЛ; not a byte emitter.
+# SHA be/tab/lst: tests/results/semantic-planning/REPORT.md.
+# MAP .be:245-260 А64; :267-284 А65; :297-312 А67; :494-507 А72;
+# :2400 П'777777' text. Real comments COMMENT-SOURCE, rest FROM-LST.
+# Exact *, /, % on 48-bit words. No W_XXXX, no emit_word.
+# be.tab: E1 00162(8)=114 :99; E48 00103(8)=67 :132 (addresses).
+let E1: int = 1                     # bit 1, kanal.be:558
+let E24_P1: int = 16777215          # bits 24-1, kanal.be:268
+let E48: int = 140737488355328      # 2^47, bit 48, kanal.be:302
+let E16: int = 32768                # bit 16, kanal.be:283
+let WRAP: int = 281474976710656     # 2^48, exact left shift modulo
+let TEXT: string = "7 7 7 7 7 7"    # kanal.be:2400 П'777777'; FROM-LST
+# GENERATED/FROM-LST: GOST byte of one ASCII token.
+fn tok(t: string) -> int {
+    if (== t "_") { return 0 }
+    if (== t "7") { return 7 }
+    assert (== t "UNKNOWN")
+    return 0
+}
+shadow tok { assert (== (tok "7") 7) }
+# GENERATED/FROM-LST: six GOST bytes -> one 48-bit word, *256 only.
+fn enc6(a: string, b: string, c: string,
+        d: string, e: string, f: string) -> int {
+    let mut w: int = 0
+    set w (+ (* w 256) (tok a))
+    set w (+ (* w 256) (tok b))
+    set w (+ (* w 256) (tok c))
+    set w (+ (* w 256) (tok d))
+    set w (+ (* w 256) (tok e))
+    set w (+ (* w 256) (tok f))
+    return w
+}
+shadow enc6 { assert (== (enc6 "7" "7" "7" "7" "7" "7") 7726764066567) }
+# COMMENT-SOURCE kanal.be:249-255 «сдвиг влево на 24; сохранить в МАСГЛ»
+fn set_master(old: int, arg: int) -> int {
+    let keep: int = (% old 16777216)
+    let add: int = (% (* (% arg 16777216) 16777216) WRAP)
+    return (+ keep add)
+}
+shadow set_master { assert (== (set_master 5 7) 117440517) }
+# COMMENT-SOURCE kanal.be:267-283 «выделить младшие биты, сдвиг, добавить Е16»
+fn give_events(old: int) -> int {
+    let low: int = (% old 16777216)
+    return (+ (* low 16777216) E16)
+}
+shadow give_events { assert (== (give_events 3) 50364416) }
+# COMMENT-SOURCE kanal.be:302-311 «если бит 48 – установить, иначе сбросить»
+fn declare_event(old: int, arg: int) -> int {
+    let mask: int = (% arg 16777216)
+    if (== (% (/ arg 140737488355328) 2) 1) {
+        return (+ old mask)
+    }
+    return (- old mask)
+}
+shadow declare_event {
+    assert (== (declare_event 0 (+ 3 E48)) 3)
+    assert (== (declare_event 3 2) 1)
+}
+# COMMENT-SOURCE kanal.be:494-498 «проверить бит подчиненной; сбросить»
+fn clear_child(ospod: int, mask: int) -> int {
+    if (== (% (/ ospod mask) 2) 0) { return ospod }
+    return (- ospod mask)
+}
+shadow clear_child { assert (== (clear_child 5 1) 4) }
+# COMMENT-SOURCE kanal.be:505-507 «установить бит в ШКОК»
+fn mark_closed(shkok: int, mask: int) -> int { return (+ shkok mask) }
+shadow mark_closed { assert (== (mark_closed 0 1) 1) }
+pub fn kanal_run() -> int {
+    assert (== (set_master 5 7) 117440517)
+    assert (== (give_events 3) 50364416)
+    assert (== (declare_event 0 (+ 3 E48)) 3)
+    assert (== (clear_child 5 1) 4)
+    assert (== (mark_closed 0 1) 1)
+    assert (== (enc6 "7" "7" "7" "7" "7" "7") 7726764066567)
+    return 7
+}
+shadow kanal_run { assert (== (kanal_run) 7) }
+fn main() -> int {
+    assert (== (kanal_run) 7)
+    return 0
+}
+shadow main { assert true }

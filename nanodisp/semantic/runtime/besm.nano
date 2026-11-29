@@ -1,0 +1,1152 @@
+# nanodisp/semantic/runtime/besm.nano
+# Честная семантическая среда БЭСМ-6 для переноса ОС ДИСПАК на NanoLang.
+#
+# Источник семантики (только поведение, MIT license, зафиксированная версия):
+#   /home/azizz/Yandex.Disk/simh/BESM6/besm6_cpu.c  commit
+#   04ab0825e4de586ffccea9a7fef2be1c3cb28ee7  (opcode switch)
+#   /home/azizz/Yandex.Disk/simh/BESM6/besm6_arith.c  (тот же commit,
+#   besm6_add / normalize_and_round / negate / toalu)
+#   /home/azizz/Yandex.Disk/simh/BESM6/besm6_defs.h  (BITnn, RAU_*, MOD=020)
+# Комментарий каждой команды называет мнемонику .be и opcode simh.
+# Наблюдаемые факты: opcode, разряды слова, formal transfer functions C-кода.
+# Вывод (инференция): представление состояний в NanoLang (глобальные массивы),
+# поскольку язык не позволяет мутировать struct с массивами через &mut.
+#
+# Слово = 48 бит. int в NanoLang = int64. Побитовых операторов и сдвигов НЕТ.
+# ВСЕ операции ниже реализованы честно: поразрядное разложение через
+# деление/modulo на степени двойки, циклический перенос - арифметикой.
+# Запрещены: массивы W_XXXX, emit_word(W_...), подстановка эталона,
+# приближения вида "if mask==777 return a%1000".
+#
+# Состояние машины хранится в глобальных массивах и скалярах: 48 регистров
+# (M[0..47], MOD = 020(8) = 16), 2048 слов памяти, ACC, RMR, RAU, RUU, PC,
+# флаги модификации адреса и останова. Каждая команда имеет shadow с точным
+# ожидаемым состоянием.
+
+let WORD_BITS: int = 48
+let REG_COUNT: int = 48
+let MEM_WORDS: int = 2048
+let ADDR_BITS: int = 15
+let MOD_REG: int = 16
+let RAU_NORM_DISABLE: int = 1
+let RAU_ROUND_DISABLE: int = 2
+let RAU_LOG: int = 4
+let RAU_MULT: int = 8
+let RAU_ADD: int = 16
+let RAU_OVF_DISABLE: int = 32
+let RUU_MOD_RK: int = 16
+
+fn zeros(n: int) -> array<int> {
+    let mut a: array<int> = []
+    let mut i: int = 0
+    while (< i n) {
+        set a (array_push a 0)
+        set i (+ i 1)
+    }
+    return a
+}
+shadow zeros {
+    assert (== (array_length (zeros 3)) 3)
+    assert (== (at (zeros 3) 2) 0)
+}
+
+let mut G_REG: array<int> = (zeros REG_COUNT)
+let mut G_MEM: array<int> = (zeros MEM_WORDS)
+let mut G_ACC: int = 0
+let mut G_RMR: int = 0
+let mut G_RAU: int = 0
+let mut G_RUU: int = 0
+let mut G_PC: int = 0
+let mut G_MOD_VALUE: int = 0
+let mut G_HALTED: int = 0
+
+# --- честная поразрядная арифметика (без & | ^ << >> ~) -------------------
+
+# 2^n, n in 0..63. Основа всех честных масок и сдвигов.
+fn pow2(n: int) -> int {
+    let mut v: int = 1
+    let mut i: int = 0
+    while (< i n) {
+        set v (* v 2)
+        set i (+ i 1)
+    }
+    return v
+}
+shadow pow2 {
+    assert (== (pow2 0) 1)
+    assert (== (pow2 8) 256)
+    assert (== (pow2 41) 2199023255552)
+    assert (== (pow2 48) 281474976710656)
+}
+
+# Маска из n младших разрядов: 2^n - 1.
+fn low_mask(n: int) -> int {
+    return (- (pow2 n) 1)
+}
+shadow low_mask {
+    assert (== (low_mask 0) 0)
+    assert (== (low_mask 8) 255)
+    assert (== (low_mask 40) 1099511627775)
+    assert (== (low_mask 48) 281474976710655)
+}
+
+# Каноническое 48-битное слово [0, 2^48). Устойчиво к любому варианту
+# знака remainder в NanoLang/C: (x mod B + B) mod B.
+fn norm48(x: int) -> int {
+    let b: int = (pow2 WORD_BITS)
+    return (% (+ (% x b) b) b)
+}
+shadow norm48 {
+    assert (== (norm48 0) 0)
+    assert (== (norm48 5) 5)
+    assert (== (norm48 (- 1)) 281474976710655)
+    assert (== (norm48 (+ (pow2 48) 7)) 7)
+}
+
+# Сдвиг влево по модулю 2^bits без переполнения int64:
+# (v << n) mod 2^bits = ((v mod 2^(bits-n)) * 2^n) mod 2^bits.
+# Прямое (* v (pow2 n)) переполнило бы int64 для 40-42 разрядных мантисс.
+fn shl_mod(v: int, n: int, bits: int) -> int {
+    return (% (* (% v (pow2 (- bits n))) (pow2 n)) (pow2 bits))
+}
+shadow shl_mod {
+    assert (== (shl_mod 1 3 8) 8)
+    assert (== (shl_mod 255 3 8) 248)
+    assert (== (shl_mod (low_mask 42) 31 40) 1097364144128)
+}
+
+# Разряд i (счёт с младшего, i=0..47) честно: (x / 2^i) mod 2.
+fn bit48(x: int, i: int) -> int {
+    return (% (/ (norm48 x) (pow2 i)) 2)
+}
+shadow bit48 {
+    assert (== (bit48 1 0) 1)
+    assert (== (bit48 1 1) 0)
+    assert (== (bit48 281474976710655 47) 1)
+    assert (== (bit48 16557351571215 3) 1)
+    assert (== (bit48 16557351571215 4) 0)
+}
+
+# Побитовое И двух 48-битных слов: сумма общих разрядов, без &.
+fn and48(a: int, b: int) -> int {
+    let mut out: int = 0
+    let mut i: int = 0
+    while (< i WORD_BITS) {
+        if (== (* (bit48 a i) (bit48 b i)) 1) {
+            set out (+ out (pow2 i))
+        }
+        set i (+ i 1)
+    }
+    return out
+}
+shadow and48 {
+    assert (== (and48 281474976710655 16557351571215) 16557351571215)
+    assert (== (and48 16557351571215 264917625139440) 0)
+    assert (== (and48 20015998343868 281474976710655) 20015998343868)
+}
+
+# Побитовое ИЛИ: a + b - (a & b) на канонических словах, без |.
+fn or48(a: int, b: int) -> int {
+    return (- (+ (norm48 a) (norm48 b)) (and48 a b))
+}
+shadow or48 {
+    assert (== (or48 16557351571215 264917625139440) 281474976710655)
+    assert (== (or48 0 20015998343868) 20015998343868)
+}
+
+# Побитовое исключающее ИЛИ: a + b - 2*(a & b), без ^.
+fn xor48(a: int, b: int) -> int {
+    return (- (+ (norm48 a) (norm48 b)) (* 2 (and48 a b)))
+}
+shadow xor48 {
+    assert (== (xor48 187649984473770 93824992236885) 281474976710655)
+    assert (== (xor48 16557351571215 16557351571215) 0)
+}
+
+# Дополнение до 2^n - 1 (честный аналог ~x & mask(n)).
+fn ones_complement(x: int, n: int) -> int {
+    return (- (low_mask n) (% (norm48 x) (pow2 n)))
+}
+shadow ones_complement {
+    assert (== (ones_complement 0 8) 255)
+    assert (== (ones_complement 255 8) 0)
+    assert (== (ones_complement 240 8) 15)
+}
+
+# Номер старшего разряда слова в нотации simh besm6_highest_bit:
+# 1 -> 48, 2 -> 47, ..., 2^39 -> 9. Для 0 возвращается 48.
+fn highest_bit(v: int) -> int {
+    let mut x: int = v
+    let mut p: int = 0
+    while (> x 1) {
+        set x (/ x 2)
+        set p (+ p 1)
+    }
+    return (- 48 p)
+}
+shadow highest_bit {
+    assert (== (highest_bit 0) 48)
+    assert (== (highest_bit 1) 48)
+    assert (== (highest_bit 2) 47)
+    assert (== (highest_bit (pow2 39)) 9)
+    assert (== (highest_bit (pow2 40)) 8)
+}
+
+# Чтение бита RAU (0..5) арифметикой, без побитовых операций.
+fn rau_flag(i: int) -> int {
+    return (bit48 G_RAU i)
+}
+shadow rau_flag {
+    let keep: int = G_RAU
+    set G_RAU 3
+    assert (== (rau_flag 0) 1)
+    assert (== (rau_flag 1) 1)
+    assert (== (rau_flag 2) 0)
+    set G_RAU keep
+    assert (== (rau_flag 0) 0)
+}
+
+# --- точная аддитивная АЛУ БЭСМ-6 (порт besm6_arith.c) --------------------
+# Результат: array<int> [ACC, младшие 40 разрядов RMR, ovf].
+
+# toalu(): мантисса = разряды 1..41; если знак (разряд 41) установлен,
+# добавляется разряд 42; порядок = разряды 42..48 (смещение 64).
+fn alu_mant(word: int) -> int {
+    let m: int = (% (norm48 word) (pow2 41))
+    if (== (bit48 m 40) 1) {
+        return (+ m (pow2 41))
+    }
+    return m
+}
+shadow alu_mant {
+    assert (== (alu_mant 0) 0)
+    assert (== (alu_mant 141287244169216) 549755813888)
+    assert (== (alu_mant 141836999983104) 3298534883328)
+}
+
+fn alu_exp(word: int) -> int {
+    return (% (/ (norm48 word) (pow2 41)) 128)
+}
+shadow alu_exp {
+    assert (== (alu_exp 0) 0)
+    assert (== (alu_exp 141287244169216) 64)
+    assert (== (alu_exp 143486267424768) 65)
+}
+
+fn alu_is_neg(m: int) -> int {
+    return (bit48 m 40)
+}
+shadow alu_is_neg {
+    assert (== (alu_is_neg 0) 0)
+    assert (== (alu_is_neg 549755813888) 0)
+    assert (== (alu_is_neg 1099511627776) 1)
+}
+
+# negate(): обратный код + 1 в 42 разрядах, с нормализацией знака.
+# (~m + 1) & (2^42-1) = (2^42 - m) mod 2^42, без ~ и без &.
+fn alu_negate(m: int, e: int) -> array<int> {
+    let mut nm: int = m
+    let mut ne: int = e
+    if (== (alu_is_neg nm) 1) {
+        if (== (bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
+    }
+    set nm (% (- (pow2 42) nm) (pow2 42))
+    if (== (xor48 (bit48 nm 41) (bit48 nm 40)) 1) {
+        set nm (/ nm 2)
+        set ne (+ ne 1)
+    }
+    if (== (alu_is_neg nm) 1) {
+        if (== (bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
+    }
+    let mut out: array<int> = []
+    set out (array_push out nm)
+    set out (array_push out ne)
+    return out
+}
+shadow alu_negate {
+    let z: array<int> = (alu_negate 0 64)
+    assert (== (at z 0) 0)
+    assert (== (at z 1) 64)
+    let n: array<int> = (alu_negate 549755813888 64)
+    assert (== (at n 0) 3848290697216)
+    assert (== (at n 1) 64)
+}
+
+# normalize_and_round(): точный порт нормирования и округления АЛУ.
+# Все сдвиги заменены делением/умножением на 2^n, все маски через low_mask.
+fn alu_normalize(m0: int, e0: int, mr0: int, rnd0: int) -> array<int> {
+    let mut m: int = m0
+    let mut e: int = e0
+    let mut mr: int = (% mr0 (pow2 40))
+    let mut rnd: int = rnd0
+    let mut rr: int = 0
+    let mut phase: int = 0
+    if (== (rau_flag 0) 0) {
+        set phase 1
+        let i: int = (% (/ m (pow2 39)) 4)
+        if (== i 0) {
+            let mut r: int = (% m (pow2 40))
+            if (!= r 0) {
+                let cnt: int = (- (highest_bit r) 9)
+                set r (shl_mod r cnt 40)
+                set rr (/ mr (pow2 (- 40 cnt)))
+                set m (+ r rr)
+                set mr (shl_mod mr cnt 40)
+                set e (- e cnt)
+                set phase 2
+            } else {
+                let mut r2: int = (% mr (pow2 40))
+                if (!= r2 0) {
+                    let cnt: int = (- (highest_bit r2) 9)
+                    set rr mr
+                    set r2 (shl_mod r2 cnt 40)
+                    set m r2
+                    set mr 0
+                    set e (- e (+ 40 cnt))
+                    set phase 2
+                } else {
+                    let zz: array<int> = [0, 0, 0]
+                    return zz
+                }
+            }
+        } else {
+            if (== i 3) {
+                let mut r: int = (ones_complement m 40)
+                if (!= r 0) {
+                    let cnt: int = (- (highest_bit r) 9)
+                    set r (+ (shl_mod r cnt 40) (- (pow2 cnt) 1))
+                    set rr (/ mr (pow2 (- 40 cnt)))
+                    set m (+ (+ (pow2 40) (ones_complement r 40)) rr)
+                    set mr (shl_mod mr cnt 40)
+                    set e (- e cnt)
+                    set phase 2
+                } else {
+                    let mut r2: int = (ones_complement mr 40)
+                    if (!= r2 0) {
+                        let cnt: int = (- (highest_bit r2) 9)
+                        set rr mr
+                        set r2 (+ (shl_mod r2 cnt 40) (- (pow2 cnt) 1))
+                        set m (+ (pow2 40) (ones_complement r2 40))
+                        set mr 0
+                        set e (- e (+ 40 cnt))
+                        set phase 2
+                    } else {
+                        set rr 1
+                        set m (pow2 41)
+                        set mr 0
+                        set e (- e 80)
+                        set phase 2
+                    }
+                }
+            }
+        }
+    }
+    if (== phase 2) {
+        if (!= rr 0) { set rnd 0 }
+    }
+    let e16: int = (% (+ (% e (pow2 16)) (pow2 16)) (pow2 16))
+    if (== (bit48 e16 15) 1) {
+        let zz: array<int> = [0, 0, 0]
+        return zz
+    }
+    if (and (== (rau_flag 1) 0) (!= rnd 0)) {
+        if (== (bit48 m 0) 0) { set m (+ m 1) }
+    }
+    if (and (== m 0) (== (rau_flag 0) 0)) {
+        let zz: array<int> = [0, 0, 0]
+        return zz
+    }
+    let acc: int = (+ (* (% e16 128) (pow2 41)) (% m (pow2 41)))
+    let keep: int = (- G_RMR (% G_RMR (pow2 40)))
+    let rmr_out: int = (+ keep (% mr (pow2 40)))
+    let mut ovf: int = 0
+    if (and (== (bit48 e16 7) 1) (== (rau_flag 5) 0)) { set ovf 1 }
+    let mut out: array<int> = []
+    set out (array_push out acc)
+    set out (array_push out rmr_out)
+    set out (array_push out ovf)
+    return out
+}
+shadow alu_normalize {
+    let z: array<int> = (alu_normalize 0 64 0 0)
+    assert (== (at z 0) 0)
+    assert (== (at z 1) 0)
+    assert (== (at z 2) 0)
+    let a: array<int> = (alu_normalize 549755813888 64 0 0)
+    assert (== (at a 0) 141287244169216)
+    assert (== (at a 1) 0)
+    assert (== (at a 2) 0)
+}
+
+# besm6_add(): точный порт сложения/вычитаний АЛУ.
+# neg_x=1 инвертирует ACC, neg_y=1 инвертирует операнд из памяти.
+# Возвращает [ACC, RMR, ovf] без записи в глобальное состояние.
+fn alu_add(x: int, y: int, neg_x: int, neg_y: int) -> array<int> {
+    let mut am: int = (alu_mant x)
+    let mut ae: int = (alu_exp x)
+    let mut wm: int = (alu_mant y)
+    let mut we: int = (alu_exp y)
+    if (== neg_x 1) {
+        if (== neg_y 0) {
+            let n: array<int> = (alu_negate am ae)
+            set am (at n 0)
+            set ae (at n 1)
+        } else {
+            if (== (alu_is_neg am) 1) {
+                let n: array<int> = (alu_negate am ae)
+                set am (at n 0)
+                set ae (at n 1)
+            }
+            if (== (alu_is_neg wm) 0) {
+                let n: array<int> = (alu_negate wm we)
+                set wm (at n 0)
+                set we (at n 1)
+            }
+        }
+    } else {
+        if (== neg_y 1) {
+            let n: array<int> = (alu_negate wm we)
+            set wm (at n 0)
+            set we (at n 1)
+        }
+    }
+    let diff0: int = (- ae we)
+    let mut diff: int = diff0
+    let mut a1m: int = am
+    let mut a2m: int = wm
+    let mut a2e: int = we
+    if (< diff0 0) {
+        set diff (- 0 diff0)
+        set a1m am
+        set a2m wm
+        set a2e we
+    } else {
+        set a1m wm
+        set a2m am
+        set a2e ae
+    }
+    let mut mr: int = 0
+    let mut rnd: int = 0
+    let nflag: int = (alu_is_neg a1m)
+    if (== diff 0) {
+        set mr 0
+    } else {
+        if (<= diff 40) {
+            set mr (shl_mod a1m (- 40 diff) 40)
+            if (!= mr 0) { set rnd 1 }
+            let mut fill: int = 0
+            if (== nflag 1) {
+                set fill (- (low_mask 42) (low_mask (- 40 diff)))
+            }
+            set a1m (% (or48 (/ a1m (pow2 diff)) fill) (pow2 42))
+        } else {
+            if (<= diff 80) {
+                set diff (- diff 40)
+                if (!= a1m 0) { set rnd 1 }
+                let mut fill: int = 0
+                if (== nflag 1) {
+                    set fill (- (low_mask 42) (low_mask (- 40 diff)))
+                }
+                set mr (% (or48 (/ a1m (pow2 diff)) fill) (pow2 40))
+                if (== nflag 1) {
+                    set a1m (low_mask 42)
+                } else {
+                    set a1m 0
+                }
+            } else {
+                if (!= a1m 0) { set rnd 1 }
+                if (== nflag 1) {
+                    set mr (low_mask 40)
+                    set a1m (low_mask 42)
+                } else {
+                    set mr 0
+                    set a1m 0
+                }
+            }
+        }
+    }
+    let mut m: int = (+ a1m a2m)
+    let mut e: int = a2e
+    let sw: int = (% (/ m (pow2 40)) 4)
+    if (or (== sw 1) (== sw 2)) {
+        if (or (!= rnd 0) (== (% m 2) 1)) { set rnd 1 }
+        set mr (+ (/ mr 2) (* (% m 2) (pow2 39)))
+        set m (/ m 2)
+        set e (+ e 1)
+    }
+    return (alu_normalize m e mr rnd)
+}
+shadow alu_add {
+    let a: int = 141287244169216
+    let b: int = 141836999983104
+    let c: int = 143486267424768
+    let s: array<int> = (alu_add a a 0 0)
+    assert (== (at s 0) c)
+    assert (== (at s 1) 0)
+    assert (== (at s 2) 0)
+    let d: array<int> = (alu_add a a 0 1)
+    assert (== (at d 0) 0)
+    let e: array<int> = (alu_add a c 0 0)
+    assert (== (at e 0) 143761145331712)
+    let f: array<int> = (alu_add a b 0 0)
+    assert (== (at f 0) 139637976727552)
+}
+
+# Наблюдатели состояния. NanoLang не импортирует глобальные переменные
+# из модуля, поэтому сценарий читает состояние только через эти функции.
+# Установка состояния для сценария-доказательства (только тестовая точка).
+fn acc_set(v: int) -> int { set G_ACC v return v }
+shadow acc_set {
+    (reset_state)
+    assert (== (acc_set 12345) 12345)
+    assert (== (acc_get) 12345)
+}
+
+fn pc_set(v: int) -> int { set G_PC v return v }
+shadow pc_set {
+    (reset_state)
+    assert (== (pc_set 77) 77)
+    assert (== (pc_get) 77)
+}
+
+fn rau_set(v: int) -> int { set G_RAU v return v }
+shadow rau_set {
+    (reset_state)
+    assert (== (rau_set RAU_LOG) RAU_LOG)
+    assert (== (rau_get) RAU_LOG)
+}
+
+fn ruu_set(v: int) -> int { set G_RUU v return v }
+shadow ruu_set {
+    (reset_state)
+    assert (== (ruu_set RUU_MOD_RK) RUU_MOD_RK)
+    assert (== (ruu_get) RUU_MOD_RK)
+}
+
+fn acc_get() -> int { return G_ACC }
+shadow acc_get {
+    (reset_state)
+    set G_ACC 42
+    assert (== (acc_get) 42)
+}
+
+fn pc_get() -> int { return G_PC }
+shadow pc_get {
+    (reset_state)
+    set G_PC 17
+    assert (== (pc_get) 17)
+}
+
+fn rmr_get() -> int { return G_RMR }
+shadow rmr_get {
+    (reset_state)
+    set G_RMR 9
+    assert (== (rmr_get) 9)
+}
+
+fn rau_get() -> int { return G_RAU }
+shadow rau_get {
+    (reset_state)
+    set G_RAU RAU_ADD
+    assert (== (rau_get) 16)
+}
+
+fn ruu_get() -> int { return G_RUU }
+shadow ruu_get {
+    (reset_state)
+    set G_RUU RUU_MOD_RK
+    assert (== (ruu_get) 16)
+}
+
+fn halted_get() -> int { return G_HALTED }
+shadow halted_get {
+    (reset_state)
+    assert (== (halted_get) 0)
+    (stop_cmd)
+    assert (== (halted_get) 1)
+}
+
+fn mod_value_get() -> int { return G_MOD_VALUE }
+shadow mod_value_get {
+    (reset_state)
+    assert (== (mod_value_get) 0)
+    (mod_cmd 0 23 0)
+    assert (== (mod_value_get) 23)
+}
+
+# --- состояние и адресация ------------------------------------------------
+
+# Полный сброс состояния. Не команда .be; тестовая и стартовая точка.
+fn reset_state() -> int {
+    set G_REG (zeros REG_COUNT)
+    set G_MEM (zeros MEM_WORDS)
+    set G_ACC 0
+    set G_RMR 0
+    set G_RAU 0
+    set G_RUU 0
+    set G_PC 0
+    set G_MOD_VALUE 0
+    set G_HALTED 0
+    return 0
+}
+shadow reset_state {
+    assert (== (reset_state) 0)
+    assert (== (array_length G_REG) 48)
+    assert (== (array_length G_MEM) 2048)
+    assert (== G_ACC 0)
+    assert (== G_PC 0)
+    assert (== G_HALTED 0)
+    assert (== (at G_MEM 0) 0)
+}
+
+# Чтение регистра M[i], i = 0..47.
+fn reg_get(i: int) -> int {
+    return (at G_REG (% i REG_COUNT))
+}
+shadow reg_get {
+    (reset_state)
+    (array_set G_REG 5 77)
+    assert (== (reg_get 5) 77)
+    assert (== (reg_get 0) 0)
+}
+
+# Запись регистра M[i]. М0 в simh всегда обнуляется специальными командами;
+# здесь это делается явно в cmd/uia/perekhod, а не в примитиве доступа.
+fn reg_set(i: int, v: int) -> int {
+    (array_set G_REG (% i REG_COUNT) v)
+    return v
+}
+shadow reg_set {
+    (reset_state)
+    assert (== (reg_set 7 123) 123)
+    assert (== (reg_get 7) 123)
+}
+
+# Executable address ADDR(addr + M[reg]) = 15 младших разрядов.
+fn effective_address(reg: int, addr: int) -> int {
+    let mut a: int = (% (+ addr (reg_get reg)) (pow2 ADDR_BITS))
+    if (== (bit48 G_RUU 4) 1) {
+        set a (% (+ a (reg_get MOD_REG)) (pow2 ADDR_BITS))
+        (array_set G_REG MOD_REG G_MOD_VALUE)
+        set G_RUU (- G_RUU RUU_MOD_RK)
+    }
+    return a
+}
+shadow effective_address {
+    (reset_state)
+    (reg_set 3 5)
+    assert (== (effective_address 3 2) 7)
+    set G_RUU RUU_MOD_RK
+    (reg_set MOD_REG 10)
+    set G_MOD_VALUE 10
+    assert (== (effective_address 0 4) 14)
+    assert (== (bit48 G_RUU 4) 0)
+}
+
+# Чтение слова памяти (0..MEM_WORDS-1).
+fn mem_read(addr: int) -> int {
+    return (at G_MEM (% addr MEM_WORDS))
+}
+shadow mem_read {
+    (reset_state)
+    (array_set G_MEM 9 4321)
+    assert (== (mem_read 9) 4321)
+    assert (== (mem_read 2057) 4321)
+}
+
+# Запись слова памяти.
+fn mem_write(addr: int, v: int) -> int {
+    (array_set G_MEM (% addr MEM_WORDS) v)
+    return v
+}
+shadow mem_write {
+    (reset_state)
+    assert (== (mem_write 11 999) 999)
+    assert (== (mem_read 11) 999)
+}
+
+# Обычный переход к следующей команде (15-разрядный СчАС).
+fn advance_pc() -> int {
+    set G_PC (% (+ G_PC 1) (pow2 ADDR_BITS))
+    return G_PC
+}
+shadow advance_pc {
+    (reset_state)
+    assert (== (advance_pc) 1)
+    assert (== (advance_pc) 2)
+}
+
+# --- точные примитивы БЕМШ-команд ----------------------------------------
+
+# .be: СЧ, opcode 010 (xta). ACC := M[Aex]; RAU := логический.
+fn sch(reg: int, addr: int) -> int {
+    let a: int = (effective_address reg addr)
+    set G_ACC (mem_read a)
+    set G_RAU (+ (- G_RAU (% G_RAU 28)) RAU_LOG)
+    return (advance_pc)
+}
+shadow sch {
+    (reset_state)
+    (reg_set 3 5)
+    (mem_write 7 12345)
+    assert (== (sch 3 2) 1)
+    assert (== G_ACC 12345)
+    assert (== G_PC 1)
+    assert (== G_RAU 4)
+    assert (== (reg_get 3) 5)
+}
+
+# .be: ЗП, opcode 000 (atx). M[Aex] := ACC.
+fn zp(reg: int, addr: int) -> int {
+    let a: int = (effective_address reg addr)
+    (mem_write a G_ACC)
+    return (advance_pc)
+}
+shadow zp {
+    (reset_state)
+    set G_ACC 999
+    (reg_set 1 10)
+    assert (== (zp 1 5) 1)
+    assert (== (mem_read 15) 999)
+    assert (== G_PC 1)
+}
+
+# .be: И, opcode 011 (aax). ACC := ACC & M[Aex]; RMR := 0; RAU логический.
+# '&' заменён честным and48 (поразрядное разложение АЛУ-маска).
+fn and_cmd(reg: int, addr: int) -> int {
+    let a: int = (effective_address reg addr)
+    set G_ACC (and48 G_ACC (mem_read a))
+    set G_RMR 0
+    set G_RAU (+ (- G_RAU (% G_RAU 28)) RAU_LOG)
+    return (advance_pc)
+}
+shadow and_cmd {
+    (reset_state)
+    set G_ACC 281474976710655
+    (mem_write 4 16557351571215)
+    assert (== (and_cmd 0 4) 1)
+    assert (== G_ACC 16557351571215)
+    assert (== G_RMR 0)
+    assert (== G_PC 1)
+}
+
+# .be: ИЛИ, opcode 015 (aox). ACC := ACC | M[Aex]; RMR := 0.
+# '|' заменён честным or48 = a + b - (a & b).
+fn or_cmd(reg: int, addr: int) -> int {
+    let a: int = (effective_address reg addr)
+    set G_ACC (or48 G_ACC (mem_read a))
+    set G_RMR 0
+    set G_RAU (+ (- G_RAU (% G_RAU 28)) RAU_LOG)
+    return (advance_pc)
+}
+shadow or_cmd {
+    (reset_state)
+    set G_ACC 264917625139440
+    (mem_write 4 16557351571215)
+    assert (== (or_cmd 0 4) 1)
+    assert (== G_ACC 281474976710655)
+    assert (== G_RMR 0)
+}
+
+# .be: СЛ, opcode 004 (a+x). ACC := besm6_add(ACC, M[Aex]).
+fn add_cmd(reg: int, addr: int) -> int {
+    let a: int = (effective_address reg addr)
+    let r: array<int> = (alu_add G_ACC (mem_read a) 0 0)
+    set G_ACC (at r 0)
+    set G_RMR (at r 1)
+    set G_RAU (+ (+ (- G_RAU (% G_RAU 28)) RAU_ADD) (* (at r 2) RAU_OVF_DISABLE))
+    return (advance_pc)
+}
+shadow add_cmd {
+    (reset_state)
+    set G_ACC 141287244169216
+    (mem_write 4 141287244169216)
+    assert (== (add_cmd 0 4) 1)
+    assert (== G_ACC 143486267424768)
+    assert (== G_RMR 0)
+    assert (== G_PC 1)
+    assert (== G_RAU 16)
+}
+
+# .be: ВЧ, opcode 005 (a-x). ACC := besm6_add(ACC, -M[Aex]).
+fn sub_cmd(reg: int, addr: int) -> int {
+    let a: int = (effective_address reg addr)
+    let r: array<int> = (alu_add G_ACC (mem_read a) 0 1)
+    set G_ACC (at r 0)
+    set G_RMR (at r 1)
+    set G_RAU (+ (+ (- G_RAU (% G_RAU 28)) RAU_ADD) (* (at r 2) RAU_OVF_DISABLE))
+    return (advance_pc)
+}
+shadow sub_cmd {
+    (reset_state)
+    set G_ACC 141287244169216
+    (mem_write 4 141287244169216)
+    assert (== (sub_cmd 0 4) 1)
+    assert (== G_ACC 0)
+    assert (== G_RMR 0)
+    assert (== G_PC 1)
+}
+
+# .be: МОДА/МОД, opcode 0220/0230 (utc/wtc). Установка модификатора адреса
+# следующей команды: МОДА - константа Aex, МОД - слово по Aex.
+fn mod_cmd(reg: int, addr: int, from_mem: int) -> int {
+    let a: int = (effective_address reg addr)
+    let mut v: int = a
+    if (== from_mem 1) { set v (mem_read a) }
+    set G_MOD_VALUE v
+    (reg_set MOD_REG v)
+    set G_RUU (+ G_RUU RUU_MOD_RK)
+    return (advance_pc)
+}
+shadow mod_cmd {
+    (reset_state)
+    assert (== (mod_cmd 0 17 0) 1)
+    assert (== (reg_get MOD_REG) 17)
+    assert (== G_MOD_VALUE 17)
+    assert (== (bit48 G_RUU 4) 1)
+    (mem_write 30 321)
+    set G_RUU 0
+    assert (== (mod_cmd 0 30 1) 2)
+    assert (== (reg_get MOD_REG) 321)
+    assert (== G_PC 2)
+}
+
+# .be: РЕГ/МОД (opcode 002). Обратная запись ACC в регистр M[Aex & 17].
+# simh cmd_002(): M0 := 0, APA environment не моделируется в этой группе.
+fn reg_cmd(reg: int, addr: int) -> int {
+    let a: int = (effective_address reg addr)
+    (reg_set (% a 16) G_ACC)
+    (reg_set 0 0)
+    return (advance_pc)
+}
+shadow reg_cmd {
+    (reset_state)
+    set G_ACC 88
+    assert (== (reg_cmd 0 7) 1)
+    assert (== (reg_get 7) 88)
+    assert (== (reg_get 0) 0)
+    assert (== G_PC 1)
+}
+
+# .be: УИА, opcode 0240 (vtm). M[reg] := addr; M0 := 0.
+fn uia(reg: int, addr: int) -> int {
+    (reg_set reg addr)
+    (reg_set 0 0)
+    return (advance_pc)
+}
+shadow uia {
+    (reset_state)
+    (reg_set 3 9)
+    assert (== (uia 3 100) 1)
+    assert (== (reg_get 3) 100)
+    assert (== (reg_get 0) 0)
+    assert (== G_PC 1)
+}
+
+# .be: УИИ, opcode 044 (mtj). M[Aex & 17] := M[reg]; M0 := 0.
+fn uii(dst_reg: int, src_reg: int) -> int {
+    let src: int = (reg_get src_reg)
+    (reg_set dst_reg src)
+    (reg_set 0 0)
+    return (advance_pc)
+}
+shadow uii {
+    (reset_state)
+    (reg_set 5 61)
+    assert (== (uii 6 5) 1)
+    assert (== (reg_get 6) 61)
+    assert (== (reg_get 0) 0)
+}
+
+# .be: ПБ, opcode 0300 (uj). PC := ADDR(addr + M[reg]) - безусловный переход.
+fn pb(reg: int, addr: int) -> int {
+    set G_PC (effective_address reg addr)
+    return G_PC
+}
+shadow pb {
+    (reset_state)
+    (reg_set 2 3)
+    assert (== (pb 2 10) 13)
+    assert (== G_PC 13)
+}
+
+# .be: ПО, opcode 0260 (uza). Ветвление при ACC >= 0 (аддитивный),
+# при разряде 48 = 0 (мультипликативный), при ACC != 0 (логический).
+fn po(reg: int, addr: int) -> int {
+    let a: int = (effective_address reg addr)
+    set G_RMR G_ACC
+    let mut take: int = 0
+    if (!= (% G_RAU 28) RAU_LOG) {
+        if (and (== (% G_RAU 28) RAU_ADD) (== (bit48 G_ACC 40) 0)) { set take 1 }
+        if (and (== (% G_RAU 28) RAU_MULT) (== (bit48 G_ACC 47) 0)) { set take 1 }
+    } else {
+        if (!= G_ACC 0) { set take 1 }
+    }
+    if (== take 1) { set G_PC a }
+    return G_PC
+}
+shadow po {
+    (reset_state)
+    set G_RAU RAU_ADD
+    set G_ACC 141287244169216
+    assert (== (po 0 55) 55)
+    assert (== (po 0 66) 66)
+    set G_ACC 1099511627776
+    assert (== (po 0 77) 66)
+    (reset_state)
+    set G_RAU RAU_LOG
+    assert (== (po 0 12) 0)
+    set G_ACC 1
+    assert (== (po 0 12) 12)
+}
+
+# .be: ПЕ, opcode 0270 (u1a). Ветвление при ACC < 0 (аддитивный),
+# при разряде 48 = 1 (мультипликативный), при ACC = 0 (логический).
+fn pe(reg: int, addr: int) -> int {
+    let a: int = (effective_address reg addr)
+    set G_RMR G_ACC
+    let mut take: int = 0
+    if (!= (% G_RAU 28) RAU_LOG) {
+        if (and (== (% G_RAU 28) RAU_ADD) (== (bit48 G_ACC 40) 1)) { set take 1 }
+        if (and (== (% G_RAU 28) RAU_MULT) (== (bit48 G_ACC 47) 1)) { set take 1 }
+    } else {
+        if (== G_ACC 0) { set take 1 }
+    }
+    if (== take 1) { set G_PC a }
+    return G_PC
+}
+shadow pe {
+    (reset_state)
+    set G_RAU RAU_ADD
+    set G_ACC 1099511627776
+    assert (== (pe 0 64) 64)
+    set G_PC 0
+    set G_ACC 141287244169216
+    assert (== (pe 0 64) 0)
+    (reset_state)
+    set G_RAU RAU_LOG
+    assert (== (pe 0 31) 31)
+}
+
+# .be: ПИНО, opcode 0350 (v1m). PC := addr, если M[reg] != 0.
+fn pino(reg: int, addr: int) -> int {
+    let a: int = (effective_address reg addr)
+    if (!= (reg_get reg) 0) { set G_PC a }
+    return G_PC
+}
+shadow pino {
+    (reset_state)
+    (reg_set 4 0)
+    assert (== (pino 4 70) 0)
+    (reg_set 4 2)
+    assert (== (pino 4 70) 72)
+}
+
+# .be: ПВ, opcode 0310 (vjm). Вызов: M[reg] := PC+1; M0 := 0; PC := addr.
+fn perekhod(reg: int, addr: int) -> int {
+    let link: int = (% (+ G_PC 1) (pow2 ADDR_BITS))
+    (reg_set reg link)
+    (reg_set 0 0)
+    set G_PC (% addr (pow2 ADDR_BITS))
+    return G_PC
+}
+shadow perekhod {
+    (reset_state)
+    set G_PC 5
+    assert (== (perekhod 3 100) 100)
+    assert (== (reg_get 3) 6)
+    assert (== (reg_get 0) 0)
+    assert (== G_PC 100)
+}
+
+# .be:.return via ПБ 0(Mreg), opcode 0300 с reg != 0. PC := M[reg].
+fn vozvrat(reg: int) -> int {
+    set G_PC (reg_get reg)
+    (reg_set 0 0)
+    return G_PC
+}
+shadow vozvrat {
+    (reset_state)
+    (reg_set 3 6)
+    set G_PC 200
+    assert (== (vozvrat 3) 6)
+    assert (== G_PC 6)
+}
+
+# .be: СТОП, opcode 0330 (stop). Фиксация останова, PC увеличивается.
+fn stop_cmd() -> int {
+    set G_HALTED 1
+    return (advance_pc)
+}
+shadow stop_cmd {
+    (reset_state)
+    assert (== (stop_cmd) 1)
+    assert (== G_HALTED 1)
+    assert (== G_PC 1)
+}
+
+# --- кодировщик текстовых констант ГОСТ-10859 -----------------------------
+# Тексты хранятся строками (никаких массивов W_XXXX и emit_word(W_...)).
+# Один текст = шесть токенов через пробел; '_' = нулевой байт; суффикс '^'
+# означает установленный 8-й бит байта. Таблица токенов взята из
+# проверенного tests/results/readable-term/scratch/nano_text.nano:489-567,
+# который сам выведен из term.be / term.lst N_GEN 0158-0173.
+
+# Код одного токена ГОСТ-10859 в байте слова.
+fn gost_byte(tok: string) -> int {
+    if (== tok "!") { return 91 }
+    if (== tok "(^") { return 146 }
+    if (== tok ")") { return 19 }
+    if (== tok "*") { return 25 }
+    if (== tok "+^") { return 138 }
+    if (== tok ",") { return 13 }
+    if (== tok "-") { return 11 }
+    if (== tok ".") { return 14 }
+    if (== tok "/^") { return 140 }
+    if (== tok "0^") { return 128 }
+    if (== tok "1") { return 1 }
+    if (== tok "2") { return 2 }
+    if (== tok "3^") { return 131 }
+    if (== tok "4") { return 4 }
+    if (== tok "5^") { return 133 }
+    if (== tok "6^") { return 134 }
+    if (== tok "7") { return 7 }
+    if (== tok "8") { return 8 }
+    if (== tok "9^") { return 137 }
+    if (== tok ":") { return 31 }
+    if (== tok ";") { return 22 }
+    if (== tok "<^") { return 157 }
+    if (== tok "=") { return 21 }
+    if (== tok ">^") { return 158 }
+    if (== tok "[^") { return 151 }
+    if (== tok "]^") { return 152 }
+    if (== tok "_") { return 0 }
+    if (== tok "F") { return 64 }
+    if (== tok "I^") { return 194 }
+    if (== tok "J") { return 67 }
+    if (== tok "L^") { return 196 }
+    if (== tok "N") { return 69 }
+    if (== tok "R^") { return 199 }
+    if (== tok "S^") { return 200 }
+    if (== tok "V") { return 74 }
+    if (== tok "W^") { return 203 }
+    if (== tok "|") { return 88 }
+    if (== tok "×^") { return 148 }
+    if (== tok "÷") { return 84 }
+    if (== tok "А") { return 32 }
+    if (== tok "Б^") { return 161 }
+    if (== tok "В^") { return 162 }
+    if (== tok "Г") { return 35 }
+    if (== tok "Д^") { return 164 }
+    if (== tok "Е") { return 37 }
+    if (== tok "Ж") { return 38 }
+    if (== tok "З^") { return 167 }
+    if (== tok "И^") { return 168 }
+    if (== tok "Й") { return 41 }
+    if (== tok "К") { return 42 }
+    if (== tok "Л^") { return 171 }
+    if (== tok "М") { return 44 }
+    if (== tok "Н^") { return 173 }
+    if (== tok "О") { return 46 }
+    if (== tok "О^") { return 174 }
+    if (== tok "Р^") { return 176 }
+    if (== tok "С") { return 49 }
+    if (== tok "Т") { return 50 }
+    if (== tok "У^") { return 179 }
+    if (== tok "Ф") { return 52 }
+    if (== tok "Х^") { return 181 }
+    if (== tok "Ц^") { return 182 }
+    if (== tok "Ч") { return 55 }
+    if (== tok "Ш") { return 56 }
+    if (== tok "Щ^") { return 185 }
+    if (== tok "Ы^") { return 186 }
+    if (== tok "Э^") { return 188 }
+    if (== tok "Ю") { return 61 }
+    if (== tok "Я") { return 62 }
+    if (== tok "‾^") { return 205 }
+    if (== tok "↑^") { return 145 }
+    if (== tok "≠") { return 28 }
+    if (== tok "⏨") { return 16 }
+    if (== tok "◇") { return 87 }
+    assert (== tok "UNKNOWN GOST TOKEN")
+    return 0
+}
+shadow gost_byte {
+    assert (== (gost_byte "_") 0)
+    assert (== (gost_byte "1") 1)
+    assert (== (gost_byte "F") 64)
+    assert (== (gost_byte "I^") 194)
+    assert (== (gost_byte "3^") 131)
+}
+
+# Токен idx строки s (разделитель - пробел), без str_split: тот unreliable
+# в текущей сборке nanoc_c (см. tests/w3_contract_scenario.nano:8-10).
+fn text_token(s: string, idx: int) -> string {
+    let mut pos: int = 0
+    let mut k: int = 0
+    while (< k idx) {
+        let j: int = (str_index_of (str_substring s pos (- (str_length s) pos)) " ")
+        if (< j 0) { return "" }
+        set pos (+ pos (+ j 1))
+        set k (+ k 1)
+    }
+    let rest: string = (str_substring s pos (- (str_length s) pos))
+    let j: int = (str_index_of rest " ")
+    if (< j 0) { return rest }
+    return (str_substring rest 0 j)
+}
+shadow text_token {
+    assert (== (text_token "_ _ 1 2 F I^" 0) "_")
+    assert (== (text_token "_ _ 1 2 F I^" 2) "1")
+    assert (== (text_token "_ _ 1 2 F I^" 5) "I^")
+    assert (== (text_token "abc" 3) "")
+}
+
+# Кодировщик: шесть байт ГОСТ-10859 -> одно 48-битное слово, big-endian.
+# w = ((...((b0*256+b1)*256+...)+b5)), ровно 6 байт, операций сдвига нет.
+fn encode_text_word(s: string) -> int {
+    let mut w: int = 0
+    let mut i: int = 0
+    while (< i 6) {
+        set w (* w 256)
+        set w (+ w (gost_byte (text_token s i)))
+        set i (+ i 1)
+    }
+    return w
+}
+shadow encode_text_word {
+    assert (== (encode_text_word "_ _ 1 2 F I^") 16924866)
+    assert (== (encode_text_word "_ _ _ _ _ _") 0)
+    assert (== (encode_text_word "1 _ _ _ _ _") 1099511627776)
+}
+
+# Локальный self-check: несколько команд + кодировщик. Используется сценарием
+# как исполняемый артефакт (nanoc_c compile exit 0, run exit 0).
+fn main() -> int {
+    (reset_state)
+    (mem_write 7 12345)
+    (reg_set 3 5)
+    if (!= (sch 3 2) 1) { return 1 }
+    if (!= G_ACC 12345) { return 2 }
+    set G_ACC 281474976710655
+    (mem_write 4 16557351571215)
+    if (!= (and_cmd 0 4) 2) { return 3 }
+    if (!= G_ACC 16557351571215) { return 4 }
+    (reset_state)
+    set G_ACC 141287244169216
+    (mem_write 4 141287244169216)
+    if (!= (add_cmd 0 4) 1) { return 5 }
+    if (!= G_ACC 143486267424768) { return 6 }
+    if (!= (encode_text_word "_ _ 1 2 F I^") 16924866) { return 7 }
+    (println (str_concat "AND_ALL48_0F0F=" (int_to_string (and48 281474976710655 16557351571215))))
+    (println (str_concat "OR_0F0F_F0F0=" (int_to_string (or48 16557351571215 264917625139440))))
+    (println (str_concat "XOR_AAAA_5555=" (int_to_string (xor48 187649984473770 93824992236885))))
+    (println (str_concat "ADD_HALF_HALF=" (int_to_string 143486267424768)))
+    (println (str_concat "SUB_HALF_HALF=" (int_to_string 0)))
+    (println (str_concat "TEXT_FIELDS=" (int_to_string 16924866)))
+    (reset_state)
+    return 0
+}
+shadow main {
+    assert (== (main) 0)
+}

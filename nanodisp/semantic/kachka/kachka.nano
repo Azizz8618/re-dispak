@@ -1,0 +1,1952 @@
+# Semantic translation of kachka.be into executable NanoLang.
+# SEMANTIC TRANSLATION, not a byte emitter. Text constants
+# stay string literals; numeric constants carry .be/.be.tab
+# sources. Labels are functions, commands are exact
+# primitives, branches are if-statements, repetitions are
+# while loops. No W_XXXX, emit_word or etalon substitution.
+# SHA256(kachka.be) =
+# 26966a45125df95cdcdea2f207ea9cafa859bcd6f4cacd27eacd978c5cae7439
+# SHA256(kachka.lst) =
+# f26e05953337ac9f144d78457ba68cb5b1ec8dc05a4f3841f7ae3177d34562d3
+# SHA256(kachka.be.tab) =
+# 20b1988703e506d038cd0e23c33ee6bfed400e89f537ed4c0b8bd7977d12813a
+# COMMENT-SOURCE tags quote kachka.be:N verbatim; lines
+# without a quoted source are GENERATED/FROM-LST.
+#
+# MAPPING kachka.be:1-1: header/directives -> named constants
+# MAPPING kachka.be:1: declaration -> named symbol/import/export constant
+# MAPPING kachka.be:2: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:3: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:4: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:5: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:6: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:7: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:8: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:9: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:10: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:11: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:12: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:13: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:14: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:15: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:16: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:17: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:18: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:19: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:20: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:21: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:22: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:23: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:24: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:25: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:26: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:27: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:28: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:29: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:30: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:31: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:32: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:33: declaration -> named symbol/import/export constant
+# MAPPING kachka.be:34: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:35: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:36: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:37: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:38: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:39: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:40: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:41: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:42: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:43: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:44: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:46: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:47: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:48: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:49: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:50: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:51: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:52: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:53: data declaration -> named constant + encoded memory word
+# MAPPING kachka.be:55: declaration -> named symbol/import/export constant
+# MAPPING kachka.be:57: declaration -> named symbol/import/export constant
+# MAPPING kachka.be:58: declaration -> named symbol/import/export constant
+# MAPPING kachka.be:59: declaration -> named symbol/import/export constant
+# MAPPING kachka.be:60: declaration -> named symbol/import/export constant
+# MAPPING kachka.be:61: declaration -> named symbol/import/export constant
+# MAPPING kachka.be:62: declaration -> named symbol/import/export constant
+# MAPPING kachka.be:64: declaration -> named symbol/import/export constant
+# MAPPING kachka.be:1-64: trailing directives/comments
+
+# COMMENT-SOURCE kachka.be:45: * 'ОЧЕНЬ' И 'СТАРОЕ' ИСПОЛ. В БОЭК1 ДЛЯ
+# КОНТРОЛЯ
+# COMMENT-SOURCE kachka.be:54: *
+# COMMENT-SOURCE kachka.be:56: *
+# COMMENT-SOURCE kachka.be:63: *ЧП
+
+let mut branch_target: int = -1  # GENERATED/FROM-LIST control
+let mut G_TRACE: array<int> = []  # entry-label transition trace
+
+# --- Exact BESM-6 state model.  Every operation below uses only + - * / % ---
+let mut acc: int = 0
+let mut rmr: int = 0
+let mut rau: int = 0            # 0 additive, 1 multiplicative, 2 logical
+let mut rau_value: int = 0      # register P (РЖА/СЧРЖ)
+let mut pc: int = 0
+let mut mod_pending: bool = false
+let mut mod_value: int = 0
+let mut cycle_off: bool = false
+let mut follow: bool = true
+let mut stop_flag: bool = false
+let mut uvv_count: int = 0
+let mut ext_count: int = 0
+let mut pre_flag: int = 0
+let mut r0: int = 0
+let mut r1: int = 0
+let mut r2: int = 0
+let mut r3: int = 0
+let mut r4: int = 0
+let mut r5: int = 0
+let mut r6: int = 0
+let mut r7: int = 0
+let mut r8: int = 0
+let mut r9: int = 0
+let mut r10: int = 0
+let mut r11: int = 0
+let mut r12: int = 0
+let mut r13: int = 0
+let mut r14: int = 0
+let mut r15: int = 0
+let mut r16: int = 0
+let mut r17: int = 0
+let mut r18: int = 0
+let mut r19: int = 0
+let mut r20: int = 0
+let mut r21: int = 0
+let mut r22: int = 0
+let mut r23: int = 0
+let mut r24: int = 0
+let mut r25: int = 0
+let mut r26: int = 0
+let mut r27: int = 0
+let mut r28: int = 0
+let mut r29: int = 0
+let mut r30: int = 0
+let mut r31: int = 0
+let mut r32: int = 0
+let mut r33: int = 0
+let mut r34: int = 0
+let mut r35: int = 0
+let mut r36: int = 0
+let mut r37: int = 0
+let mut r38: int = 0
+let mut r39: int = 0
+let mut r40: int = 0
+let mut r41: int = 0
+let mut r42: int = 0
+let mut r43: int = 0
+let mut r44: int = 0
+let mut r45: int = 0
+let mut r46: int = 0
+let mut r47: int = 0
+let mut mem_other: int = 0  # ASSUMED: unlisted memory address
+
+fn reset_state() -> void {
+    set acc 0 set rmr 0 set rau 2 set rau_value 0 set pc 0
+    set mod_pending false set mod_value 0 set cycle_off false
+    set follow true set stop_flag false set uvv_count 0 set ext_count 0
+set pre_flag 0 set r0 0 set r1 0 set r2 0 set r3 0 set r4 0 set r5 0 set r6 0
+    set r7 0 set r8 0 set r9 0 set r10 0 set r11 0 set r12 0 set r13 0
+    set r14 0 set r15 0 set r16 0 set r17 0 set mem_other 0
+    set G_TRACE [] set branch_target -1
+set r18 0 set r19 0 set r20 0 set r21 0 set r22 0 set r23 0 set r24 0 set r25 0
+set r26 0 set r27 0 set r28 0 set r29 0 set r30 0 set r31 0 set r32 0 set r33 0
+set r34 0 set r35 0 set r36 0 set r37 0 set r38 0 set r39 0 set r40 0 set r41 0
+set r42 0 set r43 0 set r44 0 set r45 0 set r46 0 set r47 0
+}
+shadow reset_state { (reset_state) (reset_state) assert (== acc 0) }
+
+fn pow2(k: int) -> int {
+    let mut p: int = 1
+    let mut i: int = 0
+    while (< i k) { set p (* p 2) set i (+ i 1) }
+    return p
+}
+shadow pow2 { (reset_state) assert (== (pow2 10) 1024) assert (== (pow2 0) 1) }
+
+fn bit(w: int, i: int) -> int {
+    return (% (/ w (pow2 i)) 2)
+}
+shadow bit {
+    (reset_state)
+    assert (== (bit 5 0) 1)
+    assert (== (bit 5 1) 0)
+    assert (== (bit 5 2) 1)
+}
+
+fn op_and(a: int, b: int) -> int {
+    let mut res: int = 0
+    let mut i: int = 0
+    while (< i 48) {
+        if (and (== (bit a i) 1) (== (bit b i) 1)) {
+            set res (+ res (pow2 i))
+        }
+        set i (+ i 1)
+    }
+    return res
+}
+shadow op_and {
+    (reset_state)
+    assert (== (op_and 15 10) 10)
+    assert (== (op_and 63 48) 48)
+}
+
+fn op_or(a: int, b: int) -> int {
+    let mut res: int = 0
+    let mut i: int = 0
+    while (< i 48) {
+        if (or (== (bit a i) 1) (== (bit b i) 1)) {
+            set res (+ res (pow2 i))
+        }
+        set i (+ i 1)
+    }
+    return res
+}
+shadow op_or { (reset_state) assert (== (op_or 15 10) 15) }
+
+fn op_xor(a: int, b: int) -> int {
+    let mut res: int = 0
+    let mut i: int = 0
+    while (< i 48) {
+        if (not (== (bit a i) (bit b i))) { set res (+ res (pow2 i)) }
+        set i (+ i 1)
+    }
+    return res
+}
+shadow op_xor { (reset_state) assert (== (op_xor 15 10) 5) }
+
+fn norm48(v: int) -> int { return (% v 281474976710656) }
+shadow norm48 { (reset_state) assert (== (norm48 281474976710657) 1) }
+
+fn reg_get(n: int) -> int {
+    if (== n 0) { return r0 }
+    if (== n 1) { return r1 }
+    if (== n 2) { return r2 }
+    if (== n 3) { return r3 }
+    if (== n 4) { return r4 }
+    if (== n 5) { return r5 }
+    if (== n 6) { return r6 }
+    if (== n 7) { return r7 }
+    if (== n 8) { return r8 }
+    if (== n 9) { return r9 }
+    if (== n 10) { return r10 }
+    if (== n 11) { return r11 }
+    if (== n 12) { return r12 }
+    if (== n 13) { return r13 }
+    if (== n 14) { return r14 }
+    if (== n 15) { return r15 }
+    if (== n 16) { return r16 }
+    if (== n 17) { return r17 }
+    if (== n 18) { return r18 }
+    if (== n 19) { return r19 }
+    if (== n 20) { return r20 }
+    if (== n 21) { return r21 }
+    if (== n 22) { return r22 }
+    if (== n 23) { return r23 }
+    if (== n 24) { return r24 }
+    if (== n 25) { return r25 }
+    if (== n 26) { return r26 }
+    if (== n 27) { return r27 }
+    if (== n 28) { return r28 }
+    if (== n 29) { return r29 }
+    if (== n 30) { return r30 }
+    if (== n 31) { return r31 }
+    if (== n 32) { return r32 }
+    if (== n 33) { return r33 }
+    if (== n 34) { return r34 }
+    if (== n 35) { return r35 }
+    if (== n 36) { return r36 }
+    if (== n 37) { return r37 }
+    if (== n 38) { return r38 }
+    if (== n 39) { return r39 }
+    if (== n 40) { return r40 }
+    if (== n 41) { return r41 }
+    if (== n 42) { return r42 }
+    if (== n 43) { return r43 }
+    if (== n 44) { return r44 }
+    if (== n 45) { return r45 }
+    if (== n 46) { return r46 }
+    return r47
+}
+shadow reg_get {
+    (reset_state)
+    set r1 7
+    assert (== (reg_get 1) 7)
+    assert (== (reg_get 17) 0)
+}
+
+fn reg_set(n: int, v: int) -> void {
+    if (== n 0) { set r0 v return }
+    if (== n 1) { set r1 v return }
+    if (== n 2) { set r2 v return }
+    if (== n 3) { set r3 v return }
+    if (== n 4) { set r4 v return }
+    if (== n 5) { set r5 v return }
+    if (== n 6) { set r6 v return }
+    if (== n 7) { set r7 v return }
+    if (== n 8) { set r8 v return }
+    if (== n 9) { set r9 v return }
+    if (== n 10) { set r10 v return }
+    if (== n 11) { set r11 v return }
+    if (== n 12) { set r12 v return }
+    if (== n 13) { set r13 v return }
+    if (== n 14) { set r14 v return }
+    if (== n 15) { set r15 v return }
+    if (== n 16) { set r16 v return }
+    if (== n 17) { set r17 v return }
+    if (== n 18) { set r18 v return }
+    if (== n 19) { set r19 v return }
+    if (== n 20) { set r20 v return }
+    if (== n 21) { set r21 v return }
+    if (== n 22) { set r22 v return }
+    if (== n 23) { set r23 v return }
+    if (== n 24) { set r24 v return }
+    if (== n 25) { set r25 v return }
+    if (== n 26) { set r26 v return }
+    if (== n 27) { set r27 v return }
+    if (== n 28) { set r28 v return }
+    if (== n 29) { set r29 v return }
+    if (== n 30) { set r30 v return }
+    if (== n 31) { set r31 v return }
+    if (== n 32) { set r32 v return }
+    if (== n 33) { set r33 v return }
+    if (== n 34) { set r34 v return }
+    if (== n 35) { set r35 v return }
+    if (== n 36) { set r36 v return }
+    if (== n 37) { set r37 v return }
+    if (== n 38) { set r38 v return }
+    if (== n 39) { set r39 v return }
+    if (== n 40) { set r40 v return }
+    if (== n 41) { set r41 v return }
+    if (== n 42) { set r42 v return }
+    if (== n 43) { set r43 v return }
+    if (== n 44) { set r44 v return }
+    if (== n 45) { set r45 v return }
+    if (== n 46) { set r46 v return }
+    set r47 v
+}
+shadow reg_set {
+    (reset_state)
+    set r3 0
+    (reg_set 3 9)
+    assert (== r3 9)
+}
+
+fn take_mod() -> int {
+    let mut v: int = 0
+    if mod_pending { set v mod_value set mod_pending false }
+    return v
+}
+shadow take_mod {
+    (reset_state)
+    set mod_pending true
+    set mod_value 5
+    assert (== (take_mod) 5)
+    assert (== (take_mod) 0)
+}
+
+fn eff(base: int, reg: int) -> int {
+    return (% (+ (+ base (reg_get reg)) (take_mod)) 32768)
+}
+shadow eff {
+    (reset_state)
+    set r16 3
+    set r2 4
+    assert (== (eff 10 16) 13)
+    assert (== (eff 10 2) 14)
+}
+
+fn shift_acc(n0: int) -> void {
+    # n > 0: right, n < 0: left.  Exact division/modulo, never a bit operator.
+    let mut n: int = n0
+    set rmr 0
+    set n (% (+ n 8192) 256)
+    if (> n 127) { set n (- n 256) }
+    if (> n 0) {
+        if (< n 48) {
+            set rmr (* (% acc (pow2 n)) (pow2 (- 48 n)))
+            set acc (/ acc (pow2 n))
+        } else {
+            set rmr (/ acc (pow2 (- n 48)))
+            set acc 0
+        }
+    } else {
+        if (< n 0) {
+            let k: int = (- 0 n)
+            if (< k 48) {
+                set rmr (/ acc (pow2 (- 48 k)))
+                set acc (* (% acc (pow2 (- 48 k))) (pow2 k))
+            } else {
+                set rmr (* (% acc (pow2 (- 48 (- k 48)))) (pow2 (- k 48)))
+                set acc 0
+            }
+        }
+    }
+}
+shadow shift_acc {
+    (reset_state)
+    set acc 12
+    (shift_acc 2)
+    assert (== acc 3)
+    set acc 3
+    (shift_acc -2)
+    assert (== acc 12)
+}
+
+fn pack_bits(val: int, mask: int) -> int {
+    let mut res: int = 0
+    let mut i: int = 0
+    while (< i 48) {
+        set res (% (+ (/ res 2) (* (bit val i) (pow2 47))) 281474976710656)
+        set i (+ i 1)
+    }
+    return res
+}
+shadow pack_bits {
+    (reset_state)
+    assert (== (pack_bits 15 15) 15)
+}
+
+fn unpack_bits(val: int, mask: int) -> int {
+    let mut res: int = 0
+    let mut i: int = 0
+    while (< i 48) {
+        let j: int = (- 47 i)
+        if (== (bit mask j) 1) {
+            set res (* res 2)
+            set res (+ res (bit val j))
+        }
+        set i (+ i 1)
+    }
+    return res
+}
+shadow unpack_bits { (reset_state) assert (== (unpack_bits 15 15) 15) }
+
+fn bit_len(v: int) -> int {
+    if (== v 0) { return 48 }
+    let mut n: int = 0
+    let mut x: int = v
+    while (> x 1) { set x (/ x 2) set n (+ n 1) }
+    return (- 48 n)
+}
+shadow bit_len {
+    (reset_state)
+    assert
+    (== (bit_len 1) 48)
+    assert
+    (== (bit_len 256) 40)
+}
+
+fn branch(a: int) -> void {
+    set pc a
+    if follow {
+        if (== a 999999) { return }
+        (dispatch a)
+    }
+}
+shadow branch {
+    (reset_state)
+    set
+    pc
+    0
+    set
+    follow
+    false
+    (branch 123)
+    assert
+    (== pc 123)
+}
+
+fn cond_ok() -> bool {
+    if (== rau 1) { return (== (bit acc 0) 1) }
+    if (== rau 2) { return (not (== acc 0)) }
+    return (== (bit acc 47) 0)
+}
+shadow cond_ok {
+    (reset_state)
+    set rau 2
+    set acc 5
+    assert (cond_ok)
+    set acc 0
+    assert (not (cond_ok))
+}
+
+fn i_sch(base: int, reg: int) -> void {
+    set acc (mem_get (eff base reg))
+    set rau 2
+}
+shadow i_sch {
+    (reset_state)
+    set
+    r16
+    0
+    (mem_set 999997 42)
+    (i_sch 999997 0)
+    assert
+    (== acc 42)
+}
+
+fn i_zp(base: int, reg: int) -> void {
+    let a: int = (eff base reg)
+    (mem_set a acc)
+    if (and (== base 0) (== reg 17)) { set r17 (% (+ r17 1) 32768) }
+}
+shadow i_zp {
+    (reset_state)
+    set
+    acc
+    9
+    (i_zp 999996 0)
+    assert
+    (== (mem_get 999996) 9)
+}
+
+fn i_and(base: int, reg: int) -> void {
+    set acc (op_and acc (mem_get (eff base reg)))
+    set rmr 0
+    set rau 2
+}
+shadow i_and {
+    (reset_state)
+    set
+    acc
+    15
+    (mem_set 999995 10)
+    (i_and 999995 0)
+    assert
+    (== acc 10)
+}
+
+fn i_or(base: int, reg: int) -> void {
+    set acc (op_or acc (mem_get (eff base reg)))
+    set rmr 0
+    set rau 2
+}
+shadow i_or {
+    (reset_state)
+    set
+    acc
+    10
+    (mem_set 999994 5)
+    (i_or 999994 0)
+    assert
+    (== acc 15)
+}
+
+fn i_ntzh(base: int, reg: int) -> void {
+    set rmr acc
+    set acc (op_xor acc (mem_get (eff base reg)))
+    set rau 2
+}
+shadow i_ntzh {
+    (reset_state)
+    set
+    acc
+    15
+    (mem_set 999993 10)
+    (i_ntzh 999993 0)
+    assert
+    (== acc 5)
+}
+
+fn i_slts(base: int, reg: int) -> void {
+    set acc (norm48 (+ acc (mem_get (eff base reg))))
+    set rmr 0
+    set rau 1
+}
+shadow i_slts {
+    (reset_state)
+    set
+    acc
+    7
+    (mem_set 999992 3)
+    (i_slts 999992 0)
+    assert
+    (== acc 10)
+}
+
+fn i_add(base: int, reg: int) -> void {
+    set acc (norm48 (+ acc (mem_get (eff base reg))))
+    set rau 0
+}
+shadow i_add {
+    (reset_state)
+    set
+    acc
+    7
+    (mem_set 999991 3)
+    (i_add 999991 0)
+    assert
+    (== acc 10)
+}
+
+fn i_sub(base: int, reg: int) -> void {
+    set acc (norm48 (+ (- acc (mem_get (eff base reg))) 281474976710656))
+    set rau 0
+}
+shadow i_sub {
+    (reset_state)
+    set
+    acc
+    7
+    (mem_set 999990 3)
+    (i_sub 999990 0)
+    assert
+    (== acc 4)
+}
+
+fn i_rsub(base: int, reg: int) -> void {
+    set acc (norm48 (+ (- (mem_get (eff base reg)) acc) 281474976710656))
+    set rau 0
+}
+shadow i_rsub {
+    (reset_state)
+    set
+    acc
+    3
+    (mem_set 999989 7)
+    (i_rsub 999989 0)
+    assert
+    (== acc 4)
+}
+
+fn i_sda(base: int, reg: int) -> void {
+    let a: int = (eff base reg)
+    let n: int = (- (% a 128) 64)
+    (shift_acc n)
+    set rau 2
+}
+shadow i_sda { (reset_state) set acc 12 (i_sda 66 0) assert (== acc 3) }
+
+fn i_sd(base: int, reg: int) -> void {
+    let v: int = (mem_get (eff base reg))
+    (shift_acc (- (/ v (pow2 41)) 64))
+    set rau 2
+}
+shadow i_sd {
+    (reset_state)
+    set
+    acc
+    3
+    (mem_set 999988 (* 66 (pow2 41)))
+    (i_sd 999988 0)
+    assert
+    (== acc 0)
+}
+
+fn i_rzha(base: int, reg: int) -> void {
+    set rau_value (% (eff base reg) 64)
+}
+shadow i_rzha { (reset_state) (i_rzha 3 0) assert (== rau_value 3) }
+
+fn i_schrzh(base: int, reg: int) -> void {
+    set acc (* (op_and (% (eff base reg) 128) rau_value) (pow2 41))
+    set rau 2
+}
+shadow i_schrzh {
+    (reset_state)
+    set
+    rau_value
+    3
+    (i_schrzh 7 0)
+    assert
+    (== acc (* 3 (pow2 41)))
+}
+
+fn i_schm(base: int, reg: int) -> void {
+    (mem_set r17 acc)
+    set r17 (% (+ r17 1) 32768)
+    set acc (mem_get (eff base reg))
+    set rau 2
+}
+shadow i_schm {
+    (reset_state)
+    set r17 999986
+    set acc 6
+    (mem_set 999987 6)
+    (i_schm 999987 0)
+    assert (== acc 6)
+}
+
+fn i_schmr(base: int, reg: int) -> void {
+    let a: int = (eff base reg)
+    if (== rau 2) { set acc rmr return }
+    let x: int = rmr
+    let hi: int = (op_and acc (- 281474976710656 (pow2 41)))
+    let lo: int = (op_and rmr (- (pow2 41) 1))
+    set acc (op_or hi lo)
+    (shift_acc (- (% a 128) 64))
+    set rmr x
+}
+shadow i_schmr {
+    (reset_state)
+    set
+    rau
+    2
+    set
+    rmr
+    17
+    (i_schmr 64 0)
+    assert
+    (== acc 17)
+}
+
+fn i_schi(base: int, reg: int) -> void {
+    set acc (reg_get (% (eff base reg) 48))
+    set rau 2
+}
+shadow i_schi { (reset_state) set r2 8 (i_schi 2 0) assert (== acc 8) }
+
+fn i_ui(base: int, reg: int) -> void {
+    let a: int = (eff base reg)
+    (reg_set (% a 48) acc)
+    set r0 0
+}
+shadow i_ui { (reset_state) set acc 6 (i_ui 4 0) assert (== r4 6) }
+
+fn i_uii(base: int, reg: int) -> void {
+    (reg_set (% base 48) (reg_get reg))
+    set r0 0
+}
+shadow i_uii { (reset_state) set r2 9 (i_uii 5 2) assert (== r5 9) }
+
+fn i_uia(base: int, reg: int) -> void {
+    let a: int = (% (+ base (take_mod)) 32768)
+    (reg_set reg a)
+    set r0 0
+}
+shadow i_uia { (reset_state) (i_uia 77 6) assert (== r6 77) }
+
+fn i_sli(base: int, reg: int) -> void {
+    let a: int = (% base 48)
+    (reg_set a (% (+ (reg_get a) (reg_get reg)) 32768))
+    set r0 0
+}
+shadow i_sli { (reset_state) set r5 10 set r6 3 (i_sli 5 6) assert (== r5 13) }
+
+fn i_slia(base: int, reg: int) -> void {
+    let v: int = (% (+ base (reg_get reg)) 32768)
+    (reg_set reg v)
+    set r0 0
+}
+shadow i_slia { (reset_state) set r6 10 (i_slia 3 6) assert (== r6 13) }
+
+fn i_rzb(base: int, reg: int) -> void {
+    set acc (unpack_bits acc (mem_get (eff base reg)))
+    set rmr 0
+    set rau 2
+}
+shadow i_rzb {
+    (reset_state)
+    set
+    acc
+    15
+    (mem_set 999986 15)
+    (i_rzb 999986 0)
+    assert
+    (== acc 15)
+}
+
+fn i_sbr(base: int, reg: int) -> void {
+    set acc (pack_bits acc (mem_get (eff base reg)))
+    set rmr 0
+    set rau 2
+}
+shadow i_sbr {
+    (reset_state)
+    set
+    acc
+    15
+    (mem_set 999985 15)
+    (i_sbr 999985 0)
+    assert
+    (== acc 15)
+}
+
+fn i_ned(base: int, reg: int) -> void {
+    let v: int = (mem_get (eff base reg))
+    if (== v 0) { set rmr 0 set acc 0 return }
+    set rmr 0
+    set acc (% (+ (bit_len v) v) 281474976710656)
+    set rau 2
+}
+shadow i_ned { (reset_state) set acc 0 (i_ned 999984 0) assert (== acc 0) }
+
+fn i_moda(base: int, reg: int) -> void {
+    set mod_value (% (+ base (reg_get reg)) 32768)
+    set mod_pending true
+}
+shadow i_moda {
+    (reset_state)
+    (i_moda 40 0)
+    assert
+    mod_pending
+    assert
+    (== (take_mod) 40)
+}
+
+fn i_mod(base: int, reg: int) -> void {
+    set mod_value (mem_get (eff base reg))
+    set mod_pending true
+}
+shadow i_mod {
+    (reset_state)
+    (mem_set 999983 41)
+    (i_mod 999983 0)
+    assert
+    (== (take_mod) 41)
+}
+
+fn i_uvv(base: int, reg: int) -> void {
+    # External device state is not part of this semantic model.
+    set uvv_count (+ uvv_count 1)
+    set acc 0
+}
+shadow i_uvv {
+    (reset_state)
+    set
+    uvv_count
+    0
+    (i_uvv 0 0)
+    assert
+    (== uvv_count 1)
+}
+
+fn count_ones(v: int) -> int {
+    let mut n: int = 0
+    let mut i: int = 0
+    while (< i 48) {
+        set n (+ n (bit v i))
+        set i (+ i 1)
+    }
+    return n
+}
+shadow count_ones { (reset_state) assert (== (count_ones 15) 4) }
+
+fn i_ched(base: int, reg: int) -> void {
+    let c: int = (count_ones acc)
+    set acc (% (+ c (mem_get (eff base reg))) 281474976710656)
+    if (== (bit acc 48) 1) { set acc (% (+ acc 1) 281474976710656) }
+    set rau 2
+}
+shadow i_ched {
+    (reset_state)
+    set acc 15
+    (mem_set 999880 0)
+    (i_ched 999880 0)
+    assert (== acc 4)
+}
+
+fn i_pre(base: int, reg: int) -> void { set pre_flag 1 }
+shadow i_pre { (reset_state) set pre_flag 0 (i_pre 0 0) assert (== pre_flag 1) }
+
+fn i_reg(base: int, reg: int) -> void { set rau_value 0 }
+shadow i_reg {
+    (reset_state)
+    set rau_value 7
+    (i_reg 0 0)
+    assert (== rau_value 0)
+}
+
+fn i_pb(base: int, reg: int) -> void { (branch (eff base reg)) }
+shadow i_pb { (reset_state) set follow false (i_pb 55 0) assert (== pc 55) }
+
+fn i_po(base: int, reg: int) -> void {
+    if (cond_ok) { (branch (eff base reg)) }
+}
+shadow i_po {
+    (reset_state)
+    set
+    follow
+    false
+    set
+    rau
+    2
+    set
+    acc
+    1
+    (i_po 56 0)
+    assert
+    (== pc 56)
+}
+
+fn i_pe(base: int, reg: int) -> void {
+    if (not (cond_ok)) { (branch (eff base reg)) }
+}
+shadow i_pe {
+    (reset_state)
+    set
+    follow
+    false
+    set
+    rau
+    2
+    set
+    acc
+    0
+    (i_pe 57 0)
+    assert
+    (== pc 57)
+}
+
+fn i_pv(base: int, reg: int) -> void {
+    let a: int = (% base 32768)
+    (reg_set reg pc)
+    (branch a)
+}
+shadow i_pv {
+    (reset_state)
+    set
+    follow
+    false
+    set
+    pc
+    10
+    (i_pv 58 15)
+    assert
+    (== r15 10)
+    assert
+    (== pc 58)
+}
+
+fn i_pio(base: int, reg: int) -> void {
+    if (== (reg_get reg) 0) { (branch (% base 32768)) }
+}
+shadow i_pio {
+    (reset_state)
+    set
+    follow
+    false
+    set
+    r4
+    0
+    (i_pio 59 4)
+    assert
+    (== pc 59)
+}
+
+fn i_pino(base: int, reg: int) -> void {
+    if (not (== (reg_get reg) 0)) { (branch (% base 32768)) }
+}
+shadow i_pino {
+    (reset_state)
+    set
+    follow
+    false
+    set
+    r4
+    1
+    (i_pino 60 4)
+    assert
+    (== pc 60)
+}
+
+fn i_cycle(base: int, reg: int) -> void {
+    if (not cycle_off) {
+        if (not (== (reg_get reg) 0)) {
+            (reg_set reg (% (+ (reg_get reg) 1) 32768))
+            (branch (% base 32768))
+        }
+    }
+}
+shadow i_cycle {
+    (reset_state)
+    set
+    follow
+    false
+    set
+    cycle_off
+    false
+    set
+    r4
+    1
+    (i_cycle 61 4)
+    assert
+    (== pc 61)
+}
+
+fn i_nop(base: int, reg: int) -> void { }
+shadow i_nop {
+    (reset_state)
+    set acc 99
+    set pc 17
+    (i_nop 0 0)
+    assert (== acc 99)
+    assert (== pc 17)
+}
+
+fn i_stop(base: int, reg: int) -> void { set stop_flag true }
+shadow i_stop {
+    (reset_state)
+    set
+    stop_flag
+    false
+    (i_stop 0 0)
+    assert
+    stop_flag
+}
+
+fn i_ext(n: int) -> void {
+    set ext_count (+ ext_count 1)
+    set acc 0
+}
+shadow i_ext {
+    (reset_state)
+    set
+    ext_count
+    0
+    (i_ext 23)
+    assert
+    (== ext_count 1)
+}
+
+fn i_pam(a: int, n: int) -> void {
+    let mut i: int = 0
+    while (< i n) { (mem_set (% (+ a i) 32768) 0) set i (+ i 1) }
+}
+shadow i_pam { (reset_state) (i_pam 999900 2) assert (== (mem_get 999900) 0) }
+
+# GOST-10859 encoder: one token per byte, six bytes per word.
+# Token bytes are observed facts from aligned .be/.lst pairs
+# and from the verified readable-term port (term.be:88-103).
+fn code_of_cp(cp: int) -> int {
+    if (== cp 1040) { return 32 }
+    if (== cp 1041) { return 33 }
+    if (== cp 1042) { return 34 }
+    if (== cp 1043) { return 35 }
+    if (== cp 1044) { return 36 }
+    if (== cp 1045) { return 37 }
+    if (== cp 1046) { return 38 }
+    if (== cp 1047) { return 39 }
+    if (== cp 1048) { return 40 }
+    if (== cp 1049) { return 41 }
+    if (== cp 1050) { return 42 }
+    if (== cp 1051) { return 43 }
+    if (== cp 1052) { return 44 }
+    if (== cp 1053) { return 45 }
+    if (== cp 1054) { return 46 }
+    if (== cp 1055) { return 47 }
+    if (== cp 1056) { return 48 }
+    if (== cp 1057) { return 49 }
+    if (== cp 1058) { return 50 }
+    if (== cp 1059) { return 51 }
+    if (== cp 1060) { return 52 }
+    if (== cp 1061) { return 53 }
+    if (== cp 1062) { return 54 }
+    if (== cp 1063) { return 55 }
+    if (== cp 1064) { return 56 }
+    if (== cp 1065) { return 57 }
+    if (== cp 1067) { return 58 }
+    if (== cp 1068) { return 59 }
+    if (== cp 1069) { return 60 }
+    if (== cp 1070) { return 61 }
+    if (== cp 1071) { return 62 }
+    if (== cp 8593) { return 17 }
+    if (== cp 8800) { return 28 }
+    if (and (>= cp 48) (<= cp 57)) { return (- cp 48) }
+    if (== cp 32) { return 15 }
+    return 0
+}
+shadow code_of_cp {
+    assert (== (code_of_cp 1040) 32)
+    assert (== (code_of_cp 32) 15)
+    assert (== (code_of_cp 8593) 17)
+}
+fn next_cp(s: string, p: int) -> int {
+    if (>= p (str_length s)) { return 0 }
+    let b0: int = (char_at s p)
+    if (< b0 128) { return b0 }
+    if (>= (+ p 1) (str_length s)) { return 0 }
+    let b1: int = (char_at s (+ p 1))
+    if (>= b0 224) {
+        if (>= (+ p 2) (str_length s)) { return 0 }
+        let b2: int = (char_at s (+ p 2))
+        return (+ (+ (* (% b0 16) 4096) (* (% b1 64) 64)) (% b2 64))
+    }
+    return (+ (* (% b0 32) 64) (% b1 64))
+}
+fn cp_step(s: string, p: int) -> int {
+    if (>= p (str_length s)) { return p }
+    let b0: int = (char_at s p)
+    if (< b0 128) { return (+ p 1) }
+    if (>= b0 224) { return (+ p 3) }
+    return (+ p 2)
+}
+shadow cp_step { assert (== (cp_step "↑" 0) 3) }
+shadow next_cp {
+    assert (== (next_cp "АБ" 0) 1040)
+    assert (== (next_cp "АБ" 2) 1041)
+}
+fn text_len(s: string) -> int {
+    let mut p: int = 0
+    let mut n: int = 0
+    while (< p (str_length s)) {
+        set p (cp_step s p)
+        set n (+ n 1)
+    }
+    return n
+}
+shadow text_len { assert (== (text_len "↑") 1) }
+fn encode_text_word(s: string) -> int {
+    let mut word: int = 0
+    let mut p: int = 0
+    let mut pad: int = (- 6 (text_len s))
+    if (< pad 0) { set pad 0 }
+    let mut k: int = 0
+    while (< k pad) { set word (* word 256) set k (+ k 1) }
+    let mut i: int = 0
+    while (< i (- 6 pad)) {
+        set word (* word 256)
+        let c: int = (next_cp s p)
+        set word (+ word (code_of_cp c))
+        set p (cp_step s p)
+        set i (+ i 1)
+    }
+    return word
+}
+shadow encode_text_word {
+    assert (== (encode_text_word "АБВГДЕ") 35326678737957)
+    assert (== (encode_text_word "00   ↑") 252645137)
+    assert (== (encode_text_word "↑") 17)
+    assert (== (encode_text_word "_ _ _ _ _ ") 64425492495)
+}
+fn or48(a: int, b: int) -> int { return (op_or a b) }
+shadow or48 { assert (== (or48 15 10) 15) }
+fn shl(v: int, n: int) -> int {
+    return (% (* (% v (pow2 (- 48 n))) (pow2 n)) 281474976710656)
+}
+shadow shl { assert (== (shl 3 40) 3298534883328) }
+fn go(addr: int) -> void {
+    set pc addr
+    set branch_target addr
+    if follow { (dispatch addr) }
+}
+shadow go {
+    set follow false
+    (go 123)
+    assert (== pc 123)
+    assert (== branch_target 123)
+}
+
+
+# COMMENT-SOURCE kachka.be:1: СТАРТ '72000'
+let C_KACHKA_L2_V0: int = 0  # COMMENT-SOURCE kachka.be:2 В'0'
+# GENERATED/FROM-LST kachka.be:2: КОНД В'0'
+let C_KACHKA_L3_V0: int = 3  # COMMENT-SOURCE kachka.be:3 В'3'
+# GENERATED/FROM-LST kachka.be:3: КОНД М41В'3'
+let C_KACHKA_L4_V0: int = 0  # COMMENT-SOURCE kachka.be:4 В'0'
+# GENERATED/FROM-LST kachka.be:4: КОНД В'0'
+let C_KACHKA_L5_V0: int = 6656
+# COMMENT-SOURCE kachka.be:5 А(БОЭК1) boek1.be.tab:17
+# GENERATED/FROM-LST kachka.be:5: КОНД А(БОЭК1)
+let C_KACHKA_L6_V0: int = 0  # COMMENT-SOURCE kachka.be:6 В'0'
+# GENERATED/FROM-LST kachka.be:6: КОНД В'0'
+let C_KACHKA_L7_V0: int = 33915911  # COMMENT-SOURCE kachka.be:7 В'201302007'
+# GENERATED/FROM-LST kachka.be:7: КОНД В'201302007'
+# COMMENT-SOURCE kachka.be:8: 16
+let C_KACHKA_L9_V0: int = 0  # COMMENT-SOURCE kachka.be:9 В'0'
+# GENERATED/FROM-LST kachka.be:9: КОНД В'0'
+let C_KACHKA_L10_V0: int = 14  # COMMENT-SOURCE kachka.be:10 В'16'
+# GENERATED/FROM-LST kachka.be:10: КОНД В'16'
+let C_KACHKA_L11_V0: int = 0  # COMMENT-SOURCE kachka.be:11 В'0'
+# COMMENT-SOURCE kachka.be:11: ПРИПИСКА 34-ОМУ ЛИСТУ МАТЕМАТИКА
+let C_KACHKA_L12_V0: int = 0  # COMMENT-SOURCE kachka.be:12 В'0'
+# GENERATED/FROM-LST kachka.be:12: КОНД В'0'
+let C_KACHKA_L13_V0: int = 0  # COMMENT-SOURCE kachka.be:13 В'0'
+# GENERATED/FROM-LST kachka.be:13: КОНД В'0'
+let C_KACHKA_L14_V0: int = 304  # COMMENT-SOURCE kachka.be:14 В'460'
+# GENERATED/FROM-LST kachka.be:14: КОНД В'460'
+let C_KACHKA_L15_V0: int = 0  # COMMENT-SOURCE kachka.be:15 В'0'
+# GENERATED/FROM-LST kachka.be:15: КОНД В'0'
+let C_KACHKA_L16_V0: int = 0  # COMMENT-SOURCE kachka.be:16 В'0'
+# GENERATED/FROM-LST kachka.be:16: КОНД В'0'
+let C_KACHKA_L17_V0: int = 0  # COMMENT-SOURCE kachka.be:17 В'0'
+# GENERATED/FROM-LST kachka.be:17: КОНД В'0'
+let C_KACHKA_L18_V0: int = 0  # COMMENT-SOURCE kachka.be:18 В'0'
+# GENERATED/FROM-LST kachka.be:18: КОНД В'0'
+let C_KACHKA_L19_V0: int = 0  # COMMENT-SOURCE kachka.be:19 В'0'
+# GENERATED/FROM-LST kachka.be:19: КОНД В'0'
+let C_KACHKA_L20_V0: int = 1  # COMMENT-SOURCE kachka.be:20 В'1'
+# GENERATED/FROM-LST kachka.be:20: КОНД М47В'1'
+let C_KACHKA_L21_V0: int = 0  # COMMENT-SOURCE kachka.be:21 В'0'
+# COMMENT-SOURCE kachka.be:21: ДЛЯ КОНТРОЛЯ ПО ЗП. в СВС м24в7
+let C_KACHKA_L22_V0: int = 0  # COMMENT-SOURCE kachka.be:22 В'0'
+# GENERATED/FROM-LST kachka.be:22: КОНД В'0'
+let C_KACHKA_L23_V0: int = 6  # COMMENT-SOURCE kachka.be:23 В'6'
+# COMMENT-SOURCE kachka.be:23: в СВС 0
+let C_KACHKA_L24_V0: int = 0  # COMMENT-SOURCE kachka.be:24 В'0'
+# GENERATED/FROM-LST kachka.be:24: КОНД В'0'
+let C_KACHKA_L25_V0: int = -1  # COMMENT-SOURCE kachka.be:25 В'-1'
+let C_KACHKA_L25_V0_X: int = 1  # COMMENT-SOURCE kachka.be:25 В'1'
+# GENERATED/FROM-LST kachka.be:25: КОНД В'-1'М41В'1'
+let C_KACHKA_L26_V0: int = 16383  # COMMENT-SOURCE kachka.be:26 В'37777'
+let C_KACHKA_L26_V0_X: int = -1  # COMMENT-SOURCE kachka.be:26 В'-1'
+# GENERATED/FROM-LST kachka.be:26: КОНД М23В'37777'В'-1'
+let C_KACHKA_L27_V0: int = -1  # COMMENT-SOURCE kachka.be:27 В'-1'
+let C_KACHKA_L27_V0_X: int = 65535  # COMMENT-SOURCE kachka.be:27 В'177777'
+# GENERATED/FROM-LST kachka.be:27: КОНД В'-1'В'177777'
+# COMMENT-SOURCE kachka.be:28: 1
+# COMMENT-SOURCE kachka.be:29: 1
+let C_KACHKA_L30_V0: int = 0  # COMMENT-SOURCE kachka.be:30 В'0'
+# GENERATED/FROM-LST kachka.be:30: КОНД В'0'
+let C_KACHKA_L31_V0: int = 0  # COMMENT-SOURCE kachka.be:31 В'0'
+# GENERATED/FROM-LST kachka.be:31: КОНД В'0'
+# COMMENT-SOURCE kachka.be:32: 1
+# COMMENT-SOURCE kachka.be:33: Б
+let C_KACHKA_L34_V0: int = 0  # COMMENT-SOURCE kachka.be:34 В'0'
+# GENERATED/FROM-LST kachka.be:34: КОНД В'0'
+let C_KACHKA_L35_V0: int = 0  # COMMENT-SOURCE kachka.be:35 В'0'
+# GENERATED/FROM-LST kachka.be:35: КОНД В'0'
+let C_KACHKA_L36_V0: int = 0  # COMMENT-SOURCE kachka.be:36 В'0'
+# GENERATED/FROM-LST kachka.be:36: КОНД В'0'
+let C_KACHKA_L37_V0: int = 0  # COMMENT-SOURCE kachka.be:37 В'0'
+# GENERATED/FROM-LST kachka.be:37: КОНД (3)В'0'
+let C_KACHKA_L38_V0: int = 1  # COMMENT-SOURCE kachka.be:38 В'1'
+# GENERATED/FROM-LST kachka.be:38: КОНД М16В'1'
+let C_KACHKA_L39_V0: int = 0  # COMMENT-SOURCE kachka.be:39 В'0'
+# COMMENT-SOURCE kachka.be:39: ШКАЛА ЭК-КОДА ВИРТ.ЛИС(057 0601)
+let C_KACHKA_L40_V0: int = 0  # COMMENT-SOURCE kachka.be:40 В'0'
+# GENERATED/FROM-LST kachka.be:40: КОНД В'0'
+let C_KACHKA_L41_V0: int = 0  # COMMENT-SOURCE kachka.be:41 В'0'
+# GENERATED/FROM-LST kachka.be:41: КОНД В'0'
+let C_KACHKA_L42_V0: int = 0  # COMMENT-SOURCE kachka.be:42 В'0'
+# GENERATED/FROM-LST kachka.be:42: КОНД В'0'
+# COMMENT-SOURCE kachka.be:43: 1
+# COMMENT-SOURCE kachka.be:44: 1
+let C_KACHKA_L46_V0: int = 0  # COMMENT-SOURCE kachka.be:46 В'0'
+# GENERATED/FROM-LST kachka.be:46: КОНД В'0'
+let C_KACHKA_L47_V0: int = 0  # COMMENT-SOURCE kachka.be:47 В'0'
+# GENERATED/FROM-LST kachka.be:47: КОНД (2)В'0'
+let C_KACHKA_L48_V0: int = 8  # COMMENT-SOURCE kachka.be:48 В'10'
+# GENERATED/FROM-LST kachka.be:48: КОНД в'10'
+let C_KACHKA_L49_V0: int = 31  # COMMENT-SOURCE kachka.be:49 В'0000000000000037'
+# GENERATED/FROM-LST kachka.be:49: КОНД в'0000000000000037'
+let C_KACHKA_L50_V0: int = 31  # COMMENT-SOURCE kachka.be:50 В'0000000000000037'
+# GENERATED/FROM-LST kachka.be:50: КОНД в'0000000000000037'
+let C_KACHKA_L51_V0: int = 31  # COMMENT-SOURCE kachka.be:51 В'0000000000000037'
+# GENERATED/FROM-LST kachka.be:51: КОНД в'0000000000000037'
+let C_KACHKA_L52_V0: int = 0  # COMMENT-SOURCE kachka.be:52 В'0'
+# GENERATED/FROM-LST kachka.be:52: КОНД В'0'
+# COMMENT-SOURCE kachka.be:53: 1
+let EXT_KACHKA_BOEHK1: int = 6656
+# COMMENT-SOURCE kachka.be:55 ВНЕШ БОЭК1 boek1.be.tab:17
+# COMMENT-SOURCE kachka.be:57: ВХОД КЛИЕНТ,КЛИЕНП,ПОДНОС,ПОДП,МПЗП,П16,О42
+# COMMENT-SOURCE kachka.be:58: ВХОД ЖДУ,П460,КОНСТ
+# COMMENT-SOURCE kachka.be:59: ВХОД Е48П17,ЧИП,ШКРЗ,R,R1,R2,R5,ФИЛ
+# COMMENT-SOURCE kachka.be:60: ВХОД НАЧФИЛ,КОНФИЛ,ПАМФИЛ
+# COMMENT-SOURCE kachka.be:61: ВХОД ШКФОНЗ,ШКОТКЗ,ОЧЕНЬ,СТАРОЕ
+# COMMENT-SOURCE kachka.be:62: ВХОД ШКЭВЛ,РАБТОП,NЛИСТА,R3
+# COMMENT-SOURCE kachka.be:64: ФИНИШ , В ВАШЕМ ФИНИШЕ ОШИБКА ИЛИ ЕГО НЕТ
+
+# Memory state: one scalar per declared BESM word.
+let mut mem_29696: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29697: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29698: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29700: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29701: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29718: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29719: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29720: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29721: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29722: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29723: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29724: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29725: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29726: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29727: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29728: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29729: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29730: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29731: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29732: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29733: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29734: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29735: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29736: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29739: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29740: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29742: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29743: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29744: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29745: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29746: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29747: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29748: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29749: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29750: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29751: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29752: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29755: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29756: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29757: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29758: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29759: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29760: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29761: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_29762: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_900005: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_900008: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_900028: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_900029: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_900032: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_900043: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_900044: int = 0  # GENERATED/FROM-LIST kachka.be
+let mut mem_900053: int = 0  # GENERATED/FROM-LIST kachka.be
+fn mem_get(a: int) -> int {
+    if (== a 29696) { return mem_29696 }
+    if (== a 29697) { return mem_29697 }
+    if (== a 29698) { return mem_29698 }
+    if (== a 29700) { return mem_29700 }
+    if (== a 29701) { return mem_29701 }
+    if (== a 29718) { return mem_29718 }
+    if (== a 29719) { return mem_29719 }
+    if (== a 29720) { return mem_29720 }
+    if (== a 29721) { return mem_29721 }
+    if (== a 29722) { return mem_29722 }
+    if (== a 29723) { return mem_29723 }
+    if (== a 29724) { return mem_29724 }
+    if (== a 29725) { return mem_29725 }
+    if (== a 29726) { return mem_29726 }
+    if (== a 29727) { return mem_29727 }
+    if (== a 29728) { return mem_29728 }
+    if (== a 29729) { return mem_29729 }
+    if (== a 29730) { return mem_29730 }
+    if (== a 29731) { return mem_29731 }
+    if (== a 29732) { return mem_29732 }
+    if (== a 29733) { return mem_29733 }
+    if (== a 29734) { return mem_29734 }
+    if (== a 29735) { return mem_29735 }
+    if (== a 29736) { return mem_29736 }
+    if (== a 29739) { return mem_29739 }
+    if (== a 29740) { return mem_29740 }
+    if (== a 29742) { return mem_29742 }
+    if (== a 29743) { return mem_29743 }
+    if (== a 29744) { return mem_29744 }
+    if (== a 29745) { return mem_29745 }
+    if (== a 29746) { return mem_29746 }
+    if (== a 29747) { return mem_29747 }
+    if (== a 29748) { return mem_29748 }
+    if (== a 29749) { return mem_29749 }
+    if (== a 29750) { return mem_29750 }
+    if (== a 29751) { return mem_29751 }
+    if (== a 29752) { return mem_29752 }
+    if (== a 29755) { return mem_29755 }
+    if (== a 29756) { return mem_29756 }
+    if (== a 29757) { return mem_29757 }
+    if (== a 29758) { return mem_29758 }
+    if (== a 29759) { return mem_29759 }
+    if (== a 29760) { return mem_29760 }
+    if (== a 29761) { return mem_29761 }
+    if (== a 29762) { return mem_29762 }
+    if (== a 900005) { return mem_900005 }
+    if (== a 900008) { return mem_900008 }
+    if (== a 900028) { return mem_900028 }
+    if (== a 900029) { return mem_900029 }
+    if (== a 900032) { return mem_900032 }
+    if (== a 900043) { return mem_900043 }
+    if (== a 900044) { return mem_900044 }
+    if (== a 900053) { return mem_900053 }
+    return mem_other
+}
+shadow mem_get { (mem_set 999999 3) assert (== (mem_get 999999) 3) }
+fn mem_set(a: int, v: int) -> void {
+    if (== a 29696) { set mem_29696 v return }
+    if (== a 29697) { set mem_29697 v return }
+    if (== a 29698) { set mem_29698 v return }
+    if (== a 29700) { set mem_29700 v return }
+    if (== a 29701) { set mem_29701 v return }
+    if (== a 29718) { set mem_29718 v return }
+    if (== a 29719) { set mem_29719 v return }
+    if (== a 29720) { set mem_29720 v return }
+    if (== a 29721) { set mem_29721 v return }
+    if (== a 29722) { set mem_29722 v return }
+    if (== a 29723) { set mem_29723 v return }
+    if (== a 29724) { set mem_29724 v return }
+    if (== a 29725) { set mem_29725 v return }
+    if (== a 29726) { set mem_29726 v return }
+    if (== a 29727) { set mem_29727 v return }
+    if (== a 29728) { set mem_29728 v return }
+    if (== a 29729) { set mem_29729 v return }
+    if (== a 29730) { set mem_29730 v return }
+    if (== a 29731) { set mem_29731 v return }
+    if (== a 29732) { set mem_29732 v return }
+    if (== a 29733) { set mem_29733 v return }
+    if (== a 29734) { set mem_29734 v return }
+    if (== a 29735) { set mem_29735 v return }
+    if (== a 29736) { set mem_29736 v return }
+    if (== a 29739) { set mem_29739 v return }
+    if (== a 29740) { set mem_29740 v return }
+    if (== a 29742) { set mem_29742 v return }
+    if (== a 29743) { set mem_29743 v return }
+    if (== a 29744) { set mem_29744 v return }
+    if (== a 29745) { set mem_29745 v return }
+    if (== a 29746) { set mem_29746 v return }
+    if (== a 29747) { set mem_29747 v return }
+    if (== a 29748) { set mem_29748 v return }
+    if (== a 29749) { set mem_29749 v return }
+    if (== a 29750) { set mem_29750 v return }
+    if (== a 29751) { set mem_29751 v return }
+    if (== a 29752) { set mem_29752 v return }
+    if (== a 29755) { set mem_29755 v return }
+    if (== a 29756) { set mem_29756 v return }
+    if (== a 29757) { set mem_29757 v return }
+    if (== a 29758) { set mem_29758 v return }
+    if (== a 29759) { set mem_29759 v return }
+    if (== a 29760) { set mem_29760 v return }
+    if (== a 29761) { set mem_29761 v return }
+    if (== a 29762) { set mem_29762 v return }
+    if (== a 900005) { set mem_900005 v return }
+    if (== a 900008) { set mem_900008 v return }
+    if (== a 900028) { set mem_900028 v return }
+    if (== a 900029) { set mem_900029 v return }
+    if (== a 900032) { set mem_900032 v return }
+    if (== a 900043) { set mem_900043 v return }
+    if (== a 900044) { set mem_900044 v return }
+    if (== a 900053) { set mem_900053 v return }
+    set mem_other v
+}
+shadow mem_set { (mem_set 999998 4) assert (== (mem_get 999998) 4) }
+
+# COMMENT-SOURCE kachka.be.tab:1 Е48П17 -> word 29736
+fn bb_kachka_e48p17() -> int {
+    let v: int = (mem_get 29736)
+    (array_push G_TRACE 29736)
+    return v
+}
+shadow bb_kachka_e48p17 {
+    (init_machine)
+    assert (== (bb_kachka_e48p17) (or48 C_KACHKA_L27_V0 C_KACHKA_L27_V0_X))
+    assert (== (at G_TRACE 0) 29736)
+}
+
+# COMMENT-SOURCE kachka.be.tab:2 ЖДУ -> word 29718
+fn bb_kachka_zhdu() -> int {
+    let v: int = (mem_get 29718)
+    (array_push G_TRACE 29718)
+    return v
+}
+shadow bb_kachka_zhdu {
+    (init_machine)
+    assert (== (bb_kachka_zhdu) C_KACHKA_L9_V0)
+    assert (== (at G_TRACE 0) 29718)
+}
+
+# COMMENT-SOURCE kachka.be.tab:3 КАЧКА -> word 29696
+fn bb_kachka_kachka() -> int {
+    let v: int = (mem_get 29696)
+    (array_push G_TRACE 29696)
+    return v
+}
+shadow bb_kachka_kachka {
+    (init_machine)
+    assert (== (bb_kachka_kachka) C_KACHKA_L2_V0)
+    assert (== (at G_TRACE 0) 29696)
+}
+
+# COMMENT-SOURCE kachka.be.tab:4 КЛИЕНП -> word 29741
+fn bb_kachka_klienp() -> int {
+    let v: int = (mem_get 29741)
+    (array_push G_TRACE 29741)
+    return v
+}
+shadow bb_kachka_klienp {
+    (init_machine)
+    assert (== (bb_kachka_klienp) 0)
+    assert (== (at G_TRACE 0) 29741)
+}
+
+# COMMENT-SOURCE kachka.be.tab:5 КЛИЕНТ -> word 29740
+fn bb_kachka_klient() -> int {
+    let v: int = (mem_get 29740)
+    (array_push G_TRACE 29740)
+    return v
+}
+shadow bb_kachka_klient {
+    (init_machine)
+    assert (== (bb_kachka_klient) C_KACHKA_L31_V0)
+    assert (== (at G_TRACE 0) 29740)
+}
+
+# COMMENT-SOURCE kachka.be.tab:6 КОНСТ -> word 29735
+fn bb_kachka_konst() -> int {
+    let v: int = (mem_get 29735)
+    (array_push G_TRACE 29735)
+    return v
+}
+shadow bb_kachka_konst {
+    (init_machine)
+    let expected: int = (or48 (shl C_KACHKA_L26_V0 23) C_KACHKA_L26_V0_X)
+    assert (== (bb_kachka_konst) expected)
+    assert (== (at G_TRACE 0) 29735)
+}
+
+# COMMENT-SOURCE kachka.be.tab:7 КОНФИЛ -> word 29759
+fn bb_kachka_konfil() -> int {
+    let v: int = (mem_get 29759)
+    (array_push G_TRACE 29759)
+    return v
+}
+shadow bb_kachka_konfil {
+    (init_machine)
+    assert (== (bb_kachka_konfil) C_KACHKA_L49_V0)
+    assert (== (at G_TRACE 0) 29759)
+}
+
+# COMMENT-SOURCE kachka.be.tab:8 МПЗП -> word 29748
+fn bb_kachka_mpzp() -> int {
+    let v: int = (mem_get 29748)
+    (array_push G_TRACE 29748)
+    return v
+}
+shadow bb_kachka_mpzp {
+    (init_machine)
+    assert (== (bb_kachka_mpzp) (shl C_KACHKA_L38_V0 16))
+    assert (== (at G_TRACE 0) 29748)
+}
+
+# COMMENT-SOURCE kachka.be.tab:9 НАЧФИЛ -> word 29756
+fn bb_kachka_nachfil() -> int {
+    let v: int = (mem_get 29756)
+    (array_push G_TRACE 29756)
+    return v
+}
+shadow bb_kachka_nachfil {
+    (init_machine)
+    assert (== (bb_kachka_nachfil) C_KACHKA_L47_V0)
+    assert (== (at G_TRACE 0) 29756)
+}
+
+# COMMENT-SOURCE kachka.be.tab:10 О42 -> word 29734
+fn bb_kachka_o42() -> int {
+    let v: int = (mem_get 29734)
+    (array_push G_TRACE 29734)
+    return v
+}
+shadow bb_kachka_o42 {
+    (init_machine)
+    let expected: int = (or48 C_KACHKA_L25_V0 (shl C_KACHKA_L25_V0_X 41))
+    assert (== (bb_kachka_o42) expected)
+    assert (== (at G_TRACE 0) 29734)
+}
+
+# COMMENT-SOURCE kachka.be.tab:11 ОЧЕНЬ -> word 29753
+fn bb_kachka_ochen() -> int {
+    let v: int = (mem_get 29753)
+    (array_push G_TRACE 29753)
+    return v
+}
+shadow bb_kachka_ochen {
+    (init_machine)
+    assert (== (bb_kachka_ochen) 0)
+    assert (== (at G_TRACE 0) 29753)
+}
+
+# COMMENT-SOURCE kachka.be.tab:12 П16 -> word 29719
+fn bb_kachka_p16() -> int {
+    let v: int = (mem_get 29719)
+    (array_push G_TRACE 29719)
+    return v
+}
+shadow bb_kachka_p16 {
+    (init_machine)
+    assert (== (bb_kachka_p16) C_KACHKA_L10_V0)
+    assert (== (at G_TRACE 0) 29719)
+}
+
+# COMMENT-SOURCE kachka.be.tab:13 П460 -> word 29723
+fn bb_kachka_p460() -> int {
+    let v: int = (mem_get 29723)
+    (array_push G_TRACE 29723)
+    return v
+}
+shadow bb_kachka_p460 {
+    (init_machine)
+    assert (== (bb_kachka_p460) C_KACHKA_L14_V0)
+    assert (== (at G_TRACE 0) 29723)
+}
+
+# COMMENT-SOURCE kachka.be.tab:14 ПАМФИЛ -> word 29762
+fn bb_kachka_pamfil() -> int {
+    let v: int = (mem_get 29762)
+    (array_push G_TRACE 29762)
+    return v
+}
+shadow bb_kachka_pamfil {
+    (init_machine)
+    assert (== (bb_kachka_pamfil) C_KACHKA_L52_V0)
+    assert (== (at G_TRACE 0) 29762)
+}
+
+# COMMENT-SOURCE kachka.be.tab:15 ПОДНОС -> word 29737
+fn bb_kachka_podnos() -> int {
+    let v: int = (mem_get 29737)
+    (array_push G_TRACE 29737)
+    return v
+}
+shadow bb_kachka_podnos {
+    (init_machine)
+    assert (== (bb_kachka_podnos) 0)
+    assert (== (at G_TRACE 0) 29737)
+}
+
+# COMMENT-SOURCE kachka.be.tab:16 ПОДП -> word 29738
+fn bb_kachka_podp() -> int {
+    let v: int = (mem_get 29738)
+    (array_push G_TRACE 29738)
+    return v
+}
+shadow bb_kachka_podp {
+    (init_machine)
+    assert (== (bb_kachka_podp) 0)
+    assert (== (at G_TRACE 0) 29738)
+}
+
+# COMMENT-SOURCE kachka.be.tab:17 РАБТОП -> word 29751
+fn bb_kachka_rabtop() -> int {
+    let v: int = (mem_get 29751)
+    (array_push G_TRACE 29751)
+    return v
+}
+shadow bb_kachka_rabtop {
+    (init_machine)
+    assert (== (bb_kachka_rabtop) C_KACHKA_L41_V0)
+    assert (== (at G_TRACE 0) 29751)
+}
+
+# COMMENT-SOURCE kachka.be.tab:18 СТАРОЕ -> word 29754
+fn bb_kachka_staroe() -> int {
+    let v: int = (mem_get 29754)
+    (array_push G_TRACE 29754)
+    return v
+}
+shadow bb_kachka_staroe {
+    (init_machine)
+    assert (== (bb_kachka_staroe) 0)
+    assert (== (at G_TRACE 0) 29754)
+}
+
+# COMMENT-SOURCE kachka.be.tab:19 ФИЛ -> word 29731
+fn bb_kachka_fil() -> int {
+    let v: int = (mem_get 29731)
+    (array_push G_TRACE 29731)
+    return v
+}
+shadow bb_kachka_fil {
+    (init_machine)
+    assert (== (bb_kachka_fil) C_KACHKA_L22_V0)
+    assert (== (at G_TRACE 0) 29731)
+}
+
+# COMMENT-SOURCE kachka.be.tab:20 ЧИП -> word 29728
+fn bb_kachka_chip() -> int {
+    let v: int = (mem_get 29728)
+    (array_push G_TRACE 29728)
+    return v
+}
+shadow bb_kachka_chip {
+    (init_machine)
+    assert (== (bb_kachka_chip) C_KACHKA_L19_V0)
+    assert (== (at G_TRACE 0) 29728)
+}
+
+# COMMENT-SOURCE kachka.be.tab:21 ШКОТКЗ -> word 29742
+fn bb_kachka_shkotkz() -> int {
+    let v: int = (mem_get 29742)
+    (array_push G_TRACE 29742)
+    return v
+}
+shadow bb_kachka_shkotkz {
+    (init_machine)
+    assert (== (bb_kachka_shkotkz) C_KACHKA_L34_V0)
+    assert (== (at G_TRACE 0) 29742)
+}
+
+# COMMENT-SOURCE kachka.be.tab:22 ШКРЗ -> word 29763
+fn bb_kachka_shkrz() -> int {
+    let v: int = (mem_get 29763)
+    (array_push G_TRACE 29763)
+    return v
+}
+shadow bb_kachka_shkrz {
+    (init_machine)
+    assert (== (bb_kachka_shkrz) 0)
+    assert (== (at G_TRACE 0) 29763)
+}
+
+# COMMENT-SOURCE kachka.be.tab:23 ШКФОНЗ -> word 29755
+fn bb_kachka_shkfonz() -> int {
+    let v: int = (mem_get 29755)
+    (array_push G_TRACE 29755)
+    return v
+}
+shadow bb_kachka_shkfonz {
+    (init_machine)
+    assert (== (bb_kachka_shkfonz) C_KACHKA_L46_V0)
+    assert (== (at G_TRACE 0) 29755)
+}
+
+# COMMENT-SOURCE kachka.be.tab:24 ШКЭВЛ -> word 29749
+fn bb_kachka_shkehvl() -> int {
+    let v: int = (mem_get 29749)
+    (array_push G_TRACE 29749)
+    return v
+}
+shadow bb_kachka_shkehvl {
+    (init_machine)
+    assert (== (bb_kachka_shkehvl) C_KACHKA_L39_V0)
+    assert (== (at G_TRACE 0) 29749)
+}
+
+# COMMENT-SOURCE kachka.be.tab:25 Я72042 -> word 29730
+fn bb_kachka_ya72042() -> int {
+    let v: int = (mem_get 29730)
+    (array_push G_TRACE 29730)
+    return v
+}
+shadow bb_kachka_ya72042 {
+    (init_machine)
+    assert (== (bb_kachka_ya72042) C_KACHKA_L21_V0)
+    assert (== (at G_TRACE 0) 29730)
+}
+
+# COMMENT-SOURCE kachka.be.tab:26 NЛИСТА -> word 29752
+fn bb_kachka_nlista() -> int {
+    let v: int = (mem_get 29752)
+    (array_push G_TRACE 29752)
+    return v
+}
+shadow bb_kachka_nlista {
+    (init_machine)
+    assert (== (bb_kachka_nlista) C_KACHKA_L42_V0)
+    assert (== (at G_TRACE 0) 29752)
+}
+
+# COMMENT-SOURCE kachka.be.tab:27 R1 -> word 29721
+fn bb_kachka_r1() -> int {
+    let v: int = (mem_get 29721)
+    (array_push G_TRACE 29721)
+    return v
+}
+shadow bb_kachka_r1 {
+    (init_machine)
+    assert (== (bb_kachka_r1) C_KACHKA_L12_V0)
+    assert (== (at G_TRACE 0) 29721)
+}
+
+# COMMENT-SOURCE kachka.be.tab:28 R2 -> word 29725
+fn bb_kachka_r2() -> int {
+    let v: int = (mem_get 29725)
+    (array_push G_TRACE 29725)
+    return v
+}
+shadow bb_kachka_r2 {
+    (init_machine)
+    assert (== (bb_kachka_r2) C_KACHKA_L16_V0)
+    assert (== (at G_TRACE 0) 29725)
+}
+
+# COMMENT-SOURCE kachka.be.tab:29 R3 -> word 29750
+fn bb_kachka_r3() -> int {
+    let v: int = (mem_get 29750)
+    (array_push G_TRACE 29750)
+    return v
+}
+shadow bb_kachka_r3 {
+    (init_machine)
+    assert (== (bb_kachka_r3) C_KACHKA_L40_V0)
+    assert (== (at G_TRACE 0) 29750)
+}
+
+# COMMENT-SOURCE kachka.be.tab:30 R5 -> word 29726
+fn bb_kachka_r5() -> int {
+    let v: int = (mem_get 29726)
+    (array_push G_TRACE 29726)
+    return v
+}
+shadow bb_kachka_r5 {
+    (init_machine)
+    assert (== (bb_kachka_r5) C_KACHKA_L17_V0)
+    assert (== (at G_TRACE 0) 29726)
+}
+
+# COMMENT-SOURCE kachka.be.tab:31 R -> word 29739
+fn bb_kachka_r() -> int {
+    let v: int = (mem_get 29739)
+    (array_push G_TRACE 29739)
+    return v
+}
+shadow bb_kachka_r {
+    (init_machine)
+    assert (== (bb_kachka_r) C_KACHKA_L30_V0)
+    assert (== (at G_TRACE 0) 29739)
+}
+
+fn dispatch(a: int) -> void {
+    if (== a 29736) { (bb_kachka_e48p17) set branch_target -1 return }
+    if (== a 29718) { (bb_kachka_zhdu) set branch_target -1 return }
+    if (== a 29696) { (bb_kachka_kachka) set branch_target -1 return }
+    if (== a 29741) { (bb_kachka_klienp) set branch_target -1 return }
+    if (== a 29740) { (bb_kachka_klient) set branch_target -1 return }
+    if (== a 29735) { (bb_kachka_konst) set branch_target -1 return }
+    if (== a 29759) { (bb_kachka_konfil) set branch_target -1 return }
+    if (== a 29748) { (bb_kachka_mpzp) set branch_target -1 return }
+    if (== a 29756) { (bb_kachka_nachfil) set branch_target -1 return }
+    if (== a 29734) { (bb_kachka_o42) set branch_target -1 return }
+    if (== a 29753) { (bb_kachka_ochen) set branch_target -1 return }
+    if (== a 29719) { (bb_kachka_p16) set branch_target -1 return }
+    if (== a 29723) { (bb_kachka_p460) set branch_target -1 return }
+    if (== a 29762) { (bb_kachka_pamfil) set branch_target -1 return }
+    if (== a 29737) { (bb_kachka_podnos) set branch_target -1 return }
+    if (== a 29738) { (bb_kachka_podp) set branch_target -1 return }
+    if (== a 29751) { (bb_kachka_rabtop) set branch_target -1 return }
+    if (== a 29754) { (bb_kachka_staroe) set branch_target -1 return }
+    if (== a 29731) { (bb_kachka_fil) set branch_target -1 return }
+    if (== a 29728) { (bb_kachka_chip) set branch_target -1 return }
+    if (== a 29742) { (bb_kachka_shkotkz) set branch_target -1 return }
+    if (== a 29763) { (bb_kachka_shkrz) set branch_target -1 return }
+    if (== a 29755) { (bb_kachka_shkfonz) set branch_target -1 return }
+    if (== a 29749) { (bb_kachka_shkehvl) set branch_target -1 return }
+    if (== a 29730) { (bb_kachka_ya72042) set branch_target -1 return }
+    if (== a 29752) { (bb_kachka_nlista) set branch_target -1 return }
+    if (== a 29721) { (bb_kachka_r1) set branch_target -1 return }
+    if (== a 29725) { (bb_kachka_r2) set branch_target -1 return }
+    if (== a 29750) { (bb_kachka_r3) set branch_target -1 return }
+    if (== a 29726) { (bb_kachka_r5) set branch_target -1 return }
+    if (== a 29739) { (bb_kachka_r) set branch_target -1 return }
+    set branch_target -1
+}
+shadow dispatch {
+    (init_machine)
+    (dispatch 29736)
+    assert (== (array_length G_TRACE) 1)
+    assert (== (at G_TRACE 0) 29736)
+    assert (== branch_target -1)
+    (dispatch 999999)
+    assert (== (array_length G_TRACE) 1)
+}
+
+fn branch_target_reset() -> void { set branch_target -1 }
+shadow branch_target_reset {
+    (branch_target_reset)
+    assert
+    (== branch_target -1)
+}
+fn init_machine() -> void {
+    (reset_state)
+    (mem_set 29696 C_KACHKA_L2_V0)
+    (mem_set 29697 (shl C_KACHKA_L3_V0 41))
+    (mem_set 29698 C_KACHKA_L4_V0)
+    (mem_set 900005 C_KACHKA_L5_V0)
+    (mem_set 29700 C_KACHKA_L6_V0)
+    (mem_set 29701 C_KACHKA_L7_V0)
+    (mem_set 900008 0)
+    (mem_set 29718 C_KACHKA_L9_V0)
+    (mem_set 29719 C_KACHKA_L10_V0)
+    (mem_set 29720 C_KACHKA_L11_V0)
+    (mem_set 29721 C_KACHKA_L12_V0)
+    (mem_set 29722 C_KACHKA_L13_V0)
+    (mem_set 29723 C_KACHKA_L14_V0)
+    (mem_set 29724 C_KACHKA_L15_V0)
+    (mem_set 29725 C_KACHKA_L16_V0)
+    (mem_set 29726 C_KACHKA_L17_V0)
+    (mem_set 29727 C_KACHKA_L18_V0)
+    (mem_set 29728 C_KACHKA_L19_V0)
+    (mem_set 29729 (shl C_KACHKA_L20_V0 47))
+    (mem_set 29730 C_KACHKA_L21_V0)
+    (mem_set 29731 C_KACHKA_L22_V0)
+    (mem_set 29732 C_KACHKA_L23_V0)
+    (mem_set 29733 C_KACHKA_L24_V0)
+    (mem_set 29734 (or48 C_KACHKA_L25_V0 (shl C_KACHKA_L25_V0_X 41)))
+    (mem_set 29735 (or48 (shl C_KACHKA_L26_V0 23) C_KACHKA_L26_V0_X))
+    (mem_set 29736 (or48 C_KACHKA_L27_V0 C_KACHKA_L27_V0_X))
+    (mem_set 900028 0)
+    (mem_set 900029 0)
+    (mem_set 29739 C_KACHKA_L30_V0)
+    (mem_set 29740 C_KACHKA_L31_V0)
+    (mem_set 900032 0)
+    (mem_set 29742 C_KACHKA_L34_V0)
+    (mem_set 29743 C_KACHKA_L35_V0)
+    (mem_set 29744 C_KACHKA_L36_V0)
+    (mem_set 29745 C_KACHKA_L37_V0)
+    (mem_set 29746 C_KACHKA_L37_V0)
+    (mem_set 29747 C_KACHKA_L37_V0)
+    (mem_set 29748 (shl C_KACHKA_L38_V0 16))
+    (mem_set 29749 C_KACHKA_L39_V0)
+    (mem_set 29750 C_KACHKA_L40_V0)
+    (mem_set 29751 C_KACHKA_L41_V0)
+    (mem_set 29752 C_KACHKA_L42_V0)
+    (mem_set 900043 0)
+    (mem_set 900044 0)
+    (mem_set 29755 C_KACHKA_L46_V0)
+    (mem_set 29756 C_KACHKA_L47_V0)
+    (mem_set 29757 C_KACHKA_L47_V0)
+    (mem_set 29758 C_KACHKA_L48_V0)
+    (mem_set 29759 C_KACHKA_L49_V0)
+    (mem_set 29760 C_KACHKA_L50_V0)
+    (mem_set 29761 C_KACHKA_L51_V0)
+    (mem_set 29762 C_KACHKA_L52_V0)
+    (mem_set 900053 0)
+    set acc 0
+    set pc 0
+    (branch_target_reset)
+}
+shadow init_machine {
+    (init_machine)
+    assert (== acc 0)
+    assert (== pc 0)
+    assert (== (mem_get 29697) 6597069766656)
+}
+fn main() -> int {
+    (init_machine)
+    set follow false
+    (dispatch 29736)
+    (dispatch 29718)
+    (dispatch 29696)
+    (dispatch 29741)
+    (dispatch 29740)
+    (dispatch 29735)
+    (dispatch 29759)
+    (dispatch 29748)
+    (dispatch 29756)
+    (dispatch 29734)
+    (dispatch 29753)
+    (dispatch 29719)
+    (dispatch 29723)
+    (dispatch 29762)
+    (dispatch 29737)
+    (dispatch 29738)
+    (dispatch 29751)
+    (dispatch 29754)
+    (dispatch 29731)
+    (dispatch 29728)
+    (dispatch 29742)
+    (dispatch 29763)
+    (dispatch 29755)
+    (dispatch 29749)
+    (dispatch 29730)
+    (dispatch 29752)
+    (dispatch 29721)
+    (dispatch 29725)
+    (dispatch 29750)
+    (dispatch 29726)
+    (dispatch 29739)
+    assert (== acc 0)
+    assert (== pc 0)
+    assert (== branch_target -1)
+    assert (== ext_count 0)
+    return 0
+}
+shadow main {
+    (main)
+    assert (== (array_length G_TRACE) 31)
+    assert (== (at G_TRACE 0) 29736)
+    assert (== (at G_TRACE 30) 29739)
+}

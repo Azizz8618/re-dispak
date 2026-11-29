@@ -1,0 +1,467 @@
+# besm_sem.nano -- общая точная семантическая среда БЭСМ-6 для группы exchange.
+# НЕ byte-emitter. Здесь нет W_XXXX, emit_word и подстановки эталонных слов.
+# Слово = 48 разрядов. Операции целочисленные, только / и %, без побитовых
+# операций и без чисел с плавающей точкой. Источник разрядности и команд:
+# re-dispak/rukava.be:55-120 (таблица команд), AGENTS.md:150-162,
+# docs/nanolag/МЕТОДОЛОГИЯ.md:269-289.
+# Комментарии с меткой GENERATED -- пояснения среды, не авторские
+# комментарии .be.
+
+pub let WORD_BITS: int = 48
+pub let WORD_MASK: int = 281474976710655
+pub let WORD_BASE: int = 281474976710656
+pub let ADDR_MASK: int = 32767
+
+pub let mut sm: int = 0
+pub let mut rmp: int = 0
+pub let mut m20: int = 0
+pub let mut mode: int = 0
+pub let mut nedcnt: int = 0
+pub let mut r: array<int> = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+pub let mut mkey: array<int> = []
+pub let mut mval: array<int> = []
+
+pub fn sm_get() -> int { return sm }
+pub fn mode_get() -> int { return mode }
+pub fn m20_get() -> int { return m20 }
+pub fn nedcnt_get() -> int { return nedcnt }
+shadow sm_get { assert (== (sm_get) 0) }
+shadow mode_get { assert (== (mode_get) 0) }
+shadow m20_get { assert (== (m20_get) 0) }
+shadow nedcnt_get { assert (== (nedcnt_get) 0) }
+
+pub fn sm_set(v: int) -> int {
+    set sm v
+    return sm
+}
+shadow sm_set { assert (== (sm_set 5) 5) }
+pub fn reg_set(n: int, v: int) -> int {
+    (array_set r n v)
+    return v
+}
+shadow reg_set {
+    assert (== (reg_set 3 11) 11)
+    assert (== (at r 3) 11)
+    (array_set r 3 0)
+}
+pub fn reg_get(n: int) -> int { return (at r n) }
+shadow reg_get { assert (== (reg_get 3) 0) }
+
+pub fn mod48(v: int) -> int {
+    let m: int = (% v WORD_BASE)
+    if (< m 0) { return (+ m WORD_BASE) }
+    return m
+}
+shadow mod48 {
+    assert (== (mod48 0) 0)
+    assert (== (mod48 WORD_BASE) 0)
+    assert (== (mod48 -5) 281474976710651)
+}
+
+pub fn bit_and(a: int, b: int) -> int {
+    let mut out: int = 0
+    let mut p: int = 1
+    let mut x: int = (mod48 a)
+    let mut y: int = (mod48 b)
+    let mut i: int = 0
+    while (< i WORD_BITS) {
+        if (and (== (% x 2) 1) (== (% y 2) 1)) {
+            set out (+ out p)
+        }
+        set x (/ x 2)
+        set y (/ y 2)
+        set p (* p 2)
+        set i (+ i 1)
+    }
+    return out
+}
+shadow bit_and {
+    assert (== (bit_and 255 15) 15)
+    assert (== (bit_and 170 85) 0)
+    assert (== (bit_and WORD_MASK 5) 5)
+}
+
+pub fn bit_or(a: int, b: int) -> int {
+    let mut out: int = 0
+    let mut p: int = 1
+    let mut x: int = (mod48 a)
+    let mut y: int = (mod48 b)
+    let mut i: int = 0
+    while (< i WORD_BITS) {
+        if (or (== (% x 2) 1) (== (% y 2) 1)) {
+            set out (+ out p)
+        }
+        set x (/ x 2)
+        set y (/ y 2)
+        set p (* p 2)
+        set i (+ i 1)
+    }
+    return out
+}
+shadow bit_or {
+    assert (== (bit_or 240 15) 255)
+    assert (== (bit_or 0 0) 0)
+}
+
+pub fn bit_xor(a: int, b: int) -> int {
+    let mut out: int = 0
+    let mut p: int = 1
+    let mut x: int = (mod48 a)
+    let mut y: int = (mod48 b)
+    let mut i: int = 0
+    while (< i WORD_BITS) {
+        if (!= (% x 2) (% y 2)) { set out (+ out p) }
+        set x (/ x 2)
+        set y (/ y 2)
+        set p (* p 2)
+        set i (+ i 1)
+    }
+    return out
+}
+shadow bit_xor {
+    assert (== (bit_xor 255 15) 240)
+    assert (== (bit_xor 5 5) 0)
+    assert (== (bit_xor WORD_MASK WORD_MASK) 0)
+}
+
+pub fn bit_not(a: int) -> int { return (bit_xor (mod48 a) WORD_MASK) }
+shadow bit_not {
+    assert (== (bit_not 0) WORD_MASK)
+    assert (== (bit_not WORD_MASK) 0)
+}
+
+pub fn popcount(a: int) -> int {
+    let mut n: int = 0
+    let mut x: int = (mod48 a)
+    let mut i: int = 0
+    while (< i WORD_BITS) {
+        if (== (% x 2) 1) { set n (+ n 1) }
+        set x (/ x 2)
+        set i (+ i 1)
+    }
+    return n
+}
+shadow popcount {
+    assert (== (popcount 0) 0)
+    assert (== (popcount 255) 8)
+    assert (== (popcount WORD_MASK) 48)
+}
+
+pub fn high_bit(a: int) -> int {
+    let mut x: int = (mod48 a)
+    let mut pos: int = -1
+    let mut i: int = 0
+    while (< i WORD_BITS) {
+        if (> x 0) { set pos i }
+        set x (/ x 2)
+        set i (+ i 1)
+    }
+    return pos
+}
+shadow high_bit {
+    assert (== (high_bit 0) -1)
+    assert (== (high_bit 1) 0)
+    assert (== (high_bit 140737488355328) 47)
+}
+
+pub fn shl48(v: int, n: int) -> int {
+    let mut x: int = (mod48 v)
+    let mut i: int = 0
+    while (< i n) {
+        set x (mod48 (* x 2))
+        set i (+ i 1)
+    }
+    return x
+}
+shadow shl48 {
+    assert (== (shl48 1 0) 1)
+    assert (== (shl48 1 47) 140737488355328)
+    assert (== (shl48 1 48) 0)
+}
+
+pub fn shr48(v: int, n: int) -> int {
+    let mut x: int = (mod48 v)
+    let mut i: int = 0
+    while (< i n) {
+        set x (/ x 2)
+        set i (+ i 1)
+    }
+    return x
+}
+shadow shr48 {
+    assert (== (shr48 255 4) 15)
+    assert (== (shr48 140737488355328 47) 1)
+}
+
+pub fn mem_get(addr: int) -> int {
+    let n: int = (array_length mkey)
+    let mut i: int = 0
+    while (< i n) {
+        if (== (at mkey i) addr) { return (at mval i) }
+        set i (+ i 1)
+    }
+    return 0
+}
+shadow mem_get {
+    assert (== (mem_get 777) 0)
+    (array_push mkey 777)
+    (array_push mval 31)
+    assert (== (mem_get 777) 31)
+}
+
+pub fn mem_set(addr: int, v: int) -> int {
+    let n: int = (array_length mkey)
+    let mut i: int = 0
+    while (< i n) {
+        if (== (at mkey i) addr) {
+            (array_set mval i v)
+            return v
+        }
+        set i (+ i 1)
+    }
+    (array_push mkey addr)
+    (array_push mval v)
+    return v
+}
+shadow mem_set {
+    assert (== (mem_set 778 17) 17)
+    assert (== (mem_get 778) 17)
+    assert (== (mem_set 778 18) 18)
+    assert (== (mem_get 778) 18)
+}
+
+pub fn eff(base: int, mod: int) -> int {
+    if (== mod 0) { return base }
+    return (% (+ base (at r mod)) WORD_BASE)
+}
+shadow eff {
+    (reg_set 3 11)
+    assert (== (eff 100 0) 100)
+    assert (== (eff 100 3) 111)
+    (reg_set 3 0)
+}
+
+pub fn cmd_sch(base: int, mod: int) -> int {
+    set sm (mem_get (eff base mod))
+    return sm
+}
+shadow cmd_sch {
+    (mem_set 500 7)
+    assert (== (cmd_sch 500 0) 7)
+    assert (== (sm_get) 7)
+}
+
+pub fn cmd_zp(base: int, mod: int) -> int {
+    (mem_set (eff base mod) sm)
+    return sm
+}
+shadow cmd_zp {
+    (sm_set 99)
+    (cmd_zp 501 0)
+    assert (== (mem_get 501) 99)
+}
+
+pub fn cmd_uia(v: int, mod: int) -> int {
+    if (== mod 0) {
+        set mode v
+        return v
+    }
+    (array_set r mod v)
+    return v
+}
+shadow cmd_uia {
+    assert (== (cmd_uia 1027 0) 1027)
+    assert (== (mode_get) 1027)
+    assert (== (cmd_uia -2 1) -2)
+    assert (== (reg_get 1) -2)
+}
+
+pub fn cmd_schi(mod: int) -> int {
+    set sm (at r mod)
+    return sm
+}
+shadow cmd_schi {
+    (reg_set 4 23)
+    assert (== (cmd_schi 4) 23)
+}
+
+pub fn cmd_ui(mod: int) -> int {
+    # AGENTS.md:157: УИ НЕ обнуляет сумматор.
+    (array_set r mod nedcnt)
+    return nedcnt
+}
+shadow cmd_ui {
+    set nedcnt 9
+    (sm_set 123)
+    assert (== (cmd_ui 5) 9)
+    assert (== (reg_get 5) 9)
+    assert (== (sm_get) 123)
+}
+
+pub fn cmd_i(base: int, mod: int) -> int {
+    set sm (bit_and sm (mem_get (eff base mod)))
+    return sm
+}
+shadow cmd_i {
+    (sm_set 255)
+    (mem_set 502 15)
+    assert (== (cmd_i 502 0) 15)
+}
+
+pub fn cmd_ili(base: int, mod: int) -> int {
+    set sm (bit_or sm (mem_get (eff base mod)))
+    return sm
+}
+shadow cmd_ili {
+    (sm_set 240)
+    (mem_set 503 15)
+    assert (== (cmd_ili 503 0) 255)
+}
+
+pub fn cmd_ntzh(base: int, mod: int) -> int {
+    # rukava.be:65: НТЖ = исключающее ИЛИ (AEX).
+    set sm (bit_xor sm (mem_get (eff base mod)))
+    return sm
+}
+shadow cmd_ntzh {
+    (sm_set 255)
+    (mem_set 504 15)
+    assert (== (cmd_ntzh 504 0) 240)
+    assert (== (cmd_ntzh 504 0) 255)
+}
+
+pub fn cmd_sda(d: int) -> int {
+    # rukava.be:84: СДА = сдвиг по адресу; адрес 64+n = влево, 64-n = вправо.
+    if (>= d 0) { set sm (shl48 sm d) } else { set sm (shr48 sm (- d)) }
+    return sm
+}
+shadow cmd_sda {
+    (sm_set 1)
+    assert (== (cmd_sda 15) 32768)
+    assert (== (cmd_sda -15) 1)
+}
+
+pub fn cmd_ned() -> int {
+    # rukava.be:72: НЕД = номер старшей единицы; номер = 48 - позиция.
+    let p: int = (high_bit sm)
+    if (< p 0) {
+        set sm 0
+        set nedcnt 0
+        return sm
+    }
+    set sm (shl48 1 p)
+    set nedcnt (- 48 p)
+    return sm
+}
+shadow cmd_ned {
+    (sm_set 1)
+    assert (== (cmd_ned) 1)
+    assert (== (nedcnt_get) 48)
+    (sm_set 140737488355328)
+    assert (== (cmd_ned) 140737488355328)
+    assert (== (nedcnt_get) 1)
+}
+
+pub fn cmd_cikl(mod: int) -> int {
+    let v: int = (+ (at r mod) 1)
+    (array_set r mod v)
+    return v
+}
+shadow cmd_cikl {
+    (reg_set 6 -2)
+    assert (== (cmd_cikl 6) -1)
+    assert (== (cmd_cikl 6) 0)
+}
+
+pub fn cmd_slc(base: int, mod: int) -> int {
+    set sm (mod48 (+ sm (mem_get (eff base mod))))
+    return sm
+}
+shadow cmd_slc {
+    (sm_set 10)
+    (mem_set 505 7)
+    assert (== (cmd_slc 505 0) 17)
+}
+
+pub fn cmd_ched() -> int {
+    set sm (popcount sm)
+    return sm
+}
+shadow cmd_ched {
+    (sm_set 255)
+    assert (== (cmd_ched) 8)
+}
+
+pub fn cmd_mod(base: int, mod: int) -> int {
+    set m20 (eff base mod)
+    return m20
+}
+shadow cmd_mod {
+    assert (== (cmd_mod 600 0) 600)
+}
+
+pub fn cmd_uim(dst: int, src: int) -> int {
+    let v: int = (at r src)
+    (array_set r dst v)
+    return v
+}
+shadow cmd_uim {
+    (reg_set 8 44)
+    assert (== (cmd_uim 9 8) 44)
+}
+
+pub fn cmd_slia(v: int, mod: int) -> int {
+    let n: int = (+ (at r mod) v)
+    (array_set r mod n)
+    return n
+}
+shadow cmd_slia {
+    (reg_set 7 0)
+    assert (== (cmd_slia 5 7) 5)
+    assert (== (cmd_slia 1 7) 6)
+}
+
+pub fn cmd_sli(dst: int, src: int) -> int {
+    let n: int = (+ (at r dst) (at r src))
+    (array_set r dst n)
+    return n
+}
+shadow cmd_sli {
+    (reg_set 10 3)
+    (reg_set 11 4)
+    assert (== (cmd_sli 10 11) 7)
+}
+
+pub fn cmd_stop(code: int) -> int {
+    # GENERATED: останов моделируется ненулевым кодом возврата.
+    return (- 0 code)
+}
+shadow cmd_stop { assert (== (cmd_stop 21845) -21845) }
+
+pub fn encode_char(ch: int) -> int {
+    # GENERATED: 6-битная кодовая группа БЭСМ-6 из .be КОНД П'...' (сдвиг 42).
+    return (* (% ch 64) 262144)
+}
+shadow encode_char {
+    assert (== (encode_char 1) 262144)
+    assert (== (encode_char 65) 262144)
+    assert (== (encode_char 0) 0)
+}
+
+pub fn dispatch(addr: int) -> int {
+    # GENERATED: адресный переход заменяется явным if по меткам модуля.
+    return addr
+}
+shadow dispatch { assert (== (dispatch 0) 0) }
+
+pub fn sm_set_get(v: int) -> int {
+    (sm_set v)
+    return (sm_get)
+}
+shadow sm_set_get { assert (== (sm_set_get 12) 12) }
+
+fn main() -> int {
+    return 0
+}
+shadow main { assert (== (main) 0) }

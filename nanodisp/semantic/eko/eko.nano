@@ -1,0 +1,5630 @@
+# eko.nano. Semantic NanoLang port of ЭКО (eko.be).
+# This is a semantic translation, NOT a byte emitter: no W_XXXX,
+# emit_word, reference-word substitution or approximate arithmetic.
+# Sources (read only), symbol tables from *.be.tab + rvs.src:
+#   eko.be, eko.lst, eko.be.tab, rvs.src
+#   boek1.be.tab, vzu.be.tab, diski.be.tab, disp70.be.tab
+#   konfus.be.tab, mott.be.tab, svyaz7.be.tab, sostav.be.tab
+# SHA256 eko.be:
+#   955a32c3f260bc413adecf9b6f113bf50c49ce5404d7258facf9c6b7bf34fee9
+# SHA256 eko.lst:
+#   5b29f84ef3dd9cacc5829bd037aef4bb4e5e031bb7d2619e75780b98cb686321
+# SHA256 eko.be.tab:
+#   5cd578438d00f03b2fb27c1f034dd5b5a0e5b54d031e4ffc0ab8f6ce9bfffc31
+# SHA256 rvs.src:
+#   1c6e8a31c53dc3fa7c067cb11915bb0d8e52f5055f32bb093957e3424a9305e1
+# SHA256 boek1.be.tab:
+#   84ac9343cb50d400250e443e30c3827893cd7511087c170cd317917e0ca8a471
+# SHA256 vzu.be.tab:
+#   99fede8ea0263f27056912ccb670792845f42861c35177e90e54697dd55e0bff
+# SHA256 diski.be.tab:
+#   e51cc08e455351f3031957d81d7401a49f7c25972037f4e4448c04c412dd8a06
+# SHA256 disp70.be.tab:
+#   6b19d1ceb16e5144a9ee0c33d2454edfe7c3e810032720a51d3283d41c8f6e24
+# SHA256 konfus.be.tab:
+#   750385fcccbd06d84b757e35e503c18f933a16f6424f4ee33bc81988af418c4f
+# SHA256 mott.be.tab:
+#   ac20eb77ebc1e5409abe59c5b8131c9676b2d9536eecb8028899b71d01688686
+# SHA256 svyaz7.be.tab:
+#   b3c39549bc2e86d74eb84ac16a9f8457625ac9645419ba216b8c796fbf78e7dc
+# SHA256 sostav.be.tab:
+#   7b7cf51305648971ff4450be4e3fbaad5a9e10d5791fe47ab69d2a089a4eb85c
+# Each command maps to one exact primitive; each label to a function;
+# branches to if/while; calls to functions. NanoLang has no bitwise
+# operators, so masks and shifts use / and % only.
+# Reuse: primitive logic follows proven semantic/runtime/besm.nano
+# (other group); its functions are private, so the exact arithmetic
+# is carried here with source attribution in the comments.
+
+let WORD_BITS: int = 48
+let ADDR_BITS: int = 15
+let REG_COUNT: int = 48
+let MEM_WORDS: int = 32768
+let RAU_LOG: int = 4
+let RAU_ADD: int = 16
+let RAU_MULT: int = 8
+let MOD_REG: int = 16
+let RUU_MOD_RK: int = 16
+
+
+# REUSE semantic/runtime/besm.nano:39 zeros
+fn zeros(n: int) -> array<int> {
+    let mut a: array<int> = []
+    let mut i: int = 0
+    while (< i n) {
+        set a (array_push a 0)
+        set i (+ i 1)
+    }
+    return a
+}
+shadow zeros {
+    assert (== (array_length (zeros 3)) 3)
+}
+# REUSE semantic/runtime/besm.nano:66 pow2
+fn pow2(n: int) -> int {
+    let mut v: int = 1
+    let mut i: int = 0
+    while (< i n) {
+        set v (* v 2)
+        set i (+ i 1)
+    }
+    return v
+}
+shadow pow2 {
+    assert (== (pow2 0) 1)
+    assert (== (pow2 15) 32768)
+    assert (== (pow2 48) 281474976710656)
+}
+# 15-bit address modulo that stays non-negative for negative intermediate.
+fn addr15(v: int) -> int {
+    let m: int = (pow2 ADDR_BITS)
+    return (% (+ (% v m) m) m)
+}
+shadow addr15 {
+    assert (== (addr15 -1) 32767)
+    assert (== (addr15 5) 5)
+}
+# REUSE semantic/runtime/besm.nano:83 low_mask
+fn low_mask(n: int) -> int {
+    return (- (pow2 n) 1)
+}
+shadow low_mask {
+    assert (== (low_mask 8) 255)
+}
+# REUSE semantic/runtime/besm.nano:95 norm48
+fn norm48(x: int) -> int {
+    let b: int = (pow2 WORD_BITS)
+    return (% (+ (% x b) b) b)
+}
+shadow norm48 {
+    assert (== (norm48 (- 1)) 281474976710655)
+}
+# REUSE semantic/runtime/besm.nano:109 shl_mod
+fn shl_mod(v: int, n: int, bits: int) -> int {
+    return (% (* (% v (pow2 (- bits n))) (pow2 n)) (pow2 bits))
+}
+shadow shl_mod {
+    assert (== (shl_mod 1 3 8) 8)
+}
+# REUSE semantic/runtime/besm.nano:107 bit48
+fn bit48(x: int, i: int) -> int {
+    return (% (/ (norm48 x) (pow2 i)) 2)
+}
+shadow bit48 {
+    assert (== (bit48 1 0) 1)
+    assert (== (bit48 281474976710655 47) 1)
+}
+# REUSE semantic/runtime/besm.nano:119 and48
+fn and48(a: int, b: int) -> int {
+    let mut out: int = 0
+    let mut i: int = 0
+    while (< i WORD_BITS) {
+        if (== (* (bit48 a i) (bit48 b i)) 1) {
+            set out (+ out (pow2 i))
+        }
+        set i (+ i 1)
+    }
+    return out
+}
+shadow and48 {
+    assert (== (and48 255 15) 15)
+}
+# REUSE semantic/runtime/besm.nano:137 or48
+fn or48(a: int, b: int) -> int {
+    return (- (+ (norm48 a) (norm48 b)) (and48 a b))
+}
+shadow or48 {
+    assert (== (or48 240 15) 255)
+}
+# REUSE semantic/runtime/besm.nano:145 xor48
+fn xor48(a: int, b: int) -> int {
+    return (- (+ (norm48 a) (norm48 b)) (* 2 (and48 a b)))
+}
+shadow xor48 {
+    assert (== (xor48 255 15) 240)
+}
+# REUSE semantic/runtime/besm.nano:157 ones_complement
+fn ones_complement(x: int, n: int) -> int {
+    return (- (low_mask n) (% (norm48 x) (pow2 n)))
+}
+shadow ones_complement {
+    assert (== (ones_complement 240 8) 15)
+}
+# REUSE semantic/runtime/besm.nano:169 highest_bit
+fn highest_bit(v: int) -> int {
+    let mut x: int = v
+    let mut p: int = 0
+    while (> x 1) {
+        set x (/ x 2)
+        set p (+ p 1)
+    }
+    return (- 48 p)
+}
+shadow highest_bit {
+    assert (== (highest_bit 0) 48)
+    assert (== (highest_bit (pow2 39)) 9)
+}
+# besm6_arith.c:512 count_ones, exact by division.
+fn count_ones(v0: int) -> int {
+    let mut v: int = (norm48 v0)
+    let mut c: int = 0
+    let mut i: int = 0
+    while (< i WORD_BITS) {
+        if (== (bit48 v 0) 1) { set c (+ c 1) }
+        set v (- v (* (bit48 v 0) 1))
+        set v (/ v 2)
+        set i (+ i 1)
+    }
+    return c
+}
+shadow count_ones {
+    assert (== (count_ones 0) 0)
+    assert (== (count_ones 255) 8)
+}
+# besm6_arith.c:525 besm6_shift, exact right/left shift with RMR.
+fn shift48(acc0: int, n: int) -> array<int> {
+    let mut acc: int = (norm48 acc0)
+    let mut rmr: int = 0
+    if (> n 0) {
+        if (< n 48) {
+            set rmr (* (% acc (pow2 n)) (pow2 (- 48 n)))
+            set acc (/ acc (pow2 n))
+        } else {
+            set rmr (/ acc (pow2 (- n 48)))
+            set acc 0
+        }
+    } else {
+        if (< n 0) {
+            let k: int = (- 0 n)
+            if (< k 48) {
+                set rmr (/ acc (pow2 (- 48 k)))
+                set acc (% (* acc (pow2 k)) (pow2 48))
+            } else {
+                set rmr (% (* acc (pow2 (- k 48))) (pow2 48))
+                set acc 0
+            }
+        }
+    }
+    let mut out: array<int> = []
+    set out (array_push out acc)
+    set out (array_push out rmr)
+    return out
+}
+shadow shift48 {
+    let a: array<int> = (shift48 256 4)
+    assert (== (at a 0) 16)
+    assert (== (at a 1) 0)
+    let b: array<int> = (shift48 1 47)
+    assert (== (at b 1) 2)
+}
+# besm6_arith.c:474 pack, exact by division (loop over 48 bits).
+fn pack48(val0: int, mask0: int) -> int {
+    let mut val: int = (norm48 val0)
+    let mut mask: int = (norm48 mask0)
+    let mut result: int = 0
+    let mut i: int = 0
+    while (< i WORD_BITS) {
+        if (== (% mask 2) 1) {
+            set result (/ result 2)
+            if (== (% val 2) 1) {
+                set result (+ result (pow2 47))
+            }
+        }
+        set mask (/ mask 2)
+        set val (/ val 2)
+        set i (+ i 1)
+    }
+    return result
+}
+shadow pack48 {
+    assert (== (pack48 255 15) 263882790666240)
+}
+# besm6_arith.c:491 unpack, exact by multiplication.
+fn unpack48(val0: int, mask0: int) -> int {
+    let mut val: int = (norm48 val0)
+    let mut mask: int = (norm48 mask0)
+    let mut result: int = 0
+    let mut i: int = 0
+    while (< i WORD_BITS) {
+        set result (* result 2)
+        if (and (== (/ mask (pow2 47)) 1)
+                (== (/ val (pow2 47)) 1)) {
+            set result (+ result 1)
+        }
+        set mask (% (* mask 2) (pow2 48))
+        set val (% (* val 2) (pow2 48))
+        set i (+ i 1)
+    }
+    return result
+}
+shadow unpack48 {
+    assert (== (unpack48 15 255) 15)
+}
+# REUSE semantic/runtime/besm.nano:209 alu_mant / alu_exp / alu_negate /
+# alu_normalize / alu_add. Ported here because those functions are private.
+fn alu_mant(word: int) -> int {
+    let m: int = (% (norm48 word) (pow2 41))
+    if (== (bit48 m 40) 1) { return (+ m (pow2 41)) }
+    return m
+}
+shadow alu_mant {
+    assert (== (alu_mant 0) 0)
+    assert (== (alu_mant 141287244169216) 549755813888)
+}
+fn alu_exp(word: int) -> int {
+    return (% (/ (norm48 word) (pow2 41)) 128)
+}
+shadow alu_exp {
+    assert (== (alu_exp 0) 0)
+    assert (== (alu_exp 141287244169216) 64)
+}
+fn alu_is_neg(m: int) -> int {
+    return (bit48 m 40)
+}
+shadow alu_is_neg {
+    assert (== (alu_is_neg 1099511627776) 1)
+}
+fn alu_negate(m0: int, e0: int) -> array<int> {
+    let mut nm: int = m0
+    let mut ne: int = e0
+    if (== (alu_is_neg nm) 1) {
+        if (== (bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
+    }
+    set nm (% (- (pow2 42) nm) (pow2 42))
+    if (== (xor48 (bit48 nm 41) (bit48 nm 40)) 1) {
+        set nm (/ nm 2)
+        set ne (+ ne 1)
+    }
+    if (== (alu_is_neg nm) 1) {
+        if (== (bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
+    }
+    let mut out: array<int> = []
+    set out (array_push out nm)
+    set out (array_push out ne)
+    return out
+}
+shadow alu_negate {
+    let z: array<int> = (alu_negate 0 64)
+    assert (== (at z 0) 0)
+    assert (== (at z 1) 64)
+}
+fn alu_normalize(m0: int, e0: int, mr0: int, rnd0: int,
+                 rau: int, rmr0: int) -> array<int> {
+    let mut m: int = m0
+    let mut e: int = e0
+    let mut mr: int = (% mr0 (pow2 40))
+    let mut rnd: int = rnd0
+    let mut rr: int = 0
+    let mut phase: int = 0
+    if (== (bit48 rau 0) 0) {
+        set phase 1
+        let i: int = (% (/ m (pow2 39)) 4)
+        if (== i 0) {
+            let mut r: int = (% m (pow2 40))
+            if (!= r 0) {
+                let cnt: int = (- (highest_bit r) 9)
+                set r (% (* r (pow2 cnt)) (pow2 40))
+                set rr (/ mr (pow2 (- 40 cnt)))
+                set m (+ r rr)
+                set mr (% (* mr (pow2 cnt)) (pow2 40))
+                set e (- e cnt)
+                set phase 2
+            } else {
+                let mut r2: int = (% mr (pow2 40))
+                if (!= r2 0) {
+                    let cnt: int = (- (highest_bit r2) 9)
+                    set rr mr
+                    set r2 (% (* r2 (pow2 cnt)) (pow2 40))
+                    set m r2
+                    set mr 0
+                    set e (- e (+ 40 cnt))
+                    set phase 2
+                }
+            }
+        } else {
+            if (== i 3) {
+                let mut r: int = (ones_complement m 40)
+                if (!= r 0) {
+                    let cnt: int = (- (highest_bit r) 9)
+                    set r (+ (% (* r (pow2 cnt)) (pow2 40))
+                             (- (pow2 cnt) 1))
+                    set rr (/ mr (pow2 (- 40 cnt)))
+                    set m (+ (+ (pow2 40) (ones_complement r 40)) rr)
+                    set mr (% (* mr (pow2 cnt)) (pow2 40))
+                    set e (- e cnt)
+                    set phase 2
+                } else {
+                    let mut r2: int = (ones_complement mr 40)
+                    if (!= r2 0) {
+                        let cnt: int = (- (highest_bit r2) 9)
+                        set rr mr
+                        set r2 (+ (% (* r2 (pow2 cnt)) (pow2 40))
+                                 (- (pow2 cnt) 1))
+                        set m (+ (pow2 40) (ones_complement r2 40))
+                        set mr 0
+                        set e (- e (+ 40 cnt))
+                        set phase 2
+                    } else {
+                        set rr 1
+                        set m (pow2 41)
+                        set mr 0
+                        set e (- e 80)
+                        set phase 2
+                    }
+                }
+            }
+        }
+    }
+    if (== phase 2) {
+        if (!= rr 0) { set rnd 0 }
+    }
+    let e16: int = (% (+ (% e (pow2 16)) (pow2 16)) (pow2 16))
+    if (== (bit48 e16 15) 1) {
+        let zz: array<int> = [0, 0, 0]
+        return zz
+    }
+    if (and (== (bit48 rau 1) 0) (!= rnd 0)) {
+        if (== (bit48 m 0) 0) { set m (+ m 1) }
+    }
+    if (and (== m 0) (== (bit48 rau 0) 0)) {
+        let zz: array<int> = [0, 0, 0]
+        return zz
+    }
+    let acc: int = (+ (* (% e16 128) (pow2 41)) (% m (pow2 41)))
+    let keep: int = (- rmr0 (% rmr0 (pow2 40)))
+    let rmr_out: int = (+ keep (% mr (pow2 40)))
+    let mut ovf: int = 0
+    if (and (== (bit48 e16 7) 1) (== (bit48 rau 5) 0)) {
+        set ovf 1
+    }
+    let mut out: array<int> = []
+    set out (array_push out acc)
+    set out (array_push out rmr_out)
+    set out (array_push out ovf)
+    return out
+}
+shadow alu_normalize {
+    let z: array<int> = (alu_normalize 0 64 0 0 0 0)
+    assert (== (at z 0) 0)
+}
+
+
+# Machine state. Registers hold 15-bit BESM addresses; G_PC holds the
+# authoritative .be source line of the next instruction (unique per command).
+let mut G_REG: array<int> = (zeros REG_COUNT)
+let mut G_MEM: array<int> = (zeros MEM_WORDS)
+let mut G_ACC: int = 0
+let mut G_RMR: int = 0
+let mut G_RAU: int = 0
+let mut G_RUU: int = 0
+let mut G_PC: int = -1
+let mut G_MOD_VALUE: int = 0
+let mut G_HALTED: int = 0
+let mut G_STEPS: int = 0
+# Interrupt and scheduling state of the BESM-6 runtime model.
+let mut G_GRP: int = 0        # главный регистр прерываний (РЕГ ’237’)
+let mut G_MGRP: int = 0       # маска ГРП (РЕГ ’036’)
+let mut G_PRP: int = 0        # ПРП (УВВ ’030’)
+let mut G_MPRP: int = 0       # МПРП (УВВ ’034’)
+let mut G_SHKIV: int = 0      # ШКИВ, регистр состояния канала
+let mut G_IPZ: array<int> = (zeros 64)   # ИПЗ, слово 36 used by БОЭК1.ВЫЗОВ
+let mut G_EXT_CALL: array<int> = (zeros 8)
+let mut G_EXT_IO: int = 0
+
+
+# Lightweight reset for per-function shadows: memory is already zeroed at
+# program start and the shadow only proves listing-derived PC transitions.
+fn reset_core() -> int {
+    set G_REG (zeros REG_COUNT)
+    set G_ACC 0
+    set G_RMR 0
+    set G_RAU 0
+    set G_RUU 0
+    set G_PC -1
+    set G_MOD_VALUE 0
+    set G_HALTED 0
+    set G_STEPS 0
+    set G_GRP 0
+    set G_MGRP 0
+    set G_PRP 0
+    set G_MPRP 0
+    set G_SHKIV 0
+    set G_IPZ (zeros 64)
+    set G_EXT_CALL (zeros 8)
+    set G_EXT_IO 0
+    return 0
+}
+shadow reset_core {
+    assert (== (reset_core) 0)
+    assert (== G_PC -1)
+}
+fn reset_state() -> int {
+    set G_REG (zeros REG_COUNT)
+    set G_MEM (zeros MEM_WORDS)
+    set G_ACC 0
+    set G_RMR 0
+    set G_RAU 0
+    set G_RUU 0
+    set G_PC -1
+    set G_MOD_VALUE 0
+    set G_HALTED 0
+    set G_STEPS 0
+    set G_GRP 0
+    set G_MGRP 0
+    set G_PRP 0
+    set G_MPRP 0
+    set G_SHKIV 0
+    set G_IPZ (zeros 64)
+    set G_EXT_CALL (zeros 8)
+    set G_EXT_IO 0
+    return 0
+}
+shadow reset_state {
+    assert (== (reset_state) 0)
+    assert (== (at G_MEM 0) 0)
+    assert (== G_PC -1)
+}
+fn reg_get(i: int) -> int {
+    return (at G_REG (% i REG_COUNT))
+}
+shadow reg_get {
+    assert (== (reg_get 0) 0)
+}
+fn reg_set(i: int, v: int) -> int {
+    (array_set G_REG (% i REG_COUNT) v)
+    return v
+}
+shadow reg_set {
+    (reset_state)
+    assert (== (reg_set 5 17) 17)
+    assert (== (reg_get 5) 17)
+}
+fn ea(reg: int, addr: int) -> int {
+    let mut a: int = (addr15 (+ addr (reg_get reg)))
+    if (== (bit48 G_RUU 4) 1) {
+        set a (addr15 (+ a (reg_get MOD_REG)))
+        (array_set G_REG MOD_REG G_MOD_VALUE)
+        set G_RUU (- G_RUU RUU_MOD_RK)
+    }
+    return a
+}
+shadow ea {
+    (reset_state)
+    (reg_set 3 5)
+    assert (== (ea 3 2) 7)
+}
+fn rd(a: int) -> int {
+    return (at G_MEM (addr15 a))
+}
+shadow rd {
+    (reset_state)
+    (array_set G_MEM 9 4321)
+    assert (== (rd 9) 4321)
+}
+fn wr(a: int, v: int) -> int {
+    (array_set G_MEM (addr15 a) v)
+    return v
+}
+shadow wr {
+    (reset_state)
+    assert (== (wr 11 999) 999)
+    assert (== (rd 11) 999)
+}
+fn rau_set(mode: int) -> int {
+    set G_RAU (+ (- G_RAU (% G_RAU 28)) mode)
+    return G_RAU
+}
+shadow rau_set {
+    (reset_state)
+    assert (== (rau_set RAU_LOG) 4)
+}
+fn alu_add(x: int, y: int, nx: int, ny: int) -> array<int> {
+    let mut am: int = (alu_mant x)
+    let mut ae: int = (alu_exp x)
+    let mut wm: int = (alu_mant y)
+    let mut we: int = (alu_exp y)
+    if (== nx 1) {
+        if (== ny 0) {
+            let n: array<int> = (alu_negate am ae)
+            set am (at n 0)
+            set ae (at n 1)
+        } else {
+            if (== (alu_is_neg am) 1) {
+                let n: array<int> = (alu_negate am ae)
+                set am (at n 0)
+                set ae (at n 1)
+            }
+            if (== (alu_is_neg wm) 0) {
+                let n: array<int> = (alu_negate wm we)
+                set wm (at n 0)
+                set we (at n 1)
+            }
+        }
+    } else {
+        if (== ny 1) {
+            let n: array<int> = (alu_negate wm we)
+            set wm (at n 0)
+            set we (at n 1)
+        }
+    }
+    let diff0: int = (- ae we)
+    let mut diff: int = diff0
+    let mut a1m: int = am
+    let mut a2m: int = wm
+    let mut a2e: int = we
+    if (< diff0 0) {
+        set diff (- 0 diff0)
+        set a1m am
+        set a2m wm
+        set a2e we
+    } else {
+        set a1m wm
+        set a2m am
+        set a2e ae
+    }
+    let mut mr: int = 0
+    let mut rnd: int = 0
+    let nflag: int = (alu_is_neg a1m)
+    if (== diff 0) {
+        set mr 0
+    } else {
+        if (<= diff 40) {
+            set mr (shl_mod a1m (- 40 diff) 40)
+            if (!= mr 0) { set rnd 1 }
+            let mut fill: int = 0
+            if (== nflag 1) {
+                set fill (- (low_mask 42) (low_mask (- 40 diff)))
+            }
+            set a1m (% (or48 (/ a1m (pow2 diff)) fill) (pow2 42))
+        } else {
+            if (<= diff 80) {
+                set diff (- diff 40)
+                if (!= a1m 0) { set rnd 1 }
+                let mut fill: int = 0
+                if (== nflag 1) {
+                    set fill (- (low_mask 42) (low_mask (- 40 diff)))
+                }
+                set mr (% (or48 (/ a1m (pow2 diff)) fill) (pow2 40))
+                if (== nflag 1) {
+                    set a1m (low_mask 42)
+                } else {
+                    set a1m 0
+                }
+            } else {
+                if (!= a1m 0) { set rnd 1 }
+                if (== nflag 1) {
+                    set mr (low_mask 40)
+                    set a1m (low_mask 42)
+                } else {
+                    set mr 0
+                    set a1m 0
+                }
+            }
+        }
+    }
+    let mut m: int = (+ a1m a2m)
+    let mut e: int = a2e
+    let sw: int = (% (/ m (pow2 40)) 4)
+    if (or (== sw 1) (== sw 2)) {
+        if (or (!= rnd 0) (== (% m 2) 1)) { set rnd 1 }
+        set mr (+ (/ mr 2) (* (% m 2) (pow2 39)))
+        set m (/ m 2)
+        set e (+ e 1)
+    }
+    return (alu_normalize m e mr rnd G_RAU G_RMR)
+}
+shadow alu_add {
+    let a: int = 141287244169216
+    let b: int = 141836999983104
+    let c: int = 143486267424768
+    let s: array<int> = (alu_add a a 0 0)
+    assert (== (at s 0) c)
+    assert (== (at s 1) 0)
+    assert (== (at s 2) 0)
+}
+# besm6_arith.c:388 besm6_multiply, exact via integer products of 20-bit
+# mantissa halves and the proven alu_normalize.
+fn alu_multiply(x: int, y: int) -> array<int> {
+    if (or (== x 0) (== y 0)) {
+        let z: array<int> = [0, 0, 0]
+        return z
+    }
+    let mut neg: int = 0
+    let mut a: int = (alu_mant x)
+    let mut b: int = (alu_mant y)
+    let mut ae: int = (alu_exp x)
+    let mut be: int = (alu_exp y)
+    if (== (alu_is_neg a) 1) {
+        set neg 1
+        let n: array<int> = (alu_negate a ae)
+        set a (at n 0)
+        set ae (at n 1)
+    }
+    if (== (alu_is_neg b) 1) {
+        set neg (- 1 neg)
+        let n: array<int> = (alu_negate b be)
+        set b (at n 0)
+        set be (at n 1)
+    }
+    let e: int = (- (+ ae be) 64)
+    let alo: int = (% a (pow2 20))
+    let ahi: int = (/ a (pow2 20))
+    let blo: int = (% b (pow2 20))
+    let bhi: int = (/ b (pow2 20))
+    let l: int = (+ (* alo blo) (* (+ (* alo bhi) (* ahi blo)) (pow2 20)))
+    let mr: int = (% l (pow2 40))
+    let mh: int = (+ (/ l (pow2 40)) (* ahi bhi))
+    let mut mm: int = mh
+    let mut mr2: int = mr
+    if (and (== neg 1) (!= (+ mm mr2) 0)) {
+        set mr2 (+ (- (low_mask 40) mr2) 1)
+        set mm (+ (+ (- (low_mask 40) mm) (/ mr2 (pow2 40))) (pow2 41))
+        set mr2 (% mr2 (pow2 40))
+    }
+    let rnd: int = (cond ((!= mr2 0) 1) (else 0))
+    return (alu_normalize mm e mr2 rnd G_RAU G_RMR)
+}
+shadow alu_multiply {
+    (reset_state)
+    let z: array<int> = (alu_multiply 0 0)
+    assert (== (at z 0) 0)
+}
+# besm6_arith.c:360 besm6_divide, exact integer mantissa division.
+fn alu_divide(x: int, y: int) -> array<int> {
+    let d: int = (alu_mant y)
+    if (== (% (+ d (% d (pow2 40))) (pow2 41)) 0) {
+        let z: array<int> = [0, 0, 0]
+        return z
+    }
+    let n: int = (alu_mant x)
+    let mut q: int = (/ (* n (pow2 40)) d)
+    let e: int = (- (+ (alu_exp x) 64) (alu_exp y))
+    if (== (% (+ (/ q 2) (% q (pow2 41))) (pow2 42)) 0) {
+        set q (+ (% q (pow2 41)) (* (% q (pow2 41)) 2))
+    }
+    return (alu_normalize q e 0 0 G_RAU G_RMR)
+}
+shadow alu_divide {
+    (reset_state)
+    let z: array<int> = (alu_divide 0 141287244169216)
+    assert (== (at z 0) 0)
+}
+# simh besm6_cpu.c command bodies, translated to arithmetic primitives.
+fn cmd_zp(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    (wr a G_ACC)
+    if (and (== addr 0) (== reg 17)) {
+        (reg_set 17 (% (+ (reg_get 17) 1) (pow2 ADDR_BITS)))
+    }
+    return 0
+}
+shadow cmd_zp {
+    (reset_state)
+    set G_ACC 9
+    (cmd_zp 0 5)
+    assert (== (rd 5) 9)
+}
+fn cmd_zpm(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    (wr a G_ACC)
+    (reg_set 17 (addr15 (- (reg_get 17) 1)))
+    set G_ACC (rd (reg_get 17))
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_zpm {
+    (reset_state)
+    set G_ACC 7
+    (cmd_zpm 0 5)
+    assert (== (rd 5) 7)
+}
+fn cmd_reg(addr: int) -> int {
+    if (== addr 159) {
+        set G_ACC G_GRP
+        return 0
+    }
+    if (== addr 30) {
+        set G_MGRP G_ACC
+        return 0
+    }
+    if (== addr 31) {
+        set G_GRP (and48 G_GRP G_ACC)
+        return 0
+    }
+    if (== addr 28) {
+        set G_MPRP (% G_ACC (pow2 31))
+        return 0
+    }
+    if (and (>= addr 64) (<= addr 95)) {
+        if (== (% addr 2) 1) {
+            set G_RUU (+ G_RUU 1)
+        } else {
+            set G_RUU (- G_RUU (% G_RUU 1))
+        }
+        return 0
+    }
+    set G_ACC 0
+    return 0
+}
+shadow cmd_reg {
+    (reset_state)
+    set G_GRP 5
+    (cmd_reg 159)
+    assert (== G_ACC 5)
+}
+fn cmd_stk_push() -> int {
+    (wr (reg_get 17) G_ACC)
+    (reg_set 17 (% (+ (reg_get 17) 1) (pow2 ADDR_BITS)))
+    return 0
+}
+shadow cmd_stk_push {
+    (reset_state)
+    (reg_set 17 40)
+    set G_ACC 3
+    (cmd_stk_push)
+    assert (== (rd 40) 3)
+}
+fn cmd_schm(reg: int, addr: int) -> int {
+    (cmd_stk_push)
+    let a: int = (ea reg addr)
+    set G_ACC (rd a)
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_schm {
+    (reset_state)
+    (reg_set 17 40)
+    (wr 9 11)
+    (cmd_schm 0 9)
+    assert (== G_ACC 11)
+}
+fn cmd_add(reg: int, addr: int, nx: int, ny: int, log: int) -> int {
+    let a: int = (ea reg addr)
+    if (and (== addr 0) (== reg 17)) {
+        (reg_set 17 (addr15 (- (reg_get 17) 1)))
+    }
+    let r: array<int> = (alu_add G_ACC (rd a) nx ny)
+    set G_ACC (at r 0)
+    set G_RMR (at r 1)
+    if (== log 0) { (rau_set RAU_ADD) } else { (rau_set RAU_LOG) }
+    return 0
+}
+shadow cmd_add {
+    (reset_state)
+    (wr 4 141287244169216)
+    set G_ACC 141287244169216
+    (cmd_add 0 4 0 0 0)
+    assert (== G_ACC 143486267424768)
+}
+fn cmd_sch(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (rd a)
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_sch {
+    (reset_state)
+    (wr 4 77)
+    (cmd_sch 0 4)
+    assert (== G_ACC 77)
+}
+fn cmd_i(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (and48 G_ACC (rd a))
+    set G_RMR 0
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_i {
+    (reset_state)
+    set G_ACC 255
+    (wr 4 15)
+    (cmd_i 0 4)
+    assert (== G_ACC 15)
+}
+fn cmd_ntzh(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_RMR G_ACC
+    set G_ACC (xor48 G_ACC (rd a))
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_ntzh {
+    (reset_state)
+    set G_ACC 255
+    (wr 4 15)
+    (cmd_ntzh 0 4)
+    assert (== G_ACC 240)
+}
+fn cmd_slts(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (% (+ G_ACC (rd a)) (pow2 49))
+    if (== (bit48 G_ACC 48) 1) {
+        set G_ACC (% (+ G_ACC 1) (pow2 48))
+    }
+    set G_RMR 0
+    (rau_set RAU_MULT)
+    return 0
+}
+shadow cmd_slts {
+    (reset_state)
+    set G_ACC 1
+    (wr 4 2)
+    (cmd_slts 0 4)
+    assert (== G_ACC 3)
+}
+fn cmd_znak(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    let neg: int = (% (/ (rd a) (pow2 40)) 2)
+    let m: int = (alu_mant G_ACC)
+    let mut nm: int = m
+    if (== neg 1) {
+        let n: array<int> = (alu_negate m (alu_exp G_ACC))
+        set nm (at n 0)
+    }
+    let nr: array<int> = (alu_normalize nm (alu_exp G_ACC) 0 0 G_RAU G_RMR)
+    set G_ACC (at nr 0)
+    set G_RMR 0
+    (rau_set RAU_ADD)
+    return 0
+}
+shadow cmd_znak {
+    (reset_state)
+    (cmd_znak 0 0)
+    assert (== G_ACC 0)
+}
+fn cmd_or(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (or48 G_ACC (rd a))
+    set G_RMR 0
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_or {
+    (reset_state)
+    set G_ACC 240
+    (wr 4 15)
+    (cmd_or 0 4)
+    assert (== G_ACC 255)
+}
+fn cmd_div(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    let r: array<int> = (alu_divide G_ACC (rd a))
+    set G_ACC (at r 0)
+    (rau_set RAU_MULT)
+    return 0
+}
+shadow cmd_div {
+    (reset_state)
+    (cmd_div 0 0)
+    assert (== G_ACC 0)
+}
+fn cmd_mul(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    let r: array<int> = (alu_multiply G_ACC (rd a))
+    set G_ACC (at r 0)
+    set G_RMR (at r 1)
+    (rau_set RAU_MULT)
+    return 0
+}
+shadow cmd_mul {
+    (reset_state)
+    (cmd_mul 0 0)
+    assert (== G_ACC 0)
+}
+fn cmd_pack(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (pack48 G_ACC (rd a))
+    set G_RMR 0
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_pack {
+    (reset_state)
+    set G_ACC 255
+    (wr 4 15)
+    (cmd_pack 0 4)
+    assert (== G_ACC 263882790666240)
+}
+fn cmd_unpack(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (unpack48 G_ACC (rd a))
+    set G_RMR 0
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_unpack {
+    (reset_state)
+    set G_ACC 15
+    (wr 4 255)
+    (cmd_unpack 0 4)
+    assert (== G_ACC 15)
+}
+fn cmd_ch(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    let c: int = (count_ones G_ACC)
+    set G_ACC (% (+ c (rd a)) (pow2 49))
+    if (== (bit48 G_ACC 48) 1) {
+        set G_ACC (% (+ G_ACC 1) (pow2 48))
+    }
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_ch {
+    (reset_state)
+    set G_ACC 15
+    (cmd_ch 0 0)
+    assert (== G_ACC 4)
+}
+fn cmd_ned(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    if (!= G_ACC 0) {
+        let n: int = (highest_bit G_ACC)
+        let s: array<int> = (shift48 G_ACC (- 48 n))
+        set G_ACC (at s 0)
+        set G_RMR (at s 1)
+        set G_ACC (% (+ n (rd a)) (pow2 49))
+        if (== (bit48 G_ACC 48) 1) {
+            set G_ACC (% (+ G_ACC 1) (pow2 48))
+        }
+    } else {
+        set G_RMR 0
+        set G_ACC (rd a)
+    }
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_ned {
+    (reset_state)
+    set G_ACC 256
+    (cmd_ned 0 0)
+    assert (== G_ACC 40)
+}
+fn cmd_slpa(addr: int, from_mem: int, sub: int) -> int {
+    let mut e: int = 0
+    if (== from_mem 1) {
+        set e (- (% (/ (rd (ea 0 addr)) (pow2 41)) 128) 64)
+    } else {
+        set e (- (% addr 128) 64)
+    }
+    if (== sub 1) { set e (- 0 e) }
+    let acc: array<int> = (alu_normalize (alu_mant G_ACC)
+                                          (+ (alu_exp G_ACC) e) 0 0
+                                          G_RAU G_RMR)
+    set G_ACC (at acc 0)
+    set G_RMR 0
+    (rau_set RAU_MULT)
+    return 0
+}
+shadow cmd_slpa {
+    (reset_state)
+    set G_ACC 141287244169216
+    (cmd_slpa 64 0 0)
+    assert (== G_ACC 141287244169216)
+}
+fn cmd_sd(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    let n: int = (- (% (/ (rd a) (pow2 41)) 128) 64)
+    let s: array<int> = (shift48 G_ACC n)
+    set G_ACC (at s 0)
+    set G_RMR (at s 1)
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_sd {
+    (reset_state)
+    set G_ACC 256
+    (wr 4 142936511610880)
+    (cmd_sd 0 4)
+    assert (== G_ACC 128)
+}
+fn cmd_rzh(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_RAU (% (/ (rd a) (pow2 41)) 64)
+    return 0
+}
+shadow cmd_rzh {
+    (reset_state)
+    (wr 4 141287244169216)
+    (cmd_rzh 0 4)
+    assert (== G_RAU 0)
+}
+fn cmd_schrzh(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (* (% (and48 G_RAU a) 127) (pow2 41))
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_schrzh {
+    (reset_state)
+    set G_RAU 65
+    (cmd_schrzh 0 1)
+    assert (== G_ACC 2199023255552)
+}
+fn cmd_schmr(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    if (== (% G_RAU 28) RAU_LOG) {
+        set G_ACC G_RMR
+    } else {
+        let e: int = (- (% a 128) 64)
+        set G_ACC (+ (% G_ACC (- (pow2 48) (pow2 41)))
+                     (% G_RMR (pow2 40)))
+        let r: array<int> = (alu_normalize (alu_mant G_ACC)
+                                           (+ (alu_exp G_ACC) e) 0 0
+                                           G_RAU G_RMR)
+        set G_ACC (at r 0)
+    }
+    return 0
+}
+shadow cmd_schmr {
+    (reset_state)
+    (rau_set RAU_LOG)
+    set G_RMR 12
+    (cmd_schmr 0 0)
+    assert (== G_ACC 12)
+}
+fn cmd_ui(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    (reg_set (% a 31) (% G_ACC (pow2 ADDR_BITS)))
+    (reg_set 0 0)
+    return 0
+}
+shadow cmd_ui {
+    (reset_state)
+    set G_ACC 15
+    (cmd_ui 0 5)
+    assert (== (reg_get 5) 15)
+}
+fn cmd_uia(reg: int, addr: int) -> int {
+    (reg_set reg (% addr (pow2 ADDR_BITS)))
+    (reg_set 0 0)
+    return 0
+}
+shadow cmd_uia {
+    (reset_state)
+    (cmd_uia 16 41)
+    assert (== (reg_get 16) 41)
+}
+fn cmd_uia_pc(reg: int, pc: int) -> int {
+    (reg_set reg pc)
+    (reg_set 0 0)
+    return 0
+}
+shadow cmd_uia_pc {
+    (reset_state)
+    (cmd_uia_pc 16 77)
+    assert (== (reg_get 16) 77)
+}
+fn cmd_uim(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    let rg: int = (% a 31)
+    let ad: int = (% G_ACC (pow2 ADDR_BITS))
+    if (!= rg 17) {
+        (reg_set 17 (addr15 (- (reg_get 17) 1)))
+        set G_ACC (rd (reg_get 17))
+    }
+    (reg_set rg ad)
+    (reg_set 0 0)
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_uim {
+    (reset_state)
+    set G_ACC 22
+    (cmd_uim 0 5)
+    assert (== (reg_get 5) 22)
+}
+fn cmd_schi(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_ACC (% (reg_get (% a 31)) (pow2 ADDR_BITS))
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_schi {
+    (reset_state)
+    (reg_set 5 99)
+    (cmd_schi 0 5)
+    assert (== G_ACC 99)
+}
+fn cmd_schim(reg: int, addr: int) -> int {
+    (cmd_stk_push)
+    let a: int = (ea reg addr)
+    set G_ACC (% (reg_get (% a 31)) (pow2 ADDR_BITS))
+    (rau_set RAU_LOG)
+    return 0
+}
+shadow cmd_schim {
+    (reset_state)
+    (reg_set 5 99)
+    (cmd_schim 0 5)
+    assert (== G_ACC 99)
+}
+fn cmd_uii(dst: int, src: int) -> int {
+    (reg_set dst (reg_get src))
+    (reg_set 0 0)
+    return 0
+}
+shadow cmd_uii {
+    (reset_state)
+    (reg_set 5 61)
+    (cmd_uii 6 5)
+    assert (== (reg_get 6) 61)
+}
+fn cmd_sli(dst: int, src: int) -> int {
+    (reg_set dst (% (+ (reg_get dst) (reg_get src)) (pow2 ADDR_BITS)))
+    (reg_set 0 0)
+    return 0
+}
+shadow cmd_sli {
+    (reset_state)
+    (reg_set 5 7)
+    (reg_set 6 3)
+    (cmd_sli 6 5)
+    assert (== (reg_get 6) 10)
+}
+fn cmd_rau_a(addr: int) -> int {
+    set G_RAU (% addr 64)
+    return 0
+}
+shadow cmd_rau_a {
+    (reset_state)
+    (cmd_rau_a 67)
+    assert (== G_RAU 3)
+}
+fn cmd_moda(a: int) -> int {
+    set G_MOD_VALUE a
+    (reg_set MOD_REG a)
+    set G_RUU (+ G_RUU RUU_MOD_RK)
+    return 0
+}
+shadow cmd_moda {
+    (reset_state)
+    (cmd_moda 17)
+    assert (== (reg_get MOD_REG) 17)
+}
+fn cmd_mod(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    (cmd_moda (rd a))
+    return 0
+}
+shadow cmd_mod {
+    (reset_state)
+    (wr 30 321)
+    (cmd_mod 0 30)
+    assert (== (reg_get MOD_REG) 321)
+}
+# Exact branch predicates, simh besm6_cpu.c:1625-1663.
+fn take_po() -> int {
+    let mode: int = (% G_RAU 28)
+    if (== mode RAU_LOG) {
+        if (!= G_ACC 0) { return 1 }
+    } else {
+        if (== mode RAU_ADD) {
+            if (== (bit48 G_ACC 40) 0) { return 1 }
+        } else {
+            if (== mode RAU_MULT) {
+                if (== (bit48 G_ACC 47) 0) { return 1 }
+            }
+        }
+    }
+    return 0
+}
+shadow take_po {
+    (reset_state)
+    (rau_set RAU_LOG)
+    assert (== (take_po) 0)
+    set G_ACC 1
+    assert (== (take_po) 1)
+}
+fn take_pe() -> int {
+    let mode: int = (% G_RAU 28)
+    if (== mode RAU_LOG) {
+        if (== G_ACC 0) { return 1 }
+    } else {
+        if (== mode RAU_ADD) {
+            if (== (bit48 G_ACC 40) 1) { return 1 }
+        } else {
+            if (== mode RAU_MULT) {
+                if (== (bit48 G_ACC 47) 1) { return 1 }
+            }
+        }
+    }
+    return 0
+}
+shadow take_pe {
+    (reset_state)
+    (rau_set RAU_LOG)
+    assert (== (take_pe) 1)
+}
+
+# Owner-qualified symbols. Values are copied from *.be.tab only;
+# no address in this file was written by hand.
+let S_EKO_G10037: int = 4127
+# SYMBOL-SOURCE eko.lst:413
+let S_EKO_G10076: int = 4158
+# SYMBOL-SOURCE eko.lst:414
+let S_EKO_G10101: int = 4161
+# SYMBOL-SOURCE eko.lst:415
+let S_EKO_G10106: int = 4166
+# SYMBOL-SOURCE eko.lst:416
+let S_EKO_G10123: int = 4179
+# SYMBOL-SOURCE eko.lst:417
+let S_EKO_G10150: int = 4200
+# SYMBOL-SOURCE eko.lst:418
+let S_EKO_G10210: int = 4232
+# SYMBOL-SOURCE eko.lst:419
+let S_EKO_G10213: int = 4235
+# SYMBOL-SOURCE eko.lst:420
+let S_EKO_VERDKS: int = 4256
+# SYMBOL-SOURCE eko.lst:414
+let S_EKO_E1: int = 114
+# SYMBOL-SOURCE eko.lst:411
+let S_EKO_E34: int = 81
+# SYMBOL-SOURCE eko.lst:409
+let S_EKO_E45: int = 70
+# SYMBOL-SOURCE eko.lst:422
+let S_EKO_E48: int = 67
+# SYMBOL-SOURCE eko.lst:425
+let S_EKO_E9: int = 106
+# SYMBOL-SOURCE eko.lst:414
+let S_EKO_ZPSHKU7: int = 4106
+# SYMBOL-SOURCE eko.lst:418
+let S_EKO_M14: int = 12
+# SYMBOL-SOURCE eko.lst:409
+let S_EKO_M15: int = 13
+# SYMBOL-SOURCE eko.lst:410
+let S_EKO_M16: int = 14
+# SYMBOL-SOURCE eko.lst:411
+let S_EKO_M17: int = 15
+# SYMBOL-SOURCE eko.lst:412
+let S_EKO_M20: int = 16
+# SYMBOL-SOURCE eko.lst:414
+let S_EKO_M21: int = 17
+# SYMBOL-SOURCE eko.lst:415
+let S_EKO_M27: int = 23
+# SYMBOL-SOURCE eko.lst:416
+let S_EKO_M32: int = 26
+# SYMBOL-SOURCE eko.lst:418
+let S_EKO_M33: int = 27
+# SYMBOL-SOURCE eko.lst:419
+let S_EKO_M5: int = 5
+# SYMBOL-SOURCE eko.lst:424
+let S_EKO_M6: int = 6
+# SYMBOL-SOURCE eko.lst:425
+let S_EKO_MASTIP: int = 4260
+# SYMBOL-SOURCE eko.lst:407
+let S_EKO_MASH3: int = 4262
+# SYMBOL-SOURCE eko.lst:409
+let S_EKO_NOMMASH: int = 4259
+# SYMBOL-SOURCE eko.lst:415
+let S_EKO_REZHIM1: int = 4185
+# SYMBOL-SOURCE eko.lst:423
+let S_EKO_REZHIM2: int = 4170
+# SYMBOL-SOURCE eko.lst:424
+let S_EKO_REZHIM3: int = 4243
+# SYMBOL-SOURCE eko.lst:425
+let S_EKO_REZHIM4: int = 4176
+# SYMBOL-SOURCE eko.lst:406
+let S_EKO_RYAEKO: int = 4246
+# SYMBOL-SOURCE eko.lst:409
+let S_EKO_TUSAB: int = 37
+# SYMBOL-SOURCE eko.lst:418
+let S_EKO_UHOD: int = 4112
+# SYMBOL-SOURCE eko.lst:420
+let S_EKO_EKOVHO: int = 4097
+# SYMBOL-SOURCE eko.lst:408
+let S_BOEK1_ZAPVYH: int = 7119
+# SYMBOL-SOURCE boek1.be.tab:126
+let S_VZU_ZAPEKS: int = 3650
+# SYMBOL-SOURCE vzu.be.tab:137
+let S_VZU_SHKAEKO: int = 3620
+# SYMBOL-SOURCE vzu.be.tab:327
+let S_DISKI_E16P1: int = 30491
+# SYMBOL-SOURCE diski.be.tab:75
+let S_DISP70_AZU: int = 636
+# SYMBOL-SOURCE disp70.be.tab:5
+let S_DISP70_BMV1: int = 2295
+# SYMBOL-SOURCE disp70.be.tab:37
+let S_DISP70_GUS: int = 316
+# SYMBOL-SOURCE disp70.be.tab:95
+let S_DISP70_E48P16: int = 780
+# SYMBOL-SOURCE disp70.be.tab:194
+let S_DISP70_E48P25: int = 1447
+# SYMBOL-SOURCE disp70.be.tab:196
+let S_DISP70_E48P43: int = 337
+# SYMBOL-SOURCE disp70.be.tab:198
+let S_DISP70_I15: int = 1166
+# SYMBOL-SOURCE disp70.be.tab:295
+let S_DISP70_I16: int = 1167
+# SYMBOL-SOURCE disp70.be.tab:296
+let S_DISP70_I17: int = 1168
+# SYMBOL-SOURCE disp70.be.tab:297
+let S_DISP70_I20: int = 1169
+# SYMBOL-SOURCE disp70.be.tab:298
+let S_DISP70_K2013: int = 287
+# SYMBOL-SOURCE disp70.be.tab:318
+let S_DISP70_MSHGP: int = 1154
+# SYMBOL-SOURCE disp70.be.tab:427
+let S_DISP70_NZAD: int = 1170
+# SYMBOL-SOURCE disp70.be.tab:444
+let S_DISP70_P3: int = 331
+# SYMBOL-SOURCE disp70.be.tab:514
+let S_DISP70_P77777: int = 118
+# SYMBOL-SOURCE disp70.be.tab:522
+let S_DISP70_RK: int = 1164
+# SYMBOL-SOURCE disp70.be.tab:578
+let S_DISP70_RMR: int = 1165
+# SYMBOL-SOURCE disp70.be.tab:583
+let S_DISP70_SM: int = 1163
+# SYMBOL-SOURCE disp70.be.tab:620
+let S_DISP70_SOBYT: int = 62
+# SYMBOL-SOURCE disp70.be.tab:625
+let S_DISP70_UKAZD: int = 40
+# SYMBOL-SOURCE disp70.be.tab:732
+let S_KONFUS_BAZSV7: int = 29458
+# SYMBOL-SOURCE konfus.be.tab:4
+let S_KONFUS_BAZEKO: int = 29628
+# SYMBOL-SOURCE konfus.be.tab:5
+let S_KONFUS_ZAGRUZ: int = 29490
+# SYMBOL-SOURCE konfus.be.tab:62
+let S_KONFUS_SLRKS0: int = 32767
+# SYMBOL-SOURCE konfus.be.tab:152
+let S_KONFUS_SLRKS1: int = 32765
+# SYMBOL-SOURCE konfus.be.tab:153
+let S_KONFUS_TESTS7: int = 32766
+# SYMBOL-SOURCE konfus.be.tab:159
+let S_KONFUS_SHKOSHIB: int = 29550
+# SYMBOL-SOURCE konfus.be.tab:172
+let S_KONFUS_EKOZAP: int = 29484
+# SYMBOL-SOURCE konfus.be.tab:182
+let S_KONFUS_EKOYACH: int = 29489
+# SYMBOL-SOURCE konfus.be.tab:183
+let S_SVYAZ7_SVYAZ7: int = 16384
+# SYMBOL-SOURCE svyaz7.be.tab:171
+let S_SVYAZ7_TRMDKS: int = 16447
+# SYMBOL-SOURCE svyaz7.be.tab:180
+let S_SVYAZ7_EKONETS: int = 16823
+# SYMBOL-SOURCE svyaz7.be.tab:201
+let S_SVYAZ7_EKOYACH1: int = 16978
+# SYMBOL-SOURCE svyaz7.be.tab:202
+let S_SOSTAV_MDR: int = 65
+# SYMBOL-SOURCE sostav.be.tab:135
+
+# PC constants: .be source line numbers (N ИСХ from eko.lst).
+let L_36: int = 36
+let L_37: int = 37
+let L_41: int = 41
+let L_42: int = 42
+let L_43: int = 43
+let L_44: int = 44
+let L_45: int = 45
+let L_46: int = 46
+let L_47: int = 47
+let L_48: int = 48
+let L_49: int = 49
+let L_50: int = 50
+let L_51: int = 51
+let L_52: int = 52
+let L_53: int = 53
+let L_54: int = 54
+let L_55: int = 55
+let L_56: int = 56
+let L_57: int = 57
+let L_58: int = 58
+let L_59: int = 59
+let L_60: int = 60
+let L_61: int = 61
+let L_62: int = 62
+let L_63: int = 63
+let L_64: int = 64
+let L_65: int = 65
+let L_66: int = 66
+let L_67: int = 67
+let L_68: int = 68
+let L_69: int = 69
+let L_73: int = 73
+let L_74: int = 74
+let L_77: int = 77
+let L_78: int = 78
+let L_79: int = 79
+let L_80: int = 80
+let L_81: int = 81
+let L_82: int = 82
+let L_83: int = 83
+let L_84: int = 84
+let L_85: int = 85
+let L_86: int = 86
+let L_87: int = 87
+let L_88: int = 88
+let L_89: int = 89
+let L_90: int = 90
+let L_91: int = 91
+let L_92: int = 92
+let L_93: int = 93
+let L_94: int = 94
+let L_95: int = 95
+let L_96: int = 96
+let L_97: int = 97
+let L_98: int = 98
+let L_99: int = 99
+let L_100: int = 100
+let L_101: int = 101
+let L_102: int = 102
+let L_103: int = 103
+let L_104: int = 104
+let L_105: int = 105
+let L_106: int = 106
+let L_107: int = 107
+let L_108: int = 108
+let L_109: int = 109
+let L_110: int = 110
+let L_111: int = 111
+let L_112: int = 112
+let L_113: int = 113
+let L_114: int = 114
+let L_115: int = 115
+let L_116: int = 116
+let L_117: int = 117
+let L_118: int = 118
+let L_119: int = 119
+let L_120: int = 120
+let L_121: int = 121
+let L_122: int = 122
+let L_123: int = 123
+let L_124: int = 124
+let L_125: int = 125
+let L_126: int = 126
+let L_127: int = 127
+let L_128: int = 128
+let L_129: int = 129
+let L_130: int = 130
+let L_131: int = 131
+let L_132: int = 132
+let L_133: int = 133
+let L_134: int = 134
+let L_135: int = 135
+let L_136: int = 136
+let L_144: int = 144
+let L_145: int = 145
+let L_146: int = 146
+let L_147: int = 147
+let L_148: int = 148
+let L_149: int = 149
+let L_150: int = 150
+let L_151: int = 151
+let L_152: int = 152
+let L_153: int = 153
+let L_154: int = 154
+let L_155: int = 155
+let L_156: int = 156
+let L_157: int = 157
+let L_158: int = 158
+let L_159: int = 159
+let L_160: int = 160
+let L_161: int = 161
+let L_162: int = 162
+let L_163: int = 163
+let L_164: int = 164
+let L_165: int = 165
+let L_166: int = 166
+let L_167: int = 167
+let L_168: int = 168
+let L_169: int = 169
+let L_170: int = 170
+let L_171: int = 171
+let L_172: int = 172
+let L_173: int = 173
+let L_174: int = 174
+let L_176: int = 176
+let L_177: int = 177
+let L_178: int = 178
+let L_179: int = 179
+let L_180: int = 180
+let L_181: int = 181
+let L_182: int = 182
+let L_183: int = 183
+let L_184: int = 184
+let L_185: int = 185
+let L_187: int = 187
+let L_188: int = 188
+let L_189: int = 189
+let L_190: int = 190
+let L_191: int = 191
+let L_192: int = 192
+let L_193: int = 193
+let L_194: int = 194
+let L_195: int = 195
+let L_196: int = 196
+let L_197: int = 197
+let L_198: int = 198
+let L_199: int = 199
+let L_201: int = 201
+let L_202: int = 202
+let L_203: int = 203
+let L_204: int = 204
+let L_205: int = 205
+let L_206: int = 206
+let L_207: int = 207
+let L_208: int = 208
+let L_209: int = 209
+let L_210: int = 210
+let L_211: int = 211
+let L_212: int = 212
+let L_213: int = 213
+let L_214: int = 214
+let L_215: int = 215
+let L_216: int = 216
+let L_217: int = 217
+let L_218: int = 218
+let L_219: int = 219
+let L_220: int = 220
+let L_221: int = 221
+let L_222: int = 222
+let L_223: int = 223
+let L_224: int = 224
+let L_225: int = 225
+let L_226: int = 226
+let L_227: int = 227
+let L_228: int = 228
+let L_229: int = 229
+let L_230: int = 230
+let L_231: int = 231
+let L_232: int = 232
+let L_233: int = 233
+let L_234: int = 234
+let L_235: int = 235
+let L_236: int = 236
+let L_237: int = 237
+let L_238: int = 238
+let L_239: int = 239
+let L_240: int = 240
+let L_241: int = 241
+let L_242: int = 242
+let L_243: int = 243
+let L_244: int = 244
+let L_245: int = 245
+let L_246: int = 246
+let L_247: int = 247
+let L_248: int = 248
+let L_249: int = 249
+let L_250: int = 250
+let L_251: int = 251
+let L_252: int = 252
+let L_253: int = 253
+let L_254: int = 254
+let L_255: int = 255
+let L_256: int = 256
+let L_257: int = 257
+let L_258: int = 258
+let L_259: int = 259
+let L_260: int = 260
+let L_261: int = 261
+let L_262: int = 262
+let L_263: int = 263
+let L_264: int = 264
+let L_265: int = 265
+let L_266: int = 266
+let L_267: int = 267
+let L_268: int = 268
+let L_269: int = 269
+let L_270: int = 270
+let L_271: int = 271
+let L_273: int = 273
+let L_275: int = 275
+let L_276: int = 276
+let L_277: int = 277
+let L_278: int = 278
+let L_279: int = 279
+let L_280: int = 280
+let L_281: int = 281
+let L_282: int = 282
+let L_283: int = 283
+let L_284: int = 284
+let L_285: int = 285
+let L_286: int = 286
+let L_287: int = 287
+let L_288: int = 288
+let L_289: int = 289
+let L_290: int = 290
+let L_291: int = 291
+let L_292: int = 292
+let L_293: int = 293
+let L_294: int = 294
+let L_295: int = 295
+let L_296: int = 296
+let L_297: int = 297
+let L_298: int = 298
+let L_299: int = 299
+let L_300: int = 300
+let L_301: int = 301
+let L_302: int = 302
+let L_303: int = 303
+let L_304: int = 304
+let L_305: int = 305
+let L_306: int = 306
+let L_307: int = 307
+let L_308: int = 308
+let L_309: int = 309
+let L_310: int = 310
+let L_311: int = 311
+let L_312: int = 312
+let L_313: int = 313
+let L_314: int = 314
+let L_315: int = 315
+let L_316: int = 316
+let L_317: int = 317
+let L_318: int = 318
+let L_319: int = 319
+let L_320: int = 320
+let L_321: int = 321
+let L_322: int = 322
+let L_323: int = 323
+let L_324: int = 324
+let L_325: int = 325
+let L_326: int = 326
+let L_327: int = 327
+let L_328: int = 328
+let L_329: int = 329
+let L_330: int = 330
+let L_331: int = 331
+let L_332: int = 332
+let L_333: int = 333
+let L_334: int = 334
+let L_335: int = 335
+let L_336: int = 336
+let L_337: int = 337
+let L_338: int = 338
+let L_339: int = 339
+
+# Address to .be source line, taken from eko.lst ADDR/N ИСХ.
+let mut G_PC_ADDR: array<int> = [
+    4096, 4097, 4098, 4099, 4100, 4101, 4102, 4103,
+    4104, 4105, 4106, 4107, 4108, 4109, 4110, 4112,
+    4113, 4115, 4116, 4117, 4118, 4119, 4120, 4121,
+    4122, 4124, 4125, 4126, 4127, 4128, 4129, 4130,
+    4131, 4132, 4133, 4134, 4135, 4136, 4137, 4138,
+    4139, 4140, 4141, 4142, 4143, 4144, 4145, 4146,
+    4147, 4148, 4149, 4150, 4151, 4152, 4153, 4154,
+    4155, 4156, 4157, 4158, 4159, 4160, 4161, 4162,
+    4163, 4164, 4165, 4166, 4167, 4168, 4169, 4170,
+    4171, 4172, 4175, 4176, 4177, 4178, 4179, 4180,
+    4181, 4182, 4183, 4184, 4185, 4186, 4187, 4188,
+    4189, 4190, 4191, 4192, 4193, 4194, 4195, 4196,
+    4197, 4198, 4199, 4200, 4201, 4202, 4203, 4204,
+    4205, 4206, 4207, 4208, 4209, 4210, 4211, 4212,
+    4213, 4214, 4215, 4216, 4217, 4219, 4220, 4221,
+    4222, 4223, 4224, 4225, 4226, 4227, 4228, 4229,
+    4230, 4231, 4232, 4233, 4234, 4235, 4236, 4237,
+    4238, 4239, 4240, 4241, 4242, 4243, 4244, 4245,
+]
+let mut G_PC_LINE: array<int> = [
+    36, 37, 42, 44, 46, 48, 50, 52,
+    54, 56, 57, 59, 61, 63, 65, 68,
+    73, 77, 79, 81, 83, 85, 87, 89,
+    91, 95, 97, 99, 101, 103, 105, 107,
+    109, 111, 113, 115, 117, 119, 121, 123,
+    125, 127, 129, 131, 133, 135, 144, 146,
+    148, 150, 152, 154, 156, 158, 160, 162,
+    164, 166, 168, 169, 171, 173, 176, 178,
+    180, 182, 184, 187, 189, 191, 193, 194,
+    196, 198, 203, 204, 206, 208, 210, 212,
+    214, 216, 218, 220, 221, 223, 225, 227,
+    229, 231, 233, 235, 237, 239, 241, 243,
+    245, 247, 249, 250, 252, 254, 256, 258,
+    260, 262, 264, 266, 268, 270, 273, 276,
+    278, 280, 282, 284, 286, 290, 292, 294,
+    296, 298, 300, 302, 304, 306, 308, 310,
+    312, 314, 315, 317, 319, 320, 322, 324,
+    326, 328, 330, 332, 334, 335, 337, 339,
+]
+fn addr_to_pc(a: int) -> int {
+    let mut i: int = 0
+    while (< i (array_length G_PC_ADDR)) {
+        if (== (at G_PC_ADDR i) a) {
+            return (at G_PC_LINE i)
+        }
+        set i (+ i 1)
+    }
+    return -1
+}
+shadow addr_to_pc {
+    assert (== (addr_to_pc -1) -1)
+}
+
+fn cmd_link(reg: int, pc: int) -> int {
+    (reg_set reg pc)
+    (reg_set 0 0)
+    return 0
+}
+shadow cmd_link {
+    (reset_state)
+    (cmd_link 16 77)
+    assert (== (reg_get 16) 77)
+}
+fn cmd_stop() -> int {
+    set G_HALTED 1
+    return 0
+}
+shadow cmd_stop {
+    (reset_state)
+    (cmd_stop)
+    assert (== G_HALTED 1)
+}
+fn cmd_iret(reg: int) -> int {
+    let a: int = (% (+ reg 3) 4)
+    set G_PC (addr_to_pc (reg_get a))
+    return 0
+}
+shadow cmd_iret {
+    (reset_state)
+    (cmd_iret 0)
+    assert (== G_PC -1)
+}
+fn cmd_uvv(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    set G_EXT_IO a
+    if (== (% a 128) 24) { set G_PRP G_ACC }
+    if (== (% a 128) 28) { set G_MPRP (% G_ACC (pow2 31)) }
+    return 0
+}
+shadow cmd_uvv {
+    (reset_state)
+    (cmd_uvv 0 24)
+    assert (== G_EXT_IO 24)
+}
+fn vozvrat(reg: int) -> int {
+    set G_PC (reg_get reg)
+    (reg_set 0 0)
+    return 0
+}
+shadow vozvrat {
+    (reset_state)
+    (reg_set 3 55)
+    (vozvrat 3)
+    assert (== G_PC 55)
+}
+
+# External transfers. The target address is owner-qualified from
+# *.be.tab and rvs.src; only the observed transition is modelled.
+# Bodies live in their own modules: ASSUMED until 117/A boot.
+# COMMENT-SOURCE eko.be:355: ВНЕШ АЗУ.
+fn ext_DISP70_AZU() -> int {
+    (array_set G_EXT_CALL 0 S_DISP70_AZU)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_AZU {
+    (reset_state)
+    (ext_DISP70_AZU)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:359: ВНЕШ БАЗСВ7.
+fn ext_KONFUS_BAZSV7() -> int {
+    (array_set G_EXT_CALL 0 S_KONFUS_BAZSV7)
+    set G_PC -1
+    return 0
+}
+shadow ext_KONFUS_BAZSV7 {
+    (reset_state)
+    (ext_KONFUS_BAZSV7)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:359: ВНЕШ БАЗЭКО.
+fn ext_KONFUS_BAZEKO() -> int {
+    (array_set G_EXT_CALL 0 S_KONFUS_BAZEKO)
+    set G_PC -1
+    return 0
+}
+shadow ext_KONFUS_BAZEKO {
+    (reset_state)
+    (ext_KONFUS_BAZEKO)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:354: ВНЕШ БМВ1.
+fn ext_DISP70_BMV1() -> int {
+    (array_set G_EXT_CALL 0 S_DISP70_BMV1)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_BMV1 {
+    (reset_state)
+    (ext_DISP70_BMV1)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:355: ВНЕШ ГУС.
+fn ext_DISP70_GUS() -> int {
+    (array_set G_EXT_CALL 0 S_DISP70_GUS)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_GUS {
+    (reset_state)
+    (ext_DISP70_GUS)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:353: ВНЕШ Е16П1.
+fn ext_DISKI_E16P1() -> int {
+    (array_set G_EXT_CALL 0 S_DISKI_E16P1)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISKI_E16P1 {
+    (reset_state)
+    (ext_DISKI_E16P1)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:355: ВНЕШ Е48П16.
+fn ext_DISP70_E48P16() -> int {
+    (array_set G_EXT_CALL 0 S_DISP70_E48P16)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_E48P16 {
+    (reset_state)
+    (ext_DISP70_E48P16)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:354: ВНЕШ Е48П25.
+fn ext_DISP70_E48P25() -> int {
+    (array_set G_EXT_CALL 0 S_DISP70_E48P25)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_E48P25 {
+    (reset_state)
+    (ext_DISP70_E48P25)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:355: ВНЕШ Е48П43.
+fn ext_DISP70_E48P43() -> int {
+    (array_set G_EXT_CALL 0 S_DISP70_E48P43)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_E48P43 {
+    (reset_state)
+    (ext_DISP70_E48P43)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:359: ВНЕШ ЗАГРУЗ.
+fn ext_KONFUS_ZAGRUZ() -> int {
+    (array_set G_EXT_CALL 0 S_KONFUS_ZAGRUZ)
+    set G_PC -1
+    return 0
+}
+shadow ext_KONFUS_ZAGRUZ {
+    (reset_state)
+    (ext_KONFUS_ZAGRUZ)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:351: ВНЕШ ЗАПВЫХ.
+fn ext_BOEK1_ZAPVYH() -> int {
+    (array_set G_EXT_CALL 0 S_BOEK1_ZAPVYH)
+    set G_PC -1
+    return 0
+}
+shadow ext_BOEK1_ZAPVYH {
+    (reset_state)
+    (ext_BOEK1_ZAPVYH)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:352: ВНЕШ ЗАПЭКС.
+fn ext_VZU_ZAPEKS() -> int {
+    (array_set G_EXT_CALL 0 S_VZU_ZAPEKS)
+    set G_PC -1
+    return 0
+}
+shadow ext_VZU_ZAPEKS {
+    (reset_state)
+    (ext_VZU_ZAPEKS)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:354: ВНЕШ И15.
+fn ext_DISP70_I15() -> int {
+    (array_set G_EXT_CALL 0 S_DISP70_I15)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_I15 {
+    (reset_state)
+    (ext_DISP70_I15)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:354: ВНЕШ И16.
+fn ext_DISP70_I16() -> int {
+    (array_set G_EXT_CALL 0 S_DISP70_I16)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_I16 {
+    (reset_state)
+    (ext_DISP70_I16)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:354: ВНЕШ И17.
+fn ext_DISP70_I17() -> int {
+    (array_set G_EXT_CALL 0 S_DISP70_I17)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_I17 {
+    (reset_state)
+    (ext_DISP70_I17)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:354: ВНЕШ И20.
+fn ext_DISP70_I20() -> int {
+    (array_set G_EXT_CALL 0 S_DISP70_I20)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_I20 {
+    (reset_state)
+    (ext_DISP70_I20)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:357: ВНЕШ К2013.
+fn ext_DISP70_K2013() -> int {
+    (array_set G_EXT_CALL 0 S_DISP70_K2013)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_K2013 {
+    (reset_state)
+    (ext_DISP70_K2013)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:362: ВНЕШ МДР.
+fn ext_SOSTAV_MDR() -> int {
+    (array_set G_EXT_CALL 0 S_SOSTAV_MDR)
+    set G_PC -1
+    return 0
+}
+shadow ext_SOSTAV_MDR {
+    (reset_state)
+    (ext_SOSTAV_MDR)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:354: ВНЕШ МШГП.
+fn ext_DISP70_MShGP() -> int {
+    (array_set G_EXT_CALL 0 S_DISP70_MSHGP)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_MShGP {
+    (reset_state)
+    (ext_DISP70_MShGP)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:354: ВНЕШ НЗАД.
+fn ext_DISP70_NZAD() -> int {
+    (array_set G_EXT_CALL 0 S_DISP70_NZAD)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_NZAD {
+    (reset_state)
+    (ext_DISP70_NZAD)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:355: ВНЕШ П3.
+fn ext_DISP70_P3() -> int {
+    (array_set G_EXT_CALL 0 S_DISP70_P3)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_P3 {
+    (reset_state)
+    (ext_DISP70_P3)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:356: ВНЕШ П77777.
+fn ext_DISP70_P77777() -> int {
+    (array_set G_EXT_CALL 0 S_DISP70_P77777)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_P77777 {
+    (reset_state)
+    (ext_DISP70_P77777)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:354: ВНЕШ РК.
+fn ext_DISP70_RK() -> int {
+    (array_set G_EXT_CALL 0 S_DISP70_RK)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_RK {
+    (reset_state)
+    (ext_DISP70_RK)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:354: ВНЕШ РМР.
+fn ext_DISP70_RMR() -> int {
+    (array_set G_EXT_CALL 0 S_DISP70_RMR)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_RMR {
+    (reset_state)
+    (ext_DISP70_RMR)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:361: ВНЕШ СВЯЗЬ7.
+fn ext_SVYaZ7_SVYaZ7() -> int {
+    (array_set G_EXT_CALL 0 S_SVYAZ7_SVYAZ7)
+    set G_PC -1
+    return 0
+}
+shadow ext_SVYaZ7_SVYaZ7 {
+    (reset_state)
+    (ext_SVYaZ7_SVYaZ7)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:360: ВНЕШ СЛРКС0.
+fn ext_KONFUS_SLRKS0() -> int {
+    (array_set G_EXT_CALL 0 S_KONFUS_SLRKS0)
+    set G_PC -1
+    return 0
+}
+shadow ext_KONFUS_SLRKS0 {
+    (reset_state)
+    (ext_KONFUS_SLRKS0)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:360: ВНЕШ СЛРКС1.
+fn ext_KONFUS_SLRKS1() -> int {
+    (array_set G_EXT_CALL 0 S_KONFUS_SLRKS1)
+    set G_PC -1
+    return 0
+}
+shadow ext_KONFUS_SLRKS1 {
+    (reset_state)
+    (ext_KONFUS_SLRKS1)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:354: ВНЕШ СМ.
+fn ext_DISP70_SM() -> int {
+    (array_set G_EXT_CALL 0 S_DISP70_SM)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_SM {
+    (reset_state)
+    (ext_DISP70_SM)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:357: ВНЕШ СОБЫТ.
+fn ext_DISP70_SOBYT() -> int {
+    (array_set G_EXT_CALL 0 S_DISP70_SOBYT)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_SOBYT {
+    (reset_state)
+    (ext_DISP70_SOBYT)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:360: ВНЕШ ТЕСТС7.
+fn ext_KONFUS_TESTS7() -> int {
+    (array_set G_EXT_CALL 0 S_KONFUS_TESTS7)
+    set G_PC -1
+    return 0
+}
+shadow ext_KONFUS_TESTS7 {
+    (reset_state)
+    (ext_KONFUS_TESTS7)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:361: ВНЕШ ТРМДКС.
+fn ext_SVYaZ7_TRMDKS() -> int {
+    (array_set G_EXT_CALL 0 S_SVYAZ7_TRMDKS)
+    set G_PC -1
+    return 0
+}
+shadow ext_SVYaZ7_TRMDKS {
+    (reset_state)
+    (ext_SVYaZ7_TRMDKS)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:357: ВНЕШ УКАЗД.
+fn ext_DISP70_UKAZD() -> int {
+    (array_set G_EXT_CALL 0 S_DISP70_UKAZD)
+    set G_PC -1
+    return 0
+}
+shadow ext_DISP70_UKAZD {
+    (reset_state)
+    (ext_DISP70_UKAZD)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:352: ВНЕШ ШКАЭКО.
+fn ext_VZU_ShKAEKO() -> int {
+    (array_set G_EXT_CALL 0 S_VZU_SHKAEKO)
+    set G_PC -1
+    return 0
+}
+shadow ext_VZU_ShKAEKO {
+    (reset_state)
+    (ext_VZU_ShKAEKO)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:359: ВНЕШ ШКОШИБ.
+fn ext_KONFUS_ShKOShIB() -> int {
+    (array_set G_EXT_CALL 0 S_KONFUS_SHKOSHIB)
+    set G_PC -1
+    return 0
+}
+shadow ext_KONFUS_ShKOShIB {
+    (reset_state)
+    (ext_KONFUS_ShKOShIB)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:360: ВНЕШ ЭКОЗАП.
+fn ext_KONFUS_EKOZAP() -> int {
+    (array_set G_EXT_CALL 0 S_KONFUS_EKOZAP)
+    set G_PC -1
+    return 0
+}
+shadow ext_KONFUS_EKOZAP {
+    (reset_state)
+    (ext_KONFUS_EKOZAP)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:361: ВНЕШ ЭКОНЕЦ.
+fn ext_SVYaZ7_EKONETs() -> int {
+    (array_set G_EXT_CALL 0 S_SVYAZ7_EKONETS)
+    set G_PC -1
+    return 0
+}
+shadow ext_SVYaZ7_EKONETs {
+    (reset_state)
+    (ext_SVYaZ7_EKONETs)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:359: ВНЕШ ЭКОЯЧ.
+fn ext_KONFUS_EKOYaCh() -> int {
+    (array_set G_EXT_CALL 0 S_KONFUS_EKOYACH)
+    set G_PC -1
+    return 0
+}
+shadow ext_KONFUS_EKOYaCh {
+    (reset_state)
+    (ext_KONFUS_EKOYaCh)
+    assert (== G_PC -1)
+}
+# COMMENT-SOURCE eko.be:361: ВНЕШ ЭКОЯЧ1.
+fn ext_SVYaZ7_EKOYaCh1() -> int {
+    (array_set G_EXT_CALL 0 S_SVYAZ7_EKOYACH1)
+    set G_PC -1
+    return 0
+}
+shadow ext_SVYaZ7_EKOYaCh1 {
+    (reset_state)
+    (ext_SVYaZ7_EKOYaCh1)
+    assert (== G_PC -1)
+}
+
+fn f_start() -> int {
+    let mut fst: int = 0
+    let fmax: int = 1
+    while (and (== G_PC L_36) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:36: М15 = АДРЕС ТЕСТС7 (СЧЁТЧИК СОСТОЯНИЙ)
+# SYMBOL-RESOLVED КОНФУС.ТЕСТС7@77776 FROM-LST 49
+        (cmd_uia 15 32766)
+        set G_PC L_37
+    }
+    return 0
+}
+shadow f_start {
+    (reset_core)
+    set G_PC L_36
+    (f_start)
+    let mut ok_eko: int = 0
+    if (== G_PC L_37) { set ok_eko 1 }
+    assert (== ok_eko 1)
+}
+
+fn f_EKOVHO() -> int {
+    let mut fst: int = 0
+    let fmax: int = 17
+    while (and (== G_PC L_37) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:37: ЦИКЛ ПО 4 ВЕРСИЯМ ДКС (МАСТИП)
+# SYMBOL-RESOLVED EKO.МАСТИП@10244 FROM-LST 51
+        (cmd_moda (ea 0 4260))
+        set G_PC L_41
+    }
+    while (and (== G_PC L_41) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:41: ЗАГРУЗИТЬ МАСКУ ВЕРСИИ №3
+# SYMBOL-RESOLVED EKO.МАШ3@10246; EKO.МАСТИП@10244 FROM-LST 55
+        (cmd_sch 15 2)
+        set G_PC L_42
+    }
+    while (and (== G_PC L_42) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:42: ДОБАВИТЬ БАЗОВЫЙ АДРЕС ЭКО
+# SYMBOL-RESOLVED КОНФУС.БАЗЭКО@71674 FROM-LST 56
+        (cmd_slts 0 29628)
+        set G_PC L_43
+    }
+    while (and (== G_PC L_43) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:57
+# SYMBOL-RESOLVED EKO.МАСТИП@10244 FROM-LST 57
+        (cmd_moda (ea 0 4260))
+        set G_PC L_44
+    }
+    while (and (== G_PC L_44) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:44: СОХРАНИТЬ ОБНОВЛЁННУЮ МАСКУ
+# SYMBOL-RESOLVED EKO.МАШ3@10246; EKO.МАСТИП@10244 FROM-LST 58
+        (cmd_zp 15 2)
+        set G_PC L_45
+    }
+    while (and (== G_PC L_45) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:59
+# SYMBOL-RESOLVED EKO.ЭКОВХО@10001 FROM-LST 59
+        (cmd_moda (ea 0 4097))
+        set G_PC L_46
+    }
+    while (and (== G_PC L_46) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:46: СЛЕДУЮЩАЯ ВЕРСИЯ (М15 УМЕНЬШАЕТСЯ)
+        if (!= (reg_get 15) 0) {
+            (reg_set 15 (% (+ (reg_get 15) 1) (pow2 ADDR_BITS)))
+            set G_PC -1
+        } else {
+            set G_PC L_47
+        }
+    }
+    while (and (== G_PC L_47) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:47: ЗАГРУЗИТЬ АРГУМЕНТ ЭКСТРАКОДА (ИЗ М3)
+        (cmd_sch 3 0)
+        set G_PC L_48
+    }
+    while (and (== G_PC L_48) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:48: ВЫДЕЛИТЬ БИТЫ 37-48
+        (cmd_sd 0 76)
+        set G_PC L_49
+    }
+    while (and (== G_PC L_49) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:49: ОСТАВИТЬ 15 МЛАДШИХ
+# SYMBOL-RESOLVED ДИСП70.П77777@00166 FROM-LST 63
+        (cmd_i 0 118)
+        set G_PC L_50
+    }
+    while (and (== G_PC L_50) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:50: СОХРАНИТЬ В ЭКОЯЧ (НОМЕР ЗОНЫ)
+# SYMBOL-RESOLVED КОНФУС.ЭКОЯЧ@71461 FROM-LST 64
+        (cmd_zp 0 29489)
+        set G_PC L_51
+    }
+    while (and (== G_PC L_51) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:51: М5 = НАЧАЛЬНЫЙ МАТ. ЛИСТ
+        (cmd_ui 0 5)
+        set G_PC L_52
+    }
+    while (and (== G_PC L_52) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:52: ВЫЗОВ УХОД ДЛЯ ПОЛУЧЕНИЯ АДРЕСА
+# SYMBOL-RESOLVED EKO.УХОД@10020 FROM-LST 66
+        (cmd_moda (ea 0 4112))
+        set G_PC L_53
+    }
+    while (and (== G_PC L_53) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:53: М15 = 0
+        (cmd_uia 15 0)
+        set G_PC L_54
+    }
+    while (and (== G_PC L_54) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:68
+        (cmd_schi 0 15)
+        set G_PC L_55
+    }
+    while (and (== G_PC L_55) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:55: ЗАПРОСИТЬ ДОСТУП К ФИЗ. ПАМЯТИ
+# SYMBOL-RESOLVED БОЭК1.ЗАПВЫХ@15717 FROM-LST 69
+        (cmd_link 15 L_56)
+        (ext_BOEK1_ZAPVYH)
+        set G_PC L_56
+    }
+    while (and (== G_PC L_56) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:56: М15 = АДРЕС СЛРКС1
+# SYMBOL-RESOLVED КОНФУС.СЛРКС1@77775 FROM-LST 70
+        (cmd_uia 15 32765)
+        set G_PC L_57
+    }
+    return 0
+}
+shadow f_EKOVHO {
+    (reset_core)
+    set G_PC L_37
+    (f_EKOVHO)
+    let mut ok_eko: int = 0
+    if (== G_PC -1) { set ok_eko 1 }
+    if (== G_PC L_57) { set ok_eko 1 }
+    if (== G_PC (addr_to_pc (reg_get 15))) { set ok_eko 1 }
+    if (== G_PC (addr_to_pc (reg_get 3))) { set ok_eko 1 }
+    assert (== ok_eko 1)
+}
+
+fn f_ZPShKU7() -> int {
+    let mut fst: int = 0
+    let fmax: int = 11
+    while (and (== G_PC L_57) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:57: РЕЖИМ БЕЗ ПРИПИСКИ
+        (cmd_uia 0 1024)
+        set G_PC L_58
+    }
+    while (and (== G_PC L_58) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:58: ЗАГРУЗИТЬ СЛОВО ПО М5
+        (cmd_sch 5 0)
+        set G_PC L_59
+    }
+    while (and (== G_PC L_59) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:59: ВКЛЮЧИТЬ ПРИПИСКУ И ЗАЩИТУ
+        (cmd_uia 0 1027)
+        set G_PC L_60
+    }
+    while (and (== G_PC L_60) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:60: УМЕНЬШИТЬ М5
+        (cmd_uia 5 (ea 5 -1))
+        set G_PC L_61
+    }
+    while (and (== G_PC L_61) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:76
+# SYMBOL-RESOLVED EKO.ЗПШКУ7@10012 FROM-LST 76
+        (cmd_moda (ea 0 4106))
+        set G_PC L_62
+    }
+    while (and (== G_PC L_62) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:62: ЦИКЛ ПО ВСЕМ СЛОВАМ (СЛРКС1…)
+        if (!= (reg_get 15) 0) {
+            (reg_set 15 (% (+ (reg_get 15) 1) (pow2 ADDR_BITS)))
+            set G_PC -1
+        } else {
+            set G_PC L_63
+        }
+    }
+    while (and (== G_PC L_63) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:63: МАСКА ЗАДАЧИ (М12 – НОМЕР ЗАДАЧИ)
+# SYMBOL-RESOLVED EKO.Е48@00103 FROM-LST 78
+        (cmd_sch 12 66)
+        set G_PC L_64
+    }
+    while (and (== G_PC L_64) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:64: УСТАНОВИТЬ БИТ В ШКАЛЕ ЭКО
+# SYMBOL-RESOLVED ВЗУ.ШКАЭКО@07044 FROM-LST 81
+        (cmd_or 0 3620)
+        set G_PC L_65
+    }
+    while (and (== G_PC L_65) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:82
+# SYMBOL-RESOLVED ВЗУ.ШКАЭКО@07044 FROM-LST 82
+        (cmd_zp 0 3620)
+        set G_PC L_66
+    }
+    while (and (== G_PC L_66) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:66: ОЧИСТИТЬ СМ
+        (cmd_schi 0 0)
+        set G_PC L_67
+    }
+    while (and (== G_PC L_67) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:67: ПЕРЕХОД К ЗАВЕРШЕНИЮ
+# SYMBOL-RESOLVED СВЯЗЬ7.ЭКОНЕЦ@40667; СВЯЗЬ7.СВЯЗЬ7@40000 FROM-LST 84
+        (ext_SVYaZ7_EKONETs)
+        set G_PC -1
+    }
+    return 0
+}
+shadow f_ZPShKU7 {
+    (reset_core)
+    set G_PC L_57
+    (f_ZPShKU7)
+    let mut ok_eko: int = 0
+    if (== G_PC -1) { set ok_eko 1 }
+    if (== G_PC (addr_to_pc (reg_get 15))) { set ok_eko 1 }
+    if (== G_PC (addr_to_pc (reg_get 5))) { set ok_eko 1 }
+    assert (== ok_eko 1)
+}
+
+fn f_UHOD() -> int {
+    let mut fst: int = 0
+    let fmax: int = 2
+    while (and (== G_PC L_68) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:68: КОД ОШИБКИ: ЧИСЛО ЛИСТОВ
+        (cmd_uia 0 58)
+        set G_PC L_69
+    }
+    while (and (== G_PC L_69) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:69: ПЕРЕХОД К МДР (УПРАВЛЕНИЕ ДИСКАМИ)
+# SYMBOL-RESOLVED СОСТАВ.МДР@00101 FROM-LST 87
+        (ext_SOSTAV_MDR)
+        set G_PC -1
+    }
+    return 0
+}
+shadow f_UHOD {
+    (reset_core)
+    set G_PC L_68
+    (f_UHOD)
+    let mut ok_eko: int = 0
+    if (== G_PC -1) { set ok_eko 1 }
+    assert (== ok_eko 1)
+}
+
+fn f_PRTsES1() -> int {
+    let mut fst: int = 0
+    let fmax: int = 2
+    while (and (== G_PC L_73) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:73: ЗАГРУЗИТЬ АВАРИЙНУЮ ЗАЩИТУ УСТР-В
+# SYMBOL-RESOLVED ДИСП70.АЗУ@01174 FROM-LST 91
+        (cmd_sch 4 636)
+        set G_PC L_74
+    }
+    while (and (== G_PC L_74) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:74: ВЫДЕЛИТЬ СТАРШИЕ 24 БИТА
+        (cmd_sd 0 88)
+        set G_PC L_77
+    }
+    return 0
+}
+shadow f_PRTsES1 {
+    (reset_core)
+    set G_PC L_73
+    (f_PRTsES1)
+    let mut ok_eko: int = 0
+    if (== G_PC L_77) { set ok_eko 1 }
+    assert (== ok_eko 1)
+}
+
+fn f_PRTsS1A() -> int {
+    let mut fst: int = 0
+    let fmax: int = 24
+    while (and (== G_PC L_77) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:77: ЗАГРУЗИТЬ БАЗОВЫЙ АДРЕС ЭКО
+# SYMBOL-RESOLVED КОНФУС.БАЗЭКО@71674 FROM-LST 96
+        (cmd_sch 0 29628)
+        set G_PC L_78
+    }
+    while (and (== G_PC L_78) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:78: СОХРАНИТЬ В М6
+        (cmd_ui 0 6)
+        set G_PC L_79
+    }
+    while (and (== G_PC L_79) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:79: ЗАГРУЗИТЬ ВЕРСИЮ ДКС
+# SYMBOL-RESOLVED EKO.ВЕРДКС@10240 FROM-LST 98
+        (cmd_sch 0 4256)
+        set G_PC L_80
+    }
+    while (and (== G_PC L_80) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:80: СОХРАНИТЬ В НОММАШ
+# SYMBOL-RESOLVED EKO.НОММАШ@10243 FROM-LST 99
+        (cmd_zp 0 4259)
+        set G_PC L_81
+    }
+    while (and (== G_PC L_81) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:81: МОДИФИКАЦИЯ ПО НОМЕРУ МАШИНЫ
+# SYMBOL-RESOLVED EKO.НОММАШ@10243 FROM-LST 100
+        (cmd_mod 0 4259)
+        set G_PC L_82
+    }
+    while (and (== G_PC L_82) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:82: ДВОЙНАЯ МОДИФИКАЦИЯ (ДЛЯ ТАБЛИЦЫ?)
+# SYMBOL-RESOLVED EKO.НОММАШ@10243 FROM-LST 101
+        (cmd_mod 0 4259)
+        set G_PC L_83
+    }
+    while (and (== G_PC L_83) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:83: М17 = 0 (СБРОС)
+        (cmd_uia 17 0)
+        set G_PC L_84
+    }
+    while (and (== G_PC L_84) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:84: ЗАГРУЗИТЬ НОМЕР ЗАДАЧИ-АБОНЕНТА (М2)
+# SYMBOL-RESOLVED ДИСП70.НЗАД@02222 FROM-LST 103
+        (cmd_sch 2 1170)
+        set G_PC L_85
+    }
+    while (and (== G_PC L_85) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:85: М15 = НОМЕР ЗАДАЧИ
+        (cmd_ui 0 15)
+        set G_PC L_86
+    }
+    while (and (== G_PC L_86) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:86: ЗАГРУЗИТЬ 5-Е СЛОВО ИПЗ (М27)
+        (cmd_sch 15 5)
+        set G_PC L_87
+    }
+    while (and (== G_PC L_87) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:87: ПРОВЕРИТЬ КОД 2013₈ (УПРЯТЫВАНИЕ)
+# SYMBOL-RESOLVED ДИСП70.К2013@00437 FROM-LST 106
+        (cmd_i 0 287)
+        set G_PC L_88
+    }
+    while (and (== G_PC L_88) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:88: ЕСЛИ ЗАДАЧА УПРЯТАНА – ВЫХОД
+# SYMBOL-RESOLVED СВЯЗЬ7.ТРМДКС@40077; СВЯЗЬ7.СВЯЗЬ7@40000 FROM-LST 107
+        set G_RMR G_ACC
+        if (== (take_pe) 1) {
+            (ext_SVYaZ7_TRMDKS)
+            set G_PC -1
+        } else {
+            set G_PC L_89
+        }
+    }
+    while (and (== G_PC L_89) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:89: ЗАГРУЗИТЬ СЛОВО СОБЫТИЙ ЗАДАЧИ
+# SYMBOL-RESOLVED ДИСП70.СОБЫТ@00076 FROM-LST 108
+        (cmd_sch 15 62)
+        set G_PC L_90
+    }
+    while (and (== G_PC L_90) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:90: СДВИГ ВЛЕВО НА 9
+        (cmd_sd 0 55)
+        set G_PC L_91
+    }
+    while (and (== G_PC L_91) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:91: СРАВНИТЬ С УКАЗД (УКАЗАТЕЛЬ ДАННЫХ?)
+# SYMBOL-RESOLVED ДИСП70.УКАЗД@00050 FROM-LST 110
+        (cmd_ntzh 15 40)
+        set G_PC L_92
+    }
+    while (and (== G_PC L_92) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:92: ПРОВЕРИТЬ БИТ 34
+# SYMBOL-RESOLVED EKO.Е34@00121 FROM-LST 111
+        (cmd_i 0 81)
+        set G_PC L_93
+    }
+    while (and (== G_PC L_93) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:93: ЕСЛИ УЖЕ УСТАНОВЛЕН – ВЫХОД
+# SYMBOL-RESOLVED СВЯЗЬ7.ТРМДКС@40077; СВЯЗЬ7.СВЯЗЬ7@40000 FROM-LST 112
+        set G_RMR G_ACC
+        if (== (take_pe) 1) {
+            (ext_SVYaZ7_TRMDKS)
+            set G_PC -1
+        } else {
+            set G_PC L_94
+        }
+    }
+    while (and (== G_PC L_94) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:94: ЗАГРУЗИТЬ УКАЗД
+# SYMBOL-RESOLVED ДИСП70.УКАЗД@00050 FROM-LST 113
+        (cmd_sch 15 40)
+        set G_PC L_95
+    }
+    while (and (== G_PC L_95) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:95: УСТАНОВИТЬ БИТ 34
+# SYMBOL-RESOLVED EKO.Е34@00121 FROM-LST 114
+        (cmd_or 0 81)
+        set G_PC L_96
+    }
+    while (and (== G_PC L_96) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:96: СБРОСИТЬ БИТ 34 (?)
+# SYMBOL-RESOLVED EKO.Е34@00121 FROM-LST 115
+        (cmd_ntzh 0 81)
+        set G_PC L_97
+    }
+    while (and (== G_PC L_97) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:97: ОБНОВИТЬ УКАЗД
+# SYMBOL-RESOLVED ДИСП70.УКАЗД@00050 FROM-LST 116
+        (cmd_zp 15 40)
+        set G_PC L_98
+    }
+    while (and (== G_PC L_98) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:98: ЗАГРУЗИТЬ СЛОВО ИПЗ (СМ)
+        (cmd_sch 15 0)
+        set G_PC L_99
+    }
+    while (and (== G_PC L_99) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:99: РАЗРЕШИТЬ ПРЕРЫВАНИЯ
+        (cmd_uia 0 3)
+        set G_PC L_100
+    }
+    while (and (== G_PC L_100) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:100: НАСТРОИТЬ ЦИКЛ НА 21 ИТЕРАЦИЮ
+        (cmd_uia 16 -20)
+        set G_PC L_101
+    }
+    return 0
+}
+shadow f_PRTsS1A {
+    (reset_core)
+    set G_PC L_77
+    (f_PRTsS1A)
+    let mut ok_eko: int = 0
+    if (== G_PC -1) { set ok_eko 1 }
+    if (== G_PC L_101) { set ok_eko 1 }
+    if (== G_PC (addr_to_pc (reg_get 15))) { set ok_eko 1 }
+    assert (== ok_eko 1)
+}
+
+fn f_G10037() -> int {
+    let mut fst: int = 0
+    let fmax: int = 36
+    while (and (== G_PC L_101) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:101: МОДИФИКАЦИЯ ПО АДРЕСУ ИПЗ
+        (cmd_moda (ea 15 0))
+        set G_PC L_102
+    }
+    while (and (== G_PC L_102) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:102: СОХРАНИТЬ СЛОВО ИПЗ В МАГАЗИНЕ
+        (cmd_schm 16 21)
+        set G_PC L_103
+    }
+    while (and (== G_PC L_103) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:103: ЦИКЛ
+# SYMBOL-RESOLVED EKO.G10037@10037 FROM-LST 122
+        (cmd_moda (ea 0 4127))
+        set G_PC L_104
+    }
+    while (and (== G_PC L_104) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:104: СОХРАНИТЬ СЛОВА С 21 ПО 1
+        if (!= (reg_get 16) 0) {
+            (reg_set 16 (% (+ (reg_get 16) 1) (pow2 ADDR_BITS)))
+            set G_PC -1
+        } else {
+            set G_PC L_105
+        }
+    }
+    while (and (== G_PC L_105) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:105: ВЫТОЛКНУТЬ СМ В МАГАЗИН
+        (cmd_schim 0 0)
+        set G_PC L_106
+    }
+    while (and (== G_PC L_106) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:106: ЗАГРУЗИТЬ 3-Е СЛОВО ИПЗ (М33)
+        (cmd_sch 15 3)
+        set G_PC L_107
+    }
+    while (and (== G_PC L_107) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:107: СОХРАНИТЬ В РЯЭКО+2
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 126
+        (cmd_zp 0 4248)
+        set G_PC L_108
+    }
+    while (and (== G_PC L_108) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:108: ЗАГРУЗИТЬ 5-Е СЛОВО ИПЗ (М27)
+        (cmd_sch 15 5)
+        set G_PC L_109
+    }
+    while (and (== G_PC L_109) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:109: СОХРАНИТЬ В РЯЭКО+8
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 128
+        (cmd_zp 0 4254)
+        set G_PC L_110
+    }
+    while (and (== G_PC L_110) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:110: ЗАГРУЗИТЬ 7-Е СЛОВО ИПЗ (М17?)
+        (cmd_sch 15 7)
+        set G_PC L_111
+    }
+    while (and (== G_PC L_111) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:111: СОХРАНИТЬ
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 130
+        (cmd_zp 0 4247)
+        set G_PC L_112
+    }
+    while (and (== G_PC L_112) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:112: ЗАГРУЗИТЬ 9-Е СЛОВО ИПЗ
+        (cmd_sch 15 9)
+        set G_PC L_113
+    }
+    while (and (== G_PC L_113) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:113: СОХРАНИТЬ В РЯЭКО
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 132
+        (cmd_zp 0 4246)
+        set G_PC L_114
+    }
+    while (and (== G_PC L_114) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:114: ЗАГРУЗИТЬ 0-Е СЛОВО ИПЗ (СМ)
+        (cmd_sch 15 0)
+        set G_PC L_115
+    }
+    while (and (== G_PC L_115) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:115: СОХРАНИТЬ
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 134
+        (cmd_zp 0 4251)
+        set G_PC L_116
+    }
+    while (and (== G_PC L_116) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:116: ЗАГРУЗИТЬ 1-Е СЛОВО ИПЗ (РК)
+        (cmd_sch 15 1)
+        set G_PC L_117
+    }
+    while (and (== G_PC L_117) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:117: СОХРАНИТЬ
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 136
+        (cmd_zp 0 4255)
+        set G_PC L_118
+    }
+    while (and (== G_PC L_118) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:118: ЗАГРУЗИТЬ 2-Е СЛОВО ИПЗ (РМР)
+        (cmd_sch 15 2)
+        set G_PC L_119
+    }
+    while (and (== G_PC L_119) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:119: СОХРАНИТЬ
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 138
+        (cmd_zp 0 4250)
+        set G_PC L_120
+    }
+    while (and (== G_PC L_120) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:120: ЗАГРУЗИТЬ 8-Е СЛОВО ИПЗ
+        (cmd_sch 15 8)
+        set G_PC L_121
+    }
+    while (and (== G_PC L_121) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:121: СОХРАНИТЬ
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 140
+        (cmd_zp 0 4253)
+        set G_PC L_122
+    }
+    while (and (== G_PC L_122) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:122: ЗАГРУЗИТЬ 6-Е СЛОВО ИПЗ
+        (cmd_sch 15 6)
+        set G_PC L_123
+    }
+    while (and (== G_PC L_123) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:123: СОХРАНИТЬ
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 142
+        (cmd_zp 0 4252)
+        set G_PC L_124
+    }
+    while (and (== G_PC L_124) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:124: АДРЕС ПРОЦЕДУРЫ ЭКОЗАП
+# SYMBOL-RESOLVED КОНФУС.ЭКОЗАП@71454 FROM-LST 143
+        (cmd_moda (ea 0 29484))
+        set G_PC L_125
+    }
+    while (and (== G_PC L_125) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:125: СБРОС М17
+        (cmd_uia 17 0)
+        set G_PC L_126
+    }
+    while (and (== G_PC L_126) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:126: ОЧИСТИТЬ СМ
+        (cmd_schi 0 17)
+        set G_PC L_127
+    }
+    while (and (== G_PC L_127) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:127: ОБНУЛИТЬ 3-Е СЛОВО ИПЗ (М33)
+        (cmd_zp 15 3)
+        set G_PC L_128
+    }
+    while (and (== G_PC L_128) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:128: ЗАГРУЗИТЬ 5-Е СЛОВО
+        (cmd_sch 15 5)
+        set G_PC L_129
+    }
+    while (and (== G_PC L_129) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:129: ОЧИСТИТЬ СТАРШИЕ РАЗРЯДЫ
+# SYMBOL-RESOLVED ДИСП70.Е48П16@01414 FROM-LST 150
+        (cmd_i 0 780)
+        set G_PC L_130
+    }
+    while (and (== G_PC L_130) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:130: УСТАНОВИТЬ КОД УПРЯТЫВАНИЯ (2013₈)
+# SYMBOL-RESOLVED ДИСП70.К2013@00437 FROM-LST 151
+        (cmd_or 0 287)
+        set G_PC L_131
+    }
+    while (and (== G_PC L_131) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:131: СОХРАНИТЬ – ЗАДАЧА БУДЕТ УПРЯТАНА
+        (cmd_zp 15 5)
+        set G_PC L_132
+    }
+    while (and (== G_PC L_132) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:132: БЛОКИРОВКА ПРЕРЫВАНИЙ
+        (cmd_uia 0 1027)
+        set G_PC L_133
+    }
+    while (and (== G_PC L_133) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:133: МАСКА ЗАДАЧИ
+# SYMBOL-RESOLVED EKO.Е48@00103 FROM-LST 154
+        (cmd_sch 2 66)
+        set G_PC L_134
+    }
+    while (and (== G_PC L_134) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:134: УСТАНОВИТЬ БИТ В МАСКЕ ШГП
+# SYMBOL-RESOLVED ДИСП70.МШГП@02202 FROM-LST 155
+        (cmd_or 0 1154)
+        set G_PC L_135
+    }
+    while (and (== G_PC L_135) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:135: ЗАДАЧА СТАНЕТ ГОТОВОЙ ПОСЛЕ УПРЯТЫВАНИЯ
+# SYMBOL-RESOLVED ДИСП70.МШГП@02202 FROM-LST 156
+        (cmd_zp 0 1154)
+        set G_PC L_136
+    }
+    while (and (== G_PC L_136) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:136: ПЕРЕХОД К ОБРАБОТКЕ ОБМЕНА
+# SYMBOL-RESOLVED СВЯЗЬ7.ТРМДКС@40077; СВЯЗЬ7.СВЯЗЬ7@40000 FROM-LST 157
+        (ext_SVYaZ7_TRMDKS)
+        set G_PC -1
+    }
+    return 0
+}
+shadow f_G10037 {
+    (reset_core)
+    set G_PC L_101
+    (f_G10037)
+    let mut ok_eko: int = 0
+    if (== G_PC -1) { set ok_eko 1 }
+    if (== G_PC (addr_to_pc (reg_get 15))) { set ok_eko 1 }
+    if (== G_PC (addr_to_pc (reg_get 16))) { set ok_eko 1 }
+    assert (== ok_eko 1)
+}
+
+fn f_E1V() -> int {
+    let mut fst: int = 0
+    let fmax: int = 25
+    while (and (== G_PC L_144) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:144: ЗАГРУЗИТЬ БАЗОВЫЙ АДРЕС ЭКО
+# SYMBOL-RESOLVED КОНФУС.БАЗЭКО@71674 FROM-LST 165
+        (cmd_sch 0 29628)
+        set G_PC L_145
+    }
+    while (and (== G_PC L_145) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:145: СОХРАНИТЬ В М16 (РАБОЧИЙ)
+        (cmd_ui 0 16)
+        set G_PC L_146
+    }
+    while (and (== G_PC L_146) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:146: СОХРАНИТЬ РК
+        (cmd_schrzh 0 4095)
+        set G_PC L_147
+    }
+    while (and (== G_PC L_147) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:147: В РЯЭКО+9
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 168
+        (cmd_zp 0 4255)
+        set G_PC L_148
+    }
+    while (and (== G_PC L_148) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:148: СОХРАНИТЬ М15
+        (cmd_schi 0 15)
+        set G_PC L_149
+    }
+    while (and (== G_PC L_149) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:149: В РЯЭКО
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 170
+        (cmd_zp 0 4246)
+        set G_PC L_150
+    }
+    while (and (== G_PC L_150) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:150: СОХРАНИТЬ М17
+        (cmd_schi 0 17)
+        set G_PC L_151
+    }
+    while (and (== G_PC L_151) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:151: В РЯЭКО+1
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 172
+        (cmd_zp 0 4247)
+        set G_PC L_152
+    }
+    while (and (== G_PC L_152) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:152: ЗАГРУЗИТЬ АРГУМЕНТ ЭКСТРАКОДА
+# SYMBOL-RESOLVED ДИСП70.СМ@02213 FROM-LST 173
+        (cmd_sch 0 1163)
+        set G_PC L_153
+    }
+    while (and (== G_PC L_153) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:153: ВЫДЕЛИТЬ БИТЫ 48-43
+# SYMBOL-RESOLVED ДИСП70.Е48П43@00521 FROM-LST 174
+        (cmd_ntzh 0 337)
+        set G_PC L_154
+    }
+    while (and (== G_PC L_154) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:154: СДВИГ ВЛЕВО НА 12
+        (cmd_sd 0 52)
+        set G_PC L_155
+    }
+    while (and (== G_PC L_155) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:155: ВЫДВИНУТЬ МЛАДШИЕ БИТЫ
+        (cmd_schmr 0 0)
+        set G_PC L_156
+    }
+    while (and (== G_PC L_156) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:156: М15 = КОД ГРУППЫ (ИЗ 43-48РР)
+        (cmd_ui 0 15)
+        set G_PC L_157
+    }
+    while (and (== G_PC L_157) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:157: ВЫЧЕСТЬ 6
+        (cmd_uia 15 (ea 15 -6))
+        set G_PC L_158
+    }
+    while (and (== G_PC L_158) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:158: ЕСЛИ КОД = 6 → РЕЖИМ1
+# SYMBOL-RESOLVED EKO.РЕЖИМ1@10131 FROM-LST 179
+        (cmd_moda (ea 0 4185))
+        set G_PC L_159
+    }
+    while (and (== G_PC L_159) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:180
+        if (== (reg_get 15) 0) {
+            set G_PC -1
+        } else {
+            set G_PC L_160
+        }
+    }
+    while (and (== G_PC L_160) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:160: ЕСЛИ КОД = 7 → РЕЖИМ2
+        (cmd_uia 15 (ea 15 -1))
+        set G_PC L_161
+    }
+    while (and (== G_PC L_161) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:182
+# SYMBOL-RESOLVED EKO.РЕЖИМ2@10112 FROM-LST 182
+        (cmd_moda (ea 0 4170))
+        set G_PC L_162
+    }
+    while (and (== G_PC L_162) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:183
+        if (== (reg_get 15) 0) {
+            set G_PC -1
+        } else {
+            set G_PC L_163
+        }
+    }
+    while (and (== G_PC L_163) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:163: ВОССТАНОВИТЬ, ПРОВЕРИТЬ НА 12?
+        (cmd_uia 15 (ea 15 6))
+        set G_PC L_164
+    }
+    while (and (== G_PC L_164) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:164: ЕСЛИ КОД = 1 → РЕЖИМ3
+# SYMBOL-RESOLVED EKO.РЕЖИМ3@10223 FROM-LST 185
+        (cmd_moda (ea 0 4243))
+        set G_PC L_165
+    }
+    while (and (== G_PC L_165) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:186
+        if (== (reg_get 15) 0) {
+            set G_PC -1
+        } else {
+            set G_PC L_166
+        }
+    }
+    while (and (== G_PC L_166) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:166: ЕСЛИ КОД = 5 → РЕЖИМ4
+        (cmd_uia 15 (ea 15 -4))
+        set G_PC L_167
+    }
+    while (and (== G_PC L_167) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:188
+# SYMBOL-RESOLVED EKO.РЕЖИМ4@10120 FROM-LST 188
+        (cmd_moda (ea 0 4176))
+        set G_PC L_168
+    }
+    while (and (== G_PC L_168) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:189
+        if (== (reg_get 15) 0) {
+            set G_PC -1
+        } else {
+            set G_PC L_169
+        }
+    }
+    return 0
+}
+shadow f_E1V {
+    (reset_core)
+    set G_PC L_144
+    (f_E1V)
+    let mut ok_eko: int = 0
+    if (== G_PC -1) { set ok_eko 1 }
+    if (== G_PC L_169) { set ok_eko 1 }
+    if (== G_PC (addr_to_pc (reg_get 15))) { set ok_eko 1 }
+    assert (== ok_eko 1)
+}
+
+fn f_G10076() -> int {
+    let mut fst: int = 0
+    let fmax: int = 6
+    while (and (== G_PC L_169) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:169: ИНАЧЕ: СОХРАНИТЬ КОНТЕКСТ И ВЫЙТИ
+# SYMBOL-RESOLVED EKO.G10101@10101 FROM-LST 191
+        (cmd_moda (ea 0 4161))
+        set G_PC L_170
+    }
+    while (and (== G_PC L_170) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:192
+        (cmd_link 15 L_171)
+        (dispatch_addr (addr_to_pc (reg_get 15)))
+        set G_PC L_171
+    }
+    while (and (== G_PC L_171) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:171: УСТАНОВИТЬ М33 = М32
+        (cmd_schi 0 32)
+        set G_PC L_172
+    }
+    while (and (== G_PC L_172) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:194
+        (cmd_ui 0 33)
+        set G_PC L_173
+    }
+    while (and (== G_PC L_173) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:173: КОД ОШИБКИ: ЗАПРЕЩЁННЫЙ ЭКСТРАКОД
+        (cmd_uia 0 34)
+        set G_PC L_174
+    }
+    while (and (== G_PC L_174) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:174: ПЕРЕХОД К ЗАПЭКС (ДИСП70)
+# SYMBOL-RESOLVED ВЗУ.ЗАПЭКС@07102 FROM-LST 196
+        (ext_VZU_ZAPEKS)
+        set G_PC -1
+    }
+    return 0
+}
+shadow f_G10076 {
+    (reset_core)
+    set G_PC L_169
+    (f_G10076)
+    let mut ok_eko: int = 0
+    if (== G_PC -1) { set ok_eko 1 }
+    if (== G_PC (addr_to_pc (reg_get 15))) { set ok_eko 1 }
+    assert (== ok_eko 1)
+}
+
+fn f_G10101() -> int {
+    let mut fst: int = 0
+    let fmax: int = 10
+    while (and (== G_PC L_176) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:176: СОХРАНИТЬ М15
+        (cmd_schi 0 15)
+        set G_PC L_177
+    }
+    while (and (== G_PC L_177) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:199
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 199
+        (cmd_zp 0 4249)
+        set G_PC L_178
+    }
+    while (and (== G_PC L_178) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:178: ВОССТАНОВИТЬ М17
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 200
+        (cmd_sch 0 4247)
+        set G_PC L_179
+    }
+    while (and (== G_PC L_179) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:201
+        (cmd_ui 0 17)
+        set G_PC L_180
+    }
+    while (and (== G_PC L_180) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:180: ВОССТАНОВИТЬ М15
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 202
+        (cmd_sch 0 4246)
+        set G_PC L_181
+    }
+    while (and (== G_PC L_181) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:203
+        (cmd_ui 0 15)
+        set G_PC L_182
+    }
+    while (and (== G_PC L_182) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:182: ВОССТАНОВИТЬ РК
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 204
+        (cmd_rzh 0 4255)
+        set G_PC L_183
+    }
+    while (and (== G_PC L_183) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:183: ВОССТАНОВИТЬ АРГУМЕНТ
+# SYMBOL-RESOLVED ДИСП70.СМ@02213 FROM-LST 205
+        (cmd_sch 0 1163)
+        set G_PC L_184
+    }
+    while (and (== G_PC L_184) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:184: ПЕРЕХОД ПО СОХРАНЁННОМУ АДРЕСУ
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 206
+        (cmd_mod 0 4249)
+        set G_PC L_185
+    }
+    while (and (== G_PC L_185) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:207
+# BOUNDARY-FROM-LST 207: external transfer ASSUMED
+        set G_PC -1
+    }
+    return 0
+}
+shadow f_G10101 {
+    (reset_core)
+    set G_PC L_176
+    (f_G10101)
+    let mut ok_eko: int = 0
+    if (== G_PC -1) { set ok_eko 1 }
+    assert (== ok_eko 1)
+}
+
+fn f_G10106() -> int {
+    let mut fst: int = 0
+    let fmax: int = 7
+    while (and (== G_PC L_187) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:187: ВОССТАНОВИТЬ М17 ИЗ РЯЭКО+1
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 211
+        (cmd_sch 0 4247)
+        set G_PC L_188
+    }
+    while (and (== G_PC L_188) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:212
+# SYMBOL-RESOLVED ДИСП70.И17@02220 FROM-LST 212
+        (cmd_zp 0 1168)
+        set G_PC L_189
+    }
+    while (and (== G_PC L_189) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:189: ВОССТАНОВИТЬ М15 ИЗ РЯЭКО
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 213
+        (cmd_sch 0 4246)
+        set G_PC L_190
+    }
+    while (and (== G_PC L_190) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:214
+# SYMBOL-RESOLVED ДИСП70.И15@02216 FROM-LST 214
+        (cmd_zp 0 1166)
+        set G_PC L_191
+    }
+    while (and (== G_PC L_191) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:191: ВОССТАНОВИТЬ РК
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 215
+        (cmd_sch 0 4255)
+        set G_PC L_192
+    }
+    while (and (== G_PC L_192) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:216
+# SYMBOL-RESOLVED ДИСП70.РК@02214 FROM-LST 216
+        (cmd_zp 0 1164)
+        set G_PC L_193
+    }
+    while (and (== G_PC L_193) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:193: ВОЗВРАТ ПО АДРЕСУ В М15
+        set G_PC (addr_to_pc (reg_get 15))
+    }
+    return 0
+}
+shadow f_G10106 {
+    (reset_core)
+    set G_PC L_187
+    (f_G10106)
+    let mut ok_eko: int = 0
+    if (== G_PC -1) { set ok_eko 1 }
+    if (== G_PC (addr_to_pc (reg_get 15))) { set ok_eko 1 }
+    assert (== ok_eko 1)
+}
+
+fn f_REZhIM2() -> int {
+    let mut fst: int = 0
+    let fmax: int = 9
+    while (and (== G_PC L_194) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:194: СОХРАНИТЬ М27 (ССП)
+        (cmd_uii 27 0)
+        set G_PC L_195
+    }
+    while (and (== G_PC L_195) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:195: ЗАГРУЗИТЬ АРГУМЕНТ ЭКСТРАКОДА
+# SYMBOL-RESOLVED ДИСП70.СМ@02213 FROM-LST 220
+        (cmd_sch 0 1163)
+        set G_PC L_196
+    }
+    while (and (== G_PC L_196) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:196: ВЫДЕЛИТЬ БИТЫ 37-48
+        (cmd_sd 0 76)
+        set G_PC L_197
+    }
+    while (and (== G_PC L_197) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:197: СДВИГ ОБРАТНО (ОЧИСТКА ЛИШНИХ БИТ)
+        (cmd_sd 0 52)
+        set G_PC L_198
+    }
+    while (and (== G_PC L_198) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:198: УСТАНОВИТЬ БИТ 9 (ПРИЗНАК РЕЖИМА 2)
+# SYMBOL-RESOLVED EKO.Е9@00152 FROM-LST 223
+        (cmd_or 0 106)
+        set G_PC L_199
+    }
+    while (and (== G_PC L_199) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:199: ЗАПИСАТЬ В СЛРКС0 (РЕГИСТР СОСТОЯНИЯ)
+# SYMBOL-RESOLVED КОНФУС.СЛРКС0@77777 FROM-LST 224
+        (cmd_moda (ea 0 32767))
+        set G_PC L_201
+    }
+    while (and (== G_PC L_201) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:201: ВЫЗОВ СОХРАНЕНИЯ КОНТЕКСТА
+# SYMBOL-RESOLVED EKO.G10101@10101 FROM-LST 226
+        (cmd_moda (ea 0 4161))
+        set G_PC L_202
+    }
+    while (and (== G_PC L_202) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:228
+        (cmd_link 15 L_203)
+        (dispatch_addr (addr_to_pc (reg_get 15)))
+        set G_PC L_203
+    }
+    while (and (== G_PC L_203) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:203: ВЫХОД ИЗ ЭКСТРАКОДА
+        (cmd_iret 2)
+        set G_PC L_204
+    }
+    return 0
+}
+shadow f_REZhIM2 {
+    (reset_core)
+    set G_PC L_194
+    (f_REZhIM2)
+    let mut ok_eko: int = 0
+    if (== G_PC -1) { set ok_eko 1 }
+    if (== G_PC L_204) { set ok_eko 1 }
+    if (== G_PC (addr_to_pc (reg_get 15))) { set ok_eko 1 }
+    if (== G_PC (addr_to_pc (reg_get 2))) { set ok_eko 1 }
+    assert (== ok_eko 1)
+}
+
+fn f_REZhIM4() -> int {
+    let mut fst: int = 0
+    let fmax: int = 6
+    while (and (== G_PC L_204) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:204: СОХРАНИТЬ М27
+        (cmd_uii 27 0)
+        set G_PC L_205
+    }
+    while (and (== G_PC L_205) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:205: ПРОВЕРИТЬ ТИП ЗАДАЧИ
+# SYMBOL-RESOLVED ДИСП70.ГУС@00474 FROM-LST 232
+        (cmd_sch 0 316)
+        set G_PC L_206
+    }
+    while (and (== G_PC L_206) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:206: 48-Й РАЗРЯД (0 – СУПЕРВИЗОР)
+# SYMBOL-RESOLVED EKO.Е48@00103 FROM-LST 233
+        (cmd_i 0 67)
+        set G_PC L_207
+    }
+    while (and (== G_PC L_207) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:207: ЕСЛИ ПОЛЬЗОВАТЕЛЬ – G10123
+# SYMBOL-RESOLVED EKO.G10123@10123 FROM-LST 234
+        set G_RMR G_ACC
+        if (== (take_pe) 1) {
+            set G_PC L_210
+        } else {
+            set G_PC L_208
+        }
+    }
+    while (and (== G_PC L_208) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:208: УСТАНОВИТЬ КОД УПРЯТЫВАНИЯ
+# SYMBOL-RESOLVED ДИСП70.К2013@00437 FROM-LST 235
+        (cmd_sch 0 287)
+        set G_PC L_209
+    }
+    while (and (== G_PC L_209) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:236
+        (cmd_ui 0 27)
+        set G_PC L_210
+    }
+    return 0
+}
+shadow f_REZhIM4 {
+    (reset_core)
+    set G_PC L_204
+    (f_REZhIM4)
+    let mut ok_eko: int = 0
+    if (== G_PC L_210) { set ok_eko 1 }
+    assert (== ok_eko 1)
+}
+
+fn f_G10123() -> int {
+    let mut fst: int = 0
+    let fmax: int = 11
+    while (and (== G_PC L_210) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:210: ЗАГРУЗИТЬ ШКАЛУ ЭКО (ГОТОВНОСТЬ)
+# SYMBOL-RESOLVED ВЗУ.ШКАЭКО@07044 FROM-LST 237
+        (cmd_sch 0 3620)
+        set G_PC L_211
+    }
+    while (and (== G_PC L_211) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:211: ВЫДЕЛИТЬ МЛАДШИЕ 16 БИТ
+# SYMBOL-RESOLVED ДИСКИ.Е16П1@73433 FROM-LST 238
+        (cmd_i 0 30491)
+        set G_PC L_212
+    }
+    while (and (== G_PC L_212) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:212: ДОБАВИТЬ ТАБЛИЦУ АБОНЕНТОВ АС
+# SYMBOL-RESOLVED EKO.ТУSАБ@00045 FROM-LST 239
+        (cmd_or 0 37)
+        set G_PC L_213
+    }
+    while (and (== G_PC L_213) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:213: ОБНОВИТЬ ТУSАБ
+# SYMBOL-RESOLVED EKO.ТУSАБ@00045 FROM-LST 240
+        (cmd_zp 0 37)
+        set G_PC L_214
+    }
+    while (and (== G_PC L_214) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:214: ЗАГРУЗИТЬ КОД E45 (ЗАВЕРШЕНИЕ РАБОТЫ)
+# SYMBOL-RESOLVED EKO.Е45@00106 FROM-LST 241
+        (cmd_sch 0 70)
+        set G_PC L_215
+    }
+    while (and (== G_PC L_215) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:215: ВЫЗОВ ЗАГРУЗ (ПЛАНИРОВЩИК ПОВТОРНОГО ВХОДА)
+# SYMBOL-RESOLVED КОНФУС.ЗАГРУЗ@71462 FROM-LST 242
+        (cmd_link 15 L_216)
+        (ext_KONFUS_ZAGRUZ)
+        set G_PC L_216
+    }
+    while (and (== G_PC L_216) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:216: ВОССТАНОВИТЬ КОНТЕКСТ
+# SYMBOL-RESOLVED EKO.G10101@10101 FROM-LST 243
+        (cmd_moda (ea 0 4161))
+        set G_PC L_217
+    }
+    while (and (== G_PC L_217) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:244
+        (cmd_link 15 L_218)
+        (dispatch_addr (addr_to_pc (reg_get 15)))
+        set G_PC L_218
+    }
+    while (and (== G_PC L_218) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:218: УСТАНОВИТЬ АДРЕС ВОЗВРАТА
+        (cmd_schi 0 32)
+        set G_PC L_219
+    }
+    while (and (== G_PC L_219) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:246
+        (cmd_ui 0 33)
+        set G_PC L_220
+    }
+    while (and (== G_PC L_220) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:220: ВЫХОД ИЗ ЭКСТРАКОДА
+        (cmd_iret 3)
+        set G_PC L_221
+    }
+    return 0
+}
+shadow f_G10123 {
+    (reset_core)
+    set G_PC L_210
+    (f_G10123)
+    let mut ok_eko: int = 0
+    if (== G_PC -1) { set ok_eko 1 }
+    if (== G_PC L_221) { set ok_eko 1 }
+    if (== G_PC (addr_to_pc (reg_get 15))) { set ok_eko 1 }
+    if (== G_PC (addr_to_pc (reg_get 3))) { set ok_eko 1 }
+    assert (== ok_eko 1)
+}
+
+fn f_REZhIM1() -> int {
+    let mut fst: int = 0
+    let fmax: int = 29
+    while (and (== G_PC L_221) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:221: ЗАГРУЗИТЬ АРГУМЕНТ
+# SYMBOL-RESOLVED ДИСП70.СМ@02213 FROM-LST 249
+        (cmd_sch 0 1163)
+        set G_PC L_222
+    }
+    while (and (== G_PC L_222) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:222: ВЫДЕЛИТЬ МЛАДШИЕ 2 БИТА (КОД ПОДРЕЖИМА)
+# SYMBOL-RESOLVED ДИСП70.П3@00513 FROM-LST 250
+        (cmd_i 0 331)
+        set G_PC L_223
+    }
+    while (and (== G_PC L_223) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:223: СОХРАНИТЬ В М17
+        (cmd_ui 0 17)
+        set G_PC L_224
+    }
+    while (and (== G_PC L_224) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:224: ЕСЛИ 0 – ОБЩАЯ ОБРАБОТКА
+# SYMBOL-RESOLVED EKO.G10076@10076 FROM-LST 252
+        set G_RMR G_ACC
+        if (== (take_po) 1) {
+            set G_PC L_169
+        } else {
+            set G_PC L_225
+        }
+    }
+    while (and (== G_PC L_225) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:225: ПРОВЕРИТЬ КОД 1
+# SYMBOL-RESOLVED EKO.Е1@00162 FROM-LST 253
+        (cmd_ntzh 0 114)
+        set G_PC L_226
+    }
+    while (and (== G_PC L_226) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:226: ЕСЛИ 1 – ТОЖЕ
+# SYMBOL-RESOLVED EKO.G10076@10076 FROM-LST 254
+        set G_RMR G_ACC
+        if (== (take_po) 1) {
+            set G_PC L_169
+        } else {
+            set G_PC L_227
+        }
+    }
+    while (and (== G_PC L_227) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:227: КОД 2 ИЛИ 3: РАБОТА С ВЕРСИЯМИ
+# SYMBOL-RESOLVED EKO.ВЕРДКС@10240 FROM-LST 255
+        (cmd_moda (ea 0 4256))
+        set G_PC L_228
+    }
+    while (and (== G_PC L_228) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:228: ЗАГРУЗИТЬ СОСТОЯНИЕ ДЛЯ ДАННОЙ ВЕРСИИ
+# SYMBOL-RESOLVED КОНФУС.СЛРКС0@77777 FROM-LST 256
+        (cmd_sch 17 32767)
+        set G_PC L_229
+    }
+    while (and (== G_PC L_229) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:257
+        (cmd_ui 0 17)
+        set G_PC L_230
+    }
+    while (and (== G_PC L_230) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:230: ПОЛУЧИТЬ МАСКУ ВЕРСИИ
+# SYMBOL-RESOLVED EKO.МАСТИП@10244 FROM-LST 258
+        (cmd_moda (ea 0 4260))
+        set G_PC L_231
+    }
+    while (and (== G_PC L_231) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:259
+# SYMBOL-RESOLVED КОНФУС.СЛРКС0@77777 FROM-LST 259
+        (cmd_sch 17 32767)
+        set G_PC L_232
+    }
+    while (and (== G_PC L_232) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:260
+        (cmd_ui 0 17)
+        set G_PC L_233
+    }
+    while (and (== G_PC L_233) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:233: ЗАГРУЗИТЬ 5-Е СЛОВО ИПЗ (М27)
+        (cmd_sch 17 5)
+        set G_PC L_234
+    }
+    while (and (== G_PC L_234) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:234: ПРОВЕРИТЬ МЛАДШИЕ БИТЫ М27
+        (cmd_sd 0 79)
+        set G_PC L_235
+    }
+    while (and (== G_PC L_235) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:235: ЕСЛИ 0 – ОШИБКА
+# SYMBOL-RESOLVED EKO.G10076@10076 FROM-LST 263
+        set G_RMR G_ACC
+        if (== (take_po) 1) {
+            set G_PC L_169
+        } else {
+            set G_PC L_236
+        }
+    }
+    while (and (== G_PC L_236) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:236: ЗАГРУЗИТЬ СОХРАНЁННЫЙ НОМЕР ЗОНЫ
+# SYMBOL-RESOLVED КОНФУС.ЭКОЯЧ@71461 FROM-LST 264
+        (cmd_sch 0 29489)
+        set G_PC L_237
+    }
+    while (and (== G_PC L_237) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:265
+        (cmd_ui 0 15)
+        set G_PC L_238
+    }
+    while (and (== G_PC L_238) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:238: ОЧИСТИТЬ СМ
+        (cmd_sch 0 0)
+        set G_PC L_239
+    }
+    while (and (== G_PC L_239) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:239: РЕЖИМ БЕЗ ПРИПИСКИ
+        (cmd_uia 0 1024)
+        set G_PC L_240
+    }
+    while (and (== G_PC L_240) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:240: ЗАПИСАТЬ В ТЕСТС7
+# SYMBOL-RESOLVED КОНФУС.ТЕСТС7@77776 FROM-LST 268
+        (cmd_zp 15 32766)
+        set G_PC L_241
+    }
+    while (and (== G_PC L_241) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:241: ВКЛЮЧИТЬ ЗАЩИТУ
+        (cmd_uia 0 1027)
+        set G_PC L_242
+    }
+    while (and (== G_PC L_242) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:242: ЗАГРУЗИТЬ 3-Е СЛОВО ИПЗ (М33)
+        (cmd_sch 17 3)
+        set G_PC L_243
+    }
+    while (and (== G_PC L_243) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:271
+        (cmd_ui 0 15)
+        set G_PC L_244
+    }
+    while (and (== G_PC L_244) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:244: БЕЗ ПРИПИСКИ
+        (cmd_uia 0 1024)
+        set G_PC L_245
+    }
+    while (and (== G_PC L_245) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:245: ЗАГРУЗИТЬ ПОЛНОЕ СЛОВО ИПЗ
+        (cmd_sch 15 0)
+        set G_PC L_246
+    }
+    while (and (== G_PC L_246) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:276
+        (cmd_uia 0 1027)
+        set G_PC L_247
+    }
+    while (and (== G_PC L_247) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:247: ЗАГРУЗИТЬ 21-Е СЛОВО ИПЗ
+        (cmd_sch 17 21)
+        set G_PC L_248
+    }
+    while (and (== G_PC L_248) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:248: ЦИКЛ ВОССТАНОВЛЕНИЯ МОДИФИКАТОРОВ
+        (cmd_uia 15 -11)
+        set G_PC L_249
+    }
+    while (and (== G_PC L_249) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:249: АДРЕС 21-ГО СЛОВА В ИПЗ
+        (cmd_uia 17 (ea 17 21))
+        set G_PC L_250
+    }
+    return 0
+}
+shadow f_REZhIM1 {
+    (reset_core)
+    set G_PC L_221
+    (f_REZhIM1)
+    let mut ok_eko: int = 0
+    if (== G_PC L_169) { set ok_eko 1 }
+    if (== G_PC L_250) { set ok_eko 1 }
+    if (== G_PC (addr_to_pc (reg_get 15))) { set ok_eko 1 }
+    assert (== ok_eko 1)
+}
+
+fn f_G10150() -> int {
+    let mut fst: int = 0
+    let fmax: int = 22
+    while (and (== G_PC L_250) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:250: ВОССТАНОВИТЬ М14...М1
+# SYMBOL-RESOLVED EKO.М14@00014 FROM-LST 281
+        (cmd_uim 15 12)
+        set G_PC L_251
+    }
+    while (and (== G_PC L_251) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:282
+# SYMBOL-RESOLVED EKO.G10150@10150 FROM-LST 282
+        (cmd_moda (ea 0 4200))
+        set G_PC L_252
+    }
+    while (and (== G_PC L_252) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:283
+        if (!= (reg_get 15) 0) {
+            (reg_set 15 (% (+ (reg_get 15) 1) (pow2 ADDR_BITS)))
+            set G_PC -1
+        } else {
+            set G_PC L_253
+        }
+    }
+    while (and (== G_PC L_253) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:253: ВОССТАНОВИТЬ М15
+        (cmd_uim 0 15)
+        set G_PC L_254
+    }
+    while (and (== G_PC L_254) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:254: ВОССТАНОВИТЬ М16
+        (cmd_uim 0 16)
+        set G_PC L_255
+    }
+    while (and (== G_PC L_255) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:255: ВОССТАНОВИТЬ М20
+        (cmd_uim 0 20)
+        set G_PC L_256
+    }
+    while (and (== G_PC L_256) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:256: ПОВТОРНО М20?
+        (cmd_uim 0 20)
+        set G_PC L_257
+    }
+    while (and (== G_PC L_257) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:257: ВОССТАНОВИТЬ М27
+        (cmd_ui 0 27)
+        set G_PC L_258
+    }
+    while (and (== G_PC L_258) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:258: ВЫДЕЛИТЬ МЛАДШИЕ БИТЫ М27
+        (cmd_sd 0 79)
+        set G_PC L_259
+    }
+    while (and (== G_PC L_259) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:259: ВОССТАНОВИТЬ М21
+        (cmd_uim 0 21)
+        set G_PC L_260
+    }
+    while (and (== G_PC L_260) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:260: ВОССТАНОВИТЬ М32
+        (cmd_uim 0 32)
+        set G_PC L_261
+    }
+    while (and (== G_PC L_261) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:261: ВОССТАНОВИТЬ М33
+        (cmd_uim 0 33)
+        set G_PC L_262
+    }
+    while (and (== G_PC L_262) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:262: ВОССТАНОВИТЬ РМР
+# SYMBOL-RESOLVED ДИСП70.РМР@02215 FROM-LST 293
+        (cmd_zpm 0 1165)
+        set G_PC L_263
+    }
+    while (and (== G_PC L_263) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:263: ВОССТАНОВИТЬ РК
+# SYMBOL-RESOLVED ДИСП70.РК@02214 FROM-LST 294
+        (cmd_zpm 0 1164)
+        set G_PC L_264
+    }
+    while (and (== G_PC L_264) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:264: ВОССТАНОВИТЬ СМ
+# SYMBOL-RESOLVED ДИСП70.СМ@02213 FROM-LST 295
+        (cmd_zp 0 1163)
+        set G_PC L_265
+    }
+    while (and (== G_PC L_265) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:265: ЗАГРУЗИТЬ 7-Е СЛОВО ИПЗ
+        (cmd_sch 17 7)
+        set G_PC L_266
+    }
+    while (and (== G_PC L_266) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:297
+        (cmd_ui 0 17)
+        set G_PC L_267
+    }
+    while (and (== G_PC L_267) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:298
+# SYMBOL-RESOLVED ДИСП70.РМР@02215 FROM-LST 298
+        (cmd_sch 0 1165)
+        set G_PC L_268
+    }
+    while (and (== G_PC L_268) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:268: ОЧИСТИТЬ?
+        (cmd_ntzh 0 0)
+        set G_PC L_269
+    }
+    while (and (== G_PC L_269) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:300
+# SYMBOL-RESOLVED ДИСП70.СМ@02213 FROM-LST 300
+        (cmd_sch 0 1163)
+        set G_PC L_270
+    }
+    while (and (== G_PC L_270) (< fst fmax)) {
+        set fst (+ fst 1)
+# GENERATED/FROM-LST eko.lst:301
+# SYMBOL-RESOLVED ДИСП70.РК@02214 FROM-LST 301
+        (cmd_rzh 0 1164)
+        set G_PC L_271
+    }
+    while (and (== G_PC L_271) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:271: ВЫХОД ИЗ ЭКСТРАКОДА
+        (cmd_iret 3)
+        set G_PC L_273
+    }
+    return 0
+}
+shadow f_G10150 {
+    (reset_core)
+    set G_PC L_250
+    (f_G10150)
+    let mut ok_eko: int = 0
+    if (== G_PC -1) { set ok_eko 1 }
+    if (== G_PC L_273) { set ok_eko 1 }
+    if (== G_PC (addr_to_pc (reg_get 15))) { set ok_eko 1 }
+    if (== G_PC (addr_to_pc (reg_get 3))) { set ok_eko 1 }
+    assert (== ok_eko 1)
+}
+
+fn f_VHEKO() -> int {
+    let mut fst: int = 0
+    let fmax: int = 41
+    while (and (== G_PC L_273) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:273: загрузить базовый адрес ЭКО
+# SYMBOL-RESOLVED КОНФУС.БАЗЭКО@71674 FROM-LST 304
+        (cmd_sch 0 29628)
+        set G_PC L_275
+    }
+    while (and (== G_PC L_275) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:275: М16 = базовый адрес (рабочий регистр)
+        (cmd_ui 0 16)
+        set G_PC L_276
+    }
+    while (and (== G_PC L_276) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:276: адрес ИПЗ задачи
+# SYMBOL-RESOLVED ДИСП70.ГУС@00474 FROM-LST 307
+        (cmd_mod 0 316)
+        set G_PC L_277
+    }
+    while (and (== G_PC L_277) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:277: М17 = 0 (сброс)
+        (cmd_uia 17 0)
+        set G_PC L_278
+    }
+    while (and (== G_PC L_278) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:278: загрузить слово СОБЫТ из ИПЗ
+# SYMBOL-RESOLVED ДИСП70.СОБЫТ@00076 FROM-LST 309
+        (cmd_sch 17 62)
+        set G_PC L_279
+    }
+    while (and (== G_PC L_279) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:279: сдвиг влево на 9 (выделение бита 34?)
+        (cmd_sd 0 55)
+        set G_PC L_280
+    }
+    while (and (== G_PC L_280) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:280: проверить бит 34 (признак активности ЭКО)
+# SYMBOL-RESOLVED EKO.Е34@00121 FROM-LST 311
+        (cmd_i 0 81)
+        set G_PC L_281
+    }
+    while (and (== G_PC L_281) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:281: добавить к УКАЗД (указатель данных)
+# SYMBOL-RESOLVED ДИСП70.УКАЗД@00050 FROM-LST 312
+        (cmd_or 17 40)
+        set G_PC L_282
+    }
+    while (and (== G_PC L_282) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:282: обновить УКАЗД – зафиксировать событие
+# SYMBOL-RESOLVED ДИСП70.УКАЗД@00050 FROM-LST 313
+        (cmd_zp 17 40)
+        set G_PC L_283
+    }
+    while (and (== G_PC L_283) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:283: модификация по сохранённому номеру зоны
+# SYMBOL-RESOLVED КОНФУС.ЭКОЯЧ@71461 FROM-LST 314
+        (cmd_mod 0 29489)
+        set G_PC L_284
+    }
+    while (and (== G_PC L_284) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:284: М17 = 0
+        (cmd_uia 17 0)
+        set G_PC L_285
+    }
+    while (and (== G_PC L_285) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:285: загрузить второе слово шкалы ошибок ДКС
+# SYMBOL-RESOLVED КОНФУС.ШКОШИБ@71556 FROM-LST 316
+        (cmd_sch 0 29551)
+        set G_PC L_286
+    }
+    while (and (== G_PC L_286) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:286: выделить старшие 24 бита (коды ошибок)
+# SYMBOL-RESOLVED ДИСП70.Е48П25@02647 FROM-LST 317
+        (cmd_i 0 1447)
+        set G_PC L_287
+    }
+    while (and (== G_PC L_287) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:287: база модуля СВЯЗЬ7
+# SYMBOL-RESOLVED КОНФУС.БАЗСВ7@71422 FROM-LST 318
+        (cmd_mod 0 29458)
+        set G_PC L_288
+    }
+    while (and (== G_PC L_288) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:288: добавить слово из СВЯЗЬ7 (экояч1)
+# SYMBOL-RESOLVED СВЯЗЬ7.ЭКОЯЧ1@41122; СВЯЗЬ7.СВЯЗЬ7@40000 FROM-LST 319
+        (cmd_or 0 594)
+        set G_PC L_289
+    }
+    while (and (== G_PC L_289) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:289: режим без приписки
+        (cmd_uia 0 1024)
+        set G_PC L_290
+    }
+    while (and (== G_PC L_290) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:290: записать в слркс0 (регистр состояния ДКС)
+# SYMBOL-RESOLVED КОНФУС.СЛРКС0@77777 FROM-LST 321
+        (cmd_zp 17 32767)
+        set G_PC L_291
+    }
+    while (and (== G_PC L_291) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:291: загрузить тестовый счётчик состояния
+# SYMBOL-RESOLVED КОНФУС.ТЕСТС7@77776 FROM-LST 322
+        (cmd_sch 17 32766)
+        set G_PC L_292
+    }
+    while (and (== G_PC L_292) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:292: сохранить в М15
+        (cmd_ui 0 15)
+        set G_PC L_293
+    }
+    while (and (== G_PC L_293) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:293: если не 0 – переход к G10210
+# SYMBOL-RESOLVED EKO.G10210@10210 FROM-LST 324
+        set G_RMR G_ACC
+        if (== (take_pe) 1) {
+            set G_PC L_315
+        } else {
+            set G_PC L_294
+        }
+    }
+    while (and (== G_PC L_294) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:294: загрузить второй регистр состояния
+# SYMBOL-RESOLVED КОНФУС.СЛРКС1@77775 FROM-LST 325
+        (cmd_sch 17 32765)
+        set G_PC L_295
+    }
+    while (and (== G_PC L_295) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:295: в М15
+        (cmd_ui 0 15)
+        set G_PC L_296
+    }
+    while (and (== G_PC L_296) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:296: сдвиг вправо (проверка младшего бита)
+        (cmd_sd 0 65)
+        set G_PC L_297
+    }
+    while (and (== G_PC L_297) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:297: если 0 – переход к G10210
+# SYMBOL-RESOLVED EKO.G10210@10210 FROM-LST 328
+        set G_RMR G_ACC
+        if (== (take_po) 1) {
+            set G_PC L_315
+        } else {
+            set G_PC L_298
+        }
+    }
+    while (and (== G_PC L_298) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:298: обнулить тестс7 (сброс признака)
+# SYMBOL-RESOLVED КОНФУС.ТЕСТС7@77776 FROM-LST 329
+        (cmd_zp 17 32766)
+        set G_PC L_299
+    }
+    while (and (== G_PC L_299) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:299: включить приписку и защиту
+        (cmd_uia 0 1027)
+        set G_PC L_300
+    }
+    while (and (== G_PC L_300) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:300: загрузить М15 (версия/номер)
+        (cmd_schi 0 15)
+        set G_PC L_301
+    }
+    while (and (== G_PC L_301) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:301: выделить 2 младших бита (0-3)
+# SYMBOL-RESOLVED ДИСП70.П3@00513 FROM-LST 332
+        (cmd_i 0 331)
+        set G_PC L_302
+    }
+    while (and (== G_PC L_302) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:302: сохранить в М15
+        (cmd_ui 0 15)
+        set G_PC L_303
+    }
+    while (and (== G_PC L_303) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:303: загрузить номер зоны (экояч)
+# SYMBOL-RESOLVED КОНФУС.ЭКОЯЧ@71461 FROM-LST 334
+        (cmd_sch 0 29489)
+        set G_PC L_304
+    }
+    while (and (== G_PC L_304) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:304: установить М33 (адрес возврата)
+        (cmd_ui 0 33)
+        set G_PC L_305
+    }
+    while (and (== G_PC L_305) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:305: сохранить М27 (ССП)
+        (cmd_uii 27 0)
+        set G_PC L_306
+    }
+    while (and (== G_PC L_306) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:306: таблица версий ДКС
+# SYMBOL-RESOLVED EKO.ВЕРДКС@10240 FROM-LST 337
+        (cmd_moda (ea 0 4256))
+        set G_PC L_307
+    }
+    while (and (== G_PC L_307) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:307: загрузить адрес структуры для данной версии
+# SYMBOL-RESOLVED КОНФУС.СЛРКС0@77777 FROM-LST 338
+        (cmd_sch 15 32767)
+        set G_PC L_308
+    }
+    while (and (== G_PC L_308) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:308: обновить вердкс (текущая версия)
+# SYMBOL-RESOLVED EKO.ВЕРДКС@10240 FROM-LST 341
+        (cmd_zp 0 4256)
+        set G_PC L_309
+    }
+    while (and (== G_PC L_309) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:309: загрузить номер машины (ЭВМ)
+# SYMBOL-RESOLVED EKO.НОММАШ@10243 FROM-LST 342
+        (cmd_sch 0 4259)
+        set G_PC L_310
+    }
+    while (and (== G_PC L_310) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:310: записать в структуру версии
+# SYMBOL-RESOLVED EKO.ВЕРДКС@10240 FROM-LST 343
+        (cmd_moda (ea 0 4256))
+        set G_PC L_311
+    }
+    while (and (== G_PC L_311) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:311: сохранить номер машины в слркс0
+# SYMBOL-RESOLVED КОНФУС.СЛРКС0@77777 FROM-LST 344
+        (cmd_zp 15 32767)
+        set G_PC L_312
+    }
+    while (and (== G_PC L_312) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:312: загрузить сохранённый М33 из ряэко
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 345
+        (cmd_sch 0 4248)
+        set G_PC L_313
+    }
+    while (and (== G_PC L_313) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:313: временно в ряэко
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 346
+        (cmd_zp 0 4246)
+        set G_PC L_314
+    }
+    while (and (== G_PC L_314) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:314: переход к восстановлению контекста
+# SYMBOL-RESOLVED EKO.G10213@10213 FROM-LST 347
+        set G_PC L_320
+    }
+    return 0
+}
+shadow f_VHEKO {
+    (reset_core)
+    set G_PC L_273
+    (f_VHEKO)
+    let mut ok_eko: int = 0
+    if (== G_PC L_315) { set ok_eko 1 }
+    if (== G_PC L_320) { set ok_eko 1 }
+    assert (== ok_eko 1)
+}
+
+fn f_G10210() -> int {
+    let mut fst: int = 0
+    let fmax: int = 5
+    while (and (== G_PC L_315) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:315: включить приписку и защиту
+        (cmd_uia 0 1027)
+        set G_PC L_316
+    }
+    while (and (== G_PC L_316) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:316: загрузить М33 из сохранённой области
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 350
+        (cmd_sch 0 4248)
+        set G_PC L_317
+    }
+    while (and (== G_PC L_317) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:317: восстановить М33
+        (cmd_ui 0 33)
+        set G_PC L_318
+    }
+    while (and (== G_PC L_318) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:318: загрузить М27 (ССП) из ряэко
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 352
+        (cmd_sch 0 4254)
+        set G_PC L_319
+    }
+    while (and (== G_PC L_319) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:319: восстановить М27
+        (cmd_ui 0 27)
+        set G_PC L_320
+    }
+    return 0
+}
+shadow f_G10210 {
+    (reset_core)
+    set G_PC L_315
+    (f_G10210)
+    let mut ok_eko: int = 0
+    if (== G_PC L_320) { set ok_eko 1 }
+    assert (== ok_eko 1)
+}
+
+fn f_G10213() -> int {
+    let mut fst: int = 0
+    let fmax: int = 15
+    while (and (== G_PC L_320) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:320: загрузить М15 из ряэко
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 355
+        (cmd_sch 0 4246)
+        set G_PC L_321
+    }
+    while (and (== G_PC L_321) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:321: сохранить в И15 (ДИСП70)
+# SYMBOL-RESOLVED ДИСП70.И15@02216 FROM-LST 356
+        (cmd_zp 0 1166)
+        set G_PC L_322
+    }
+    while (and (== G_PC L_322) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:322: загрузить М17 из ряэко
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 357
+        (cmd_sch 0 4247)
+        set G_PC L_323
+    }
+    while (and (== G_PC L_323) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:323: сохранить в И17
+# SYMBOL-RESOLVED ДИСП70.И17@02220 FROM-LST 358
+        (cmd_zp 0 1168)
+        set G_PC L_324
+    }
+    while (and (== G_PC L_324) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:324: загрузить М20 из ряэко
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 359
+        (cmd_sch 0 4252)
+        set G_PC L_325
+    }
+    while (and (== G_PC L_325) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:325: сохранить в И20
+# SYMBOL-RESOLVED ДИСП70.И20@02221 FROM-LST 360
+        (cmd_zp 0 1169)
+        set G_PC L_326
+    }
+    while (and (== G_PC L_326) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:326: загрузить СМ из ряэко
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 361
+        (cmd_sch 0 4251)
+        set G_PC L_327
+    }
+    while (and (== G_PC L_327) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:327: восстановить сумматор
+# SYMBOL-RESOLVED ДИСП70.СМ@02213 FROM-LST 362
+        (cmd_zp 0 1163)
+        set G_PC L_328
+    }
+    while (and (== G_PC L_328) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:328: загрузить РМР из ряэко
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 363
+        (cmd_sch 0 4250)
+        set G_PC L_329
+    }
+    while (and (== G_PC L_329) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:329: восстановить РМР
+# SYMBOL-RESOLVED ДИСП70.РМР@02215 FROM-LST 364
+        (cmd_zp 0 1165)
+        set G_PC L_330
+    }
+    while (and (== G_PC L_330) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:330: загрузить РК из ряэко
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 365
+        (cmd_sch 0 4255)
+        set G_PC L_331
+    }
+    while (and (== G_PC L_331) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:331: восстановить РК
+# SYMBOL-RESOLVED ДИСП70.РК@02214 FROM-LST 366
+        (cmd_zp 0 1164)
+        set G_PC L_332
+    }
+    while (and (== G_PC L_332) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:332: загрузить М16 из ряэко
+# SYMBOL-RESOLVED EKO.РЯЭКО@10226 FROM-LST 367
+        (cmd_sch 0 4253)
+        set G_PC L_333
+    }
+    while (and (== G_PC L_333) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:333: сохранить в И16
+# SYMBOL-RESOLVED ДИСП70.И16@02217 FROM-LST 368
+        (cmd_zp 0 1167)
+        set G_PC L_334
+    }
+    while (and (== G_PC L_334) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:334: выход в основной цикл ДИСП70
+# SYMBOL-RESOLVED ДИСП70.БМВ1@04367 FROM-LST 369
+        (ext_DISP70_BMV1)
+        set G_PC -1
+    }
+    return 0
+}
+shadow f_G10213 {
+    (reset_core)
+    set G_PC L_320
+    (f_G10213)
+    let mut ok_eko: int = 0
+    if (== G_PC -1) { set ok_eko 1 }
+    assert (== ok_eko 1)
+}
+
+fn f_REZhIM3() -> int {
+    let mut fst: int = 0
+    let fmax: int = 5
+    while (and (== G_PC L_335) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:335: адрес процедуры восстановления контекста
+# SYMBOL-RESOLVED EKO.G10106@10106 FROM-LST 371
+        (cmd_moda (ea 0 4166))
+        set G_PC L_336
+    }
+    while (and (== G_PC L_336) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:336: вызвать G10106 (восстановить И15,И17,РК)
+        (cmd_link 15 L_337)
+        (dispatch_addr (addr_to_pc (reg_get 15)))
+        set G_PC L_337
+    }
+    while (and (== G_PC L_337) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:337: загрузить М32 (адрес возврата экстракода)
+        (cmd_schi 0 32)
+        set G_PC L_338
+    }
+    while (and (== G_PC L_338) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:338: в М33
+        (cmd_ui 0 33)
+        set G_PC L_339
+    }
+    while (and (== G_PC L_339) (< fst fmax)) {
+        set fst (+ fst 1)
+# COMMENT-SOURCE eko.be:339: сохранить М27
+        (cmd_uii 27 0)
+        set G_PC -1
+    }
+    return 0
+}
+shadow f_REZhIM3 {
+    (reset_core)
+    set G_PC L_335
+    (f_REZhIM3)
+    let mut ok_eko: int = 0
+    if (== G_PC -1) { set ok_eko 1 }
+    if (== G_PC (addr_to_pc (reg_get 15))) { set ok_eko 1 }
+    assert (== ok_eko 1)
+}
+
+fn step_one() -> int {
+    set G_STEPS 0
+    if (== G_PC L_36) {
+        (f_start)
+        return 0
+    }
+    if (== G_PC L_37) {
+        (f_EKOVHO)
+        return 0
+    }
+    if (== G_PC L_41) {
+        (f_EKOVHO)
+        return 0
+    }
+    if (== G_PC L_42) {
+        (f_EKOVHO)
+        return 0
+    }
+    if (== G_PC L_43) {
+        (f_EKOVHO)
+        return 0
+    }
+    if (== G_PC L_44) {
+        (f_EKOVHO)
+        return 0
+    }
+    if (== G_PC L_45) {
+        (f_EKOVHO)
+        return 0
+    }
+    if (== G_PC L_46) {
+        (f_EKOVHO)
+        return 0
+    }
+    if (== G_PC L_47) {
+        (f_EKOVHO)
+        return 0
+    }
+    if (== G_PC L_48) {
+        (f_EKOVHO)
+        return 0
+    }
+    if (== G_PC L_49) {
+        (f_EKOVHO)
+        return 0
+    }
+    if (== G_PC L_50) {
+        (f_EKOVHO)
+        return 0
+    }
+    if (== G_PC L_51) {
+        (f_EKOVHO)
+        return 0
+    }
+    if (== G_PC L_52) {
+        (f_EKOVHO)
+        return 0
+    }
+    if (== G_PC L_53) {
+        (f_EKOVHO)
+        return 0
+    }
+    if (== G_PC L_54) {
+        (f_EKOVHO)
+        return 0
+    }
+    if (== G_PC L_55) {
+        (f_EKOVHO)
+        return 0
+    }
+    if (== G_PC L_56) {
+        (f_EKOVHO)
+        return 0
+    }
+    if (== G_PC L_57) {
+        (f_ZPShKU7)
+        return 0
+    }
+    if (== G_PC L_58) {
+        (f_ZPShKU7)
+        return 0
+    }
+    if (== G_PC L_59) {
+        (f_ZPShKU7)
+        return 0
+    }
+    if (== G_PC L_60) {
+        (f_ZPShKU7)
+        return 0
+    }
+    if (== G_PC L_61) {
+        (f_ZPShKU7)
+        return 0
+    }
+    if (== G_PC L_62) {
+        (f_ZPShKU7)
+        return 0
+    }
+    if (== G_PC L_63) {
+        (f_ZPShKU7)
+        return 0
+    }
+    if (== G_PC L_64) {
+        (f_ZPShKU7)
+        return 0
+    }
+    if (== G_PC L_65) {
+        (f_ZPShKU7)
+        return 0
+    }
+    if (== G_PC L_66) {
+        (f_ZPShKU7)
+        return 0
+    }
+    if (== G_PC L_67) {
+        (f_ZPShKU7)
+        return 0
+    }
+    if (== G_PC L_68) {
+        (f_UHOD)
+        return 0
+    }
+    if (== G_PC L_69) {
+        (f_UHOD)
+        return 0
+    }
+    if (== G_PC L_73) {
+        (f_PRTsES1)
+        return 0
+    }
+    if (== G_PC L_74) {
+        (f_PRTsES1)
+        return 0
+    }
+    if (== G_PC L_77) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_78) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_79) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_80) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_81) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_82) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_83) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_84) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_85) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_86) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_87) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_88) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_89) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_90) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_91) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_92) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_93) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_94) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_95) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_96) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_97) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_98) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_99) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_100) {
+        (f_PRTsS1A)
+        return 0
+    }
+    if (== G_PC L_101) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_102) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_103) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_104) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_105) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_106) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_107) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_108) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_109) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_110) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_111) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_112) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_113) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_114) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_115) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_116) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_117) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_118) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_119) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_120) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_121) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_122) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_123) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_124) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_125) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_126) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_127) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_128) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_129) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_130) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_131) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_132) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_133) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_134) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_135) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_136) {
+        (f_G10037)
+        return 0
+    }
+    if (== G_PC L_144) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_145) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_146) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_147) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_148) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_149) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_150) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_151) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_152) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_153) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_154) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_155) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_156) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_157) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_158) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_159) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_160) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_161) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_162) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_163) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_164) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_165) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_166) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_167) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_168) {
+        (f_E1V)
+        return 0
+    }
+    if (== G_PC L_169) {
+        (f_G10076)
+        return 0
+    }
+    if (== G_PC L_170) {
+        (f_G10076)
+        return 0
+    }
+    if (== G_PC L_171) {
+        (f_G10076)
+        return 0
+    }
+    if (== G_PC L_172) {
+        (f_G10076)
+        return 0
+    }
+    if (== G_PC L_173) {
+        (f_G10076)
+        return 0
+    }
+    if (== G_PC L_174) {
+        (f_G10076)
+        return 0
+    }
+    if (== G_PC L_176) {
+        (f_G10101)
+        return 0
+    }
+    if (== G_PC L_177) {
+        (f_G10101)
+        return 0
+    }
+    if (== G_PC L_178) {
+        (f_G10101)
+        return 0
+    }
+    if (== G_PC L_179) {
+        (f_G10101)
+        return 0
+    }
+    if (== G_PC L_180) {
+        (f_G10101)
+        return 0
+    }
+    if (== G_PC L_181) {
+        (f_G10101)
+        return 0
+    }
+    if (== G_PC L_182) {
+        (f_G10101)
+        return 0
+    }
+    if (== G_PC L_183) {
+        (f_G10101)
+        return 0
+    }
+    if (== G_PC L_184) {
+        (f_G10101)
+        return 0
+    }
+    if (== G_PC L_185) {
+        (f_G10101)
+        return 0
+    }
+    if (== G_PC L_187) {
+        (f_G10106)
+        return 0
+    }
+    if (== G_PC L_188) {
+        (f_G10106)
+        return 0
+    }
+    if (== G_PC L_189) {
+        (f_G10106)
+        return 0
+    }
+    if (== G_PC L_190) {
+        (f_G10106)
+        return 0
+    }
+    if (== G_PC L_191) {
+        (f_G10106)
+        return 0
+    }
+    if (== G_PC L_192) {
+        (f_G10106)
+        return 0
+    }
+    if (== G_PC L_193) {
+        (f_G10106)
+        return 0
+    }
+    if (== G_PC L_194) {
+        (f_REZhIM2)
+        return 0
+    }
+    if (== G_PC L_195) {
+        (f_REZhIM2)
+        return 0
+    }
+    if (== G_PC L_196) {
+        (f_REZhIM2)
+        return 0
+    }
+    if (== G_PC L_197) {
+        (f_REZhIM2)
+        return 0
+    }
+    if (== G_PC L_198) {
+        (f_REZhIM2)
+        return 0
+    }
+    if (== G_PC L_199) {
+        (f_REZhIM2)
+        return 0
+    }
+    if (== G_PC L_201) {
+        (f_REZhIM2)
+        return 0
+    }
+    if (== G_PC L_202) {
+        (f_REZhIM2)
+        return 0
+    }
+    if (== G_PC L_203) {
+        (f_REZhIM2)
+        return 0
+    }
+    if (== G_PC L_204) {
+        (f_REZhIM4)
+        return 0
+    }
+    if (== G_PC L_205) {
+        (f_REZhIM4)
+        return 0
+    }
+    if (== G_PC L_206) {
+        (f_REZhIM4)
+        return 0
+    }
+    if (== G_PC L_207) {
+        (f_REZhIM4)
+        return 0
+    }
+    if (== G_PC L_208) {
+        (f_REZhIM4)
+        return 0
+    }
+    if (== G_PC L_209) {
+        (f_REZhIM4)
+        return 0
+    }
+    if (== G_PC L_210) {
+        (f_G10123)
+        return 0
+    }
+    if (== G_PC L_211) {
+        (f_G10123)
+        return 0
+    }
+    if (== G_PC L_212) {
+        (f_G10123)
+        return 0
+    }
+    if (== G_PC L_213) {
+        (f_G10123)
+        return 0
+    }
+    if (== G_PC L_214) {
+        (f_G10123)
+        return 0
+    }
+    if (== G_PC L_215) {
+        (f_G10123)
+        return 0
+    }
+    if (== G_PC L_216) {
+        (f_G10123)
+        return 0
+    }
+    if (== G_PC L_217) {
+        (f_G10123)
+        return 0
+    }
+    if (== G_PC L_218) {
+        (f_G10123)
+        return 0
+    }
+    if (== G_PC L_219) {
+        (f_G10123)
+        return 0
+    }
+    if (== G_PC L_220) {
+        (f_G10123)
+        return 0
+    }
+    if (== G_PC L_221) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_222) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_223) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_224) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_225) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_226) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_227) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_228) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_229) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_230) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_231) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_232) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_233) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_234) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_235) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_236) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_237) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_238) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_239) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_240) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_241) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_242) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_243) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_244) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_245) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_246) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_247) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_248) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_249) {
+        (f_REZhIM1)
+        return 0
+    }
+    if (== G_PC L_250) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_251) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_252) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_253) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_254) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_255) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_256) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_257) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_258) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_259) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_260) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_261) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_262) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_263) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_264) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_265) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_266) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_267) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_268) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_269) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_270) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_271) {
+        (f_G10150)
+        return 0
+    }
+    if (== G_PC L_273) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_275) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_276) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_277) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_278) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_279) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_280) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_281) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_282) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_283) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_284) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_285) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_286) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_287) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_288) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_289) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_290) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_291) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_292) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_293) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_294) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_295) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_296) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_297) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_298) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_299) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_300) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_301) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_302) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_303) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_304) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_305) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_306) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_307) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_308) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_309) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_310) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_311) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_312) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_313) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_314) {
+        (f_VHEKO)
+        return 0
+    }
+    if (== G_PC L_315) {
+        (f_G10210)
+        return 0
+    }
+    if (== G_PC L_316) {
+        (f_G10210)
+        return 0
+    }
+    if (== G_PC L_317) {
+        (f_G10210)
+        return 0
+    }
+    if (== G_PC L_318) {
+        (f_G10210)
+        return 0
+    }
+    if (== G_PC L_319) {
+        (f_G10210)
+        return 0
+    }
+    if (== G_PC L_320) {
+        (f_G10213)
+        return 0
+    }
+    if (== G_PC L_321) {
+        (f_G10213)
+        return 0
+    }
+    if (== G_PC L_322) {
+        (f_G10213)
+        return 0
+    }
+    if (== G_PC L_323) {
+        (f_G10213)
+        return 0
+    }
+    if (== G_PC L_324) {
+        (f_G10213)
+        return 0
+    }
+    if (== G_PC L_325) {
+        (f_G10213)
+        return 0
+    }
+    if (== G_PC L_326) {
+        (f_G10213)
+        return 0
+    }
+    if (== G_PC L_327) {
+        (f_G10213)
+        return 0
+    }
+    if (== G_PC L_328) {
+        (f_G10213)
+        return 0
+    }
+    if (== G_PC L_329) {
+        (f_G10213)
+        return 0
+    }
+    if (== G_PC L_330) {
+        (f_G10213)
+        return 0
+    }
+    if (== G_PC L_331) {
+        (f_G10213)
+        return 0
+    }
+    if (== G_PC L_332) {
+        (f_G10213)
+        return 0
+    }
+    if (== G_PC L_333) {
+        (f_G10213)
+        return 0
+    }
+    if (== G_PC L_334) {
+        (f_G10213)
+        return 0
+    }
+    if (== G_PC L_335) {
+        (f_REZhIM3)
+        return 0
+    }
+    if (== G_PC L_336) {
+        (f_REZhIM3)
+        return 0
+    }
+    if (== G_PC L_337) {
+        (f_REZhIM3)
+        return 0
+    }
+    if (== G_PC L_338) {
+        (f_REZhIM3)
+        return 0
+    }
+    if (== G_PC L_339) {
+        (f_REZhIM3)
+        return 0
+    }
+    set G_PC -1
+    return 0
+}
+shadow step_one {
+    (reset_state)
+    set G_PC -1
+    (step_one)
+    assert (== G_PC -1)
+}
+fn dispatch_addr(a: int) -> int {
+    let pc: int = (addr_to_pc a)
+    set G_PC pc
+    return pc
+}
+shadow dispatch_addr {
+    (reset_state)
+    assert (== (dispatch_addr -1) -1)
+}
+fn main() -> int {
+    (reset_state)
+    set G_PC L_273
+    let mut guard: int = 0
+    while (and (!= G_PC -1) (< guard 20000)) {
+        (step_one)
+        set guard (+ guard 1)
+    }
+    return 0
+}
+shadow main {
+    assert true
+}

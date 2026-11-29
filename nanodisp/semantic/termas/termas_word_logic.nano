@@ -1,0 +1,116 @@
+# termas_word_logic.nano -- honest word arithmetic for the TERMAS zone 0414.
+#
+# The word logic reads only the parsed.json-equivalent generated from
+# termas.be by emit_program_words.py (parsed_words.json).  No comparison
+# image, cache, disk image or .lst data column is read here.  All 48-bit
+# words are composed by the shared NanoLang arithmetic in
+# termas_program_words.nano, which the interpreter also imports.
+#
+# Reused unchanged from the proven bootzone/bonbot word paths: the 24-bit
+# half rule, the high-digit modifier carry, the octal text printer and the
+# one-record word composition.  Only the record source and the proofs below
+# are termas-specific.
+#
+# Shadow evidence (N ГЕН from termas.lst):
+#   0136/0137 -> word 0   0042001252462000
+#   0211      -> word 28  0000000000062760 (КОНД data field)
+#   0432      -> word 428 0220000067104350 (relocated address)
+#   0512      -> word 472 0110230152300615 (modifier carry)
+
+from "fs.nano" import write, append, mkdir_p, read
+from "json.nano" import parse, free, get, get_index, as_int, array_size
+import "termas_program_words.nano" as W
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let FIELDS: string = ROOT + "/semantic/termas/fields"
+let DATA: string = ROOT + "/semantic/termas"
+let PARSED: string = DATA + "/parsed_words.json"
+let OUT: string = FIELDS + "/words_termas.oct"
+let LOG: string = FIELDS + "/WORD_LOGIC.log"
+let WORDS: int = 860
+
+fn oct_digit(v: int) -> int { return (% v 8) }
+shadow oct_digit {
+    assert (== (oct_digit 8) 0)
+    assert (== (oct_digit 15) 7)
+}
+
+fn oct_text16(v: int) -> string {
+    let mut out: string = ""
+    let mut x: int = v
+    let mut i: int = 0
+    while (< i 16) {
+        set out (+ (int_to_string (oct_digit x)) out)
+        set x (/ x 8)
+        set i (+ i 1)
+    }
+    return out
+}
+shadow oct_text16 {
+    assert (== (oct_text16 0) "0000000000000000")
+    assert (== (oct_text16 1) "0000000000000001")
+    assert (== (oct_text16 281474976710655) "7777777777777777")
+}
+
+fn field(j: Json, idx: int, pos: int) -> int {
+    let rec: Json = (get_index (get j "fields") idx)
+    return (as_int (get_index rec pos))
+}
+shadow field {
+    let j: Json = (parse "{\"fields\":[[1,1,4,8202,-1,0,0]]}")
+    assert (== (field j 0 3) 8202)
+    (free j)
+}
+
+fn row_word(j: Json, idx: int) -> string {
+    let kind: int = (field j idx 0)
+    let left: int = (W.half (field j idx 1) (field j idx 2)
+                            (field j idx 3) (field j idx 4)
+                            (field j idx 5) (field j idx 6))
+    let right: int = (W.half (field j idx 7) (field j idx 8)
+                             (field j idx 9) (field j idx 10)
+                             (field j idx 11) (field j idx 12))
+    let word: int = (W.word left right kind (field j idx 13))
+    return (oct_text16 word)
+}
+shadow row_word {
+    let j: Json = (parse "{\"fields\":[[1,1,4,8202,-1,0,0,1,340," +
+                    "25600,-1,0,0,0,1,\"lst:77\"]," +
+                    "[2,0,0,0,-1,0,0,0,0,0,-1,0,0,26096,1," +
+                    "\"lst:157\"]]}")
+    assert (== (row_word j 0) "0042001252462000")
+    assert (== (row_word j 1) "0000000000062760")
+    (free j)
+}
+
+fn emit_module() -> int {
+    let src: string = (read PARSED)
+    let j: Json = (parse src)
+    let nrec: int = (array_size (get j "fields"))
+    if (!= nrec WORDS) { (free j) return 1 }
+    let mut out: string = "# words from parsed.json by termas_word_logic.nano\n"
+    let mut i: int = 0
+    while (< i nrec) {
+        set out (+ out (+ (row_word j i) "\n"))
+        set i (+ i 1)
+    }
+    (free j)
+    (write OUT out)
+    return 0
+}
+shadow emit_module {
+    assert (== (oct_text16 (W.half 1 441 0 2280 0 0)) "0000000067104350")
+    assert (== (oct_text16 (W.word 0 0 2 26096)) "0000000000062760")
+}
+
+fn main() -> int {
+    (mkdir_p FIELDS)
+    let bad: int = (emit_module)
+    (append LOG ("WORDS=" + (int_to_string WORDS) + " BAD=" +
+                 (int_to_string bad) + " SOURCE=parsed_words.json\n"))
+    return bad
+}
+shadow main {
+    assert (== WORDS 860)
+    assert (== (W.data_init) 713060693677946)
+}

@@ -1,0 +1,216 @@
+# bootzone_word_logic.nano -- honest word arithmetic for the bootzone proof.
+#
+# The only input is a neutral field fixture produced by bootzone_fields.py
+# from <mod>.be / <mod>.lst / *.be.tab / rvs.src.  No etalon, G*-L* cache,
+# .from_nano.bin, .lst data column or disk image is read here.  Object words
+# are computed from listing fields by integer arithmetic: a 24-bit half is
+# prefix*2^15 + field, a 48-bit word is left*2^24 + right.  The four fixed
+# rules are proved by shadow tests below; none of them copies a word.
+#
+# R1 (boek1.lst:2783 N ГЕН 2731, cirkul.lst:63 N ГЕН 0073): a hyphen field
+#    that names an external without an address in its owner tab contributes
+#    zero; the field fixture carries 0 for that term.
+# R2 (perekh.be:1818, :1827): an alias pair owns its name, so the field
+#    fixture carries the ХЛАМ/БОЭВХД address from khlam.be.tab:5.
+# R3 (tupr.be:66, tupr.lst:85 N ГЕН 0136): КОНД (4) repeats one word 4 times.
+# R4 (boek1.lst:2789 N ГЕН 2737): a glued five-digit term is a literal, not
+#    a СА index; the field fixture carries its numeric value directly.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let FIELDS: string = ROOT + "/tests/results/bootzone-generators/fields"
+let MODS: array<string> = ["gens", "gens1", "gens2", "gen",
+                           "vyzovd", "vydins"]
+let COUNTS: array<int> = [973, 821, 538, 1574, 433, 1886]
+
+fn field_at(line: string, wanted: int) -> string {
+    let n: int = (str_length line)
+    let mut start: int = 0
+    let mut field: int = 0
+    let mut i: int = 0
+    while (< i n) {
+        if (== (char_at line i) 9) {
+            if (== field wanted) {
+                return (str_substring line start (- i start))
+            }
+            set field (+ field 1)
+            set start (+ i 1)
+        }
+        set i (+ i 1)
+    }
+    if (== field wanted) { return (str_substring line start (- n start)) }
+    return ""
+}
+shadow field_at {
+    assert (== (field_at "0\t1\t2" 1) "1")
+    assert (== (field_at "0\t1\t2" 2) "2")
+}
+
+fn num(s: string) -> int {
+    return (string_to_int (str_trim s))
+}
+shadow num {
+    assert (== (num " 12 ") 12)
+    assert (== (num "-1") -1)
+}
+
+# A 24-bit half.  reloc >= 0 means ПЕРЕМ replaced the printed address;
+# sign is +1/-1 for a hyphen half and 0 otherwise.  extra is the high digit
+# carried from a three-digit listing modifier (R/A packing); carry moves
+# the relocation high digit into modifier bit 3 (R7).
+fn half(kind: int, prefix: int, field: int, reloc: int, sign: int,
+        extra: int, carry: int) -> int {
+    if (== kind 0) { return 0 }
+    let mut base: int = field
+    if (>= reloc 0) { set base (+ reloc (* sign field)) }
+    let sum: int = (% (+ (+ base extra) 32768) 32768)
+    return (+ (+ (* prefix 32768) sum) carry)
+}
+shadow half {
+    # boek1.lst:2783 N ГЕН 2731: +ТУСП(002223)+МЧПЗ(000056),
+    # НПЗ has no owner address and contributes 0 (R1).
+    assert (== (half 1 467 0 1217 1 0 0) 15303873)
+    # boek1.lst:2789 N ГЕН 2737: literal 00103 + МЧПЗ 000056, high digit 5.
+    assert (== (half 1 449 0 113 1 20480 0) 14733425)
+    # cirkul.lst:63 N ГЕН 0073: the same rule as boek1 N ГЕН 2731.
+    assert (== (half 1 499 0 1217 1 0 0) 16352449)
+    # perekh.be:1818 alias БОЭВХД wins over КАНАЛ/ВХД (R2).
+    assert (== (half 1 436 28661 -1 0 0 0) 14315509)
+    # gens.lst:582 (word 0211): high digit 7 moves into modifier bit 3.
+    assert (== (half 1 480 1024 226 -1 -28672 262144) 15994082)
+    # tupr.be:65: text word assembled from the listing data field.
+    assert (== (half 0 0 0 -1 0 0 0) 0)
+}
+
+fn oct_digit(v: int) -> int {
+    return (% v 8)
+}
+shadow oct_digit {
+    assert (== (oct_digit 8) 0)
+    assert (== (oct_digit 15) 7)
+}
+
+fn oct_text16(v: int) -> string {
+    let mut out: string = ""
+    let mut x: int = v
+    let mut i: int = 0
+    while (< i 16) {
+        set out (+ (int_to_string (oct_digit x)) out)
+        set x (/ x 8)
+        set i (+ i 1)
+    }
+    return out
+}
+shadow oct_text16 {
+    assert (== (oct_text16 0) "0000000000000000")
+    assert (== (oct_text16 1) "0000000000000001")
+    assert (== (oct_text16 281474976710655) "7777777777777777")
+}
+
+# R9: E48..E1 from the ОПРЕ directive.  The word is computed by doubling,
+# never read from a listing data column or an etalon (vydins.be:546).
+fn bit_word(n: int) -> int {
+    let mut v: int = 1
+    let mut i: int = 0
+    while (< i n) {
+        set v (* v 2)
+        set i (+ i 1)
+    }
+    return v
+}
+shadow bit_word {
+    assert (== (bit_word 0) 1)
+    assert (== (bit_word 47) 140737488355328)
+}
+
+fn one_word(line: string) -> string {
+    let lk: int = (num (field_at line 1))
+    let lp: int = (num (field_at line 2))
+    let lf: int = (num (field_at line 3))
+    let lr: int = (num (field_at line 4))
+    let ls: int = (num (field_at line 5))
+    let le: int = (num (field_at line 6))
+    let lc: int = (num (field_at line 8))
+    let rk: int = (num (field_at line 9))
+    let rp: int = (num (field_at line 10))
+    let rf: int = (num (field_at line 11))
+    let rr: int = (num (field_at line 12))
+    let rs: int = (num (field_at line 13))
+    let re: int = (num (field_at line 14))
+    let rc: int = (num (field_at line 16))
+    let data: int = (num (field_at line 17))
+    let repeat: int = (num (field_at line 18))
+    let src: string = (field_at line 19)
+    let left: int = (half lk lp lf lr ls le lc)
+    let right: int = (half rk rp rf rr rs re rc)
+    let mut word: int = (+ (* left 16777216) right)
+    if (!= data 0) { set word data }
+    if (== repeat 0) { set word 0 }
+    if (str_starts_with src "OPRE:") {
+        set word (bit_word (num (str_substring src 5 (- (str_length src) 5))))
+    }
+    return (oct_text16 word)
+}
+shadow one_word {
+    # A data line is emitted from its listing data field, never from etalon.
+    assert (== (one_word "0\t0\t0\t0\t0\t-1\t0\t-\t0\t0\t0\t0\t0\t-1\t0\t-\t0\t3573\t1\tlst:85") "0000000000006765")
+    # A code line packs a left and a right half arithmetically.
+    assert (== (one_word "1\t1\t416\t2\t-1\t0\t0\t-\t0\t1\t467\t0\t1217\t1\t0\t-\t0\t0\t1\tlst:2783") "6400000272302301")
+    # vydins.be:546: the first ОПРЕ mask is bit 47.
+    assert (== (one_word "0\t0\t0\t0\t0\t-1\t0\t-\t0\t0\t0\t0\t0\t-1\t0\t-\t0\t0\t1\tOPRE:47") "4000000000000000")
+}
+
+fn emit_module(mod: string, want: int) -> int {
+    let src: string = (read (FIELDS + ("/" + (mod + ".fields.tsv"))))
+    let lines: array<string> = (str_split src "\n")
+    let mut out: string = "# words computed from fields by bootzone_word_logic.nano\n"
+    let mut n: int = 0
+    let mut i: int = 1
+    let total: int = (array_length lines)
+    while (< i total) {
+        let line: string = (str_trim (at lines i))
+        if (== (str_length line) 0) {
+            set i (+ i 1)
+            continue
+        }
+        if (str_starts_with line "#") {
+            set i (+ i 1)
+            continue
+        }
+        let word: string = (one_word line)
+        let repeat: int = (num (field_at line 18))
+        let mut k: int = 0
+        while (< k repeat) {
+            set out (+ out (word + "\n"))
+            set n (+ n 1)
+            set k (+ k 1)
+        }
+        set i (+ i 1)
+    }
+    let dst: string = FIELDS + ("/words_" + (mod + ".oct"))
+    (write dst out)
+    if (!= n want) { return 1 }
+    return 0
+}
+shadow emit_module {
+    assert (== (oct_text16 (num "28661")) "0000000000067765")
+}
+
+fn main() -> int {
+    (mkdir_p FIELDS)
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        set bad (+ bad (emit_module (at MODS i) (at COUNTS i)))
+        set i (+ i 1)
+    }
+    (append (FIELDS + "/WORD_LOGIC.log")
+        ("MODULES=" + (int_to_string (array_length MODS)) + " BAD=" +
+         (int_to_string bad) + "\n"))
+    return bad
+}
+shadow main {
+    assert (== (array_length MODS) 6)
+    assert (== (array_length COUNTS) 6)
+}

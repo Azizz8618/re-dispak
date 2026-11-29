@@ -1,0 +1,89 @@
+# proces.nano - semantic translation of ПРОЦЕС; not a byte emitter.
+# SHA be/tab/lst: tests/results/semantic-planning/REPORT.md.
+# MAP .be:254-270 ВХОД; :277-291 Э5312; :535-548 АД12/АДЫ;
+# :700-717 Э5316; :725-737 Э5327; :277 Э53 code text.
+# Real .be comments: COMMENT-SOURCE; others GENERATED/FROM-LST.
+# Exact *, /, % on 48-bit words. No W_XXXX, no emit_word.
+# be.tab: E1 00162(8)=114 :45; E2 00161(8)=113 :56;
+# ЧЭК 10134(8)=4188 :217 (cell; value 42(8)=34 from proces.be:371).
+let E1: int = 1                     # bit 1, proces.be:92 etc.
+let CHEK: int = 34                  # last branch address 42(8), proces.be:371
+let P77: int = 63                   # 77(8)=63, 6-bit task number, puskach.be:75
+let E24_P1: int = 16777215          # bits 24-1, proces.be:702
+let E16: int = 32768                # bit 16, proces.be:717
+let E27_MASK: int = 67108864        # 2^26, E27, proces.be:728
+let TEXT: string = "5 3 _ _ _ _"    # Э53 code, proces.be:277; FROM-LST
+# GENERATED/FROM-LST: GOST byte of one ASCII token.
+fn tok(t: string) -> int {
+    if (== t "_") { return 0 }
+    if (== t "5") { return 5 }
+    if (== t "3") { return 3 }
+    assert (== t "UNKNOWN")
+    return 0
+}
+shadow tok { assert (== (tok "5") 5) }
+# GENERATED/FROM-LST: six GOST bytes -> one 48-bit word, *256 only.
+fn enc6(a: string, b: string, c: string,
+        d: string, e: string, f: string) -> int {
+    let mut w: int = 0
+    set w (+ (* w 256) (tok a))
+    set w (+ (* w 256) (tok b))
+    set w (+ (* w 256) (tok c))
+    set w (+ (* w 256) (tok d))
+    set w (+ (* w 256) (tok e))
+    set w (+ (* w 256) (tok f))
+    return w
+}
+shadow enc6 { assert (== (enc6 "5" "3" "_" "_" "_" "_") 5510443040768) }
+# COMMENT-SOURCE proces.be:254-260 «если аргумент=0 – к НОВЗК (фон)»
+fn enter(arg: int) -> int {
+    if (== arg 0) { return 0 }
+    return (% arg P77)
+}
+shadow enter { assert (== (enter 0) 0) assert (== (enter 70) 7) }
+# COMMENT-SOURCE proces.be:277-279 «если больше – ошибка»
+fn branch(code: int) -> int {
+    if (> code CHEK) { return 1 }
+    return 0
+}
+shadow branch { assert (== (branch CHEK) 0) assert (== (branch 35) 1) }
+# COMMENT-SOURCE proces.be:537-543 «сбросить установленные, добавить новые»
+fn set_event(old: int, ev: int) -> int {
+    let keep: int = (- old (% old 16777216))
+    return (+ keep (% ev 16777216))
+}
+shadow set_event {
+    assert (== (set_event 0 3) 3)
+    assert (== (set_event 16777216 5) 16777221)
+}
+# COMMENT-SOURCE proces.be:701-717 «выделить 24 бита, сдвинуть влево»
+fn take_events(old: int) -> int {
+    let low: int = (% old 16777216)
+    return (+ (* low 16777216) E16)
+}
+shadow take_events { assert (== (take_events 3) 50364416) }
+# COMMENT-SOURCE proces.be:725-729 «проверить бит 27; если установлен – ошибка»
+fn wait_child(task: int, capture: int) -> int {
+    if (== task 0) { return 1 }      # proces.be:820 НЕТГЛ
+    if (== (% (/ capture 67108864) 2) 1) { return 2 }
+    return 0
+}
+shadow wait_child {
+    assert (== (wait_child 0 0) 1)
+    assert (== (wait_child 5 E27_MASK) 2)
+}
+pub fn proces_run() -> int {
+    assert (== (enter 70) 7)
+    assert (== (branch 35) 1)
+    assert (== (set_event 0 3) 3)
+    assert (== (take_events 3) 50364416)
+    assert (== (wait_child 5 0) 0)
+    assert (== (enc6 "5" "3" "_" "_" "_" "_") 5510443040768)
+    return 7
+}
+shadow proces_run { assert (== (proces_run) 7) }
+fn main() -> int {
+    assert (== (proces_run) 7)
+    return 0
+}
+shadow main { assert true }

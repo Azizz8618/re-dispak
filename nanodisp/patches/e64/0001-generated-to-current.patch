@@ -1,0 +1,83 @@
+--- /tmp/.private/azizz/opencode/r5-verify/build/nanodisp/semantic/e64/e64.nano	2026-11-29 21:52:20.450752902 +0300
++++ /home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/e64/e64.nano	2026-11-29 21:17:17.145169738 +0300
+@@ -403,6 +403,7 @@
+ let mut G_IPZ: array<int> = (zeros 64)   # ИПЗ, слово 36 used by БОЭК1.ВЫЗОВ
+ let mut G_EXT_CALL: array<int> = (zeros 8)
+ let mut G_EXT_IO: int = 0
++let mut G_TRACE: array<int> = []  # basic-block and external-call trace
+ 
+ 
+ fn reset_state() -> int {
+@@ -424,6 +425,7 @@
+     set G_IPZ (array_new 64 0)
+     set G_EXT_CALL (array_new 8 0)
+     set G_EXT_IO 0
++    set G_TRACE []
+     return 0
+ }
+ shadow reset_state {
+@@ -3541,13 +3543,23 @@
+ }
+ fn ext_DISP70_PEREV() -> int {
+     (array_set G_EXT_CALL 1 S_DISP70_PEREV)
++    (array_push G_TRACE S_DISP70_PEREV)
+     set G_PC -1
+     return 0
+ }
++# COMMENT-SOURCE e64.be.tab:530 ДИСП70.ПЕРЕВ (disp70.be.tab:522)
++# Exact external boundary: contract slot 1, symbol 2460, no ALU effect.
+ shadow ext_DISP70_PEREV {
+     (reset_state)
++    set G_ACC 12345
+     (ext_DISP70_PEREV)
+     assert (== G_PC -1)
++    assert (== (at G_EXT_CALL 1) 2460)
++    assert (== S_DISP70_PEREV 2460)
++    assert (== G_ACC 12345)
++    assert (== G_EXT_IO 0)
++    assert (== (array_length G_TRACE) 1)
++    assert (== (at G_TRACE 0) 2460)
+ }
+ fn ext_DISP70_PZ() -> int {
+     (array_set G_EXT_CALL 1 S_DISP70_PZ)
+@@ -6290,15 +6302,17 @@
+     }
+     return 0
+ }
++# Exact terminal state after the external DISP70.PEREV call at e64.lst:335.
+ shadow f_KON4 {
+     (reset_state)
+-    set G_STEPS 0
+     set G_PC L_295
+     (f_KON4)
+-    let mut ok: int = 0
+-    if (== G_PC -1) { set ok 1 }
+-    if (== G_PC L_303) { set ok 1 }
+-    assert (== ok 1)
++    assert (== G_PC L_303)
++    assert (== G_STEPS 8)
++    assert (== (at G_EXT_CALL 1) S_DISP70_PEREV)
++    assert (== G_ACC 0)
++    assert (== G_RMR 0)
++    assert (== (at G_TRACE 0) 2460)
+ }
+ 
+ fn f_KON3() -> int {
+@@ -20118,7 +20132,7 @@
+ fn main() -> int {
+     (reset_state)
+     set G_PC L_11
+-    # External boundary ends execution; no artificial step cap.
++    # Execution ends at the external boundary; no artificial step cap.
+     while (!= G_PC -1) {
+         (step_one)
+     }
+@@ -20127,5 +20141,7 @@
+ shadow main {
+     (main)
+     assert (== G_PC -1)
+-    assert (> G_STEPS 0)
++    assert (== G_STEPS 4)
++    assert (== (at G_EXT_CALL 1) S_VISP_VSHGP)
++    assert (== G_ACC 0)
+ }

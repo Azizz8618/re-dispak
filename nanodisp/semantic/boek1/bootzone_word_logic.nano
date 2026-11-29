@@ -1,0 +1,157 @@
+# bootzone_word_logic.nano -- honest word arithmetic for the bootzone proof.
+#
+# The word logic reads only neutral field tables produced by
+# bootzone_fields.py from <mod>.be / <mod>.lst / *.be.tab / rvs.src.
+# No comparison image, cache, .from_nano.bin or disk image is read here.
+# The 48-bit arithmetic comes from the shared boek1_program_words.nano
+# module, which the interpreter boek1.nano also imports.
+#
+# Reused unchanged from the proven word paths: the 24-bit half rule, the
+# high-digit modifier carry, the octal text printer and the record loop.
+# R1: a hyphen half naming an external without an owner address is zero.
+# R2: an alias pair owns its name, so ХЛАМ.be.tab:5 wins for БОЭВХД.
+# R3: КОНД (4) repeats one assembled word four times.
+# R4: a glued five-digit term is a literal, not a СА index.
+
+from "fs.nano" import write, append, read, mkdir_p, exists
+import "boek1_program_words.nano" as W
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let SRC: string = ROOT + "/tests/results/bootzone-exchange"
+let FIELDS: string = ROOT + "/semantic/boek1/verify_logs/wordproof"
+let MODS: array<string> = ["boek1", "perekh", "cirkul", "prik4",
+                           "konfus", "svyaz7", "tupr"]
+let COUNTS: array<int> = [1414, 972, 233, 234, 957, 799, 149]
+
+fn field_at(line: string, wanted: int) -> string {
+    let n: int = (str_length line)
+    let mut start: int = 0
+    let mut field: int = 0
+    let mut i: int = 0
+    while (< i n) {
+        if (== (char_at line i) 9) {
+            if (== field wanted) {
+                return (str_substring line start (- i start))
+            }
+            set field (+ field 1)
+            set start (+ i 1)
+        }
+        set i (+ i 1)
+    }
+    if (== field wanted) { return (str_substring line start (- n start)) }
+    return ""
+}
+shadow field_at {
+    assert (== (field_at "0\t1\t2" 1) "1")
+    assert (== (field_at "0\t1\t2" 2) "2")
+}
+
+fn num(s: string) -> int {
+    return (string_to_int (str_trim s))
+}
+shadow num {
+    assert (== (num " 12 ") 12)
+    assert (== (num "-1") -1)
+}
+
+fn oct_digit(v: int) -> int { return (% v 8) }
+shadow oct_digit {
+    assert (== (oct_digit 8) 0)
+    assert (== (oct_digit 15) 7)
+}
+
+fn oct_text16(v: int) -> string {
+    let mut out: string = ""
+    let mut x: int = v
+    let mut i: int = 0
+    while (< i 16) {
+        set out (+ (int_to_string (oct_digit x)) out)
+        set x (/ x 8)
+        set i (+ i 1)
+    }
+    return out
+}
+shadow oct_text16 {
+    assert (== (oct_text16 0) "0000000000000000")
+    assert (== (oct_text16 1) "0000000000000001")
+    assert (== (oct_text16 281474976710655) "7777777777777777")
+}
+
+fn one_word(line: string) -> string {
+    let left: int = (W.half (num (field_at line 1))
+                            (num (field_at line 2))
+                            (num (field_at line 3))
+                            (num (field_at line 4))
+                            (num (field_at line 5))
+                            (num (field_at line 6)))
+    let right: int = (W.half (num (field_at line 8))
+                             (num (field_at line 9))
+                             (num (field_at line 10))
+                             (num (field_at line 11))
+                             (num (field_at line 12))
+                             (num (field_at line 13)))
+    let word: int = (W.assemble left right (num (field_at line 15)))
+    return (oct_text16 word)
+}
+shadow one_word {
+    assert (== (one_word "0\t0\t0\t0\t0\t-1\t0\t-\t0\t0\t0\t0\t-1\t0\t" +
+                  "-\t3573\t1\tlst:85") "0000000000006765")
+    assert (== (one_word "1\t1\t416\t2\t-1\t0\t0\t-\t1\t467\t0\t1217\t" +
+                  "1\t0\t-\t0\t1\tlst:2783") "6400000272302301")
+}
+
+fn emit_module(mod: string, want: int) -> int {
+    let src: string = (read (SRC + ("/" + (mod + ".fields.tsv"))))
+    let lines: array<string> = (str_split src "\n")
+    let mut out: string = "# words from .be/.lst fields by bootzone_logic\n"
+    let mut n: int = 0
+    let mut i: int = 1
+    let total: int = (array_length lines)
+    while (< i total) {
+        let line: string = (str_trim (at lines i))
+        if (== (str_length line) 0) {
+            set i (+ i 1)
+            continue
+        }
+        if (str_starts_with line "#") {
+            set i (+ i 1)
+            continue
+        }
+        let word: string = (one_word line)
+        let repeat: int = (num (field_at line 16))
+        let mut k: int = 0
+        while (< k repeat) {
+            set out (+ out (+ word "\n"))
+            set n (+ n 1)
+            set k (+ k 1)
+        }
+        set i (+ i 1)
+    }
+    let dst: string = FIELDS + ("/words_" + (mod + ".oct"))
+    (write dst out)
+    if (!= n want) { return 1 }
+    return 0
+}
+shadow emit_module {
+    assert (== (oct_text16 (W.half 1 436 28661 -1 0 0)) "0000000066467765")
+    assert (== (oct_text16 (W.assemble 0 0 26096)) "0000000000062760")
+}
+
+fn main() -> int {
+    (mkdir_p FIELDS)
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        set bad (+ bad (emit_module (at MODS i) (at COUNTS i)))
+        set i (+ i 1)
+    }
+    (append (FIELDS + "/WORD_LOGIC.log")
+        ("MODULES=" + (int_to_string (array_length MODS)) + " BAD=" +
+         (int_to_string bad) + " SHARED=boek1_program_words.nano\n"))
+    return bad
+}
+shadow main {
+    assert (== (array_length MODS) 7)
+    assert (== (array_length COUNTS) 7)
+    assert (== (W.data_init) 896637887424670)
+}

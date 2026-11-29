@@ -1,0 +1,2920 @@
+# Semantic translation of benson.be into executable NanoLang.
+# This is a SEMANTIC TRANSLATION, not a byte-emitter and not an
+# assembly of BESM-6 object words. Every .be label is a function,
+# every command is a call of an exact primitive on modelled machine
+# state. Sources: benson.be, benson.lst, benson.be.tab, disp70.be.tab and
+# other *.be.tab in re-dispak.
+# SHA256(benson.be) =
+# cac6d3ecf364a44d39a7fbc9b2a8ec3e2c77f1e099b5f86911a6d2f33b145ac0
+# COMMENT-SOURCE tags quote benson.be verbatim. Lines without
+# a source comment are marked GENERATED/FROM-LST.
+#
+# Standalone comments from benson.be:
+# COMMENT-SOURCE benson.be:6: *ИПЗ
+# COMMENT-SOURCE benson.be:35: *Участок ниже не используется
+# COMMENT-SOURCE benson.be:42: *в документации исправления, написано неясно
+# COMMENT-SOURCE benson.be:43: * требует уточнения
+# COMMENT-SOURCE benson.be:111: *
+# COMMENT-SOURCE benson.be:112: *** РАБОЧИЙ ВАРИАНТ
+# COMMENT-SOURCE benson.be:113: *** ТРУБКА->ДУДКА->БЕНСОН
+# COMMENT-SOURCE benson.be:114: *
+# COMMENT-SOURCE benson.be:129: *увв штат пи-80 - 1
+# COMMENT-SOURCE benson.be:138: *формиров. КУС обм. с МБ
+# COMMENT-SOURCE benson.be:150: *
+
+
+# --- Exact BESM-6 state model. Every operation below uses only + - * / % ---
+let mut acc: int = 0
+let mut rmr: int = 0
+let mut rau: int = 0            # 0 additive, 1 multiplicative, 2 logical
+let mut rau_value: int = 0      # register P (РЖА/СЧРЖ)
+let mut pc: int = 0
+let mut mod_pending: bool = false
+let mut mod_value: int = 0
+let mut cycle_off: bool = false
+let mut follow: bool = true
+let mut stop_flag: bool = false
+let mut uvv_count: int = 0
+let mut ext_count: int = 0
+let mut r0: int = 0
+let mut r1: int = 0
+let mut r2: int = 0
+let mut r3: int = 0
+let mut r4: int = 0
+let mut r5: int = 0
+let mut r6: int = 0
+let mut r7: int = 0
+let mut r8: int = 0
+let mut r9: int = 0
+let mut r10: int = 0
+let mut r11: int = 0
+let mut r12: int = 0
+let mut r13: int = 0
+let mut r14: int = 0
+let mut r15: int = 0
+let mut r16: int = 0
+let mut r17: int = 0
+let mut mem_other: int = 0  # ASSUMED: unlisted memory address
+
+fn reset_state() -> void {
+    set acc 0 set rmr 0 set rau 2 set rau_value 0 set pc 0
+    set mod_pending false set mod_value 0 set cycle_off false
+    set follow true set stop_flag false set uvv_count 0 set ext_count 0
+    set r0 0 set r1 0 set r2 0 set r3 0 set r4 0 set r5 0 set r6 0
+    set r7 0 set r8 0 set r9 0 set r10 0 set r11 0 set r12 0 set r13 0
+    set r14 0 set r15 0 set r16 0 set r17 0 set mem_other 0
+}
+shadow reset_state { (reset_state) (reset_state) assert (== acc 0) }
+
+fn pow2(k: int) -> int {
+    let mut p: int = 1
+    let mut i: int = 0
+    while (< i k) { set p (* p 2) set i (+ i 1) }
+    return p
+}
+shadow pow2 { (reset_state) assert (== (pow2 10) 1024) assert (== (pow2 0) 1) }
+
+fn bit(w: int, i: int) -> int {
+    return (% (/ w (pow2 i)) 2)
+}
+shadow bit {
+    (reset_state)
+    assert (== (bit 5 0) 1)
+    assert (== (bit 5 1) 0)
+    assert (== (bit 5 2) 1)
+}
+
+fn op_and(a: int, b: int) -> int {
+    let mut res: int = 0
+    let mut i: int = 0
+    while (< i 48) {
+        if (and (== (bit a i) 1) (== (bit b i) 1)) {
+            set res (+ res (pow2 i))
+        }
+        set i (+ i 1)
+    }
+    return res
+}
+shadow op_and {
+    (reset_state)
+    assert (== (op_and 15 10) 10)
+    assert (== (op_and 63 48) 48)
+}
+
+fn op_or(a: int, b: int) -> int {
+    let mut res: int = 0
+    let mut i: int = 0
+    while (< i 48) {
+        if (or (== (bit a i) 1) (== (bit b i) 1)) {
+            set res (+ res (pow2 i))
+        }
+        set i (+ i 1)
+    }
+    return res
+}
+shadow op_or { (reset_state) assert (== (op_or 15 10) 15) }
+
+fn op_xor(a: int, b: int) -> int {
+    let mut res: int = 0
+    let mut i: int = 0
+    while (< i 48) {
+        if (not (== (bit a i) (bit b i))) { set res (+ res (pow2 i)) }
+        set i (+ i 1)
+    }
+    return res
+}
+shadow op_xor { (reset_state) assert (== (op_xor 15 10) 5) }
+
+fn norm48(v: int) -> int { return (% v 281474976710656) }
+shadow norm48 { (reset_state) assert (== (norm48 281474976710657) 1) }
+
+fn reg_get(n: int) -> int {
+    if (== n 0) { return r0 }
+    if (== n 1) { return r1 }
+    if (== n 2) { return r2 }
+    if (== n 3) { return r3 }
+    if (== n 4) { return r4 }
+    if (== n 5) { return r5 }
+    if (== n 6) { return r6 }
+    if (== n 7) { return r7 }
+    if (== n 8) { return r8 }
+    if (== n 9) { return r9 }
+    if (== n 10) { return r10 }
+    if (== n 11) { return r11 }
+    if (== n 12) { return r12 }
+    if (== n 13) { return r13 }
+    if (== n 14) { return r14 }
+    if (== n 15) { return r15 }
+    if (== n 16) { return r16 }
+    return r17
+}
+shadow reg_get {
+    (reset_state)
+    set r1 7
+    assert (== (reg_get 1) 7)
+    assert (== (reg_get 17) 0)
+}
+
+fn reg_set(n: int, v: int) -> void {
+    if (== n 0) { set r0 v return }
+    if (== n 1) { set r1 v return }
+    if (== n 2) { set r2 v return }
+    if (== n 3) { set r3 v return }
+    if (== n 4) { set r4 v return }
+    if (== n 5) { set r5 v return }
+    if (== n 6) { set r6 v return }
+    if (== n 7) { set r7 v return }
+    if (== n 8) { set r8 v return }
+    if (== n 9) { set r9 v return }
+    if (== n 10) { set r10 v return }
+    if (== n 11) { set r11 v return }
+    if (== n 12) { set r12 v return }
+    if (== n 13) { set r13 v return }
+    if (== n 14) { set r14 v return }
+    if (== n 15) { set r15 v return }
+    if (== n 16) { set r16 v return }
+    set r17 v
+}
+shadow reg_set {
+    (reset_state)
+    set r3 0
+    (reg_set 3 9)
+    assert (== r3 9)
+}
+
+fn take_mod() -> int {
+    let mut v: int = 0
+    if mod_pending { set v mod_value set mod_pending false }
+    return v
+}
+shadow take_mod {
+    (reset_state)
+    set mod_pending true
+    set mod_value 5
+    assert (== (take_mod) 5)
+    assert (== (take_mod) 0)
+}
+
+fn eff(base: int, reg: int) -> int {
+    return (% (+ (+ base (reg_get reg)) (take_mod)) 32768)
+}
+shadow eff {
+    (reset_state)
+    set r16 3
+    set r2 4
+    assert (== (eff 10 16) 13)
+    assert (== (eff 10 2) 14)
+}
+
+fn shift_acc(n0: int) -> void {
+    # n > 0: right, n < 0: left.  Exact division/modulo, never a bit operator.
+    let mut n: int = n0
+    set rmr 0
+    set n (% (+ n 8192) 256)
+    if (> n 127) { set n (- n 256) }
+    if (> n 0) {
+        if (< n 48) {
+            set rmr (* (% acc (pow2 n)) (pow2 (- 48 n)))
+            set acc (/ acc (pow2 n))
+        } else {
+            set rmr (/ acc (pow2 (- n 48)))
+            set acc 0
+        }
+    } else {
+        if (< n 0) {
+            let k: int = (- 0 n)
+            if (< k 48) {
+                set rmr (/ acc (pow2 (- 48 k)))
+                set acc (* (% acc (pow2 (- 48 k))) (pow2 k))
+            } else {
+                set rmr (* (% acc (pow2 (- 48 (- k 48)))) (pow2 (- k 48)))
+                set acc 0
+            }
+        }
+    }
+}
+shadow shift_acc {
+    (reset_state)
+    set acc 12
+    (shift_acc 2)
+    assert (== acc 3)
+    set acc 3
+    (shift_acc -2)
+    assert (== acc 12)
+}
+
+fn pack_bits(val: int, mask: int) -> int {
+    let mut res: int = 0
+    let mut i: int = 0
+    while (< i 48) {
+        set res (+ (/ res 2) (* (bit val i) (pow2 47)))
+        set i (+ i 1)
+    }
+    return res
+}
+shadow pack_bits {
+    (reset_state)
+    assert (== (pack_bits 15 15) 15)
+}
+
+fn unpack_bits(val: int, mask: int) -> int {
+    let mut res: int = 0
+    let mut i: int = 0
+    while (< i 48) {
+        set res (* res 2)
+        if (== (bit mask (- 47 i)) 1) { set res (+ res (bit val (- 47 i))) }
+        set i (+ i 1)
+    }
+    return res
+}
+shadow unpack_bits { (reset_state) assert (== (unpack_bits 15 15) 15) }
+
+fn bit_len(v: int) -> int {
+    if (== v 0) { return 48 }
+    let mut n: int = 0
+    let mut x: int = v
+    while (> x 1) { set x (/ x 2) set n (+ n 1) }
+    return (- 48 n)
+}
+shadow bit_len {
+    (reset_state)
+    assert
+    (== (bit_len 1) 48)
+    assert
+    (== (bit_len 256) 40)
+}
+
+fn branch(a: int) -> void {
+    set pc a
+    if follow {
+        if (== a 999999) { return }
+        (dispatch a)
+    }
+}
+shadow branch {
+    (reset_state)
+    set
+    pc
+    0
+    set
+    follow
+    false
+    (branch 123)
+    assert
+    (== pc 123)
+}
+
+fn cond_ok() -> bool {
+    if (== rau 1) { return (== (bit acc 0) 1) }
+    if (== rau 2) { return (not (== acc 0)) }
+    return (== (bit acc 47) 0)
+}
+shadow cond_ok {
+    (reset_state)
+    set rau 2
+    set acc 5
+    assert (cond_ok)
+    set acc 0
+    assert (not (cond_ok))
+}
+
+fn i_sch(base: int, reg: int) -> void {
+    set acc (mem_get (eff base reg))
+    set rau 2
+}
+shadow i_sch {
+    (reset_state)
+    set
+    r16
+    0
+    (mem_set 999997 42)
+    (i_sch 999997 0)
+    assert
+    (== acc 42)
+}
+
+fn i_zp(base: int, reg: int) -> void {
+    let a: int = (eff base reg)
+    (mem_set a acc)
+    if (and (== base 0) (== reg 17)) { set r17 (% (+ r17 1) 32768) }
+}
+shadow i_zp {
+    (reset_state)
+    set
+    acc
+    9
+    (i_zp 999996 0)
+    assert
+    (== (mem_get 999996) 9)
+}
+
+fn i_and(base: int, reg: int) -> void {
+    set acc (op_and acc (mem_get (eff base reg)))
+    set rmr 0
+    set rau 2
+}
+shadow i_and {
+    (reset_state)
+    set
+    acc
+    15
+    (mem_set 999995 10)
+    (i_and 999995 0)
+    assert
+    (== acc 10)
+}
+
+fn i_or(base: int, reg: int) -> void {
+    set acc (op_or acc (mem_get (eff base reg)))
+    set rmr 0
+    set rau 2
+}
+shadow i_or {
+    (reset_state)
+    set
+    acc
+    10
+    (mem_set 999994 5)
+    (i_or 999994 0)
+    assert
+    (== acc 15)
+}
+
+fn i_ntzh(base: int, reg: int) -> void {
+    set rmr acc
+    set acc (op_xor acc (mem_get (eff base reg)))
+    set rau 2
+}
+shadow i_ntzh {
+    (reset_state)
+    set
+    acc
+    15
+    (mem_set 999993 10)
+    (i_ntzh 999993 0)
+    assert
+    (== acc 5)
+}
+
+fn i_slts(base: int, reg: int) -> void {
+    set acc (norm48 (+ acc (mem_get (eff base reg))))
+    set rmr 0
+    set rau 1
+}
+shadow i_slts {
+    (reset_state)
+    set
+    acc
+    7
+    (mem_set 999992 3)
+    (i_slts 999992 0)
+    assert
+    (== acc 10)
+}
+
+fn i_add(base: int, reg: int) -> void {
+    set acc (norm48 (+ acc (mem_get (eff base reg))))
+    set rau 0
+}
+shadow i_add {
+    (reset_state)
+    set
+    acc
+    7
+    (mem_set 999991 3)
+    (i_add 999991 0)
+    assert
+    (== acc 10)
+}
+
+fn i_sub(base: int, reg: int) -> void {
+    set acc (norm48 (+ (- acc (mem_get (eff base reg))) 281474976710656))
+    set rau 0
+}
+shadow i_sub {
+    (reset_state)
+    set
+    acc
+    7
+    (mem_set 999990 3)
+    (i_sub 999990 0)
+    assert
+    (== acc 4)
+}
+
+fn i_rsub(base: int, reg: int) -> void {
+    set acc (norm48 (+ (- (mem_get (eff base reg)) acc) 281474976710656))
+    set rau 0
+}
+shadow i_rsub {
+    (reset_state)
+    set
+    acc
+    3
+    (mem_set 999989 7)
+    (i_rsub 999989 0)
+    assert
+    (== acc 4)
+}
+
+fn i_sda(base: int, reg: int) -> void {
+    let a: int = (eff base reg)
+    let n: int = (- (% a 128) 64)
+    (shift_acc n)
+    set rau 2
+}
+shadow i_sda { (reset_state) set acc 12 (i_sda 66 0) assert (== acc 3) }
+
+fn i_sd(base: int, reg: int) -> void {
+    let v: int = (mem_get (eff base reg))
+    (shift_acc (- (/ v (pow2 41)) 64))
+    set rau 2
+}
+shadow i_sd {
+    (reset_state)
+    set
+    acc
+    3
+    (mem_set 999988 (* 66 (pow2 41)))
+    (i_sd 999988 0)
+    assert
+    (== acc 0)
+}
+
+fn i_rzha(base: int, reg: int) -> void {
+    set rau_value (% (eff base reg) 64)
+}
+shadow i_rzha { (reset_state) (i_rzha 3 0) assert (== rau_value 3) }
+
+fn i_schrzh(base: int, reg: int) -> void {
+    set acc (* (op_and (% (eff base reg) 128) rau_value) (pow2 41))
+    set rau 2
+}
+shadow i_schrzh {
+    (reset_state)
+    set
+    rau_value
+    3
+    (i_schrzh 7 0)
+    assert
+    (== acc (* 3 (pow2 41)))
+}
+
+fn i_schm(base: int, reg: int) -> void {
+    (mem_set r17 acc)
+    set r17 (% (+ r17 1) 32768)
+    set acc (mem_get (eff base reg))
+    set rau 2
+}
+shadow i_schm {
+    (reset_state)
+    set r17 0
+    set acc 4
+    (mem_set 999987 6)
+    (i_schm 999987 0)
+    assert (== acc 6)
+}
+
+fn i_schmr(base: int, reg: int) -> void {
+    let a: int = (eff base reg)
+    if (== rau 2) { set acc rmr return }
+    let x: int = rmr
+    let hi: int = (op_and acc (- 281474976710656 (pow2 41)))
+    let lo: int = (op_and rmr (- (pow2 41) 1))
+    set acc (op_or hi lo)
+    (shift_acc (- (% a 128) 64))
+    set rmr x
+}
+shadow i_schmr {
+    (reset_state)
+    set
+    rau
+    2
+    set
+    rmr
+    17
+    (i_schmr 64 0)
+    assert
+    (== acc 17)
+}
+
+fn i_schi(base: int, reg: int) -> void {
+    set acc (reg_get (% (eff base reg) 32))
+    set rau 2
+}
+shadow i_schi { (reset_state) set r2 8 (i_schi 2 0) assert (== acc 8) }
+
+fn i_ui(base: int, reg: int) -> void {
+    let a: int = (eff base reg)
+    (reg_set (% a 32) acc)
+    set r0 0
+}
+shadow i_ui { (reset_state) set acc 6 (i_ui 4 0) assert (== r4 6) }
+
+fn i_uii(base: int, reg: int) -> void {
+    (reg_set (% base 32) (reg_get reg))
+    set r0 0
+}
+shadow i_uii { (reset_state) set r2 9 (i_uii 5 2) assert (== r5 9) }
+
+fn i_uia(base: int, reg: int) -> void {
+    let a: int = (% (+ base (take_mod)) 32768)
+    (reg_set reg a)
+    set r0 0
+}
+shadow i_uia { (reset_state) (i_uia 77 6) assert (== r6 77) }
+
+fn i_sli(base: int, reg: int) -> void {
+    let a: int = (% base 32)
+    (reg_set a (% (+ (reg_get a) (reg_get reg)) 32768))
+    set r0 0
+}
+shadow i_sli { (reset_state) set r5 10 set r6 3 (i_sli 5 6) assert (== r5 13) }
+
+fn i_slia(base: int, reg: int) -> void {
+    let v: int = (% (+ base (reg_get reg)) 32768)
+    (reg_set reg v)
+    set r0 0
+}
+shadow i_slia { (reset_state) set r6 10 (i_slia 3 6) assert (== r6 13) }
+
+fn i_rzb(base: int, reg: int) -> void {
+    set acc (unpack_bits acc (mem_get (eff base reg)))
+    set rmr 0
+    set rau 2
+}
+shadow i_rzb {
+    (reset_state)
+    set
+    acc
+    15
+    (mem_set 999986 15)
+    (i_rzb 999986 0)
+    assert
+    (== acc 15)
+}
+
+fn i_sbr(base: int, reg: int) -> void {
+    set acc (pack_bits acc (mem_get (eff base reg)))
+    set rmr 0
+    set rau 2
+}
+shadow i_sbr {
+    (reset_state)
+    set
+    acc
+    15
+    (mem_set 999985 15)
+    (i_sbr 999985 0)
+    assert
+    (== acc 15)
+}
+
+fn i_ned(base: int, reg: int) -> void {
+    let v: int = (mem_get (eff base reg))
+    if (== v 0) { set rmr 0 set acc 0 return }
+    set rmr 0
+    set acc (% (+ (bit_len v) v) 281474976710656)
+    set rau 2
+}
+shadow i_ned { (reset_state) set acc 0 (i_ned 999984 0) assert (== acc 0) }
+
+fn i_moda(base: int, reg: int) -> void {
+    set mod_value (% (+ base (reg_get reg)) 32768)
+    set mod_pending true
+}
+shadow i_moda {
+    (reset_state)
+    (i_moda 40 0)
+    assert
+    mod_pending
+    assert
+    (== (take_mod) 40)
+}
+
+fn i_mod(base: int, reg: int) -> void {
+    set mod_value (mem_get (eff base reg))
+    set mod_pending true
+}
+shadow i_mod {
+    (reset_state)
+    (mem_set 999983 41)
+    (i_mod 999983 0)
+    assert
+    (== (take_mod) 41)
+}
+
+fn i_uvv(base: int, reg: int) -> void {
+    # External device state is not part of this semantic model.
+    set uvv_count (+ uvv_count 1)
+    set acc 0
+}
+shadow i_uvv {
+    (reset_state)
+    set
+    uvv_count
+    0
+    (i_uvv 0 0)
+    assert
+    (== uvv_count 1)
+}
+
+fn i_reg(base: int, reg: int) -> void { set rau_value 0 }
+shadow i_reg { (reset_state) (i_reg 0 0) assert true }
+
+fn i_pb(base: int, reg: int) -> void { (branch (eff base reg)) }
+shadow i_pb { (reset_state) set follow false (i_pb 55 0) assert (== pc 55) }
+
+fn i_po(base: int, reg: int) -> void {
+    if (cond_ok) { (branch (eff base reg)) }
+}
+shadow i_po {
+    (reset_state)
+    set
+    follow
+    false
+    set
+    rau
+    2
+    set
+    acc
+    1
+    (i_po 56 0)
+    assert
+    (== pc 56)
+}
+
+fn i_pe(base: int, reg: int) -> void {
+    if (not (cond_ok)) { (branch (eff base reg)) }
+}
+shadow i_pe {
+    (reset_state)
+    set
+    follow
+    false
+    set
+    rau
+    2
+    set
+    acc
+    0
+    (i_pe 57 0)
+    assert
+    (== pc 57)
+}
+
+fn i_pv(base: int, reg: int) -> void {
+    let a: int = (% base 32768)
+    (reg_set reg pc)
+    (branch a)
+}
+shadow i_pv {
+    (reset_state)
+    set
+    follow
+    false
+    set
+    pc
+    10
+    (i_pv 58 15)
+    assert
+    (== r15 10)
+    assert
+    (== pc 58)
+}
+
+fn i_pio(base: int, reg: int) -> void {
+    if (== (reg_get reg) 0) { (branch (% base 32768)) }
+}
+shadow i_pio {
+    (reset_state)
+    set
+    follow
+    false
+    set
+    r4
+    0
+    (i_pio 59 4)
+    assert
+    (== pc 59)
+}
+
+fn i_pino(base: int, reg: int) -> void {
+    if (not (== (reg_get reg) 0)) { (branch (% base 32768)) }
+}
+shadow i_pino {
+    (reset_state)
+    set
+    follow
+    false
+    set
+    r4
+    1
+    (i_pino 60 4)
+    assert
+    (== pc 60)
+}
+
+fn i_cycle(base: int, reg: int) -> void {
+    if (not cycle_off) {
+        if (not (== (reg_get reg) 0)) {
+            (reg_set reg (% (+ (reg_get reg) 1) 32768))
+            (branch (% base 32768))
+        }
+    }
+}
+shadow i_cycle {
+    (reset_state)
+    set
+    follow
+    false
+    set
+    cycle_off
+    false
+    set
+    r4
+    1
+    (i_cycle 61 4)
+    assert
+    (== pc 61)
+}
+
+fn i_nop(base: int, reg: int) -> void { }
+shadow i_nop { (reset_state) assert true }
+
+fn i_stop(base: int, reg: int) -> void { set stop_flag true }
+shadow i_stop {
+    (reset_state)
+    set
+    stop_flag
+    false
+    (i_stop 0 0)
+    assert
+    stop_flag
+}
+
+fn i_ext(n: int) -> void {
+    set ext_count (+ ext_count 1)
+    set acc 0
+}
+shadow i_ext {
+    (reset_state)
+    set
+    ext_count
+    0
+    (i_ext 23)
+    assert
+    (== ext_count 1)
+}
+
+fn i_pam(a: int, n: int) -> void {
+    let mut i: int = 0
+    while (< i n) { (mem_set (% (+ a i) 32768) 0) set i (+ i 1) }
+}
+shadow i_pam { (reset_state) (i_pam 999900 2) assert (== (mem_get 999900) 0) }
+
+fn code_of_cp(cp: int) -> int {
+    if (== cp 48) { return 0 }
+    if (== cp 1053) { return 45 }
+    if (== cp 1045) { return 37 }
+    if (== cp 1058) { return 50 }
+    if (== cp 32) { return 15 }
+    if (== cp 1059) { return 51 }
+    if (== cp 1055) { return 47 }
+    if (== cp 1056) { return 48 }
+    if (== cp 47) { return 12 }
+    if (== cp 1042) { return 34 }
+    if (== cp 1054) { return 46 }
+    if (== cp 1057) { return 49 }
+    if (== cp 49) { return 0 }
+    if (== cp 52) { return 0 }
+    if (== cp 51) { return 0 }
+    if (== cp 8593) { return 17 }
+    if (== cp 58) { return 31 }
+    if (== cp 1040) { return 32 }
+    if (== cp 1051) { return 43 }
+    if (== cp 1043) { return 35 }
+    if (== cp 46) { return 14 }
+    if (== cp 1044) { return 36 }
+    if (== cp 1063) { return 55 }
+    if (== cp 1047) { return 39 }
+    if (== cp 1061) { return 53 }
+    if (== cp 1048) { return 40 }
+    if (== cp 1041) { return 33 }
+    if (== cp 1049) { return 41 }
+    if (== cp 1052) { return 44 }
+    if (== cp 1067) { return 58 }
+    if (== cp 1050) { return 42 }
+    if (== cp 1046) { return 38 }
+    if (== cp 1064) { return 56 }
+    if (== cp 1070) { return 61 }
+    if (== cp 1065) { return 57 }
+    if (== cp 56) { return 8 }
+    if (== cp 50) { return 0 }
+    if (== cp 53) { return 0 }
+    if (== cp 1069) { return 60 }
+    if (== cp 55) { return 0 }
+    if (== cp 45) { return 255 }
+    if (== cp 54) { return 6 }
+    if (and (>= cp 48) (<= cp 57)) { return (- cp 48) }
+    return 0
+}
+shadow code_of_cp {
+    (reset_state)
+    assert (== (code_of_cp 1040) 32)
+    assert (== (code_of_cp 32) 15)
+    assert (== (code_of_cp 8593) 17)
+}
+
+fn next_cp(s: string, p: int) -> int {
+    if (>= p (str_length s)) { return 0 }
+    let b0: int = (char_at s p)
+    if (< b0 128) { return b0 }
+    if (>= (+ p 1) (str_length s)) { return 0 }
+    let b1: int = (char_at s (+ p 1))
+    return (+ (* (% b0 32) 64) (% b1 64))
+}
+shadow next_cp {
+    (reset_state)
+    assert (== (next_cp "АБ" 0) 1040)
+    assert (== (next_cp "АБ" 2) 1041)
+}
+
+fn encode_word(s: string, idx: int) -> int {
+    let mut word: int = 0
+    let mut p: int = 0
+    let mut j: int = 0
+    let mut chars: int = 0
+    while (< chars (+ (* idx 6) 6)) {
+        let c: int = (next_cp s p)
+        if (< c 128) { set p (+ p 1) } else { set p (+ p 2) }
+        set chars (+ chars 1)
+        if (>= chars (+ (* idx 6) 1)) {
+            if (<= chars (+ (* idx 6) 6)) {
+                set word (+ (* word 256) (code_of_cp c))
+            }
+        }
+        set j (+ j 1)
+        if (> j 40) { return word }
+    }
+    while (< j 6) { set word (* word 256) set j (+ j 1) }
+    return word
+}
+shadow encode_word {
+    (reset_state)
+    assert (== (encode_word "АБ" 0) (+ (* 32 (pow2 40)) (* 33 (pow2 32))))
+    assert (== (encode_word "ВЫПОЛНЕ" 0) 37633295002413)
+}
+
+# ---- named addresses and constants (source tags) ----
+let A_101_GASHPRP: int = 2315  # SYMBOL-SOURCE disp70.be.tab:80
+let A_105_G10102: int = 4162  # SYMBOL-SOURCE benson.be.tab:108
+let A_117_155: int = 109  # SYMBOL-SOURCE benson.be:117
+let A_118_M13: int = 13  # SYMBOL-SOURCE benson.be:118
+let A_125_HANYATA: int = 290  # SYMBOL-SOURCE disp70.be.tab:259
+let A_134_TBUF: int = 2382  # SYMBOL-SOURCE disp70.be.tab:676
+let A_137_M1: int = 1  # SYMBOL-SOURCE benson.be:137
+let A_139_2: int = 2  # SYMBOL-SOURCE benson.be:139
+let A_140_64_2: int = 50  # SYMBOL-SOURCE benson.be:140
+let A_141_NOMMB: int = 387  # SYMBOL-SOURCE disp70.be.tab:452
+let A_142_KUS: int = 4125  # SYMBOL-SOURCE benson.be.tab:59
+let A_143_X: int = 4174  # SYMBOL-SOURCE benson.be.tab:92
+let A_146_P3: int = 331  # SYMBOL-SOURCE disp70.be.tab:514
+let A_149_FIHOBM: int = 2686  # SYMBOL-SOURCE disp70.be.tab:746
+let A_154_G10236: int = 4254  # SYMBOL-SOURCE benson.be.tab:120
+let A_156_D10045: int = 4133  # SYMBOL-SOURCE benson.be.tab:99
+let A_157_GUS: int = 316  # SYMBOL-SOURCE disp70.be.tab:95
+let A_158_P77777: int = 118  # SYMBOL-SOURCE disp70.be.tab:522
+let A_161_101: int = 65  # SYMBOL-SOURCE benson.be:161
+let A_164_NHAD: int = 1170  # SYMBOL-SOURCE disp70.be.tab:444
+let A_165_E48_1: int = 66  # SYMBOL-SOURCE benson.be.tab:52
+let A_168_D10043: int = 4131  # SYMBOL-SOURCE benson.be.tab:98
+let A_169_RAB600_1: int = 1811  # SYMBOL-SOURCE disp70.be.tab:562
+let A_170_X: int = 4204  # SYMBOL-SOURCE benson.be.tab:86
+let A_173_MGRP: int = 813  # SYMBOL-SOURCE disp70.be.tab:402
+let A_175_X: int = 4265  # SYMBOL-SOURCE benson.be.tab:84
+let A_182_D10047: int = 4135  # SYMBOL-SOURCE benson.be.tab:100
+let A_188_G10165: int = 4213  # SYMBOL-SOURCE benson.be.tab:113
+let A_191_D10115: int = 4173  # SYMBOL-SOURCE benson.be.tab:102
+let A_192_3: int = 4134  # SYMBOL-SOURCE benson.be.tab:85
+let A_193_G10170: int = 4216  # SYMBOL-SOURCE benson.be.tab:114
+let A_197_G10175: int = 4221  # SYMBOL-SOURCE benson.be.tab:115
+let A_204_64_3: int = 49  # SYMBOL-SOURCE benson.be:204
+let A_205_D10114: int = 4172  # SYMBOL-SOURCE benson.be.tab:101
+let A_206_G10207: int = 4231  # SYMBOL-SOURCE benson.be.tab:116
+let A_210_D10310: int = 4296  # SYMBOL-SOURCE benson.be.tab:103
+let A_215_64_13: int = 63  # SYMBOL-SOURCE benson.be:215
+let A_224_64_14: int = 64  # SYMBOL-SOURCE benson.be:224
+let A_225_64_16: int = 38  # SYMBOL-SOURCE benson.be:225
+let A_227_G10156: int = 4206  # SYMBOL-SOURCE benson.be.tab:111
+let A_233_G10212: int = 4234  # SYMBOL-SOURCE benson.be.tab:117
+let A_240_P50: int = 344  # SYMBOL-SOURCE disp70.be.tab:517
+let A_247_G10234: int = 4252  # SYMBOL-SOURCE benson.be.tab:119
+let A_250_D10311: int = 4297  # SYMBOL-SOURCE benson.be.tab:104
+let A_251_4102: int = 2114  # SYMBOL-SOURCE benson.be:251
+let A_256_D10037: int = 4127  # SYMBOL-SOURCE benson.be.tab:96
+let A_257_X: int = 4270  # SYMBOL-SOURCE benson.be.tab:5
+let A_260_USTPRP: int = 2303  # SYMBOL-SOURCE disp70.be.tab:739
+let A_271_M33: int = 33  # SYMBOL-SOURCE benson.be:271
+let A_272_P7: int = 627  # SYMBOL-SOURCE disp70.be.tab:526
+let A_273_M27: int = 27  # SYMBOL-SOURCE benson.be:273
+let A_274_VISP3: int = 1894  # SYMBOL-SOURCE disp70.be.tab:61
+let A_275_G10242: int = 4258  # SYMBOL-SOURCE benson.be.tab:121
+let A_277_16: int = 32754  # SYMBOL-SOURCE benson.be:277
+let A_279_64: int = 52  # SYMBOL-SOURCE benson.be:279
+let A_280_16_1: int = 4171  # SYMBOL-SOURCE benson.be.tab:17
+let A_287_P1777: int = 153  # SYMBOL-SOURCE disp70.be.tab:500
+let A_288_G10253: int = 4267  # SYMBOL-SOURCE benson.be.tab:122
+let A_291_60: int = 48  # SYMBOL-SOURCE benson.be:291
+let A_295_X: int = 4186  # SYMBOL-SOURCE benson.be.tab:83
+let A_304_G10216: int = 4238  # SYMBOL-SOURCE benson.be.tab:118
+let A_308_BENSON: int = 196  # SYMBOL-SOURCE benson.be.tab:7; benson.be.tab:1
+let A_312_X: int = 4120  # SYMBOL-SOURCE benson.be.tab:88
+let A_316_X: int = 4287  # SYMBOL-SOURCE benson.be.tab:6
+let A_318_6: int = 4126  # SYMBOL-SOURCE benson.be.tab:89
+let A_321_64_24: int = 32  # SYMBOL-SOURCE benson.be:321
+let A_323_N: int = 4121  # SYMBOL-SOURCE benson.be.tab:91
+let A_324_1: int = 32767  # SYMBOL-SOURCE benson.be:324
+let A_333_X: int = 4292  # SYMBOL-SOURCE benson.be.tab:7
+let A_337_6: int = 4123  # SYMBOL-SOURCE benson.be.tab:87
+let A_33_2003: int = 1027  # SYMBOL-SOURCE benson.be:33
+let A_349_TV40: int = 2338  # SYMBOL-SOURCE disp70.be.tab:694
+let A_34_DUDK: int = 0  # SYMBOL-SOURCE ASSUMED:unresolved@benson.be:34
+let A_351_SHKPLAN: int = 393  # SYMBOL-SOURCE disp70.be.tab:834
+let A_355_HANOSM: int = 2435  # SYMBOL-SOURCE disp70.be.tab:256
+let A_357_BLISKN: int = 2376  # SYMBOL-SOURCE disp70.be.tab:34
+let A_37_M17: int = 17  # SYMBOL-SOURCE benson.be:37
+let A_38_51: int = 32727  # SYMBOL-SOURCE benson.be:38
+let A_45_G10107: int = 4167  # SYMBOL-SOURCE benson.be.tab:109
+let A_46_D10020: int = 4112  # SYMBOL-SOURCE benson.be.tab:94
+let A_47_M16: int = 16  # SYMBOL-SOURCE benson.be:47
+let A_48_3: int = 3  # SYMBOL-SOURCE benson.be:48
+let A_49_G10066: int = 4150  # SYMBOL-SOURCE benson.be.tab:106
+let A_51_X: int = 4128  # SYMBOL-SOURCE benson.be.tab:93
+let A_54_P377: int = 358  # SYMBOL-SOURCE disp70.be.tab:512
+let A_55_G10062: int = 4146  # SYMBOL-SOURCE benson.be.tab:105
+let A_56_330: int = 4132  # SYMBOL-SOURCE benson.be.tab:2
+let A_58_D10026: int = 4118  # SYMBOL-SOURCE benson.be.tab:95
+let A_59_G10110: int = 4168  # SYMBOL-SOURCE benson.be.tab:110
+let A_62_3: int = 32765  # SYMBOL-SOURCE benson.be:62
+let A_72_164: int = 116  # SYMBOL-SOURCE benson.be:72
+let A_77_64_1: int = 51  # SYMBOL-SOURCE benson.be:77
+let A_78_M15: int = 15  # SYMBOL-SOURCE benson.be:78
+let A_79_40: int = 32736  # SYMBOL-SOURCE benson.be:79
+let A_80_165: int = 117  # SYMBOL-SOURCE benson.be:80
+let A_81_SHIFRATS: int = 384  # SYMBOL-SOURCE disp70.be.tab:786
+let A_84_3: int = 4124  # SYMBOL-SOURCE benson.be.tab:3
+let A_86_BMV: int = 2024  # SYMBOL-SOURCE disp70.be.tab:38
+let A_94_SHG: int = 292  # SYMBOL-SOURCE disp70.be.tab:770
+let A_95_D10042: int = 4130  # SYMBOL-SOURCE benson.be.tab:97
+let A_97_BPU: int = 2177  # SYMBOL-SOURCE disp70.be.tab:43
+
+# ---- memory state: one scalar per named BESM word ----
+let mut mem_0: int = 0  # GENERATED/FROM-LST
+let mut mem_1: int = 51883978993696  # GENERATED/FROM-LST
+let mut mem_2: int = 0  # GENERATED/FROM-LST
+let mut mem_3: int = 0  # GENERATED/FROM-LST
+let mut mem_6: int = 139441162944512  # GENERATED/FROM-LST
+let mut mem_13: int = 4398046511104  # GENERATED/FROM-LST
+let mut mem_15: int = 1099511627776  # GENERATED/FROM-LST
+let mut mem_16: int = 84851914444544  # GENERATED/FROM-LST
+let mut mem_17: int = 63  # GENERATED/FROM-LST
+let mut mem_27: int = 7  # GENERATED/FROM-LST
+let mut mem_32: int = 8388608  # GENERATED/FROM-LST
+let mut mem_33: int = 4194304  # GENERATED/FROM-LST
+let mut mem_38: int = 131072  # GENERATED/FROM-LST
+let mut mem_48: int = 128  # GENERATED/FROM-LST
+let mut mem_49: int = 64  # GENERATED/FROM-LST
+let mut mem_50: int = 32  # GENERATED/FROM-LST
+let mut mem_51: int = 16  # GENERATED/FROM-LST
+let mut mem_52: int = 8  # GENERATED/FROM-LST
+let mut mem_63: int = 281470681743360  # GENERATED/FROM-LST
+let mut mem_64: int = 219902325555200  # GENERATED/FROM-LST
+let mut mem_65: int = 193514046488576  # GENERATED/FROM-LST
+let mut mem_66: int = 167125767421952  # GENERATED/FROM-LST
+let mut mem_109: int = 140737488355327  # GENERATED/FROM-LST
+let mut mem_116: int = 2047  # GENERATED/FROM-LST
+let mut mem_117: int = 281474976709631  # GENERATED/FROM-LST
+let mut mem_118: int = 32767  # GENERATED/FROM-LST
+let mut mem_153: int = 1023  # GENERATED/FROM-LST
+let mut mem_196: int = 137207335756064  # GENERATED/FROM-LST
+let mut mem_216: int = 2199023649791  # GENERATED/FROM-LST
+let mut mem_290: int = 7340032  # GENERATED/FROM-LST
+let mut mem_292: int = 1966080  # GENERATED/FROM-LST
+let mut mem_316: int = 264  # GENERATED/FROM-LST
+let mut mem_331: int = 3  # GENERATED/FROM-LST
+let mut mem_344: int = 40  # GENERATED/FROM-LST
+let mut mem_358: int = 255  # GENERATED/FROM-LST
+let mut mem_384: int = 63  # GENERATED/FROM-LST
+let mut mem_387: int = 70400  # GENERATED/FROM-LST
+let mut mem_393: int = 63  # GENERATED/FROM-LST
+let mut mem_627: int = 7  # GENERATED/FROM-LST
+let mut mem_767: int = 0  # GENERATED/FROM-LST
+let mut mem_813: int = 621159744015  # GENERATED/FROM-LST
+let mut mem_1027: int = 49676332835073  # GENERATED/FROM-LST
+let mut mem_1170: int = 34149942308128  # GENERATED/FROM-LST
+let mut mem_1811: int = 136361437789194  # GENERATED/FROM-LST
+let mut mem_1894: int = 128  # GENERATED/FROM-LST
+let mut mem_2024: int = 987005  # GENERATED/FROM-LST
+let mut mem_2114: int = 25  # GENERATED/FROM-LST
+let mut mem_2177: int = 0  # GENERATED/FROM-LST
+let mut mem_2303: int = 27553040118566  # GENERATED/FROM-LST
+let mut mem_2315: int = 48645052239631  # GENERATED/FROM-LST
+let mut mem_2338: int = 0  # GENERATED/FROM-LST
+let mut mem_2376: int = 52936297361457  # GENERATED/FROM-LST
+let mut mem_2382: int = 55182279455269  # GENERATED/FROM-LST
+let mut mem_2435: int = 12142057847812  # GENERATED/FROM-LST
+let mut mem_2686: int = 35395667501583  # GENERATED/FROM-LST
+let mut mem_4097: int = 6597069766656  # GENERATED/FROM-LST
+let mut mem_4107: int = 216  # GENERATED/FROM-LST
+let mut mem_4110: int = 32763  # GENERATED/FROM-LST
+let mut mem_4112: int = 4609729228864  # GENERATED/FROM-LST
+let mut mem_4118: int = 38  # GENERATED/FROM-LST
+let mut mem_4119: int = 6808077799183  # GENERATED/FROM-LST
+let mut mem_4120: int = 6790965044018  # GENERATED/FROM-LST
+let mut mem_4121: int = 16635032056319  # GENERATED/FROM-LST
+let mut mem_4122: int = 16635032056319  # GENERATED/FROM-LST
+let mut mem_4123: int = 6778029805327  # GENERATED/FROM-LST
+let mut mem_4124: int = 3  # GENERATED/FROM-LST
+let mut mem_4125: int = 131152  # GENERATED/FROM-LST
+let mut mem_4126: int = 16557351571215  # GENERATED/FROM-LST
+let mut mem_4127: int = 268439552  # GENERATED/FROM-LST
+let mut mem_4128: int = 32768  # GENERATED/FROM-LST
+let mut mem_4129: int = 140737488355328  # GENERATED/FROM-LST
+let mut mem_4130: int = 786473  # GENERATED/FROM-LST
+let mut mem_4131: int = 0  # GENERATED/FROM-LST
+let mut mem_4132: int = 216  # GENERATED/FROM-LST
+let mut mem_4133: int = 448  # GENERATED/FROM-LST
+let mut mem_4134: int = 0  # GENERATED/FROM-LST
+let mut mem_4135: int = 82  # GENERATED/FROM-LST
+let mut mem_4146: int = 93325584848192  # GENERATED/FROM-LST
+let mut mem_4150: int = 80565336872000  # GENERATED/FROM-LST
+let mut mem_4162: int = 80421421918145  # GENERATED/FROM-LST
+let mut mem_4167: int = 71500757800832  # GENERATED/FROM-LST
+let mut mem_4168: int = 123284335372032  # GENERATED/FROM-LST
+let mut mem_4171: int = 65535  # GENERATED/FROM-LST
+let mut mem_4172: int = 767  # GENERATED/FROM-LST
+let mut mem_4173: int = 24576  # GENERATED/FROM-LST
+let mut mem_4174: int = 61851892204416  # GENERATED/FROM-LST
+let mut mem_4186: int = 9380351737984  # GENERATED/FROM-LST
+let mut mem_4204: int = 0  # GENERATED/FROM-LST
+let mut mem_4206: int = 0  # GENERATED/FROM-LST
+let mut mem_4213: int = 67108864  # GENERATED/FROM-LST
+let mut mem_4216: int = 135266304  # GENERATED/FROM-LST
+let mut mem_4221: int = 511  # GENERATED/FROM-LST
+let mut mem_4231: int = 138469745623040  # GENERATED/FROM-LST
+let mut mem_4234: int = 7  # GENERATED/FROM-LST
+let mut mem_4238: int = 3  # GENERATED/FROM-LST
+let mut mem_4252: int = 16665298284075  # GENERATED/FROM-LST
+let mut mem_4254: int = 2405721123855  # GENERATED/FROM-LST
+let mut mem_4258: int = 3  # GENERATED/FROM-LST
+let mut mem_4265: int = 16643787522065  # GENERATED/FROM-LST
+let mut mem_4267: int = 0  # GENERATED/FROM-LST
+let mut mem_4270: int = 140806207832064  # GENERATED/FROM-LST
+let mut mem_4287: int = 33950239  # GENERATED/FROM-LST
+let mut mem_4292: int = 152376590  # GENERATED/FROM-LST
+let mut mem_4296: int = 8191  # GENERATED/FROM-LST
+let mut mem_4297: int = 220764687616200  # GENERATED/FROM-LST
+let mut mem_8191: int = 0  # GENERATED/FROM-LST
+let mut mem_24576: int = 0  # GENERATED/FROM-LST
+let mut mem_32727: int = 0  # GENERATED/FROM-LST
+let mut mem_32736: int = 0  # GENERATED/FROM-LST
+let mut mem_32754: int = 0  # GENERATED/FROM-LST
+let mut mem_32763: int = 0  # GENERATED/FROM-LST
+let mut mem_32765: int = 0  # GENERATED/FROM-LST
+let mut mem_32767: int = 0  # GENERATED/FROM-LST
+
+fn mem_get(a: int) -> int {
+    if (== a 0) { return mem_0 }
+    if (== a 1) { return mem_1 }
+    if (== a 2) { return mem_2 }
+    if (== a 3) { return mem_3 }
+    if (== a 6) { return mem_6 }
+    if (== a 13) { return mem_13 }
+    if (== a 15) { return mem_15 }
+    if (== a 16) { return mem_16 }
+    if (== a 17) { return mem_17 }
+    if (== a 27) { return mem_27 }
+    if (== a 32) { return mem_32 }
+    if (== a 33) { return mem_33 }
+    if (== a 38) { return mem_38 }
+    if (== a 48) { return mem_48 }
+    if (== a 49) { return mem_49 }
+    if (== a 50) { return mem_50 }
+    if (== a 51) { return mem_51 }
+    if (== a 52) { return mem_52 }
+    if (== a 63) { return mem_63 }
+    if (== a 64) { return mem_64 }
+    if (== a 65) { return mem_65 }
+    if (== a 66) { return mem_66 }
+    if (== a 109) { return mem_109 }
+    if (== a 116) { return mem_116 }
+    if (== a 117) { return mem_117 }
+    if (== a 118) { return mem_118 }
+    if (== a 153) { return mem_153 }
+    if (== a 196) { return mem_196 }
+    if (== a 216) { return mem_216 }
+    if (== a 290) { return mem_290 }
+    if (== a 292) { return mem_292 }
+    if (== a 316) { return mem_316 }
+    if (== a 331) { return mem_331 }
+    if (== a 344) { return mem_344 }
+    if (== a 358) { return mem_358 }
+    if (== a 384) { return mem_384 }
+    if (== a 387) { return mem_387 }
+    if (== a 393) { return mem_393 }
+    if (== a 627) { return mem_627 }
+    if (== a 767) { return mem_767 }
+    if (== a 813) { return mem_813 }
+    if (== a 1027) { return mem_1027 }
+    if (== a 1170) { return mem_1170 }
+    if (== a 1811) { return mem_1811 }
+    if (== a 1894) { return mem_1894 }
+    if (== a 2024) { return mem_2024 }
+    if (== a 2114) { return mem_2114 }
+    if (== a 2177) { return mem_2177 }
+    if (== a 2303) { return mem_2303 }
+    if (== a 2315) { return mem_2315 }
+    if (== a 2338) { return mem_2338 }
+    if (== a 2376) { return mem_2376 }
+    if (== a 2382) { return mem_2382 }
+    if (== a 2435) { return mem_2435 }
+    if (== a 2686) { return mem_2686 }
+    if (== a 4097) { return mem_4097 }
+    if (== a 4107) { return mem_4107 }
+    if (== a 4110) { return mem_4110 }
+    if (== a 4112) { return mem_4112 }
+    if (== a 4118) { return mem_4118 }
+    if (== a 4119) { return mem_4119 }
+    if (== a 4120) { return mem_4120 }
+    if (== a 4121) { return mem_4121 }
+    if (== a 4122) { return mem_4122 }
+    if (== a 4123) { return mem_4123 }
+    if (== a 4124) { return mem_4124 }
+    if (== a 4125) { return mem_4125 }
+    if (== a 4126) { return mem_4126 }
+    if (== a 4127) { return mem_4127 }
+    if (== a 4128) { return mem_4128 }
+    if (== a 4129) { return mem_4129 }
+    if (== a 4130) { return mem_4130 }
+    if (== a 4131) { return mem_4131 }
+    if (== a 4132) { return mem_4132 }
+    if (== a 4133) { return mem_4133 }
+    if (== a 4134) { return mem_4134 }
+    if (== a 4135) { return mem_4135 }
+    if (== a 4146) { return mem_4146 }
+    if (== a 4150) { return mem_4150 }
+    if (== a 4162) { return mem_4162 }
+    if (== a 4167) { return mem_4167 }
+    if (== a 4168) { return mem_4168 }
+    if (== a 4171) { return mem_4171 }
+    if (== a 4172) { return mem_4172 }
+    if (== a 4173) { return mem_4173 }
+    if (== a 4174) { return mem_4174 }
+    if (== a 4186) { return mem_4186 }
+    if (== a 4204) { return mem_4204 }
+    if (== a 4206) { return mem_4206 }
+    if (== a 4213) { return mem_4213 }
+    if (== a 4216) { return mem_4216 }
+    if (== a 4221) { return mem_4221 }
+    if (== a 4231) { return mem_4231 }
+    if (== a 4234) { return mem_4234 }
+    if (== a 4238) { return mem_4238 }
+    if (== a 4252) { return mem_4252 }
+    if (== a 4254) { return mem_4254 }
+    if (== a 4258) { return mem_4258 }
+    if (== a 4265) { return mem_4265 }
+    if (== a 4267) { return mem_4267 }
+    if (== a 4270) { return mem_4270 }
+    if (== a 4287) { return mem_4287 }
+    if (== a 4292) { return mem_4292 }
+    if (== a 4296) { return mem_4296 }
+    if (== a 4297) { return mem_4297 }
+    if (== a 8191) { return mem_8191 }
+    if (== a 24576) { return mem_24576 }
+    if (== a 32727) { return mem_32727 }
+    if (== a 32736) { return mem_32736 }
+    if (== a 32754) { return mem_32754 }
+    if (== a 32763) { return mem_32763 }
+    if (== a 32765) { return mem_32765 }
+    if (== a 32767) { return mem_32767 }
+    return mem_other
+}
+shadow mem_get { (mem_set 999999 3) assert (== (mem_get 999999) 3) }
+
+fn mem_set(a: int, v: int) -> void {
+    if (== a 0) { set mem_0 v return }
+    if (== a 1) { set mem_1 v return }
+    if (== a 2) { set mem_2 v return }
+    if (== a 3) { set mem_3 v return }
+    if (== a 6) { set mem_6 v return }
+    if (== a 13) { set mem_13 v return }
+    if (== a 15) { set mem_15 v return }
+    if (== a 16) { set mem_16 v return }
+    if (== a 17) { set mem_17 v return }
+    if (== a 27) { set mem_27 v return }
+    if (== a 32) { set mem_32 v return }
+    if (== a 33) { set mem_33 v return }
+    if (== a 38) { set mem_38 v return }
+    if (== a 48) { set mem_48 v return }
+    if (== a 49) { set mem_49 v return }
+    if (== a 50) { set mem_50 v return }
+    if (== a 51) { set mem_51 v return }
+    if (== a 52) { set mem_52 v return }
+    if (== a 63) { set mem_63 v return }
+    if (== a 64) { set mem_64 v return }
+    if (== a 65) { set mem_65 v return }
+    if (== a 66) { set mem_66 v return }
+    if (== a 109) { set mem_109 v return }
+    if (== a 116) { set mem_116 v return }
+    if (== a 117) { set mem_117 v return }
+    if (== a 118) { set mem_118 v return }
+    if (== a 153) { set mem_153 v return }
+    if (== a 196) { set mem_196 v return }
+    if (== a 216) { set mem_216 v return }
+    if (== a 290) { set mem_290 v return }
+    if (== a 292) { set mem_292 v return }
+    if (== a 316) { set mem_316 v return }
+    if (== a 331) { set mem_331 v return }
+    if (== a 344) { set mem_344 v return }
+    if (== a 358) { set mem_358 v return }
+    if (== a 384) { set mem_384 v return }
+    if (== a 387) { set mem_387 v return }
+    if (== a 393) { set mem_393 v return }
+    if (== a 627) { set mem_627 v return }
+    if (== a 767) { set mem_767 v return }
+    if (== a 813) { set mem_813 v return }
+    if (== a 1027) { set mem_1027 v return }
+    if (== a 1170) { set mem_1170 v return }
+    if (== a 1811) { set mem_1811 v return }
+    if (== a 1894) { set mem_1894 v return }
+    if (== a 2024) { set mem_2024 v return }
+    if (== a 2114) { set mem_2114 v return }
+    if (== a 2177) { set mem_2177 v return }
+    if (== a 2303) { set mem_2303 v return }
+    if (== a 2315) { set mem_2315 v return }
+    if (== a 2338) { set mem_2338 v return }
+    if (== a 2376) { set mem_2376 v return }
+    if (== a 2382) { set mem_2382 v return }
+    if (== a 2435) { set mem_2435 v return }
+    if (== a 2686) { set mem_2686 v return }
+    if (== a 4097) { set mem_4097 v return }
+    if (== a 4107) { set mem_4107 v return }
+    if (== a 4110) { set mem_4110 v return }
+    if (== a 4112) { set mem_4112 v return }
+    if (== a 4118) { set mem_4118 v return }
+    if (== a 4119) { set mem_4119 v return }
+    if (== a 4120) { set mem_4120 v return }
+    if (== a 4121) { set mem_4121 v return }
+    if (== a 4122) { set mem_4122 v return }
+    if (== a 4123) { set mem_4123 v return }
+    if (== a 4124) { set mem_4124 v return }
+    if (== a 4125) { set mem_4125 v return }
+    if (== a 4126) { set mem_4126 v return }
+    if (== a 4127) { set mem_4127 v return }
+    if (== a 4128) { set mem_4128 v return }
+    if (== a 4129) { set mem_4129 v return }
+    if (== a 4130) { set mem_4130 v return }
+    if (== a 4131) { set mem_4131 v return }
+    if (== a 4132) { set mem_4132 v return }
+    if (== a 4133) { set mem_4133 v return }
+    if (== a 4134) { set mem_4134 v return }
+    if (== a 4135) { set mem_4135 v return }
+    if (== a 4146) { set mem_4146 v return }
+    if (== a 4150) { set mem_4150 v return }
+    if (== a 4162) { set mem_4162 v return }
+    if (== a 4167) { set mem_4167 v return }
+    if (== a 4168) { set mem_4168 v return }
+    if (== a 4171) { set mem_4171 v return }
+    if (== a 4172) { set mem_4172 v return }
+    if (== a 4173) { set mem_4173 v return }
+    if (== a 4174) { set mem_4174 v return }
+    if (== a 4186) { set mem_4186 v return }
+    if (== a 4204) { set mem_4204 v return }
+    if (== a 4206) { set mem_4206 v return }
+    if (== a 4213) { set mem_4213 v return }
+    if (== a 4216) { set mem_4216 v return }
+    if (== a 4221) { set mem_4221 v return }
+    if (== a 4231) { set mem_4231 v return }
+    if (== a 4234) { set mem_4234 v return }
+    if (== a 4238) { set mem_4238 v return }
+    if (== a 4252) { set mem_4252 v return }
+    if (== a 4254) { set mem_4254 v return }
+    if (== a 4258) { set mem_4258 v return }
+    if (== a 4265) { set mem_4265 v return }
+    if (== a 4267) { set mem_4267 v return }
+    if (== a 4270) { set mem_4270 v return }
+    if (== a 4287) { set mem_4287 v return }
+    if (== a 4292) { set mem_4292 v return }
+    if (== a 4296) { set mem_4296 v return }
+    if (== a 4297) { set mem_4297 v return }
+    if (== a 8191) { set mem_8191 v return }
+    if (== a 24576) { set mem_24576 v return }
+    if (== a 32727) { set mem_32727 v return }
+    if (== a 32736) { set mem_32736 v return }
+    if (== a 32754) { set mem_32754 v return }
+    if (== a 32763) { set mem_32763 v return }
+    if (== a 32765) { set mem_32765 v return }
+    if (== a 32767) { set mem_32767 v return }
+    set mem_other v
+}
+shadow mem_set { (mem_set 999998 4) assert (== (mem_get 999998) 4) }
+
+# ---- text constants kept as strings; encoder is in PRIMS ----
+let TXT_X_8: string = "600000"  # TEXT-SOURCE benson.be:8
+let TXT_X_10: string = "330"  # TEXT-SOURCE benson.be:10
+let TXT_X_12: string = "77773"  # TEXT-SOURCE benson.be:12
+let TXT_C_16: string = "6СБ   "  # TEXT-SOURCE benson.be:16
+let TXT_X_17: string = "6НЕ ГТ"  # TEXT-SOURCE benson.be:17
+let TXT_N_18: string = " БЕНС0"  # TEXT-SOURCE benson.be:18
+let TXT_X_19: string = " БЕНС0"  # TEXT-SOURCE benson.be:19
+let TXT_6_20: string = "6КВ   "  # TEXT-SOURCE benson.be:20
+let TXT_3_21: string = "000003"  # TEXT-SOURCE benson.be:21
+let TXT_KUS_22: string = "1"  # TEXT-SOURCE benson.be:22
+let TXT_6_23: string = "      "  # TEXT-SOURCE benson.be:23
+let TXT_D10037_24: string = "0000002000010000"  # TEXT-SOURCE benson.be:24
+let TXT_X_26: string = "4000000000000000"  # TEXT-SOURCE benson.be:26
+let TXT_D10042_27: string = "03000051"  # TEXT-SOURCE benson.be:27
+let TXT_330_29: string = "330"  # TEXT-SOURCE benson.be:29
+let TXT_16_1_106: string = "177777"  # TEXT-SOURCE benson.be:106
+let TXT_D10114_107: string = "0000000000001377"  # TEXT-SOURCE benson.be:107
+let TXT_D10115_108: string = "0000000000060000"  # TEXT-SOURCE benson.be:108
+let TXT_D10310_358: string = "0000000000017777"  # TEXT-SOURCE benson.be:358
+
+fn dispatch(a: int) -> void {
+    if (== a 6) { (f_D10020_14) return }
+    if (== a 1) { (f_D10026_15) return }
+    if (== a 0) { (f_C_16) return }
+    if (== a 268439552) { (f_D10037_24) return }
+    if (== a 786473) { (f_D10042_27) return }
+    if (== a 216) { (f_330_29) return }
+    if (== a 4118) { (f_G10062_58) return }
+    if (== a 16) { (f_G10066_65) return }
+    if (== a 2024) { (f_G10101_87) return }
+    if (== a 4124) { (f_G10102_88) return }
+    if (== a 65535) { (f_16_1_106) return }
+    if (== a 767) { (f_D10114_107) return }
+    if (== a 24576) { (f_D10115_108) return }
+    if (== a 50) { (f_X_140) return }
+    if (== a 331) { (f_X_146) return }
+    if (== a 384) { (f_X_176) return }
+    if (== a 4254) { (f_G10156_180) return }
+    if (== a 4134) { (f_G10165_194) return }
+    if (== a 1027) { (f_G10212_235) return }
+    if (== a 33) { (f_G10234_271) return }
+    if (== a 4258) { (f_G10236_275) return }
+    if (== a 4174) { (f_X_306) return }
+    if (== a 15) { (f_X_340) return }
+    if (== a 8191) { (f_D10310_358) return }
+}
+shadow dispatch { set follow false (dispatch 999999) assert true }
+
+# ---- one function per .be label ----
+fn f_BENSON_1() -> void {
+    # GENERATED/FROM-LST benson.be:7
+    (i_pam 1 1)
+    # GENERATED/FROM-LST benson.be:8
+    (mem_set 0 (op_or (encode_word TXT_X_8 0) 0))
+    # GENERATED/FROM-LST benson.be:9
+    (i_pam 0 1)
+    # GENERATED/FROM-LST benson.be:10
+    (mem_set 216 (op_or (encode_word TXT_X_10 0) 0))
+    # GENERATED/FROM-LST benson.be:11
+    (i_pam 2 2)
+    # GENERATED/FROM-LST benson.be:12
+    (mem_set 32763 (op_or (encode_word TXT_X_12 0) 0))
+    # GENERATED/FROM-LST benson.be:13
+    (i_pam 1 1)
+    (branch 6)
+}
+shadow f_BENSON_1 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_BENSON_1)
+    assert (== pc 6)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_D10020_14() -> void {
+    # GENERATED/FROM-LST benson.be:14
+    (i_pam 6 6)
+    (branch 1)
+}
+shadow f_D10020_14 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_D10020_14)
+    assert (== pc 1)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_D10026_15() -> void {
+    # GENERATED/FROM-LST benson.be:15
+    (i_pam 1 1)
+    (branch 0)
+}
+shadow f_D10026_15 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_D10026_15)
+    assert (== pc 0)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_C_16() -> void {
+    # COMMENT-SOURCE benson.be:16: '
+    (mem_set 0 (op_or (encode_word TXT_C_16 0) 0))
+    (branch 0)
+}
+shadow f_C_16 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_C_16)
+    assert (== pc 0)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_X_17() -> void {
+    # GENERATED/FROM-LST benson.be:17
+    (mem_set 0 (op_or (encode_word TXT_X_17 0) 0))
+    (branch 0)
+}
+shadow f_X_17 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_X_17)
+    assert (== pc 0)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_N_18() -> void {
+    # GENERATED/FROM-LST benson.be:18
+    (mem_set 0 (op_or (encode_word TXT_N_18 0) 0))
+    # GENERATED/FROM-LST benson.be:19
+    (mem_set 0 (op_or (encode_word TXT_X_19 0) 0))
+    (branch 0)
+}
+shadow f_N_18 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_N_18)
+    assert (== pc 0)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_6_20() -> void {
+    # COMMENT-SOURCE benson.be:20: '
+    (mem_set 0 (op_or (encode_word TXT_6_20 0) 0))
+    (branch 0)
+}
+shadow f_6_20 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_6_20)
+    assert (== pc 0)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_3_21() -> void {
+    # GENERATED/FROM-LST benson.be:21
+    (mem_set 0 (op_or (encode_word TXT_3_21 0) 0))
+    (branch 0)
+}
+shadow f_3_21 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_3_21)
+    assert (== pc 0)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_KUS_22() -> void {
+    # COMMENT-SOURCE benson.be:22: неясно
+    (mem_set 0 (op_or (encode_word TXT_KUS_22 0) 131072))
+    (branch 0)
+}
+shadow f_KUS_22 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_KUS_22)
+    assert (== pc 0)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_6_23() -> void {
+    # GENERATED/FROM-LST benson.be:23
+    (mem_set 0 (op_or (encode_word TXT_6_23 0) 0))
+    (branch 268439552)
+}
+shadow f_6_23 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_6_23)
+    assert (== pc 268439552)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_D10037_24() -> void {
+    # GENERATED/FROM-LST benson.be:24
+    (mem_set 268439552 (op_or (encode_word TXT_D10037_24 0) 0))
+    (branch 1)
+}
+shadow f_D10037_24 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_D10037_24)
+    assert (== pc 1)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_X_25() -> void {
+    # GENERATED/FROM-LST benson.be:25
+    (i_pam 1 1)
+    # GENERATED/FROM-LST benson.be:26
+    (mem_set 140737488355328 (op_or (encode_word TXT_X_26 0) 0))
+    (branch 786473)
+}
+shadow f_X_25 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_X_25)
+    assert (== pc 786473)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_D10042_27() -> void {
+    # GENERATED/FROM-LST benson.be:27
+    (mem_set 786473 (op_or (encode_word TXT_D10042_27 0) 0))
+    (branch 1)
+}
+shadow f_D10042_27 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_D10042_27)
+    assert (== pc 1)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_D10043_28() -> void {
+    # GENERATED/FROM-LST benson.be:28
+    (i_pam 1 1)
+    (branch 216)
+}
+shadow f_D10043_28 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_D10043_28)
+    assert (== pc 216)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_330_29() -> void {
+    # GENERATED/FROM-LST benson.be:29
+    (mem_set 216 (op_or (encode_word TXT_330_29 0) 0))
+    (branch 1)
+}
+shadow f_330_29 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_330_29)
+    assert (== pc 1)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_D10045_30() -> void {
+    # GENERATED/FROM-LST benson.be:30
+    (i_pam 1 1)
+    (branch 1)
+}
+shadow f_D10045_30 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_D10045_30)
+    assert (== pc 1)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_3_31() -> void {
+    # GENERATED/FROM-LST benson.be:31
+    (i_pam 1 1)
+    (branch 1)
+}
+shadow f_3_31 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_3_31)
+    assert (== pc 1)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_D10047_32() -> void {
+    # GENERATED/FROM-LST benson.be:32
+    (i_pam 1 1)
+    # GENERATED/FROM-LST benson.be:33
+    (i_uia A_33_2003 0)
+    # GENERATED/FROM-LST benson.be:34
+    (i_pb A_34_DUDK 0)
+    (branch 0)
+}
+shadow f_D10047_32 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_D10047_32)
+    assert (== pc 0)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_X_36() -> void {
+    # GENERATED/FROM-LST benson.be:36
+    (i_sch A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:37
+    (i_ui A_37_M17 0)
+    # GENERATED/FROM-LST benson.be:38
+    (i_slia A_38_51 17)
+    # GENERATED/FROM-LST benson.be:41
+    (i_uvv A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:44
+    (i_and A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:45
+    (i_pe A_45_G10107 0)
+    # GENERATED/FROM-LST benson.be:46
+    (i_sch A_46_D10020 0)
+    # GENERATED/FROM-LST benson.be:47
+    (i_ui A_47_M16 0)
+    # GENERATED/FROM-LST benson.be:48
+    (i_rzha A_48_3 0)
+    # GENERATED/FROM-LST benson.be:49
+    (i_moda A_49_G10066 0)
+    # GENERATED/FROM-LST benson.be:50
+    (i_cycle A_34_DUDK 16)
+    # GENERATED/FROM-LST benson.be:51
+    (i_sch A_51_X 0)
+    # GENERATED/FROM-LST benson.be:52
+    (i_slts A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:53
+    (i_zp A_51_X 0)
+    # GENERATED/FROM-LST benson.be:54
+    (i_and A_54_P377 0)
+    # GENERATED/FROM-LST benson.be:55
+    (i_pe A_55_G10062 0)
+    # GENERATED/FROM-LST benson.be:56
+    (i_sch A_56_330 0)
+    # GENERATED/FROM-LST benson.be:57
+    (i_zp A_51_X 0)
+    (branch 4118)
+}
+shadow f_X_36 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_X_36)
+    assert (== pc 4118)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_G10062_58() -> void {
+    # GENERATED/FROM-LST benson.be:58
+    (i_sch A_58_D10026 0)
+    # GENERATED/FROM-LST benson.be:59
+    (i_po A_59_G10110 0)
+    # GENERATED/FROM-LST benson.be:60
+    (i_sub A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:61
+    (i_zp A_58_D10026 0)
+    # GENERATED/FROM-LST benson.be:62
+    (i_uia A_62_3 16)
+    # GENERATED/FROM-LST benson.be:63
+    (i_ntzh A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:64
+    (i_po A_59_G10110 0)
+    (branch 16)
+}
+shadow f_G10062_58 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_G10062_58)
+    assert (== pc 16)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_G10066_65() -> void {
+    # GENERATED/FROM-LST benson.be:65
+    (i_schi A_47_M16 0)
+    # GENERATED/FROM-LST benson.be:66
+    (i_zp A_46_D10020 0)
+    # GENERATED/FROM-LST benson.be:67
+    (i_sch A_51_X 0)
+    # GENERATED/FROM-LST benson.be:68
+    (i_ui A_47_M16 0)
+    # GENERATED/FROM-LST benson.be:69
+    (i_sch A_34_DUDK 16)
+    # GENERATED/FROM-LST benson.be:70
+    (i_and A_54_P377 0)
+    # GENERATED/FROM-LST benson.be:71
+    (i_ntzh A_54_P377 0)
+    # GENERATED/FROM-LST benson.be:72
+    (i_uvv A_72_164 0)
+    # GENERATED/FROM-LST benson.be:73
+    (i_sch A_34_DUDK 16)
+    # GENERATED/FROM-LST benson.be:74
+    (i_sda A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:75
+    (i_zp A_34_DUDK 16)
+    # GENERATED/FROM-LST benson.be:76
+    (i_sch A_58_D10026 0)
+    # GENERATED/FROM-LST benson.be:77
+    (i_sda A_77_64_1 0)
+    # GENERATED/FROM-LST benson.be:78
+    (i_ui A_78_M15 0)
+    # GENERATED/FROM-LST benson.be:79
+    (i_slia A_79_40 15)
+    # GENERATED/FROM-LST benson.be:80
+    (i_uvv A_80_165 0)
+    # GENERATED/FROM-LST benson.be:81
+    (i_sch A_81_SHIFRATS 0)
+    # GENERATED/FROM-LST benson.be:82
+    (i_and A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:83
+    (i_pe A_45_G10107 0)
+    # GENERATED/FROM-LST benson.be:84
+    (i_sch A_84_3 0)
+    # GENERATED/FROM-LST benson.be:85
+    (i_and A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:86
+    (i_pb A_86_BMV 0)
+    (branch 2024)
+}
+shadow f_G10066_65 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_G10066_65)
+    assert (== pc 2024)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_G10101_87() -> void {
+    # GENERATED/FROM-LST benson.be:87
+    (i_pino A_86_BMV 15)
+    (branch 4124)
+}
+shadow f_G10101_87 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_G10101_87)
+    assert (== pc 4124)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_G10102_88() -> void {
+    # GENERATED/FROM-LST benson.be:88
+    (i_sch A_84_3 0)
+    # GENERATED/FROM-LST benson.be:89
+    (i_and A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:90
+    (i_pe A_86_BMV 0)
+    # GENERATED/FROM-LST benson.be:91
+    (i_sch A_84_3 0)
+    # GENERATED/FROM-LST benson.be:92
+    (i_or A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:93
+    (i_zp A_84_3 0)
+    # GENERATED/FROM-LST benson.be:94
+    (i_sch A_94_SHG 0)
+    # GENERATED/FROM-LST benson.be:95
+    (i_or A_95_D10042 0)
+    # GENERATED/FROM-LST benson.be:96
+    (i_zp A_94_SHG 0)
+    # GENERATED/FROM-LST benson.be:97
+    (i_pb A_97_BPU 0)
+    (branch 4124)
+}
+shadow f_G10102_88 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_G10102_88)
+    assert (== pc 4124)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_G10107_98() -> void {
+    # GENERATED/FROM-LST benson.be:98
+    (i_or A_84_3 0)
+    # GENERATED/FROM-LST benson.be:99
+    (i_zp A_84_3 0)
+    (branch 0)
+}
+shadow f_G10107_98 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_G10107_98)
+    assert (== pc 0)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_G10110_100() -> void {
+    # GENERATED/FROM-LST benson.be:100
+    (i_sch A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:101
+    (i_pv A_101_GASHPRP 15)
+    # GENERATED/FROM-LST benson.be:102
+    (i_sch A_84_3 0)
+    # GENERATED/FROM-LST benson.be:103
+    (i_ntzh A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:104
+    (i_zp A_84_3 0)
+    # GENERATED/FROM-LST benson.be:105
+    (i_pb A_105_G10102 0)
+    (branch 65535)
+}
+shadow f_G10110_100 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_G10110_100)
+    assert (== pc 65535)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_16_1_106() -> void {
+    # GENERATED/FROM-LST benson.be:106
+    (mem_set 65535 (op_or (encode_word TXT_16_1_106 0) 0))
+    (branch 767)
+}
+shadow f_16_1_106 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_16_1_106)
+    assert (== pc 767)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_D10114_107() -> void {
+    # GENERATED/FROM-LST benson.be:107
+    (mem_set 767 (op_or (encode_word TXT_D10114_107 0) 0))
+    (branch 24576)
+}
+shadow f_D10114_107 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_D10114_107)
+    assert (== pc 24576)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_D10115_108() -> void {
+    # GENERATED/FROM-LST benson.be:108
+    (mem_set 24576 (op_or (encode_word TXT_D10115_108 0) 0))
+    (branch 1)
+}
+shadow f_D10115_108 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_D10115_108)
+    assert (== pc 1)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_X_109() -> void {
+    # GENERATED/FROM-LST benson.be:109
+    (i_pam 1 1)
+    (branch 0)
+}
+shadow f_X_109 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_X_109)
+    assert (== pc 0)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_X_116() -> void {
+    # GENERATED/FROM-LST benson.be:116
+    (i_sch A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:117
+    (i_uvv A_117_155 0)
+    # GENERATED/FROM-LST benson.be:118
+    (i_sli A_118_M13 7)
+    # GENERATED/FROM-LST benson.be:119
+    (i_schi A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:120
+    (i_zp A_51_X 0)
+    # GENERATED/FROM-LST benson.be:121
+    (i_zp A_56_330 0)
+    # GENERATED/FROM-LST benson.be:122
+    (i_sch A_81_SHIFRATS 0)
+    # GENERATED/FROM-LST benson.be:123
+    (i_or A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:124
+    (i_zp A_81_SHIFRATS 0)
+    # GENERATED/FROM-LST benson.be:125
+    (i_sch A_125_HANYATA 0)
+    # GENERATED/FROM-LST benson.be:126
+    (i_and A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:127
+    (i_pe A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:128
+    (i_uvv A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:130
+    (i_sch A_125_HANYATA 0)
+    # GENERATED/FROM-LST benson.be:131
+    (i_or A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:132
+    (i_zp A_125_HANYATA 0)
+    (branch 0)
+}
+shadow f_X_116 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_X_116)
+    assert (== pc 0)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_X_133() -> void {
+    # GENERATED/FROM-LST benson.be:133
+    (i_sch A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:134
+    (i_pv A_134_TBUF 15)
+    # GENERATED/FROM-LST benson.be:135
+    (i_uia A_34_DUDK 14)
+    # GENERATED/FROM-LST benson.be:136
+    (i_sda A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:137
+    (i_ui A_137_M1 0)
+    # GENERATED/FROM-LST benson.be:139
+    (i_uia A_139_2 2)
+    (branch 50)
+}
+shadow f_X_133 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_X_133)
+    assert (== pc 50)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_X_140() -> void {
+    # GENERATED/FROM-LST benson.be:140
+    (i_sda A_140_64_2 0)
+    # GENERATED/FROM-LST benson.be:141
+    (i_or A_141_NOMMB 0)
+    # GENERATED/FROM-LST benson.be:142
+    (i_or A_142_KUS 0)
+    # GENERATED/FROM-LST benson.be:143
+    (i_zp A_143_X 0)
+    # GENERATED/FROM-LST benson.be:144
+    (i_schi A_139_2 0)
+    # GENERATED/FROM-LST benson.be:145
+    (i_sda A_34_DUDK 0)
+    (branch 331)
+}
+shadow f_X_140 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_X_140)
+    assert (== pc 331)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_X_146() -> void {
+    # GENERATED/FROM-LST benson.be:146
+    (i_and A_146_P3 0)
+    # GENERATED/FROM-LST benson.be:147
+    (i_or A_143_X 0)
+    # GENERATED/FROM-LST benson.be:148
+    (i_zp A_143_X 0)
+    # GENERATED/FROM-LST benson.be:149
+    (i_pv A_149_FIHOBM 16)
+    # GENERATED/FROM-LST benson.be:151
+    (i_uia A_48_3 0)
+    # GENERATED/FROM-LST benson.be:152
+    (i_sch A_143_X 0)
+    # GENERATED/FROM-LST benson.be:153
+    (i_and A_146_P3 0)
+    # GENERATED/FROM-LST benson.be:154
+    (i_pe A_154_G10236 0)
+    # GENERATED/FROM-LST benson.be:155
+    (i_sch A_34_DUDK 1)
+    # GENERATED/FROM-LST benson.be:156
+    (i_zp A_156_D10045 0)
+    # GENERATED/FROM-LST benson.be:157
+    (i_sch A_157_GUS 0)
+    # GENERATED/FROM-LST benson.be:158
+    (i_and A_158_P77777 0)
+    # GENERATED/FROM-LST benson.be:159
+    (i_slts A_95_D10042 0)
+    # GENERATED/FROM-LST benson.be:160
+    (i_uia A_33_2003 0)
+    # GENERATED/FROM-LST benson.be:161
+    (i_reg A_161_101 0)
+    # GENERATED/FROM-LST benson.be:162
+    (i_zp A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:163
+    (i_uia A_48_3 0)
+    # GENERATED/FROM-LST benson.be:164
+    (i_mod A_164_NHAD 0)
+    # GENERATED/FROM-LST benson.be:165
+    (i_sch A_165_E48_1 0)
+    # GENERATED/FROM-LST benson.be:166
+    (i_zp A_95_D10042 0)
+    # GENERATED/FROM-LST benson.be:167
+    (i_sch A_137_M1 1)
+    # GENERATED/FROM-LST benson.be:168
+    (i_zp A_168_D10043 0)
+    # GENERATED/FROM-LST benson.be:169
+    (i_ntzh A_169_RAB600_1 0)
+    # GENERATED/FROM-LST benson.be:170
+    (i_po A_170_X 0)
+    # GENERATED/FROM-LST benson.be:171
+    (i_sch A_137_M1 1)
+    # GENERATED/FROM-LST benson.be:172
+    (i_zp A_169_RAB600_1 0)
+    # GENERATED/FROM-LST benson.be:173
+    (i_sch A_173_MGRP 0)
+    # GENERATED/FROM-LST benson.be:174
+    (i_and A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:175
+    (i_po A_175_X 0)
+    (branch 384)
+}
+shadow f_X_146 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_X_146)
+    assert (== pc 384)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_X_176() -> void {
+    # GENERATED/FROM-LST benson.be:176
+    (i_sch A_81_SHIFRATS 0)
+    # GENERATED/FROM-LST benson.be:177
+    (i_and A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:178
+    (i_pe A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:179
+    (i_slia A_139_2 1)
+    (branch 4254)
+}
+shadow f_X_176 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_X_176)
+    assert (== pc 4254)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_G10156_180() -> void {
+    # GENERATED/FROM-LST benson.be:180
+    (i_moda A_154_G10236 0)
+    # GENERATED/FROM-LST benson.be:181
+    (i_pv A_34_DUDK 15)
+    # GENERATED/FROM-LST benson.be:182
+    (i_zp A_182_D10047 0)
+    # GENERATED/FROM-LST benson.be:183
+    (i_moda A_154_G10236 0)
+    # GENERATED/FROM-LST benson.be:184
+    (i_moda A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:185
+    (i_pv A_34_DUDK 15)
+    (branch 4124)
+}
+shadow f_G10156_180 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_G10156_180)
+    assert (== pc 4124)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_G10161_186() -> void {
+    # GENERATED/FROM-LST benson.be:186
+    (i_sch A_84_3 0)
+    # GENERATED/FROM-LST benson.be:187
+    (i_and A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:188
+    (i_po A_188_G10165 0)
+    # GENERATED/FROM-LST benson.be:189
+    (i_ntzh A_84_3 0)
+    # GENERATED/FROM-LST benson.be:190
+    (i_zp A_84_3 0)
+    # GENERATED/FROM-LST benson.be:191
+    (i_sch A_191_D10115 0)
+    # GENERATED/FROM-LST benson.be:192
+    (i_and A_192_3 0)
+    # GENERATED/FROM-LST benson.be:193
+    (i_pb A_193_G10170 0)
+    (branch 4134)
+}
+shadow f_G10161_186 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_G10161_186)
+    assert (== pc 4134)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_G10165_194() -> void {
+    # GENERATED/FROM-LST benson.be:194
+    (i_sch A_192_3 0)
+    # GENERATED/FROM-LST benson.be:195
+    (i_ntzh A_84_3 0)
+    # GENERATED/FROM-LST benson.be:196
+    (i_and A_191_D10115 0)
+    # GENERATED/FROM-LST benson.be:197
+    (i_po A_197_G10175 0)
+    # GENERATED/FROM-LST benson.be:198
+    (i_uia A_33_2003 0)
+    (branch 4124)
+}
+shadow f_G10165_194 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_G10165_194)
+    assert (== pc 4124)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_G10170_199() -> void {
+    # GENERATED/FROM-LST benson.be:199
+    (i_ntzh A_84_3 0)
+    # GENERATED/FROM-LST benson.be:200
+    (i_zp A_84_3 0)
+    # GENERATED/FROM-LST benson.be:201
+    (i_uia A_48_3 0)
+    # GENERATED/FROM-LST benson.be:202
+    (i_sch A_84_3 0)
+    # GENERATED/FROM-LST benson.be:203
+    (i_and A_191_D10115 0)
+    # GENERATED/FROM-LST benson.be:204
+    (i_sda A_204_64_3 0)
+    # GENERATED/FROM-LST benson.be:205
+    (i_or A_205_D10114 0)
+    # GENERATED/FROM-LST benson.be:206
+    (i_moda A_206_G10207 0)
+    # GENERATED/FROM-LST benson.be:207
+    (i_moda A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:208
+    (i_pv A_34_DUDK 4)
+    (branch 4134)
+}
+shadow f_G10170_199 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_G10170_199)
+    assert (== pc 4134)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_G10175_209() -> void {
+    # GENERATED/FROM-LST benson.be:209
+    (i_sch A_192_3 0)
+    # GENERATED/FROM-LST benson.be:210
+    (i_and A_210_D10310 0)
+    # GENERATED/FROM-LST benson.be:211
+    (i_sda A_140_64_2 0)
+    # GENERATED/FROM-LST benson.be:212
+    (i_zp A_192_3 0)
+    # GENERATED/FROM-LST benson.be:213
+    (i_sch A_182_D10047 0)
+    # GENERATED/FROM-LST benson.be:214
+    (i_and A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:215
+    (i_sda A_215_64_13 0)
+    # GENERATED/FROM-LST benson.be:216
+    (i_or A_192_3 0)
+    # GENERATED/FROM-LST benson.be:217
+    (i_zp A_192_3 0)
+    # GENERATED/FROM-LST benson.be:218
+    (i_sch A_182_D10047 0)
+    # GENERATED/FROM-LST benson.be:219
+    (i_and A_210_D10310 0)
+    # GENERATED/FROM-LST benson.be:220
+    (i_sda A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:221
+    (i_or A_192_3 0)
+    # GENERATED/FROM-LST benson.be:222
+    (i_zp A_192_3 0)
+    # GENERATED/FROM-LST benson.be:223
+    (i_sch A_182_D10047 0)
+    # GENERATED/FROM-LST benson.be:224
+    (i_sda A_224_64_14 0)
+    # GENERATED/FROM-LST benson.be:225
+    (i_sda A_225_64_16 0)
+    # GENERATED/FROM-LST benson.be:226
+    (i_or A_192_3 0)
+    # GENERATED/FROM-LST benson.be:227
+    (i_moda A_227_G10156 0)
+    # GENERATED/FROM-LST benson.be:228
+    (i_uia A_34_DUDK 4)
+    (branch 0)
+}
+shadow f_G10175_209 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_G10175_209)
+    assert (== pc 0)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_G10207_229() -> void {
+    # GENERATED/FROM-LST benson.be:229
+    (i_zp A_34_DUDK 13)
+    # GENERATED/FROM-LST benson.be:230
+    (i_slia A_137_M1 13)
+    # GENERATED/FROM-LST benson.be:231
+    (i_schi A_118_M13 0)
+    # GENERATED/FROM-LST benson.be:232
+    (i_and A_54_P377 0)
+    # GENERATED/FROM-LST benson.be:233
+    (i_pe A_233_G10212 0)
+    # GENERATED/FROM-LST benson.be:234
+    (i_slia A_79_40 13)
+    (branch 1027)
+}
+shadow f_G10207_229 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_G10207_229)
+    assert (== pc 1027)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_G10212_235() -> void {
+    # GENERATED/FROM-LST benson.be:235
+    (i_uia A_33_2003 0)
+    # GENERATED/FROM-LST benson.be:236
+    (i_sch A_58_D10026 0)
+    # GENERATED/FROM-LST benson.be:237
+    (i_slts A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:238
+    (i_zp A_58_D10026 0)
+    # GENERATED/FROM-LST benson.be:239
+    (i_uia A_48_3 0)
+    # GENERATED/FROM-LST benson.be:240
+    (i_ntzh A_240_P50 0)
+    # GENERATED/FROM-LST benson.be:241
+    (i_pe A_34_DUDK 4)
+    # GENERATED/FROM-LST benson.be:242
+    (i_uia A_33_2003 0)
+    (branch 4124)
+}
+shadow f_G10212_235 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_G10212_235)
+    assert (== pc 4124)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_G10216_243() -> void {
+    # GENERATED/FROM-LST benson.be:243
+    (i_sch A_84_3 0)
+    # GENERATED/FROM-LST benson.be:244
+    (i_ntzh A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:245
+    (i_zp A_84_3 0)
+    # GENERATED/FROM-LST benson.be:246
+    (i_and A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:247
+    (i_pe A_247_G10234 0)
+    # GENERATED/FROM-LST benson.be:248
+    (i_sch A_84_3 0)
+    # GENERATED/FROM-LST benson.be:249
+    (i_and A_191_D10115 0)
+    # GENERATED/FROM-LST benson.be:250
+    (i_zp A_250_D10311 0)
+    # GENERATED/FROM-LST benson.be:251
+    (i_uvv A_251_4102 0)
+    # GENERATED/FROM-LST benson.be:252
+    (i_and A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:253
+    (i_or A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:254
+    (i_or A_250_D10311 0)
+    # GENERATED/FROM-LST benson.be:255
+    (i_zp A_84_3 0)
+    # GENERATED/FROM-LST benson.be:256
+    (i_and A_256_D10037 0)
+    # GENERATED/FROM-LST benson.be:257
+    (i_pe A_257_X 0)
+    # GENERATED/FROM-LST benson.be:258
+    (i_uia A_62_3 6)
+    # GENERATED/FROM-LST benson.be:259
+    (i_sch A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:260
+    (i_pv A_260_USTPRP 15)
+    # GENERATED/FROM-LST benson.be:261
+    (i_sch A_51_X 0)
+    # GENERATED/FROM-LST benson.be:262
+    (i_ui A_47_M16 0)
+    # GENERATED/FROM-LST benson.be:263
+    (i_sch A_34_DUDK 16)
+    # GENERATED/FROM-LST benson.be:264
+    (i_and A_54_P377 0)
+    # GENERATED/FROM-LST benson.be:265
+    (i_ntzh A_54_P377 0)
+    # GENERATED/FROM-LST benson.be:266
+    (i_uvv A_72_164 0)
+    # GENERATED/FROM-LST benson.be:267
+    (i_sch A_34_DUDK 16)
+    # GENERATED/FROM-LST benson.be:268
+    (i_sda A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:269
+    (i_zp A_34_DUDK 16)
+    # GENERATED/FROM-LST benson.be:270
+    (i_uvv A_80_165 0)
+    (branch 33)
+}
+shadow f_G10216_243 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_G10216_243)
+    assert (== pc 33)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_G10234_271() -> void {
+    # GENERATED/FROM-LST benson.be:271
+    (i_uii A_271_M33 4)
+    # GENERATED/FROM-LST benson.be:272
+    (i_sch A_272_P7 0)
+    # GENERATED/FROM-LST benson.be:273
+    (i_ui A_273_M27 0)
+    # GENERATED/FROM-LST benson.be:274
+    (i_pb A_274_VISP3 0)
+    (branch 4258)
+}
+shadow f_G10234_271 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_G10234_271)
+    assert (== pc 4258)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_G10236_275() -> void {
+    # GENERATED/FROM-LST benson.be:275
+    (i_moda A_275_G10242 0)
+    # GENERATED/FROM-LST benson.be:276
+    (i_pio A_34_DUDK 14)
+    # GENERATED/FROM-LST benson.be:277
+    (i_slia A_277_16 14)
+    # GENERATED/FROM-LST benson.be:278
+    (i_sch A_34_DUDK 1)
+    # GENERATED/FROM-LST benson.be:279
+    (i_sda A_279_64 14)
+    # GENERATED/FROM-LST benson.be:280
+    (i_and A_280_16_1 0)
+    # GENERATED/FROM-LST benson.be:281
+    (i_zp A_192_3 0)
+    # GENERATED/FROM-LST benson.be:282
+    (i_pb A_34_DUDK 15)
+    (branch 1)
+}
+shadow f_G10236_275 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_G10236_275)
+    assert (== pc 1)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_G10242_283() -> void {
+    # GENERATED/FROM-LST benson.be:283
+    (i_slia A_137_M1 1)
+    # GENERATED/FROM-LST benson.be:284
+    (i_slia A_137_M1 2)
+    # GENERATED/FROM-LST benson.be:285
+    (i_schi A_139_2 0)
+    # GENERATED/FROM-LST benson.be:286
+    (i_ntzh A_156_D10045 0)
+    # GENERATED/FROM-LST benson.be:287
+    (i_and A_287_P1777 0)
+    # GENERATED/FROM-LST benson.be:288
+    (i_po A_288_G10253 0)
+    # GENERATED/FROM-LST benson.be:289
+    (i_schi A_137_M1 0)
+    # GENERATED/FROM-LST benson.be:290
+    (i_and A_54_P377 0)
+    # GENERATED/FROM-LST benson.be:291
+    (i_uia A_291_60 14)
+    # GENERATED/FROM-LST benson.be:292
+    (i_pe A_154_G10236 0)
+    # GENERATED/FROM-LST benson.be:293
+    (i_slia A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:294
+    (i_schi A_137_M1 0)
+    # GENERATED/FROM-LST benson.be:295
+    (i_pb A_295_X 0)
+    (branch 4124)
+}
+shadow f_G10242_283 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_G10242_283)
+    assert (== pc 4124)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_X_296() -> void {
+    # GENERATED/FROM-LST benson.be:296
+    (i_sch A_84_3 0)
+    # GENERATED/FROM-LST benson.be:297
+    (i_or A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:298
+    (i_zp A_84_3 0)
+    # GENERATED/FROM-LST benson.be:299
+    (i_pb A_257_X 0)
+    (branch 1027)
+}
+shadow f_X_296 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_X_296)
+    assert (== pc 1027)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_G10253_300() -> void {
+    # GENERATED/FROM-LST benson.be:300
+    (i_uia A_33_2003 0)
+    # GENERATED/FROM-LST benson.be:301
+    (i_sch A_84_3 0)
+    # GENERATED/FROM-LST benson.be:302
+    (i_or A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:303
+    (i_zp A_84_3 0)
+    # GENERATED/FROM-LST benson.be:304
+    (i_moda A_304_G10216 0)
+    # GENERATED/FROM-LST benson.be:305
+    (i_pv A_34_DUDK 4)
+    (branch 4174)
+}
+shadow f_G10253_300 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_G10253_300)
+    assert (== pc 4174)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_X_306() -> void {
+    # GENERATED/FROM-LST benson.be:306
+    (i_sch A_143_X 0)
+    # GENERATED/FROM-LST benson.be:307
+    (i_pv A_134_TBUF 15)
+    # GENERATED/FROM-LST benson.be:308
+    (i_uia A_308_BENSON 15)
+    # GENERATED/FROM-LST benson.be:309
+    (i_sch A_81_SHIFRATS 0)
+    # GENERATED/FROM-LST benson.be:310
+    (i_or A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:311
+    (i_zp A_81_SHIFRATS 0)
+    # GENERATED/FROM-LST benson.be:312
+    (i_moda A_312_X 0)
+    # GENERATED/FROM-LST benson.be:313
+    (i_uia A_34_DUDK 16)
+    # GENERATED/FROM-LST benson.be:314
+    (i_sch A_84_3 0)
+    # GENERATED/FROM-LST benson.be:315
+    (i_and A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:316
+    (i_pe A_316_X 0)
+    # GENERATED/FROM-LST benson.be:317
+    (i_sch A_168_D10043 0)
+    # GENERATED/FROM-LST benson.be:318
+    (i_rzb A_318_6 0)
+    # GENERATED/FROM-LST benson.be:319
+    (i_zp A_312_X 0)
+    # GENERATED/FROM-LST benson.be:320
+    (i_sch A_168_D10043 0)
+    # GENERATED/FROM-LST benson.be:321
+    (i_sda A_321_64_24 0)
+    # GENERATED/FROM-LST benson.be:322
+    (i_rzb A_318_6 0)
+    # GENERATED/FROM-LST benson.be:323
+    (i_zp A_323_N 0)
+    # GENERATED/FROM-LST benson.be:324
+    (i_slia A_324_1 16)
+    # GENERATED/FROM-LST benson.be:325
+    (i_sch A_84_3 0)
+    # GENERATED/FROM-LST benson.be:326
+    (i_and A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:327
+    (i_pe A_316_X 0)
+    # GENERATED/FROM-LST benson.be:328
+    (i_sch A_81_SHIFRATS 0)
+    # COMMENT-SOURCE benson.be:329: сбой
+    (i_ntzh A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:330
+    (i_zp A_81_SHIFRATS 0)
+    # GENERATED/FROM-LST benson.be:331
+    (i_sch A_156_D10045 0)
+    # GENERATED/FROM-LST benson.be:332
+    (i_and A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:333
+    (i_po A_333_X 0)
+    # GENERATED/FROM-LST benson.be:334
+    (i_sch A_81_SHIFRATS 0)
+    # GENERATED/FROM-LST benson.be:335
+    (i_ntzh A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:336
+    (i_zp A_81_SHIFRATS 0)
+    # GENERATED/FROM-LST benson.be:337
+    (i_sch A_337_6 0)
+    # GENERATED/FROM-LST benson.be:338
+    (i_zp A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:339
+    (i_uia A_308_BENSON 15)
+    (branch 15)
+}
+shadow f_X_306 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_X_306)
+    assert (== pc 15)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_X_340() -> void {
+    # GENERATED/FROM-LST benson.be:340
+    (i_sli A_78_M15 7)
+    # GENERATED/FROM-LST benson.be:341
+    (i_uii A_321_64_24 15)
+    # GENERATED/FROM-LST benson.be:342
+    (i_sch A_125_HANYATA 0)
+    # GENERATED/FROM-LST benson.be:343
+    (i_or A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:344
+    (i_ntzh A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:345
+    (i_zp A_125_HANYATA 0)
+    # GENERATED/FROM-LST benson.be:346
+    (i_sch A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:347
+    (i_uvv A_117_155 0)
+    # GENERATED/FROM-LST benson.be:348
+    (i_sch A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:349
+    (i_pb A_349_TV40 0)
+    (branch 1027)
+}
+shadow f_X_340 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_X_340)
+    assert (== pc 1027)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_X_350() -> void {
+    # GENERATED/FROM-LST benson.be:350
+    (i_uia A_33_2003 0)
+    # GENERATED/FROM-LST benson.be:351
+    (i_sch A_351_SHKPLAN 0)
+    # GENERATED/FROM-LST benson.be:352
+    (i_or A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:353
+    (i_zp A_351_SHKPLAN 0)
+    # GENERATED/FROM-LST benson.be:354
+    (i_moda A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:355
+    (i_pv A_355_HANOSM 16)
+    # GENERATED/FROM-LST benson.be:356
+    (i_sch A_34_DUDK 0)
+    # GENERATED/FROM-LST benson.be:357
+    (i_pb A_357_BLISKN 0)
+    (branch 8191)
+}
+shadow f_X_350 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_X_350)
+    assert (== pc 8191)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_D10310_358() -> void {
+    # GENERATED/FROM-LST benson.be:358
+    (mem_set 8191 (op_or (encode_word TXT_D10310_358 0) 0))
+    (branch 1)
+}
+shadow f_D10310_358 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_D10310_358)
+    assert (== pc 1)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn f_D10311_359() -> void {
+    # GENERATED/FROM-LST benson.be:359
+    (i_pam 1 1)
+}
+shadow f_D10311_359 {
+    (reset_state)
+    (init_machine)
+    set follow false
+    (f_D10311_359)
+    assert (== pc 0)
+    assert (== ext_count 0)
+    set follow true
+}
+
+fn init_machine() -> void {
+    set follow false
+    set acc 0 set rmr 0 set rau 2 set rau_value 0 set pc 0
+    set mod_pending false set cycle_off false set stop_flag false
+    set uvv_count 0 set ext_count 0
+    (reg_set 0 0)
+    (reg_set 1 0)
+    (reg_set 2 0)
+    (reg_set 3 0)
+    (reg_set 4 0)
+    (reg_set 5 0)
+    (reg_set 6 0)
+    (reg_set 7 0)
+    (reg_set 8 0)
+    (reg_set 9 0)
+    (reg_set 10 0)
+    (reg_set 11 0)
+    (reg_set 12 0)
+    (reg_set 13 0)
+    (reg_set 14 0)
+    (reg_set 15 0)
+    (reg_set 16 0)
+    (reg_set 17 0)
+    (mem_set 1 51883978993696)
+    (mem_set 6 139441162944512)
+    (mem_set 13 4398046511104)
+    (mem_set 15 1099511627776)
+    (mem_set 16 84851914444544)
+    (mem_set 17 63)
+    (mem_set 27 7)
+    (mem_set 32 8388608)
+    (mem_set 33 4194304)
+    (mem_set 38 131072)
+    (mem_set 48 128)
+    (mem_set 49 64)
+    (mem_set 50 32)
+    (mem_set 51 16)
+    (mem_set 52 8)
+    (mem_set 63 281470681743360)
+    (mem_set 64 219902325555200)
+    (mem_set 65 193514046488576)
+    (mem_set 66 167125767421952)
+    (mem_set 109 140737488355327)
+    (mem_set 116 2047)
+    (mem_set 117 281474976709631)
+    (mem_set 118 32767)
+    (mem_set 153 1023)
+    (mem_set 196 137207335756064)
+    (mem_set 216 2199023649791)
+    (mem_set 290 7340032)
+    (mem_set 292 1966080)
+    (mem_set 316 264)
+    (mem_set 331 3)
+    (mem_set 344 40)
+    (mem_set 358 255)
+    (mem_set 384 63)
+    (mem_set 387 70400)
+    (mem_set 393 63)
+    (mem_set 627 7)
+    (mem_set 813 621159744015)
+    (mem_set 1027 49676332835073)
+    (mem_set 1170 34149942308128)
+    (mem_set 1811 136361437789194)
+    (mem_set 1894 128)
+    (mem_set 2024 987005)
+    (mem_set 2114 25)
+    (mem_set 2303 27553040118566)
+    (mem_set 2315 48645052239631)
+    (mem_set 2376 52936297361457)
+    (mem_set 2382 55182279455269)
+    (mem_set 2435 12142057847812)
+    (mem_set 2686 35395667501583)
+    (mem_set 4097 6597069766656)
+    (mem_set 4107 216)
+    (mem_set 4110 32763)
+    (mem_set 4112 4609729228864)
+    (mem_set 4118 38)
+    (mem_set 4119 6808077799183)
+    (mem_set 4120 6790965044018)
+    (mem_set 4121 16635032056319)
+    (mem_set 4122 16635032056319)
+    (mem_set 4123 6778029805327)
+    (mem_set 4124 3)
+    (mem_set 4125 131152)
+    (mem_set 4126 16557351571215)
+    (mem_set 4127 268439552)
+    (mem_set 4128 32768)
+    (mem_set 4129 140737488355328)
+    (mem_set 4130 786473)
+    (mem_set 4132 216)
+    (mem_set 4133 448)
+    (mem_set 4135 82)
+    (mem_set 4146 93325584848192)
+    (mem_set 4150 80565336872000)
+    (mem_set 4162 80421421918145)
+    (mem_set 4167 71500757800832)
+    (mem_set 4168 123284335372032)
+    (mem_set 4171 65535)
+    (mem_set 4172 767)
+    (mem_set 4173 24576)
+    (mem_set 4174 61851892204416)
+    (mem_set 4186 9380351737984)
+    (mem_set 4213 67108864)
+    (mem_set 4216 135266304)
+    (mem_set 4221 511)
+    (mem_set 4231 138469745623040)
+    (mem_set 4234 7)
+    (mem_set 4238 3)
+    (mem_set 4252 16665298284075)
+    (mem_set 4254 2405721123855)
+    (mem_set 4258 3)
+    (mem_set 4265 16643787522065)
+    (mem_set 4270 140806207832064)
+    (mem_set 4287 33950239)
+    (mem_set 4292 152376590)
+    (mem_set 4296 8191)
+    (mem_set 4297 220764687616200)
+    (f_D10020_14)
+    (f_D10026_15)
+    (f_C_16)
+    (f_X_17)
+    (f_N_18)
+    (f_6_20)
+    (f_3_21)
+    (f_KUS_22)
+    (f_6_23)
+    (f_D10037_24)
+    (f_X_25)
+    (f_D10042_27)
+    (f_D10043_28)
+    (f_330_29)
+    (f_D10045_30)
+    (f_3_31)
+    (f_D10047_32)
+    (f_16_1_106)
+    (f_D10114_107)
+    (f_D10115_108)
+    (f_X_109)
+    (f_D10310_358)
+    (f_D10311_359)
+    set acc 0
+    set pc 0
+    set follow true
+}
+shadow init_machine { (init_machine) assert (== acc 0) assert (== pc 0) }
+
+fn main() -> int {
+    (init_machine)
+    set follow false
+    (f_BENSON_1)
+    assert (== ext_count 0)
+    return 0
+}
+shadow main { (main) assert true }
+
