@@ -247,3 +247,18 @@ DOC-ZERO 6) не имеют word source в re-dispak; для них нужны �
   `All BESM-6 tests passed.`, `PASS=9 FAIL=0`, `DKS GATE PASS`.
 Отчёты: `tests/results/{c-source-bemsh,c-zone-deck,c-final}/REPORT.md`.
 BLOCKED остаётся только PERSO-загрузка `*to perso:` — она больше не используется.
+
+## 15. Итоговый реестр модулей и полный диск 2653
+
+`build/full_nano_disk/MODULE_LEDGER.tsv`: 138 модулей → 126 `PROVED-IN-IMAGE`,
+12 `BLOCKED` с точными причинами `path:line`:
+`io`, `kch`, `khlam`, `kz`, `nerot`, `nrot`, `pibesm`, `plbesm`, `prik2`,
+`prik3` (co-resident зоны / нет `зонгп` / нет word rule), `sbor80`
+(нет документального word rule, 120/1024), `sostav` (нет `зонгп`, пустой эталон).
+Отчёты: `tests/results/module-close-r{1,2,3}/REPORT.md`.
+
+Финальный образ `build/c_final_image/2653` SHA `49ff7d6c…c6b21`: 349 PROVED
+window, 365 логических зон, 650 GATE-ONLY; C-модуль зоны 0520 149/149.
+Один simh `--final --tier fast --tier os`: harness exit 0, все четыре маркера
+PASS, канонические файлы неизменны. VERDICT **PASS**; по 12 BLOCKED PASS
+не заявляется. Отчёт `tests/results/full-nano-disk/REPORT.md`.

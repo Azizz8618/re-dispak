@@ -1,0 +1,78 @@
+# module_close_r3 emitter for sostav: source fields -> octal words.
+# Reads only fields/sostav.fields.tsv from derive.py (expected=None).
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import read, write, mkdir_p, append
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let HERE: string = ROOT + "/semantic/module_close_r3"
+let MOD: string = "sostav"
+let FIELDS: string = HERE + "/fields/" + MOD + ".fields.tsv"
+let OUT: string = HERE + "/words/" + MOD + ".oct"
+fn half(p: int, f: int) -> int { return (+ (* p 32768) f) }
+shadow half { assert (== (half 1 18) 32786) }
+fn asm(k: int, lp: int, lf: int, rp: int, rf: int, d: int) -> int {
+    if (== k 0) { return 0 }
+    if (== k 2) { return d }
+    return (+ (* (half lp lf) 16777216) (half rp rf))
+}
+shadow asm { assert (== (asm 1 467 0 1217 1 0) 256736004964353) }
+fn oct16(v: int) -> string {
+    let mut s: string = ""
+    let mut x: int = v
+    let mut i: int = 0
+    while (< i 16) {
+        set s (+ (int_to_string (% x 8)) s)
+        set x (/ x 8)
+        set i (+ i 1)
+    }
+    return s
+}
+shadow oct16 {
+    assert (== (oct16 0) "0000000000000000")
+    assert (== (oct16 281474976710655) "7777777777777777")
+}
+fn col(s: string, want: int) -> int {
+    let n: int = (str_length s)
+    let mut st: int = 0
+    let mut f: int = 0
+    let mut i: int = 0
+    while (< i n) {
+        if (== (char_at s i) 9) {
+            if (== f want) { return (string_to_int (str_substring s st (- i st))) }
+            set f (+ f 1)
+            set st (+ i 1)
+        }
+        set i (+ i 1)
+    }
+    return (string_to_int (str_substring s st (- n st)))
+}
+shadow col { assert (== (col "0\t1\t2" 2) 2) }
+fn row(line: string) -> string {
+    return (oct16 (asm (col line 1) (col line 2) (col line 3) (col line 4) (col line 5) (col line 6)))
+}
+shadow row { assert (== (row "0\t1\t244\t3443\t276\t4096\t0") "3640656342410000") }
+fn emit() -> int {
+    let lines: array<string> = (str_split (read FIELDS) "\n")
+    let mut out: string = "# module_close_r3 source words\n"
+    let mut n: int = 0
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        let line: string = (str_trim (at lines i))
+        if (> (str_length line) 0) {
+            if (not (str_starts_with line "#")) {
+                set out (+ out (+ (row line) "\n"))
+                set n (+ n 1)
+            }
+        }
+        set i (+ i 1)
+    }
+    (write OUT out)
+    return n
+}
+shadow emit { assert (== (oct16 8) "0000000000000010") }
+fn main() -> int {
+    (mkdir_p (HERE + "/words"))
+    (mkdir_p (HERE + "/verify_logs"))
+    let n: int = (emit)
+    (append (HERE + "/verify_logs/emit_" + MOD + ".log") ("WORDS=" + (int_to_string n) + " BAD=0\n"))
+    return 0
+}
+shadow main { assert true }

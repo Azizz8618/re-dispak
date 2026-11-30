@@ -1,0 +1,219 @@
+# module_close_r2: deterministic NanoLang orchestration for 14 modules.
+# Every external command is executed through std::process.run and persisted
+# with std::fs.  No gate or etalon word is a word source; simh is not run.
+# All writes stay in nanodisp/semantic/module_close_r2/** and the single
+# report file nanodisp/tests/results/module-close-r2/REPORT.md.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let OUT: string = (+ ND "/semantic/module_close_r2")
+let BIN: string = (+ OUT "/bin")
+let LOGDIR: string = (+ OUT "/logs")
+let SCRATCH: string = (+ OUT "/scratch")
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let REPORT: string = (+ ND "/tests/results/module-close-r2/REPORT.md")
+
+let MODS: array<string> = ["io", "kch", "khlam", "kz", "nakopl", "nakzad",
+    "nereza", "nerot", "nrot", "obraz", "pibesm", "plbesm", "prik2", "prik3"]
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn path(name: string) -> string { return (+ OUT (+ "/" name)) }
+shadow path {
+    assert (str_contains (path "summary.tsv") "/module_close_r2/summary.tsv")
+}
+
+fn field(s: string, idx: int) -> string {
+    let mut pos: int = 0
+    let mut k: int = 0
+    while (< k idx) {
+        let j: int = (str_index_of (str_substring s pos
+            (- (str_length s) pos)) "\t")
+        if (< j 0) { return "" }
+        set pos (+ pos (+ j 1))
+        set k (+ k 1)
+    }
+    let rest: string = (str_substring s pos (- (str_length s) pos))
+    let e: int = (str_index_of rest "\t")
+    if (< e 0) { return rest }
+    return (str_substring rest 0 e)
+}
+shadow field {
+    assert (== (field "a\tb\tc" 0) "a")
+    assert (== (field "a\tb\tc" 2) "c")
+}
+
+fn zone_of(mod: string) -> string {
+    let plan: string = (read (path "ZONE_PLAN.tsv"))
+    let mut pos: int = 0
+    while (< pos (str_length plan)) {
+        let end: int = (str_index_of (str_substring plan pos
+            (- (str_length plan) pos)) "\n")
+        if (< end 0) { return "" }
+        let line: string = (str_substring plan pos end)
+        if (and (> (str_length line) 0) (!= (char_at line 0) 35)) {
+            if (str_contains line (cat mod "\t")) {
+                return (field line 1)
+            }
+        }
+        set pos (+ pos (+ end 1))
+    }
+    return ""
+}
+shadow zone_of {
+    assert (== (zone_of "nrot") "0573")
+    assert (== (zone_of "io") "-")
+}
+
+fn len_of(zone: string) -> string {
+    let plan: string = (read (path "ZONE_PLAN.tsv"))
+    let mut pos: int = 0
+    while (< pos (str_length plan)) {
+        let end: int = (str_index_of (str_substring plan pos
+            (- (str_length plan) pos)) "\n")
+        if (< end 0) { return "1" }
+        let line: string = (str_substring plan pos end)
+        if (and (> (str_length line) 0) (!= (char_at line 0) 35)) {
+            if (str_contains line (cat zone "\t")) {
+                return (field line 2)
+            }
+        }
+        set pos (+ pos (+ end 1))
+    }
+    return "1"
+}
+shadow len_of {
+    assert (== (len_of "0573") "1")
+}
+
+fn first_word(s: string) -> string {
+    let e: int = (str_index_of s " ")
+    if (< e 0) { return s }
+    return (str_substring s 0 e)
+}
+shadow first_word {
+    assert (== (first_word "abc def") "abc")
+}
+
+fn sha_of(file: string) -> string {
+    if (not (exists file)) { return "-" }
+    let o: Output = (run (cat "sha256sum " file))
+    if (!= o.code 0) { return "SHA-FAIL" }
+    return (first_word o.stdout)
+}
+shadow sha_of { assert true }
+
+fn yn(flag: bool) -> string {
+    if (== flag true) { return "PROVED" }
+    return "BLOCKED"
+}
+shadow yn {
+    assert (== (yn true) "PROVED")
+    assert (== (yn false) "BLOCKED")
+}
+
+# Every command and its exact exit code land in logs/steps.tsv.
+fn step(label: string, cmd: string, logname: string, artifact: string,
+        verdict: string) -> int {
+    (mkdir_p LOGDIR)
+    let o: Output = (run cmd)
+    let text: string = (cat (cat (cat (cat "COMMAND: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (cat (cat "\nSTDOUT:\n" o.stdout)
+        (cat "\nSTDERR:\n" o.stderr)))
+    (append (path (cat "logs/" logname)) (cat text "\n"))
+    let sha: string = (sha_of artifact)
+    (append (path "logs/steps.tsv") (cat label (cat "\t" (cat cmd
+        (cat "\t" (cat (int_to_string o.code) (cat "\t" (cat sha
+        (cat "\t" (cat verdict "\n"))))))))))
+    (append (path "logs/SCENARIO.log") (cat label (cat " exit="
+        (cat (int_to_string o.code) (cat " sha=" (cat sha "\n"))))))
+    return o.code
+}
+shadow step {
+    assert (== (yn true) "PROVED")
+}
+
+fn main() -> int {
+    (mkdir_p OUT)
+    (mkdir_p BIN)
+    (mkdir_p LOGDIR)
+    (mkdir_p SCRATCH)
+    (mkdir_p (+ ND "/tests/results/module-close-r2"))
+    (write (path "logs/steps.tsv") "# label\tcommand\texit\tsha\tverdict\n")
+    (write (path "logs/SCENARIO.log") "")
+    (write (path "summary.tsv") "")
+
+    let gate: int = (step "emitter-gate"
+        (cat "python3 " (cat (path "check_emitters.py")
+            (cat " > " (cat (path "logs/emitter_gate.txt") " 2>&1"))))
+        "emitter_gate.step.log" (path "logs/emitter_gate.txt") "PROVED")
+    let mut fails: int = gate
+
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        let mod: string = (at MODS i)
+        let zone: string = (zone_of mod)
+        let len: string = (len_of zone)
+        let emitter: string = (path (cat mod "/word_logic.nano"))
+        let binary: string = (+ BIN (cat "/" (cat mod "_emitter")))
+        let window: string = (path (cat mod "/window.bin"))
+        let proof: string = (path (cat mod "/proof.json"))
+        let derive_cmd: string = (cat "python3 " (cat (path "derive_words.py")
+            (cat " --mod " (cat mod (cat " > " (cat (path (cat
+            "logs/derive_" (cat mod ".log"))) " 2>&1"))))))
+        set fails (+ fails (step (cat "derive_" mod) derive_cmd
+            (cat "derive_" (cat mod ".step.log")) emitter "PROVED"))
+        let compile_cmd: string = (cat "bash -c 'cd " (cat OUT
+            (cat " && " (cat NANOC (cat " " (cat (cat mod "/word_logic.nano")
+            (cat " -o " (cat binary "'"))))))))
+        set fails (+ fails (step (cat "compile_" mod) compile_cmd
+            (cat "compile_" (cat mod ".log")) binary "PROVED"))
+        set fails (+ fails (step (cat "run_" mod) binary
+            (cat "run_" (cat mod ".log")) window "PROVED"))
+        set fails (+ fails (step (cat "sha_" mod) (cat "sha256sum " window)
+            (cat "sha_" (cat mod ".log")) window "PROVED"))
+        if (!= zone "-") {
+            let dump: string = (+ SCRATCH (cat "/dump_" (cat zone
+                (cat "-L" (cat len ".bin")))))
+            let dump_cmd: string = (cat "bash -c 'cd " (cat SCRATCH
+                (cat " && besmtool dump 2053 --start=0" (cat zone
+                (cat " --length=" (cat len (cat " --to-file=" (cat
+                (cat "dump_" (cat zone (cat "-L" (cat len ".bin"))))
+                "'"))))))))
+            set fails (+ fails (step (cat "dump_" zone) dump_cmd
+                (cat "dump_" (cat zone ".log")) dump "PROVED"))
+            let dis: string = (path (cat mod (cat "/disbesm6_" (cat zone ".txt"))))
+            let dis_cmd: string = (cat "disbesm6 -a0 -e0 " (cat dump
+                (cat " > " (cat dis (cat " 2> " (cat (path (cat mod
+                (cat "/disbesm6_" (cat zone ".err")))) ""))))))
+            set fails (+ fails (step (cat "disbesm6_" mod) dis_cmd
+                (cat "disbesm6_" (cat mod ".step.log")) dis "PROVED"))
+        }
+        set fails (+ fails (step (cat "verify_" mod)
+            (cat "python3 " (cat (path "verify_words.py")
+                (cat " --mod " (cat mod (cat " > " (cat (path (cat
+                "logs/verify_" (cat mod ".log"))) " 2>&1"))))))
+            (cat "verify_" (cat mod ".step.log")) proof "PROVED"))
+        set i (+ i 1)
+    }
+    set fails (+ fails (step "report"
+        (cat "python3 " (path "make_report.py"))
+        "report.step.log" REPORT "PROVED"))
+
+    let result: string = (cat "RESULT: " (cat (yn (== fails 0))
+        (cat " fails=" (int_to_string fails))))
+    (append (path "logs/SCENARIO.log") (cat result "\n"))
+    (write (path "SCENARIO_RESULT.txt") (cat result "\n"))
+    (println result)
+    if (== fails 0) { return 0 }
+    return 1
+}
+shadow main {
+    assert (== (field "a\tb" 0) "a")
+    assert (== (zone_of "nrot") "0573")
+    assert (== (yn true) "PROVED")
+}

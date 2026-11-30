@@ -1,0 +1,102 @@
+# R3 module-close scenario: source-only derivation, NanoLang emission,
+# read-only besmtool/disbesm6 oracle proof. simh is never invoked.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, write, mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let SEM: string = ROOT + "/semantic/module_close_r3"
+let TMP: string = "/tmp/.private/azizz/opencode/module-close-r3-gate/bin"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let MODS: array<string> = ["sbor80", "sostav"]
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat { assert (== (cat "a" "b") "ab") }
+
+fn join(a: string, b: string) -> string { return (cat (cat a " ") b) }
+shadow join { assert (== (join "EXIT" "0") "EXIT 0") }
+
+fn step(command: string, name: string, log: string) -> int {
+    let r: Output = (run command)
+    let text: string = (join (join "EXIT" (int_to_string r.code)) r.stdout)
+    (write log text)
+    (println (join name (join "EXIT" (int_to_string r.code))))
+    return r.code
+}
+shadow step {
+    let c: int = (step "true" "shadow_step" "/tmp/.private/azizz/opencode/module-close-r3-gate/shadow_step.log")
+    assert (== c 0)
+}
+
+fn check_inputs() -> int {
+    let files: array<string> = [
+        "/home/azizz/Yandex.Disk/re-dispak/rvs.src",
+        "/home/azizz/Yandex.Disk/re-dispak/modloc.txt",
+        "/home/azizz/Yandex.Disk/re-dispak/rukava.be",
+        "/home/azizz/Yandex.Disk/re-dispak/sbor80.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/sostav.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tools/gen_semantic_emitter.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/module_close_r3/LEDGER.tsv",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/module_close_r3/SOURCES.md",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/module_close_r3/derive.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/module_close_r3/verify.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/module_close_r3/emit_sbor80.nano",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/module_close_r3/emit_sostav.nano",
+        "/home/azizz/Yandex.Disk/re-dispak/2053",
+        "/usr/local/bin/besmtool",
+        "/usr/local/bin/disbesm6"
+    ]
+    let mut i: int = 0
+    while (< i (array_length files)) {
+        if (not (exists (at files i))) {
+            (println (join "INPUT MISSING" (at files i)))
+            return 1
+        }
+        set i (+ i 1)
+    }
+    (println (join "INPUTS OK" (int_to_string (array_length files))))
+    return 0
+}
+shadow check_inputs { assert true }
+
+fn module_steps(mod: string) -> int {
+    let mut bad: int = 0
+    let source: string = (cat SEM (cat "/emit_" (cat mod ".nano")))
+    let binary: string = (cat TMP (cat "/emit_" mod))
+    let ccmd: string = (cat (cat (cat "bash -c 'ulimit -v 2000000; " NANOC)
+                             (cat (cat " " source) (cat " -o " binary))) "'")
+    if (!= (step ccmd (cat mod "_nanoc") (cat SEM (cat "/verify_logs/compile_" (cat mod ".log")))) 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step binary (cat mod "_emit") (cat SEM (cat "/verify_logs/run_" (cat mod ".log")))) 0) {
+        set bad (+ bad 1)
+    }
+    if (not (exists (cat SEM (cat "/words/" (cat mod ".oct"))))) { set bad (+ bad 1) }
+    return bad
+}
+shadow module_steps { assert true }
+
+fn main() -> int {
+    (mkdir_p TMP)
+    let mut bad: int = (check_inputs)
+    let dcmd: string = (cat "python3 " (cat SEM "/derive.py"))
+    if (!= (step dcmd "derive" (cat SEM "/verify_logs/derive.log")) 0) { set bad (+ bad 1) }
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        set bad (+ bad (module_steps (at MODS i)))
+        set i (+ i 1)
+    }
+    let vcmd: string = (cat "python3 " (cat SEM "/verify.py"))
+    if (!= (step vcmd "oracle_verify" (cat SEM "/verify_logs/scenario_verify.log")) 0) { set bad (+ bad 1) }
+    let summary: string = (cat SEM "/SUMMARY.txt")
+    if (not (exists summary)) { set bad (+ bad 1) }
+    else {
+        let text: string = (read summary)
+        if (not (str_contains text "PROVED=12")) { set bad (+ bad 1) }
+        if (not (str_contains text "BLOCKED=2")) { set bad (+ bad 1) }
+        if (not (str_contains text "BAD=0")) { set bad (+ bad 1) }
+        if (not (str_contains text "SIMH=NOT_RUN")) { set bad (+ bad 1) }
+    }
+    (println (join "SCENARIO exit=0 failed_steps" (int_to_string bad)))
+    return bad
+}
+shadow main { assert (== (array_length MODS) 2) }

@@ -235,3 +235,14 @@ PERSO=0), `tests/results/c-final/REPORT.md` (PROOF PASS, один simh `--final`
 с `PASS=9 FAIL=0` и `DKS GATE PASS`). Итоговый SHA образа `49ff7d6c…c6b21`
 совпадает с предыдущим: C-слова байтово равны эталону зоны 0520, изменилась
 provenance источника, а не байты диска.
+
+## 17. Финальный реестр 138 модулей
+
+Итог переноса: 126 из 138 модулей имеют доказанные зоны в загрузочном образе
+2653 (`build/full_nano_disk/MODULE_LEDGER.tsv`). 12 модулей остаются BLOCKED
+с документальными причинами: `io`, `kch`, `khlam`, `kz`, `nerot`, `nrot`,
+`pibesm`, `plbesm`, `prik2`, `prik3`, `sbor80`, `sostav`. Для них нет word source
+в разрешённом источнике; gate-слова не копировались.
+
+Полный диск `49ff7d6c…c6b21` с C-модулем зоны 0520 прошел один simh `--final`
+с `PASS=9 FAIL=0` и `DKS GATE PASS` (`tests/results/full-nano-disk/REPORT.md`).
