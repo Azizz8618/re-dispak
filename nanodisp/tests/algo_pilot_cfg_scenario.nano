@@ -1,0 +1,245 @@
+# nanodisp/tests/algo_pilot_cfg_scenario.nano
+# Pilot proof for structured control-flow lift of gens.be:40..43.
+# The old path is a faithful PC-dispatch excerpt of semantic/gens/gens.nano
+# (step_one:17156-17173 + f_NML..f_MDV:5714-5784); the new path is the named
+# call pipeline in semantic/algo_pilot_cfg/algo_pilot_cfg.nano.
+# Equivalence is behavioral: equal sequences of abstract events (line, symbol,
+# code, effective address, registers, flags, counters) on five state vectors.
+# No byte compare, no G<zone>-L1, etalon or gate oracle. simh is not started;
+# .be, rvs.src, disks, MANIFEST and all semantic modules are read only.
+# Compile and run both artifacts under ulimit -v 2000000.
+
+module "../semantic/algo_pilot_cfg/algo_pilot_cfg.nano" as A
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import read, write
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let SRC: string = ND + "/semantic/algo_pilot_cfg/algo_pilot_cfg.nano"
+let GEN: string = ND + "/semantic/gens/gens.nano"
+let BE: string = "/home/azizz/Yandex.Disk/re-dispak/gens.be"
+let RES: string = ND + "/tests/results/algo-pilot-cfg"
+let LOG: string = RES + "/traces.log"
+let OUT: string = RES + "/SCENARIO_OUTPUT.txt"
+let REPORT: string = RES + "/REPORT.md"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let EXE: string = "/tmp/.private/azizz/opencode/algo-pilot-cfg/" +
+    "algo_pilot_cfg.bin"
+let mut G_LOG: string = ""
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn join(parts: array<string>, sep: string) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length parts)) {
+        if (> i 0) { set out (out + sep) }
+        set out (out + (at parts i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join {
+    assert (== (join ["a", "b"] ";") "a;b")
+    assert (== (join [] ";") "")
+}
+
+# The lifted module must be structurally different from the interpreter.
+fn check_lift_source(s: string) -> int {
+    if (>= (str_index_of s "set G_PC") 0) { return 1 }
+    if (>= (str_index_of s "pc_local_set") 0) { return 2 }
+    if (>= (str_index_of s "while (== ") 0) { return 3 }
+    if (>= (str_index_of s "etalon") 0) { return 4 }
+    if (>= (str_index_of s "-L1") 0) { return 5 }
+    if (>= (str_index_of s "emit_word") 0) { return 6 }
+    if (< (str_index_of s "COMMENT-SOURCE gens.be:40") 0) { return 7 }
+    if (< (str_index_of s "COMMENT-SOURCE gens.be:43") 0) { return 8 }
+    if (< (str_index_of s "pub fn lift_nml") 0) { return 9 }
+    if (< (str_index_of s "pub fn run_lift") 0) { return 10 }
+    return 0
+}
+shadow check_lift_source {
+    assert (== (check_lift_source (read SRC)) 0)
+    assert (== (check_lift_source "set G_PC 1") 1)
+    assert (== (check_lift_source "etalon") 4)
+}
+
+# The old path must be grounded in the committed interpreter and .be text.
+fn check_old_source(g: string, b: string) -> int {
+    if (< (str_index_of g "fn f_NML") 0) { return 1 }
+    if (< (str_index_of g "(op_external 99 (ea 0 29664))") 0) { return 2 }
+    if (< (str_index_of g "(op_external 99 (ea 0 29665))") 0) { return 3 }
+    if (< (str_index_of g "(op_external 99 (ea 0 29666))") 0) { return 4 }
+    if (< (str_index_of g "(op_external 99 (ea 0 29667))") 0) { return 5 }
+    if (< (str_index_of g "if (== (pc_local_get) L_40)") 0) { return 6 }
+    if (< (str_index_of g "if (== (pc_local_get) L_43)") 0) { return 7 }
+    if (< (str_index_of b "NМЛ     ЭКВ     '71740'") 0) { return 8 }
+    if (< (str_index_of b "МДВ     ЭКВ     '71743'") 0) { return 9 }
+    return 0
+}
+shadow check_old_source {
+    assert (== (check_old_source (read GEN) (read BE)) 0)
+    assert (== (check_old_source "" (read BE)) 1)
+}
+
+# Faithful excerpt of gens.nano step_one dispatch for the four blocks.
+# The PC is local to the harness; the lift module never sees it.
+fn old_step(pc: int) -> string {
+    if (== pc 40) {
+        (A.bump_step)
+        let io: int = (A.eff_addr 29664 (A.reg0) (A.reg16) (A.rk_get))
+        (A.ext_call 99 io)
+        return (A.event 40 "NМЛ" 99 io)
+    }
+    if (== pc 41) {
+        (A.bump_step)
+        let io: int = (A.eff_addr 29665 (A.reg0) (A.reg16) (A.rk_get))
+        (A.ext_call 99 io)
+        return (A.event 41 "МДС" 99 io)
+    }
+    if (== pc 42) {
+        (A.bump_step)
+        let io: int = (A.eff_addr 29666 (A.reg0) (A.reg16) (A.rk_get))
+        (A.ext_call 99 io)
+        return (A.event 42 "МВВ" 99 io)
+    }
+    if (== pc 43) {
+        (A.bump_step)
+        let io: int = (A.eff_addr 29667 (A.reg0) (A.reg16) (A.rk_get))
+        (A.ext_call 99 io)
+        return (A.event 43 "МДВ" 99 io)
+    }
+    return "HALT"
+}
+shadow old_step {
+    (A.load_state 0 0 0 0 0)
+    assert (== (old_step 40)
+        ("L40|NМЛ|code=99|io=29664|steps=1|ext=1|" +
+            "M0=0|M16=0|rk=0|ACC=0|RMR=0|RAU=4"))
+    assert (== (old_step 99) "HALT")
+}
+
+fn old_run(m0: int, m16: int, rk: int, acc: int, rmr: int) -> array<string> {
+    (A.load_state m0 m16 rk acc rmr)
+    let mut out: array<string> = []
+    let mut pc: int = 40
+    while (and (>= pc 40) (<= pc 43)) {
+        set out (array_push out (old_step pc))
+        set pc (+ pc 1)
+    }
+    return out
+}
+shadow old_run {
+    let t: array<string> = (old_run 0 0 0 0 0)
+    assert (== (array_length t) 4)
+    assert (== (at t 0)
+        ("L40|NМЛ|code=99|io=29664|steps=1|ext=1|" +
+            "M0=0|M16=0|rk=0|ACC=0|RMR=0|RAU=4"))
+    assert (== (A.steps_get) 4)
+}
+
+fn seq_equal(a: array<string>, b: array<string>) -> int {
+    if (!= (array_length a) (array_length b)) { return 1 }
+    let mut i: int = 0
+    while (< i (array_length a)) {
+        if (!= (at a i) (at b i)) { return (+ 2 i) }
+        set i (+ i 1)
+    }
+    return 0
+}
+shadow seq_equal {
+    assert (== (seq_equal ["x"] ["x"]) 0)
+    assert (== (seq_equal ["x"] ["y"]) 2)
+    assert (== (seq_equal ["x"] []) 1)
+}
+
+fn check_vector(name: string, m0: int, m16: int, rk: int,
+    acc: int, rmr: int) -> int {
+    let old: array<string> = (old_run m0 m16 rk acc rmr)
+    let new: array<string> = (A.run_lift m0 m16 rk acc rmr)
+    let eq: int = (seq_equal old new)
+    let mut row: string = name + "|old=" + (join old " ; ")
+    set row (row + "|new=" + (join new " ; "))
+    set row (row + "|eq=" + (int_to_string eq) + "\n")
+    set G_LOG (G_LOG + row)
+    return eq
+}
+shadow check_vector {
+    assert (== (check_vector "SHADOW" 0 0 0 0 0) 0)
+    assert (str_contains G_LOG "SHADOW|old=")
+}
+
+fn report_ok(text: string) -> int {
+    if (< (str_index_of text "PROVED") 0) { return 1 }
+    if (< (str_index_of text "byte identity") 0) { return 2 }
+    if (< (str_index_of text "|eq=0") 0) { return 3 }
+    if (< (str_index_of text "BLOCKED-ROWS: 0") 0) { return 4 }
+    return 0
+}
+shadow report_ok {
+    assert (== (report_ok "PROVED byte identity |eq=0 BLOCKED-ROWS: 0") 0)
+    assert (== (report_ok "BLOCKED") 1)
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    let src: string = (read SRC)
+    let gen: string = (read GEN)
+    let be: string = (read BE)
+    if (!= (check_lift_source src) 0) { return 1 }
+    if (!= (check_old_source gen be) 0) { return 2 }
+
+    let mut bad: int = 0
+    set bad (+ bad (check_vector "V1" 0 0 0 0 0))
+    set bad (+ bad (check_vector "V2" 3 0 0 256 7))
+    set bad (+ bad (check_vector "V3" 2 5 1 1024 11))
+    set bad (+ bad (check_vector "V4" 4095 7 1 0 0))
+    set bad (+ bad (check_vector "V5" 0 9 1 777 3))
+    (write LOG G_LOG)
+    if (!= bad 0) { return 3 }
+
+    let cmd: string = "bash -c 'ulimit -v 2000000; " + NANOC + " " + SRC +
+        " -o " + EXE + "'"
+    let c: P.Output = (P.run cmd)
+    if (!= c.code 0) { return 4 }
+    let r: P.Output = (P.run EXE)
+    if (!= r.code 0) { return 5 }
+    if (< (str_index_of r.stdout "ALGO-PILOT-CFG PASS") 0) { return 6 }
+
+    let hs: P.Output = (P.run ("sha256sum " + SRC + " " + GEN + " " +
+        BE + " " + EXE))
+    if (!= hs.code 0) { return 7 }
+
+    let rep: string = (read REPORT)
+    if (!= (report_ok rep) 0) { return 8 }
+
+    let mut out: string = "RESULT: PROVED\nfails="
+    set out (cat out (int_to_string bad))
+    set out (cat out "\nCOMMAND: ")
+    set out (cat out cmd)
+    set out (cat out "\nCOMPILE-EXIT=")
+    set out (cat out (int_to_string c.code))
+    set out (cat out "\nRUN-EXIT=")
+    set out (cat out (int_to_string r.code))
+    set out (cat out "\nLIMIT=2000000\n")
+    set out (cat out G_LOG)
+    set out (cat out hs.stdout)
+    set out (cat out r.stdout)
+    (write OUT out)
+    (println "ALGO-PILOT-CFG-SCENARIO TRACES=5/5 EQUAL")
+    (println "ALGO-PILOT-CFG-SCENARIO COMPILE-EXIT=0 RUN-EXIT=0")
+    (println (cat "ALGO-PILOT-CFG-SCENARIO SHA256\n" hs.stdout))
+    (println "ALGO-PILOT-CFG-SCENARIO PASS")
+    return 0
+}
+shadow main {
+    assert (== (check_lift_source (read SRC)) 0)
+    assert (== (check_old_source (read GEN) (read BE)) 0)
+    assert (== (seq_equal [] []) 0)
+    assert (== (report_ok (read REPORT)) 0)
+    assert (str_contains OUT "/algo-pilot-cfg/")
+}

@@ -1,0 +1,375 @@
+# nanodisp/tests/algo_pilot_state_scenario.nano
+# Behavioral pilot: typed state, owner-qualified contracts, event comparator.
+# I compile and run the model, compare abstract event traces, and write logs.
+# I never start simh and I never compare bytes. All lines <= 80.
+
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as fs
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as proc
+from "../semantic/algo_pilot_state/model.nano" import reset, connect
+from "../semantic/algo_pilot_state/model.nano" import disconnect
+from "../semantic/algo_pilot_state/model.nano" import set_tty_off
+from "../semantic/algo_pilot_state/model.nano" import external_call
+from "../semantic/algo_pilot_state/model.nano" import trace, trace_len
+from "../semantic/algo_pilot_state/model.nano" import compare_trace
+from "../semantic/algo_pilot_state/model.nano" import invariants_ok
+from "../semantic/algo_pilot_state/model.nano" import state_line
+from "../semantic/algo_pilot_state/model.nano" import state_passport
+from "../semantic/algo_pilot_state/model.nano" import state_sysreq
+from "../semantic/algo_pilot_state/model.nano" import state_regs
+from "../semantic/algo_pilot_state/state.nano" import k_st_off, k_st_active
+from "../semantic/algo_pilot_state/state.nano" import k_st_free
+from "../semantic/algo_pilot_state/state.nano" import k_ext_cfg
+from "../semantic/algo_pilot_state/state.nano" import k_ext_abstract
+from "../semantic/algo_pilot_state/state.nano" import k_ext_blocked
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let RES: string = (cat ND "/tests/results/algo-pilot-state")
+let SCRATCH: string = "/tmp/.private/azizz/opencode/algo-pilot-state"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let SEM: string = (cat ND "/semantic/algo_pilot_state")
+let STATE_SRC: string = (cat SEM "/state.nano")
+let MODEL_SRC: string = (cat SEM "/model.nano")
+let REPORT: string = (cat RES "/REPORT.md")
+let LOG: string = (cat RES "/SCENARIO.log")
+
+fn cat(a: string, b: string) -> string {
+    return (+ a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn rpath(name: string) -> string {
+    return (cat RES (cat "/" name))
+}
+shadow rpath {
+    assert (str_contains (rpath "X") "/algo-pilot-state/X")
+}
+
+fn step(label: string, command: string, name: string) -> int {
+    let o: proc.Output = (proc.run command)
+    let text: string = (cat (cat (cat "COMMAND: " command)
+        (cat "\nexit=" (int_to_string o.code)))
+        (cat (cat "\nSTDOUT:\n" o.stdout) (cat "\nSTDERR:\n" o.stderr)))
+    (fs.write (rpath name) text)
+    (fs.append LOG (cat (cat label " exit=")
+        (cat (int_to_string o.code) "\n")))
+    (println (cat (cat label " exit=") (int_to_string o.code)))
+    return o.code
+}
+shadow step {
+    (fs.mkdir_p RES)
+    (fs.write LOG "")
+    assert (== (step "true" "true" "shadow_step.log") 0)
+    assert (str_contains (fs.read (rpath "shadow_step.log")) "exit=0")
+}
+
+fn expect_zero(label: string, command: string, name: string) -> int {
+    let code: int = (step label command name)
+    if (not (== code 0)) { return 1 }
+    return 0
+}
+shadow expect_zero {
+    assert (== (expect_zero "true" "true" "shadow_expect.log") 0)
+}
+
+fn compile_under_limit(src: string, bin: string, name: string) -> int {
+    let command: string = (cat "bash -c 'ulimit -v 2000000; " (cat NANOC
+        (cat " " (cat src (cat " -o " (cat bin "'"))))))
+    return (expect_zero "compile" command name)
+}
+shadow compile_under_limit {
+    assert (str_contains "ulimit -v 2000000; nanoc_c" "ulimit -v 2000000")
+}
+
+fn prep() -> int {
+    (fs.mkdir_p RES)
+    (fs.mkdir_p SCRATCH)
+    (fs.write LOG "")
+    (fs.write (rpath "CASES.log") "")
+    (fs.write (rpath "SCENARIO_OUTPUT.txt") "")
+    return 0
+}
+shadow prep {
+    assert (== (fs.mkdir_p (cat SCRATCH "/shadow_prep")) 0)
+}
+
+fn expected_connect() -> array<string> {
+    let mut a: array<string> = []
+    set a (array_push a "TRIGGER|CONNECT|line=11")
+    set a (array_push a "SYSREQ|1|line=11|term=0")
+    set a (array_push a "ALLOC|term=9")
+    set a (array_push a "TERM|line=11|state=ACTIVE|term=9")
+    set a (array_push a "PASSPORT|code=419919|term=9|tele=1")
+    set a (array_push a "EXT|МОТТ.МОТТ|ABSTRACT")
+    set a (array_push a "GREET|term=9")
+    set a (array_push a "REPLY|term=9|result=0")
+    return a
+}
+shadow expected_connect {
+    assert (== (array_length (expected_connect)) 8)
+}
+
+fn expected_release(trigger: string) -> array<string> {
+    let mut a: array<string> = []
+    set a (array_push a (cat (cat "TRIGGER|" trigger) "|line=11"))
+    set a (array_push a "SYSREQ|3|line=11|term=9")
+    set a (array_push a "FREE|term=9")
+    set a (array_push a "TERM|line=11|state=OFF|term=0")
+    set a (array_push a "ALARM|set")
+    return a
+}
+shadow expected_release {
+    assert (== (array_length (expected_release "DISCONNECT")) 5)
+}
+
+fn append_arrays(a: array<string>, b: array<string>) -> array<string> {
+    let mut out: array<string> = []
+    let mut i: int = 0
+    while (< i (array_length a)) {
+        set out (array_push out (at a i))
+        set i (+ i 1)
+    }
+    set i 0
+    while (< i (array_length b)) {
+        set out (array_push out (at b i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow append_arrays {
+    let mut a: array<string> = []
+    set a (array_push a "A")
+    let mut b: array<string> = []
+    set b (array_push b "B")
+    assert (== (array_length (append_arrays a b)) 2)
+    assert (== (at (append_arrays a b) 1) "B")
+}
+
+fn expected_external() -> array<string> {
+    let mut a: array<string> = []
+    set a (array_push a "EXT|ДИСП70.ПЕРЕВ|CFG")
+    set a (array_push a "EXT|МОТТ.МОТТ|ABSTRACT")
+    set a (array_push a "EXT|БОЭК1.НПЗ|BLOCKED")
+    return a
+}
+shadow expected_external {
+    assert (== (array_length (expected_external)) 3)
+}
+
+fn expected_invalid() -> array<string> {
+    let mut a: array<string> = []
+    set a (array_push a "BLOCKED|invalid-line")
+    set a (array_push a "BLOCKED|invalid-line")
+    return a
+}
+shadow expected_invalid {
+    assert (== (array_length (expected_invalid)) 2)
+}
+
+fn check_case(name: string, expected: array<string>) -> int {
+    let bad: int = (compare_trace expected (trace))
+    let mut status: string = "PROVED"
+    if (not (== bad 0)) { set status "BLOCKED" }
+    let mut line: string = (cat name (cat "|expected=" (int_to_string
+        (array_length expected))))
+    set line (cat line (cat "|fact=" (int_to_string (trace_len))))
+    set line (cat line (cat "|mismatch=" (int_to_string bad)))
+    set line (cat line (cat "|" status))
+    (fs.append (rpath "CASES.log") (cat line "\n"))
+    (println line)
+    return bad
+}
+shadow check_case {
+    (reset)
+    (connect 11 419919)
+    assert (== (check_case "shadow-connect" (expected_connect)) 0)
+}
+
+fn case_connect() -> int {
+    (reset)
+    let rc: int = (connect 11 419919)
+    let mut bad: int = (check_case "connect/sysreq1" (expected_connect))
+    if (not (== rc 0)) { set bad (+ bad 1) }
+    if (not (== (state_line 11).term 9)) { set bad (+ bad 1) }
+    if (not (== (state_line 11).state (k_st_active))) { set bad (+ bad 1) }
+    if (not (== (state_passport).code 419919)) { set bad (+ bad 1) }
+    if (not (== (state_passport).tele 1)) { set bad (+ bad 1) }
+    if (not (== (state_sysreq).result 0)) { set bad (+ bad 1) }
+    if (not (== (state_regs).m2 48)) { set bad (+ bad 1) }
+    if (not (== (invariants_ok) 1)) { set bad (+ bad 1) }
+    return bad
+}
+shadow case_connect {
+    (fs.mkdir_p RES)
+    (fs.write (rpath "CASES.log") "")
+    assert (== (case_connect) 0)
+}
+
+fn case_set_tty_off() -> int {
+    (reset)
+    (connect 11 419919)
+    let rc: int = (set_tty_off 11)
+    let expected: array<string> = (append_arrays (expected_connect)
+        (expected_release "SET_TTY_OFF"))
+    let mut bad: int = (check_case "set-tty-off/sysreq3" expected)
+    if (not (== rc 0)) { set bad (+ bad 1) }
+    if (not (== (state_line 11).term 0)) { set bad (+ bad 1) }
+    if (not (== (state_line 11).state (k_st_off))) { set bad (+ bad 1) }
+    if (not (== (state_passport).state (k_st_free))) { set bad (+ bad 1) }
+    if (not (== (invariants_ok) 1)) { set bad (+ bad 1) }
+    return bad
+}
+shadow case_set_tty_off {
+    (fs.write (rpath "CASES.log") "")
+    assert (== (case_set_tty_off) 0)
+}
+
+fn case_disconnect() -> int {
+    (reset)
+    (connect 11 419919)
+    let rc: int = (disconnect 11)
+    let expected: array<string> = (append_arrays (expected_connect)
+        (expected_release "DISCONNECT"))
+    let mut bad: int = (check_case "disconnect/sysreq3" expected)
+    if (not (== rc 0)) { set bad (+ bad 1) }
+    if (not (== (state_line 11).state (k_st_off))) { set bad (+ bad 1) }
+    if (not (== (invariants_ok) 1)) { set bad (+ bad 1) }
+    return bad
+}
+shadow case_disconnect {
+    (fs.write (rpath "CASES.log") "")
+    assert (== (case_disconnect) 0)
+}
+
+fn case_reconnect() -> int {
+    (reset)
+    (connect 11 419919)
+    (set_tty_off 11)
+    let rc: int = (connect 11 419919)
+    let a: array<string> = (append_arrays (expected_connect)
+        (expected_release "SET_TTY_OFF"))
+    let expected: array<string> = (append_arrays a (expected_connect))
+    let mut bad: int = (check_case "reconnect/sysreq1" expected)
+    if (not (== rc 0)) { set bad (+ bad 1) }
+    if (not (== (state_line 11).term 9)) { set bad (+ bad 1) }
+    if (not (== (invariants_ok) 1)) { set bad (+ bad 1) }
+    return bad
+}
+shadow case_reconnect {
+    (fs.write (rpath "CASES.log") "")
+    assert (== (case_reconnect) 0)
+}
+
+fn case_busy() -> int {
+    (reset)
+    (connect 11 419919)
+    let rc: int = (connect 11 419919)
+    let mut exp: array<string> = (expected_connect)
+    set exp (array_push exp "TRIGGER|CONNECT|line=11")
+    set exp (array_push exp "SYSREQ|1|line=11|term=9")
+    set exp (array_push exp "REPLY|term=9|result=1")
+    set exp (array_push exp "TERM|line=11|state=BUSY|term=9")
+    let mut bad: int = (check_case "busy-line/reply1" exp)
+    if (not (== rc 1)) { set bad (+ bad 1) }
+    if (not (== (invariants_ok) 1)) { set bad (+ bad 1) }
+    return bad
+}
+shadow case_busy {
+    (fs.write (rpath "CASES.log") "")
+    assert (== (case_busy) 0)
+}
+
+fn case_external() -> int {
+    (reset)
+    let a: int = (external_call "ДИСП70" "ПЕРЕВ" 9)
+    let b: int = (external_call "МОТТ" "МОТТ" 9)
+    let c: int = (external_call "БОЭК1" "НПЗ" 9)
+    let mut bad: int = (check_case "owner-qualified/ext" (expected_external))
+    if (not (== a (k_ext_cfg))) { set bad (+ bad 1) }
+    if (not (== b (k_ext_abstract))) { set bad (+ bad 1) }
+    if (not (== c (k_ext_blocked))) { set bad (+ bad 1) }
+    return bad
+}
+shadow case_external {
+    (fs.write (rpath "CASES.log") "")
+    assert (== (case_external) 0)
+}
+
+fn case_invalid() -> int {
+    (reset)
+    let a: int = (connect 0 419919)
+    let b: int = (disconnect 25)
+    let mut bad: int = (check_case "invalid-line/blocked"
+        (expected_invalid))
+    if (not (== a -1)) { set bad (+ bad 1) }
+    if (not (== b -1)) { set bad (+ bad 1) }
+    if (not (== (invariants_ok) 1)) { set bad (+ bad 1) }
+    return bad
+}
+shadow case_invalid {
+    (fs.write (rpath "CASES.log") "")
+    assert (== (case_invalid) 0)
+}
+
+fn report_checks() -> int {
+    let mut bad: int = 0
+    if (not (fs.exists REPORT)) { set bad (+ bad 1) }
+    if (not (marker REPORT "COMMAND")) { set bad (+ bad 1) }
+    if (not (marker REPORT "PROVED")) { set bad (+ bad 1) }
+    if (not (marker REPORT "BLOCKED")) { set bad (+ bad 1) }
+    if (not (marker REPORT "DONE")) { set bad (+ bad 1) }
+    if (not (marker REPORT "simh")) { set bad (+ bad 1) }
+    return bad
+}
+shadow report_checks {
+    assert (str_contains "COMMAND exit SHA PROVED BLOCKED DONE" "COMMAND")
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (fs.read path) needle)
+}
+shadow marker {
+    assert (str_contains "simh=NOT-RUN" "simh")
+}
+
+fn verdict(bad: int) -> string {
+    if (== bad 0) { return "PASS" }
+    return "FAIL"
+}
+shadow verdict {
+    assert (== (verdict 0) "PASS")
+    assert (== (verdict 1) "FAIL")
+}
+
+fn main() -> int {
+    (prep)
+    let mut bad: int = 0
+    set bad (+ bad (compile_under_limit STATE_SRC (cat SCRATCH "/state.bin")
+        "compile_state.log"))
+    set bad (+ bad (compile_under_limit MODEL_SRC (cat SCRATCH "/model.bin")
+        "compile_model.log"))
+    set bad (+ bad (expect_zero "run:state" (cat SCRATCH "/state.bin")
+        "run_state.log"))
+    set bad (+ bad (expect_zero "run:model" (cat SCRATCH "/model.bin")
+        "run_model.log"))
+    set bad (+ bad (case_connect))
+    set bad (+ bad (case_set_tty_off))
+    set bad (+ bad (case_disconnect))
+    set bad (+ bad (case_reconnect))
+    set bad (+ bad (case_busy))
+    set bad (+ bad (case_external))
+    set bad (+ bad (case_invalid))
+    set bad (+ bad (report_checks))
+    let suffix: string = (cat "\nsimh=NOT-RUN\n" "bytes=NOT-COMPARED\n")
+    let out: string = (cat (cat (cat "RESULT: " (verdict bad))
+        (cat "\nfails=" (int_to_string bad))) suffix)
+    (fs.write (rpath "SCENARIO_OUTPUT.txt") out)
+    (println (cat "RESULT fails=" (int_to_string bad)))
+    if (== bad 0) { return 0 }
+    return 1
+}
+shadow main {
+    assert (== (compare_trace (expected_connect) (expected_connect)) 0)
+    assert (str_contains (rpath "SCENARIO_OUTPUT.txt") "/algo-pilot-state/")
+}

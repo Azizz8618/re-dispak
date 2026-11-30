@@ -1,0 +1,366 @@
+# nanodisp/semantic/algo_pilot_state/state.nano
+# Typed algorithmic state for the DISPAK terminal/sysreq pilot.
+# I keep records with named fields; I do not use raw array<int> as state and I
+# store no numeric address for an external symbol. Provenance: SOURCES.md.
+
+# --- TEXT TABLE --------------------------------------------------------
+pub let EV_TRIGGER: string = "TRIGGER"
+pub let EV_SYSREQ: string = "SYSREQ"
+pub let EV_ALLOC: string = "ALLOC"
+pub let EV_REPLY: string = "REPLY"
+pub let EV_TERM: string = "TERM"
+pub let EV_PASSPORT: string = "PASSPORT"
+pub let EV_EXT: string = "EXT"
+pub let EV_GREET: string = "GREET"
+pub let EV_FREE: string = "FREE"
+pub let EV_ALARM: string = "ALARM"
+pub let EV_BLOCKED: string = "BLOCKED"
+pub let S_FREE: string = "FREE"
+pub let S_NEW: string = "NEW"
+pub let S_ACTIVE: string = "ACTIVE"
+pub let S_OFF: string = "OFF"
+pub let S_BUSY: string = "BUSY"
+pub let EXT_CFG: int = 0
+pub let EXT_ABSTRACT: int = 1
+pub let EXT_BLOCKED: int = 2
+pub let ST_CFG: string = "CFG"
+pub let ST_ABSTRACT: string = "ABSTRACT"
+pub let ST_BLOCKED: string = "BLOCKED"
+
+# --- NUMERIC TABLE ------------------------------------------------------
+pub let LINE_MIN: int = 1
+pub let LINE_MAX: int = 24
+pub let TERM_MIN: int = 1
+pub let TERM_MAX: int = 48
+pub let WORD_BITS: int = 48
+pub let WORD_MOD: int = 281474976710656
+pub let SYSREQ_NONE: int = 0
+pub let SYSREQ_CONNECT: int = 1
+pub let SYSREQ_REPLY: int = 2
+pub let SYSREQ_DISCONNECT: int = 3
+pub let RESULT_OK: int = 0
+pub let RESULT_BUSY: int = 1
+pub let RESULT_NOFREE: int = 2
+pub let ST_FREE: int = 0
+pub let ST_NEW: int = 1
+pub let ST_ACTIVE: int = 2
+pub let ST_OFF: int = 3
+pub let FREE_LO: int = 3
+pub let FREE_HI: int = 9
+
+# --- VARIABLE STATE -----------------------------------------------------
+# RegisterSet names the registers used by the documented sysreq path.
+pub struct RegisterSet {
+    m2: int,
+    m5: int,
+    m15: int,
+    m16: int,
+    m17: int,
+    acc: int,
+    rmr: int
+}
+
+pub struct TaskPassport {
+    code: int,
+    priority: int,
+    line: int,
+    term: int,
+    tele: int,
+    state: int
+}
+
+pub struct TerminalLine {
+    line: int,
+    term: int,
+    up: int,
+    want_connect: int,
+    want_disconnect: int,
+    state: int
+}
+
+pub struct SysReq {
+    code: int,
+    line: int,
+    term: int,
+    result: int
+}
+
+pub struct ModelState {
+    sysreq: SysReq,
+    regs: RegisterSet,
+    passport: TaskPassport,
+    step: int,
+    alarm: int,
+    external: int
+}
+
+pub fn mk_regs(m2: int, m5: int, m15: int, m16: int, m17: int,
+        acc: int, rmr: int) -> RegisterSet {
+    return RegisterSet { m2: m2, m5: m5, m15: m15, m16: m16,
+        m17: m17, acc: acc, rmr: rmr }
+}
+shadow mk_regs {
+    let r: RegisterSet = (mk_regs 48 2 0 9 1 0 0)
+    assert (== r.m2 48)
+    assert (== r.m5 2)
+    assert (== r.m16 9)
+    assert (== r.acc 0)
+}
+
+pub fn mk_passport(code: int, priority: int, line: int, term: int,
+        tele: int, state: int) -> TaskPassport {
+    return TaskPassport { code: code, priority: priority, line: line,
+        term: term, tele: tele, state: state }
+}
+shadow mk_passport {
+    let p: TaskPassport = (mk_passport 419919 1 11 9 1 ST_ACTIVE)
+    assert (== p.code 419919)
+    assert (== p.line 11)
+    assert (== p.term 9)
+    assert (== p.state ST_ACTIVE)
+}
+
+pub fn mk_line(line: int, term: int, up: int, want_connect: int,
+        want_disconnect: int, state: int) -> TerminalLine {
+    return TerminalLine { line: line, term: term, up: up,
+        want_connect: want_connect, want_disconnect: want_disconnect,
+        state: state }
+}
+shadow mk_line {
+    let l: TerminalLine = (mk_line 11 0 0 0 0 ST_FREE)
+    assert (== l.line 11)
+    assert (== l.up 0)
+    assert (== l.state ST_FREE)
+}
+
+pub fn mk_sysreq(code: int, line: int, term: int, result: int) -> SysReq {
+    return SysReq { code: code, line: line, term: term, result: result }
+}
+shadow mk_sysreq {
+    let q: SysReq = (mk_sysreq SYSREQ_CONNECT 11 0 RESULT_OK)
+    assert (== q.code 1)
+    assert (== q.line 11)
+    assert (== q.result 0)
+}
+
+pub fn mk_state(q: SysReq, r: RegisterSet, p: TaskPassport, step: int,
+        alarm: int, external: int) -> ModelState {
+    return ModelState { sysreq: q, regs: r, passport: p, step: step,
+        alarm: alarm, external: external }
+}
+shadow mk_state {
+    let q: SysReq = (mk_sysreq 0 0 0 0)
+    let r: RegisterSet = (mk_regs 0 0 0 0 0 0 0)
+    let p: TaskPassport = (mk_passport 0 0 0 0 0 0)
+    let m: ModelState = (mk_state q r p 0 0 0)
+    assert (== m.sysreq.code 0)
+    assert (== m.regs.m2 0)
+    assert (== m.passport.state ST_FREE)
+    assert (== m.step 0)
+}
+
+# --- behavioral invariants ---------------------------------------------
+pub fn line_ok(l: int) -> bool {
+    return (and (>= l LINE_MIN) (<= l LINE_MAX))
+}
+shadow line_ok {
+    assert (line_ok 1)
+    assert (line_ok 24)
+    assert (not (line_ok 0))
+    assert (not (line_ok 25))
+}
+
+pub fn term_ok(t: int) -> bool {
+    return (and (>= t 0) (<= t TERM_MAX))
+}
+shadow term_ok {
+    assert (term_ok 0)
+    assert (term_ok 48)
+    assert (not (term_ok 49))
+    assert (not (term_ok -1))
+}
+
+pub fn code_ok(c: int) -> bool {
+    if (== c SYSREQ_NONE) { return true }
+    if (== c SYSREQ_CONNECT) { return true }
+    if (== c SYSREQ_REPLY) { return true }
+    if (== c SYSREQ_DISCONNECT) { return true }
+    return false
+}
+shadow code_ok {
+    assert (code_ok 0)
+    assert (code_ok 1)
+    assert (code_ok 3)
+    assert (not (code_ok 4))
+}
+
+pub fn result_ok(r: int) -> bool {
+    if (== r RESULT_OK) { return true }
+    if (== r RESULT_BUSY) { return true }
+    if (== r RESULT_NOFREE) { return true }
+    return false
+}
+shadow result_ok {
+    assert (result_ok 0)
+    assert (result_ok 2)
+    assert (not (result_ok 3))
+}
+
+pub fn state_ok(s: int) -> bool {
+    if (== s ST_FREE) { return true }
+    if (== s ST_NEW) { return true }
+    if (== s ST_ACTIVE) { return true }
+    if (== s ST_OFF) { return true }
+    return false
+}
+shadow state_ok {
+    assert (state_ok ST_FREE)
+    assert (state_ok ST_ACTIVE)
+    assert (not (state_ok 9))
+}
+
+pub fn word_ok(v: int) -> bool {
+    if (< v 0) { return false }
+    return (< v WORD_MOD)
+}
+shadow word_ok {
+    assert (word_ok 0)
+    assert (word_ok 281474976710655)
+    assert (not (word_ok WORD_MOD))
+    assert (not (word_ok -1))
+}
+
+pub fn unique_terms(lines: array<TerminalLine>) -> bool {
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        let a: TerminalLine = (at lines i)
+        if (and (== a.up 1) (> a.term 0)) {
+            let mut j: int = (+ i 1)
+            while (< j (array_length lines)) {
+                let b: TerminalLine = (at lines j)
+                if (and (== b.up 1) (== b.term a.term)) {
+                    return false
+                }
+                set j (+ j 1)
+            }
+        }
+        set i (+ i 1)
+    }
+    return true
+}
+shadow unique_terms {
+    let mut xs: array<TerminalLine> = []
+    set xs (array_push xs (mk_line 11 9 1 0 0 ST_ACTIVE))
+    set xs (array_push xs (mk_line 12 8 1 0 0 ST_ACTIVE))
+    assert (unique_terms xs)
+    (array_set xs 1 (mk_line 12 9 1 0 0 ST_ACTIVE))
+    assert (not (unique_terms xs))
+}
+
+pub fn admissible(m: ModelState) -> bool {
+    if (not (code_ok m.sysreq.code)) { return false }
+    if (not (result_ok m.sysreq.result)) { return false }
+    if (not (line_ok m.sysreq.line)) {
+        if (not (== m.sysreq.line 0)) { return false }
+    }
+    if (not (term_ok m.sysreq.term)) { return false }
+    if (not (word_ok m.regs.acc)) { return false }
+    if (not (word_ok m.regs.rmr)) { return false }
+    if (not (state_ok m.passport.state)) { return false }
+    if (not (term_ok m.passport.term)) { return false }
+    if (>= m.step 1000000) { return false }
+    return true
+}
+shadow admissible {
+    let q: SysReq = (mk_sysreq 0 0 0 0)
+    let r: RegisterSet = (mk_regs 0 0 0 0 0 0 0)
+    let p: TaskPassport = (mk_passport 0 0 0 0 0 ST_FREE)
+    assert (admissible (mk_state q r p 0 0 0))
+    assert (not (admissible (mk_state (mk_sysreq 7 0 0 0) r p 0 0 0)))
+    assert (not (admissible (mk_state q
+        (mk_regs 0 0 0 0 0 WORD_MOD 0) p 0 0 0)))
+}
+
+# Constant accessors: imported values reach the C backend only via functions.
+pub fn k_line_min() -> int { return LINE_MIN }
+pub fn k_line_max() -> int { return LINE_MAX }
+pub fn k_free_lo() -> int { return FREE_LO }
+pub fn k_free_hi() -> int { return FREE_HI }
+pub fn k_sysreq_none() -> int { return SYSREQ_NONE }
+pub fn k_sysreq_connect() -> int { return SYSREQ_CONNECT }
+pub fn k_sysreq_reply() -> int { return SYSREQ_REPLY }
+pub fn k_sysreq_disconnect() -> int { return SYSREQ_DISCONNECT }
+pub fn k_result_ok() -> int { return RESULT_OK }
+pub fn k_result_busy() -> int { return RESULT_BUSY }
+pub fn k_result_nofree() -> int { return RESULT_NOFREE }
+pub fn k_st_free() -> int { return ST_FREE }
+pub fn k_st_new() -> int { return ST_NEW }
+pub fn k_st_active() -> int { return ST_ACTIVE }
+pub fn k_st_off() -> int { return ST_OFF }
+pub fn k_ev_trigger() -> string { return EV_TRIGGER }
+pub fn k_ev_sysreq() -> string { return EV_SYSREQ }
+pub fn k_ev_alloc() -> string { return EV_ALLOC }
+pub fn k_ev_reply() -> string { return EV_REPLY }
+pub fn k_ev_term() -> string { return EV_TERM }
+pub fn k_ev_passport() -> string { return EV_PASSPORT }
+pub fn k_ev_ext() -> string { return EV_EXT }
+pub fn k_ev_greet() -> string { return EV_GREET }
+pub fn k_ev_free() -> string { return EV_FREE }
+pub fn k_ev_alarm() -> string { return EV_ALARM }
+pub fn k_ev_blocked() -> string { return EV_BLOCKED }
+pub fn k_s_active() -> string { return S_ACTIVE }
+pub fn k_s_busy() -> string { return S_BUSY }
+pub fn k_s_off() -> string { return S_OFF }
+pub fn k_st_cfg() -> string { return ST_CFG }
+pub fn k_st_abstract() -> string { return ST_ABSTRACT }
+pub fn k_st_blocked() -> string { return ST_BLOCKED }
+pub fn k_ext_cfg() -> int { return EXT_CFG }
+pub fn k_ext_abstract() -> int { return EXT_ABSTRACT }
+pub fn k_ext_blocked() -> int { return EXT_BLOCKED }
+shadow k_line_min { assert (== (k_line_min) 1) }
+shadow k_line_max { assert (== (k_line_max) 24) }
+shadow k_free_lo { assert (== (k_free_lo) 3) }
+shadow k_free_hi { assert (== (k_free_hi) 9) }
+shadow k_sysreq_none { assert (== (k_sysreq_none) 0) }
+shadow k_sysreq_connect { assert (== (k_sysreq_connect) 1) }
+shadow k_sysreq_reply { assert (== (k_sysreq_reply) 2) }
+shadow k_sysreq_disconnect { assert (== (k_sysreq_disconnect) 3) }
+shadow k_result_ok { assert (== (k_result_ok) 0) }
+shadow k_result_busy { assert (== (k_result_busy) 1) }
+shadow k_result_nofree { assert (== (k_result_nofree) 2) }
+shadow k_st_free { assert (== (k_st_free) 0) }
+shadow k_st_new { assert (== (k_st_new) 1) }
+shadow k_st_active { assert (== (k_st_active) 2) }
+shadow k_st_off { assert (== (k_st_off) 3) }
+shadow k_ev_trigger { assert (== (k_ev_trigger) "TRIGGER") }
+shadow k_ev_sysreq { assert (== (k_ev_sysreq) "SYSREQ") }
+shadow k_ev_alloc { assert (== (k_ev_alloc) "ALLOC") }
+shadow k_ev_reply { assert (== (k_ev_reply) "REPLY") }
+shadow k_ev_term { assert (== (k_ev_term) "TERM") }
+shadow k_ev_passport { assert (== (k_ev_passport) "PASSPORT") }
+shadow k_ev_ext { assert (== (k_ev_ext) "EXT") }
+shadow k_ev_greet { assert (== (k_ev_greet) "GREET") }
+shadow k_ev_free { assert (== (k_ev_free) "FREE") }
+shadow k_ev_alarm { assert (== (k_ev_alarm) "ALARM") }
+shadow k_ev_blocked { assert (== (k_ev_blocked) "BLOCKED") }
+shadow k_s_active { assert (== (k_s_active) "ACTIVE") }
+shadow k_s_busy { assert (== (k_s_busy) "BUSY") }
+shadow k_s_off { assert (== (k_s_off) "OFF") }
+shadow k_st_cfg { assert (== (k_st_cfg) "CFG") }
+shadow k_st_abstract { assert (== (k_st_abstract) "ABSTRACT") }
+shadow k_st_blocked { assert (== (k_st_blocked) "BLOCKED") }
+shadow k_ext_cfg { assert (== (k_ext_cfg) 0) }
+shadow k_ext_abstract { assert (== (k_ext_abstract) 1) }
+shadow k_ext_blocked { assert (== (k_ext_blocked) 2) }
+
+fn main() -> int {
+    let q: SysReq = (mk_sysreq 0 0 0 0)
+    let r: RegisterSet = (mk_regs 0 0 0 0 0 0 0)
+    let p: TaskPassport = (mk_passport 0 0 0 0 0 ST_FREE)
+    if (not (admissible (mk_state q r p 0 0 0))) { return 1 }
+    return 0
+}
+shadow main {
+    assert (== (line_ok 11) true)
+    assert (== (code_ok SYSREQ_DISCONNECT) true)
+}
