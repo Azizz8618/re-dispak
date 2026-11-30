@@ -1,0 +1,134 @@
+# nanodisp/algo/a6_tables/a6_tables.nano
+# A6 of the unified algorithmic package: data-driven tables as derived facts.
+# Tables are not a transfer and not an acceptance criterion. Every row carries
+# path:line provenance and a resolver from semantic/runtime/contracts.nano.
+# No numeric address is stored. No byte compare, no simh, no disk writing.
+# Pattern reused from docs/NANO_ALGORITHMIC_APPROACH.md A6 and the proven
+# semantic/runtime/contracts.nano (symbol_source, resolver_of, resolve).
+
+# ---- TEXT TABLE ---------------------------------------------------------
+let OWN_PEREV: string = "ДИСП70"
+let SYM_PEREV: string = "ПЕРЕВ"
+let OWN_MOTT: string = "МОТТ"
+let SYM_MOTT: string = "МОТТ"
+let OWN_UNKNOWN: string = "БОЭК1"
+let SYM_UNKNOWN: string = "НПЗ"
+let ST_CFG: string = "CFG"
+let ST_ABSTRACT: string = "ABSTRACT"
+let ST_BLOCKED: string = "BLOCKED"
+let SEP: string = "|"
+
+# ---- NUMERIC TABLE ------------------------------------------------------
+let RESOLVED: int = 0
+let NEGATIVE: int = -1
+
+# ---- VARIABLE STATE -----------------------------------------------------
+let mut G_FACTS: array<string> = []
+
+from "../../semantic/runtime/contracts.nano" import symbol_source
+from "../../semantic/runtime/contracts.nano" import symbol_provenance
+from "../../semantic/runtime/contracts.nano" import resolver_of
+from "../../semantic/runtime/contracts.nano" import resolve, is_abstract
+
+pub fn fact_source(owner: string, sym: string) -> string {
+    return (symbol_source owner sym)
+}
+shadow fact_source {
+    assert (== (fact_source OWN_PEREV SYM_PEREV) "disp70.be.tab:530")
+    assert (== (fact_source "БОЭК1" "АВДРУГ") "boek1.be.tab:13")
+    assert (== (fact_source OWN_UNKNOWN SYM_UNKNOWN) "")
+}
+
+pub fn fact_resolver(owner: string, sym: string) -> string {
+    return (resolver_of owner sym)
+}
+shadow fact_resolver {
+    assert (== (fact_resolver OWN_PEREV SYM_PEREV) "disp70.f_PEREV")
+    assert (== (fact_resolver "БОЭК1" "АВДРУГ") "boek1.F_AVDRUG")
+}
+
+pub fn fact_provenance(owner: string, sym: string) -> string {
+    return (symbol_provenance owner sym)
+}
+shadow fact_provenance {
+    assert (str_contains (fact_provenance OWN_PEREV SYM_PEREV)
+        "disp70.be.tab:530")
+}
+
+pub fn fact_status(owner: string, sym: string) -> string {
+    if (< (resolve owner sym) RESOLVED) { return ST_BLOCKED }
+    if (== (is_abstract owner sym) 1) { return ST_ABSTRACT }
+    return ST_CFG
+}
+shadow fact_status {
+    assert (== (fact_status OWN_PEREV SYM_PEREV) ST_CFG)
+    assert (== (fact_status OWN_MOTT SYM_MOTT) ST_ABSTRACT)
+    assert (== (fact_status OWN_UNKNOWN SYM_UNKNOWN) ST_BLOCKED)
+}
+
+pub fn fact_row(owner: string, sym: string) -> string {
+    let mut s: string = (owner + SEP)
+    set s (s + sym)
+    set s (s + SEP)
+    set s (s + (fact_source owner sym))
+    set s (s + SEP)
+    set s (s + (fact_resolver owner sym))
+    set s (s + SEP)
+    set s (s + (fact_status owner sym))
+    return s
+}
+shadow fact_row {
+    assert (== (fact_row OWN_PEREV SYM_PEREV)
+        "ДИСП70|ПЕРЕВ|disp70.be.tab:530|disp70.f_PEREV|CFG")
+    assert (str_contains (fact_row OWN_MOTT SYM_MOTT) "|ABSTRACT")
+}
+
+pub fn fact_has_provenance(row: string) -> int {
+    if (< (str_index_of row SEP) 0) { return 0 }
+    if (< (str_index_of row ":") 0) { return 0 }
+    if (str_contains row "71740") { return 0 }
+    return 1
+}
+shadow fact_has_provenance {
+    assert (== (fact_has_provenance (fact_row OWN_PEREV SYM_PEREV)) 1)
+    assert (== (fact_has_provenance "no-provenance") 0)
+    assert (== (fact_has_provenance "x|71740") 0)
+}
+
+pub fn reset_facts() -> int {
+    set G_FACTS []
+    return 0
+}
+shadow reset_facts {
+    assert (== (reset_facts) 0)
+    assert (== (array_length G_FACTS) 0)
+}
+
+pub fn derived_table() -> array<string> {
+    (reset_facts)
+    set G_FACTS (array_push G_FACTS (fact_row OWN_PEREV SYM_PEREV))
+    set G_FACTS (array_push G_FACTS (fact_row OWN_MOTT SYM_MOTT))
+    set G_FACTS (array_push G_FACTS (fact_row OWN_UNKNOWN SYM_UNKNOWN))
+    return G_FACTS
+}
+shadow derived_table {
+    let t: array<string> = (derived_table)
+    assert (== (array_length t) 3)
+    assert (== (at t 0)
+        "ДИСП70|ПЕРЕВ|disp70.be.tab:530|disp70.f_PEREV|CFG")
+    assert (str_contains (at t 2) "|BLOCKED")
+}
+
+pub fn main() -> int {
+    let t: array<string> = (derived_table)
+    (println "A6-TABLES DERIVED-FACTS")
+    (println (at t 0))
+    (println (at t 1))
+    (println (at t 2))
+    (println "A6-TABLES PASS")
+    return 0
+}
+shadow main {
+    assert (== (array_length (derived_table)) 3)
+    assert (== (fact_has_provenance (at (derived_table) 0)) 1)
+}

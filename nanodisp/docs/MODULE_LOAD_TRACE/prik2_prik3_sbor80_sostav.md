@@ -1,9 +1,17 @@
 # Трассировка загрузки PRIK2 / PRIK3 / SBOR80 / SOSTAV
 
-Дата: 2026-11-30. Разрешённая запись: только этот файл. Диски 2053/2653,
-simh, `build/**`, `.be`, `rvs.src`, `modloc.txt`, `MANIFEST` не изменялись;
-новых дампов не снималось. Все дисковые факты ниже уже зафиксированы в
-разрешённых отчётах. Пути относительны `/home/azizz/Yandex.Disk/re-dispak`.
+Дата: 2026-11-30. В этой волне дополнительно разрешены запись этого файла,
+`semantic/module_close_nozone/**`, `tests/results/module-close-nozone/REPORT.md`
+и `tests/module_close_nozone_scenario.nano`. Диски 2053/2653/2048, simh,
+`build/**`, `.be`, `rvs.src`, `modloc.txt`, `MANIFEST` не изменялись. Единственные
+новые дампы — read-only `besmtool dump 2048` в
+`semantic/module_close_nozone/verify_logs/oracle`. Пути относительны
+`/home/azizz/Yandex.Disk/re-dispak`.
+
+Обновление 2026-11-30: pibesm/plbesm переклассифицированы из «нет зоны» в
+секторных нерезидентов 0570/4 и 0567/4 (раздел 4a); `sbor80` получил
+пословное PROVED-окно на диске 2048/1311 (раздел 3). simh и диски не
+изменялись, oracle читался только через `besmtool dump`.
 
 Соответствие имён: `prik2` = ПРИК2 (`rvs.src:26`), `prik3` = ПРИК3
 (`rvs.src:27`), `sbor80` = СБОР80 (`rvs.src:135`), `sostav` = СОСТАВ
@@ -139,8 +147,18 @@ simh, `build/**`, `.be`, `rvs.src`, `modloc.txt`, `MANIFEST` не изменял
   (`disk2653-hybrid/REPORT.md:258`); слова 0311/raw 0315 на 2653
   принадлежат паспортному/свободному заполнению, а не модулю. Путь
   вызова ГП в ОС не доказан, więc BLOCKED.
-- **Вердикт:** PROVED — каталог ГП/staging; BLOCKED — 120/1024, word rule
-  и персональные слова 2653.
+- **Вердикт (обновлён):** PROVED — каталог ГП/staging и **пословное
+  совпадение 968/968** с read-only oracle `besmtool dump 2048
+  --start=01311 --length=1` (octal 1311; SHA
+  `0f6f67a5c9e6d2fe933a73cfc3c6f026d37ec4b6bb5a69a533bd3ee82ce9edf9`).
+  Слова выведены из `sbor80.lst` через `translate_listing(expected=None)`
+  плюс два документированных правила: маски Е48-Е1 по символьной таблице
+  `sbor80.lst:1334-1380` и повтор `(N)П` в `sbor80.lst:295,381,392`.
+  База `000001` (`sbor80.lst:16,1331`) даёт сравнение слов 0..967 с oracle
+  1..968 и проверку нулевых хвостов. Историческое сравнение 0311 на 2653
+  (120/1024, `module-close-r3/REPORT.md:91`) остаётся верным для **другого**
+  тома и не используется как word source. Полный отчёт:
+  `tests/results/module-close-nozone/REPORT.md`.
 
 ## 4. SOSTAV (СОСТАВ, нет зонгп, пустой эталон)
 
@@ -175,13 +193,38 @@ simh, `build/**`, `.be`, `rvs.src`, `modloc.txt`, `MANIFEST` не изменял
 - **Вердикт:** PROVED — отсутствие зонгп и пустой эталон; BLOCKED —
   любое пословное доказательство (0/0).
 
+## 4a. PIBESM / PLBESM (исправление классификации)
+
+Ранее эти модули значились как «нет зоны by design»: `FINDINGS.md:35-36`,
+`module-close-r2/REPORT.md:62-64`. Это было неверным выводом из отсутствия
+`зонгп`. Секторные нерезиденты не имеют собственного `зонгп`, потому что
+занимают один слот в общей зоне НОММБ1.
+
+- `rvs.src:53,56` даёт обоим `наз нс011400`; `rukava.be:2718-2719` определяет
+  зоны 0561-0617 как «НЕРЕЗИДЕНТЫ ОС ДИСПАК (СООТВЕТСВУЮТ НОММБ1)», а
+  `rukava.be:2734` прямо называет секторного нерезидента в таблице.
+- `nanodisp/contract/nonresident.tsv:63` сопоставляет `ПИБЭСМ 0570 нс011400`,
+  `:60` — `ПЛБЭСМ 0567 нс011400`, оба `PROVED секторный нерезидент`.
+  Четвёртый слот зоны 0570 описан в `rukava.be:2729` как «ВЫДАЧА НА П/К ЕС»,
+  зоны 0567 — в `rukava.be:2728` как «ВЫДАЧА НА П/Л БЭСМ»; база 011400 —
+  четвёртый слот (010000, 010400, 011000, 011400).
+- `rukava.be:593-594` и `disp70.be:1580-1587,3235`: ПИБЭСМ вызывается по
+  ПРП 17-20 через `ПИ12`; для ПЛБЭСМ тракт 23 (`rukava.be:599-600`), но
+  явный вектор в `disp70.be` не найден.
+- **Вердикт:** `SECTOR-NONRESIDENT-ZONE-PROVED` — ПИБЭСМ 0570/сектор 4,
+  ПЛБЭСМ 0567/сектор 4. BLOCKED остаётся пословное выделение (четыре
+  владельца сектора, нет собственного word rule) и триггер ПЛБЭСМ. Статус
+  «нет зоны by design» снят. См. `module_close_nozone/SOURCES.md:1-28`.
+
 ## 5. Сводная таблица
 
 | модуль | зона(ы) | механизм | evidence path:line | вердикт |
 |---|---|---|---|---|
 | prik2 / ПРИК2 | 2053/2653 logical **0531**, raw 0535 (ASSUMED) | секторный нерезидент, директива → `КУСПР5` → `ФИЗОБМ` с НОММБ1 | `rvs.src:26`; `modloc.txt:77`; `prik2.lst:8,557`; `prik2.be:1,486`; `rukava.be:1772-1778,2623-2625,2695-2696`; `prikaz.be:201-204,243-244,276-299,858-871`; `bootzone-fix/REPORT.md:54`; `disk2653-hybrid/REPORT.md:127`; `module-close-r2/REPORT.md:48,54-56,158-159`; `GATE_ONLY_RECLASS.md:13` | PROVED: зона/staging/механизм; BLOCKED: слово 374/1024; ASSUMED: raw 0535 |
 | prik3 / ПРИК3 | 2053/2653 logical **0531**, raw 0535 (ASSUMED) | тот же секторный путь, `КУСПР6` | `rvs.src:27`; `modloc.txt:78`; `prik3.lst:8,393`; `prik3.be:1,343`; `rukava.be:1772-1778,2695-2696`; `prikaz.be:246-247,276-299,858-871`; `bootzone-fix/REPORT.md:54`; `module-close-r2/REPORT.md:49,54-56,165-166` | PROVED: зона/staging/механизм; BLOCKED: слово 321/1024; ASSUMED: raw 0535 |
-| sbor80 / СБОР80 | ГП **1311** пакета 2048; 2653 зоны нет; волна R3: 0311 / raw 0315 = паспорта | ГП пакета 2048; не LIBRARY/PERSO/ARFA/тест; триггер BLOCKED | `rvs.src:135`; `modloc.txt:95`; `sbor80.lst:8,1331`; `rukava.be:2618-2619,2945,2961`; `disk2653-hybrid/REPORT.md:29,258`; `module-close-r3/REPORT.md:47,91,123`; `nano-rem2-staging/REPORT.md:19,40,47-52`; `gate_only_reclass.tsv:198,579`; `FINDINGS.md:38`; `ARAP.md:106` | PROVED: каталог/staging; BLOCKED: 120/1024, word rule, слова 2653 |
+| pibesm / ПИБЭСМ | **0570, сектор 4** (ранее ошибочно «нет зоны») | секторный нерезидент НОММБ1; тракт 21, ПРП 17-20 → `ПИ12` | `rvs.src:56`; `rukava.be:593-594,2718-2719,2729`; `disp70.be:1580-1587,3235`; `nanodisp/contract/nonresident.tsv:63`; `module_close_nozone/SOURCES.md:10-24` | PROVED: зона/сектор/механизм; BLOCKED: слово (4 владельца сектора) |
+| plbesm / ПЛБЭСМ | **0567, сектор 4** (ранее ошибочно «нет зоны») | секторный нерезидент НОММБ1; тракт 23, триггер BLOCKED | `rvs.src:53`; `rukava.be:599-600,2718-2719,2728`; `nanodisp/contract/nonresident.tsv:60`; `module_close_nozone/SOURCES.md:10-24` | PROVED: зона/сектор/тракт; BLOCKED: триггер и слово |
+| sbor80 / СБОР80 | ГП **1311 (восьм.)** пакета 2048; 2653 зоны нет | ГП пакета 2048; не LIBRARY/PERSO/ARFA/тест | `rvs.src:135`; `modloc.txt:95`; `sbor80.lst:8,295,381,392,1331`; `rukava.be:2865,2945`; `module_close_nozone/verify.py:46-61,110-115`; `tests/results/module-close-nozone/REPORT.md` | PROVED: 968/968 слов с oracle 2048/01311; историческое 120/1024 на 2653 не word source |
 | sostav / СОСТАВ | **нет зоны**; staging 0303 нулевой длины | таблица `ЭКВИВ`/`ВХОД`, релокация в модулях-потребителях | `rvs.src:111`; `modlist.src:59`; `modloc.txt:111`; `sostav.lst:8,113,144`; `sostav.be:5-93`; `C_TEXTS_DISK.md:34-35,153`; `module-close-r3/REPORT.md:74-75,93`; `boek1.be:3931-3936`; `disp70.be:3234`; `nombob.be:1571`; `prik4.be:656`; `METHODOLOGY.md:69,86` | PROVED: нет зонгп, пустой эталон; BLOCKED: слово 0/0 |
 
 ## 6. Ограничения
@@ -197,9 +240,15 @@ simh, `build/**`, `.be`, `rvs.src`, `modloc.txt`, `MANIFEST` не изменял
   (`module-close-r2/REPORT.md:40-41`) и как 0311/0315
   (`module-close-r3/REPORT.md:47,53`). Обе ссылки приведены, расхождение
   не скрыто и не "исправлено" подстановкой слова.
-- BLOCKED: модули `prik2`, `prik3`, `sbor80`, `sostav` не имеют
-  пословного PROVED-окна собственного модуля
-  (`PORT_STATUS.md:255-257`; `full-nano-disk/REPORT.md:78-80`).
+- BLOCKED: `prik2`, `prik3` не имеют пословного PROVED-окна на 2653
+  (`PORT_STATUS.md:255-257`; `full-nano-disk/REPORT.md:78-80`); `sostav`
+  не имеет слов по архитектуре (0/0). `sbor80` имеет PROVED-окно **на
+  диске 2048** (968/968), но на 2653 зоны нет, поэтому это окно не
+  переносится на системный том.
+- Снято: прежняя формулировка «pibesm/plbesm не имеют зоны by design»
+  (`FINDINGS.md:35-36`) заменена на секторные зоны 0570/4 и 0567/4
+  (`nanodisp/contract/nonresident.tsv:60,63`); пословное доказательство
+  по-прежнему BLOCKED из-за co-resident владельцев сектора.
 - PERSO/ARFA/LIBRARY как путь загрузки этих четырёх модулей
   положительно не подтверждён: `FINDINGS.md:38`, `PATHS.md:162`,
   `ARAP.md:106`.

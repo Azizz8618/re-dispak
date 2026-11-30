@@ -1,0 +1,115 @@
+# nanodisp/algo/a3_contracts/a3_contracts.nano
+# A3 of the unified algorithmic package: owner-qualified OWNER.SYM contracts.
+# No numeric address is stored and no address literal is guessed. Resolution
+# comes only from semantic/runtime/contracts.nano (resolve, call_ext,
+# is_abstract). Behavior reused from the proven model.nano: external_call.
+# Unknown keys give BLOCKED explicitly, never an invented address.
+
+# ---- TEXT TABLE ---------------------------------------------------------
+let OWN_PEREV: string = "ДИСП70"
+let SYM_PEREV: string = "ПЕРЕВ"
+let OWN_MOTT: string = "МОТТ"
+let SYM_MOTT: string = "МОТТ"
+let OWN_UNKNOWN: string = "БОЭК1"
+let SYM_UNKNOWN: string = "НПЗ"
+let EVT_EXT: string = "EXT"
+
+# ---- NUMERIC TABLE ------------------------------------------------------
+let CALL_ABSTRACT: int = -1
+let ARG: int = 9
+
+# ---- VARIABLE STATE -----------------------------------------------------
+let mut G_LAST_KEY: string = ""
+let mut G_LAST_STATUS: int = 0
+
+from "../../semantic/runtime/contracts.nano" import resolve, call_ext
+from "../../semantic/runtime/contracts.nano" import is_abstract
+from "../a2_state/a2_state.nano" import k_ext_cfg, k_ext_abstract
+from "../a2_state/a2_state.nano" import k_ext_blocked
+from "../a2_state/a2_state.nano" import k_st_cfg, k_st_abstract
+from "../a2_state/a2_state.nano" import k_st_blocked
+from "../a6_tables/a6_tables.nano" import fact_status
+
+pub fn status_name(status: int) -> string {
+    if (== status (k_ext_cfg)) { return (k_st_cfg) }
+    if (== status (k_ext_abstract)) { return (k_st_abstract) }
+    return (k_st_blocked)
+}
+shadow status_name {
+    assert (== (status_name (k_ext_cfg)) "CFG")
+    assert (== (status_name (k_ext_abstract)) "ABSTRACT")
+    assert (== (status_name (k_ext_blocked)) "BLOCKED")
+}
+
+pub fn ext_key(owner: string, sym: string) -> string {
+    return (owner + "." + sym)
+}
+shadow ext_key {
+    assert (== (ext_key OWN_PEREV SYM_PEREV) "ДИСП70.ПЕРЕВ")
+    assert (== (ext_key OWN_MOTT SYM_MOTT) "МОТТ.МОТТ")
+}
+
+pub fn ext_event(key: string, st: string) -> string {
+    return (EVT_EXT + "|" + key + "|" + st)
+}
+shadow ext_event {
+    assert (== (ext_event (ext_key OWN_PEREV SYM_PEREV) (k_st_cfg))
+        "EXT|ДИСП70.ПЕРЕВ|CFG")
+}
+
+pub fn resolve_external(owner: string, sym: string, arg: int) -> int {
+    let idx: int = (resolve owner sym)
+    let code: int = (call_ext owner sym arg)
+    let mut status: int = (k_ext_blocked)
+    if (>= idx 0) {
+        if (== code CALL_ABSTRACT) { set status (k_ext_abstract) }
+        else { set status (k_ext_cfg) }
+    }
+    set G_LAST_KEY (ext_key owner sym)
+    set G_LAST_STATUS status
+    return status
+}
+shadow resolve_external {
+    assert (== (resolve_external OWN_PEREV SYM_PEREV ARG) (k_ext_cfg))
+    assert (== (resolve_external OWN_MOTT SYM_MOTT ARG) (k_ext_abstract))
+    assert (== (resolve_external OWN_UNKNOWN SYM_UNKNOWN ARG) (k_ext_blocked))
+    assert (== G_LAST_KEY "БОЭК1.НПЗ")
+    assert (== (is_abstract OWN_PEREV SYM_PEREV) 0)
+}
+
+pub fn last_event() -> string {
+    return (ext_event G_LAST_KEY (status_name G_LAST_STATUS))
+}
+shadow last_event {
+    (resolve_external OWN_PEREV SYM_PEREV ARG)
+    assert (== (last_event) "EXT|ДИСП70.ПЕРЕВ|CFG")
+}
+
+pub fn external_fact(owner: string, sym: string) -> string {
+    let row: string = (fact_status owner sym)
+    if (str_equals row (k_st_cfg)) { return (k_st_cfg) }
+    if (str_equals row (k_st_abstract)) { return (k_st_abstract) }
+    return (k_st_blocked)
+}
+shadow external_fact {
+    assert (== (external_fact OWN_PEREV SYM_PEREV) (k_st_cfg))
+    assert (== (external_fact OWN_MOTT SYM_MOTT) (k_st_abstract))
+    assert (== (external_fact OWN_UNKNOWN SYM_UNKNOWN) (k_st_blocked))
+}
+
+pub fn main() -> int {
+    (println "A3-CONTRACTS OWNER.SYM")
+    (println (ext_key OWN_PEREV SYM_PEREV))
+    (resolve_external OWN_PEREV SYM_PEREV ARG)
+    (println (last_event))
+    (resolve_external OWN_MOTT SYM_MOTT ARG)
+    (println (last_event))
+    (resolve_external OWN_UNKNOWN SYM_UNKNOWN ARG)
+    (println (last_event))
+    (println "A3-CONTRACTS PASS")
+    return 0
+}
+shadow main {
+    assert (== (external_fact OWN_PEREV SYM_PEREV) (k_st_cfg))
+    assert (== (ext_key OWN_MOTT SYM_MOTT) "МОТТ.МОТТ")
+}

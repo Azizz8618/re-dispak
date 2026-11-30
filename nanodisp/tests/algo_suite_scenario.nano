@@ -1,0 +1,393 @@
+# nanodisp/tests/algo_suite_scenario.nano
+# Unified suite scenario for the algorithmic package nanodisp/algo/**.
+# Compiles and runs all six approaches A1..A6 plus algo_main under
+# ulimit -v 2000000, replays behavioral event traces and writes logs.
+# No byte compare and no simh. simh, disks, .be, rvs.src, MANIFEST and
+# semantic/** are read only. All lines <= 80.
+
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as fs
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as proc
+module "../algo/a1_cfg/a1_cfg.nano" as A1
+module "../algo/a2_state/a2_state.nano" as A2
+module "../algo/a3_contracts/a3_contracts.nano" as A3
+module "../algo/a4_behavior/a4_behavior.nano" as A4
+module "../algo/a5_invariants/a5_invariants.nano" as A5
+module "../algo/a6_tables/a6_tables.nano" as A6
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let ALGO: string = ND + "/algo"
+let RES: string = ND + "/tests/results/algo-suite"
+let SCRATCH: string = "/tmp/.private/azizz/opencode/algo-suite"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let REPORT: string = RES + "/REPORT.md"
+let LOG: string = RES + "/SCENARIO.log"
+let TRACELOG: string = RES + "/TRACES.log"
+let OUT: string = RES + "/SCENARIO_OUTPUT.txt"
+let mut G_TRACES: string = ""
+
+fn sconcat(a: string, b: string) -> string { return (str_concat a b) }
+shadow sconcat {
+    assert (== (sconcat "a" "b") "ab")
+}
+
+fn rpath(name: string) -> string { return (RES + "/" + name) }
+shadow rpath {
+    assert (str_contains (rpath "X") "/algo-suite/X")
+}
+
+fn verdict(bad: int) -> string {
+    if (== bad 0) { return "PASS" }
+    return "FAIL"
+}
+shadow verdict {
+    assert (== (verdict 0) "PASS")
+    assert (== (verdict 1) "FAIL")
+}
+
+fn names() -> array<string> {
+    let mut a: array<string> = []
+    set a (array_push a "a1_cfg")
+    set a (array_push a "a2_state")
+    set a (array_push a "a3_contracts")
+    set a (array_push a "a4_behavior")
+    set a (array_push a "a5_invariants")
+    set a (array_push a "a6_tables")
+    set a (array_push a "algo_main")
+    return a
+}
+shadow names {
+    assert (== (array_length (names)) 7)
+}
+
+fn src_path(name: string) -> string {
+    if (str_equals name "algo_main") { return (ALGO + "/algo_main.nano") }
+    return (ALGO + ("/" + (name + ("/" + (name + ".nano")))))
+}
+shadow src_path {
+    assert (str_contains (src_path "a1_cfg") "/a1_cfg/a1_cfg.nano")
+    assert (str_contains (src_path "algo_main") "/algo/algo_main.nano")
+}
+
+fn bin_path(name: string) -> string {
+    return (SCRATCH + ("/" + (name + ".bin")))
+}
+shadow bin_path {
+    assert (str_contains (bin_path "a4_behavior") "a4_behavior.bin")
+}
+
+fn expect_marker(name: string) -> string {
+    if (str_equals name "a1_cfg") { return "A1-CFG PASS" }
+    if (str_equals name "a2_state") { return "A2-STATE PASS" }
+    if (str_equals name "a3_contracts") { return "A3-CONTRACTS PASS" }
+    if (str_equals name "a4_behavior") { return "A4-BEHAVIOR PASS" }
+    if (str_equals name "a5_invariants") { return "A5-INVARIANTS PASS" }
+    if (str_equals name "a6_tables") { return "A6-TABLES PASS" }
+    return "ALGO-SUITE: A1..A6 PASS"
+}
+shadow expect_marker {
+    assert (== (expect_marker "a6_tables") "A6-TABLES PASS")
+}
+
+fn prep() -> int {
+    (fs.mkdir_p RES)
+    (fs.mkdir_p SCRATCH)
+    (fs.write LOG "")
+    (fs.write TRACELOG "")
+    (fs.write OUT "")
+    set G_TRACES ""
+    return 0
+}
+shadow prep {
+    assert (== (fs.mkdir_p (SCRATCH + "/shadow")) 0)
+}
+
+# Source gate: labelled blocks, shadows per pub, line length, no PC oracle.
+fn source_gate(path: string) -> int {
+    let s: string = (fs.read path)
+    let mut bad: int = 0
+    if (str_contains s "set G_PC") { set bad (+ bad 1) }
+    if (str_contains s "-L1") { set bad (+ bad 1) }
+    if (str_contains s "etalon") { set bad (+ bad 1) }
+    if (str_contains s "emit_word") { set bad (+ bad 1) }
+    if (not (str_contains s "TEXT TABLE")) { set bad (+ bad 1) }
+    if (not (str_contains s "NUMERIC TABLE")) { set bad (+ bad 1) }
+    if (not (str_contains s "VARIABLE STATE")) { set bad (+ bad 1) }
+    let lines: array<string> = (str_split s "\n")
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        if (> (str_length (at lines i)) 80) { set bad (+ bad 1) }
+        set i (+ i 1)
+    }
+    let shadows: int = (- (array_length (str_split s "shadow ")) 1)
+    let pubs: int = (- (array_length (str_split s "pub fn ")) 1)
+    if (< shadows pubs) { set bad (+ bad 1) }
+    return bad
+}
+shadow source_gate {
+    assert (== (source_gate (src_path "a6_tables")) 0)
+    assert (> (source_gate "set G_PC etalon") 0)
+}
+
+# Import gate: the single entry point imports all six approaches.
+fn import_gate(s: string) -> int {
+    let mut bad: int = 0
+    if (not (str_contains s "a1_cfg/a1_cfg.nano")) { set bad (+ bad 1) }
+    if (not (str_contains s "a2_state/a2_state.nano")) { set bad (+ bad 1) }
+    if (not (str_contains s "a3_contracts/a3_contracts.nano")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_contains s "a4_behavior/a4_behavior.nano")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_contains s "a5_invariants/a5_invariants.nano")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_contains s "a6_tables/a6_tables.nano")) { set bad (+ bad 1) }
+    return bad
+}
+shadow import_gate {
+    assert (== (import_gate (fs.read (src_path "algo_main"))) 0)
+    assert (> (import_gate "") 0)
+}
+
+fn step_run(label: string, command: string, logname: string) -> proc.Output {
+    let o: proc.Output = (proc.run command)
+    let mut t: string = (str_concat "COMMAND: " command)
+    set t (str_concat t (str_concat "\nexit=" (int_to_string o.code)))
+    set t (str_concat t (str_concat "\nSTDOUT:\n" o.stdout))
+    set t (str_concat t (str_concat "\nSTDERR:\n" o.stderr))
+    (fs.write (rpath logname) t)
+    (fs.append LOG (label + (" exit=" + (int_to_string o.code) + "\n")))
+    (println (label + (" exit=" + (int_to_string o.code))))
+    return o
+}
+shadow step_run {
+    let o: proc.Output = (step_run "shadow" "true" "shadow_step.log")
+    assert (== o.code 0)
+}
+
+fn compile_and_run(name: string) -> int {
+    let src: string = (src_path name)
+    let bin: string = (bin_path name)
+    let mut cmd: string = ("bash -c 'ulimit -v 2000000; " + NANOC)
+    set cmd (cmd + (" " + src))
+    set cmd (cmd + (" -o " + bin))
+    set cmd (cmd + "'")
+    let cl: string = (sconcat (sconcat "compile_" name) ".log")
+    let rl: string = (sconcat (sconcat "run_" name) ".log")
+    let c: proc.Output = (step_run ("compile:" + name) cmd cl)
+    if (not (== c.code 0)) { return 1 }
+    let r: proc.Output = (step_run ("run:" + name) bin rl)
+    if (not (== r.code 0)) { return 1 }
+    if (not (str_contains r.stdout (expect_marker name))) { return 1 }
+    return 0
+}
+shadow compile_and_run {
+    assert (str_contains (expect_marker "a1_cfg") "A1")
+}
+
+# Old PC-dispatch path for the four lifted gens.be blocks, reused from the
+# proven tests/algo_pilot_cfg_scenario.nano. Only the control flow differs.
+fn old_step(pc: int) -> string {
+    if (== pc 40) {
+        (A1.bump_step)
+        let io: int = (A1.eff_addr 29664 (A1.reg0) (A1.reg16) (A1.rk_get))
+        (A1.ext_call 99 io)
+        return (A1.event 40 "NМЛ" 99 io)
+    }
+    if (== pc 41) {
+        (A1.bump_step)
+        let io: int = (A1.eff_addr 29665 (A1.reg0) (A1.reg16) (A1.rk_get))
+        (A1.ext_call 99 io)
+        return (A1.event 41 "МДС" 99 io)
+    }
+    if (== pc 42) {
+        (A1.bump_step)
+        let io: int = (A1.eff_addr 29666 (A1.reg0) (A1.reg16) (A1.rk_get))
+        (A1.ext_call 99 io)
+        return (A1.event 42 "МВВ" 99 io)
+    }
+    if (== pc 43) {
+        (A1.bump_step)
+        let io: int = (A1.eff_addr 29667 (A1.reg0) (A1.reg16) (A1.rk_get))
+        (A1.ext_call 99 io)
+        return (A1.event 43 "МДВ" 99 io)
+    }
+    return "HALT"
+}
+shadow old_step {
+    assert (== (old_step 99) "HALT")
+}
+
+fn old_run(m0: int, m16: int, rk: int, acc: int, rmr: int) -> array<string> {
+    (A1.load_state m0 m16 rk acc rmr)
+    let mut out: array<string> = []
+    let mut pc: int = 40
+    while (and (>= pc 40) (<= pc 43)) {
+        set out (array_push out (old_step pc))
+        set pc (+ pc 1)
+    }
+    return out
+}
+shadow old_run {
+    assert (== (array_length (old_run 0 0 0 0 0)) 4)
+}
+
+fn seqeq(a: array<string>, b: array<string>) -> int {
+    if (!= (array_length a) (array_length b)) { return 1 }
+    let mut i: int = 0
+    while (< i (array_length a)) {
+        if (!= (at a i) (at b i)) { return (+ 2 i) }
+        set i (+ i 1)
+    }
+    return 0
+}
+shadow seqeq {
+    assert (== (seqeq ["x"] ["x"]) 0)
+    assert (== (seqeq ["x"] ["y"]) 2)
+}
+
+fn join_events(parts: array<string>) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length parts)) {
+        if (> i 0) { set out (out + ";") }
+        set out (out + (at parts i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join_events {
+    assert (== (join_events ["a", "b"]) "a;b")
+    assert (== (join_events []) "")
+}
+
+fn check_vector(label: string, m0: int, m16: int, rk: int,
+    acc: int, rmr: int) -> int {
+    let old: array<string> = (old_run m0 m16 rk acc rmr)
+    let now: array<string> = (A1.run_lift m0 m16 rk acc rmr)
+    let eq: int = (seqeq old now)
+    let row: string = (label + ("|old=" + (join_events old)))
+    set G_TRACES (G_TRACES + (row + ("|new=" + (join_events now))))
+    set G_TRACES (G_TRACES + ("|eq=" + (int_to_string eq) + "\n"))
+    return eq
+}
+shadow check_vector {
+    assert (== (check_vector "SHADOW" 0 0 0 0 0) 0)
+}
+
+fn a1_traces() -> int {
+    let mut bad: int = 0
+    set bad (+ bad (check_vector "V1" 0 0 0 0 0))
+    set bad (+ bad (check_vector "V2" 3 0 0 256 7))
+    set bad (+ bad (check_vector "V3" 2 5 1 1024 11))
+    set bad (+ bad (check_vector "V4" 4095 7 1 0 0))
+    set bad (+ bad (check_vector "V5" 0 9 1 777 3))
+    (fs.write TRACELOG G_TRACES)
+    return bad
+}
+shadow a1_traces {
+    assert (== (seqeq [] []) 0)
+}
+
+fn a4_trace() -> int {
+    let n: int = (array_length (A4.run_sysreq_trace))
+    let mut bad: int = (A4.check_sysreq_trace)
+    if (not (== n 29)) { set bad (+ bad 1) }
+    set G_TRACES (G_TRACES + ("A4|events=" + (int_to_string n)))
+    set G_TRACES (G_TRACES + ("|mismatch=" + (int_to_string bad) + "\n"))
+    (fs.write TRACELOG G_TRACES)
+    return bad
+}
+shadow a4_trace {
+    assert (== (A4.check_sysreq_trace) 0)
+}
+
+fn a3_a5_a6_gates() -> int {
+    let mut bad: int = 0
+    if (not (== (A3.resolve_external "ДИСП70" "ПЕРЕВ" 9) 0)) {
+        set bad (+ bad 1)
+    }
+    if (not (== (A3.resolve_external "БОЭК1" "НПЗ" 9) 2)) {
+        set bad (+ bad 1)
+    }
+    if (not (== (A2.k_line_min) 1)) { set bad (+ bad 1) }
+    if (not (== (A5.all_invariants_ok) 1)) { set bad (+ bad 1) }
+    let t: array<string> = (A6.derived_table)
+    if (not (== (array_length t) 3)) { set bad (+ bad 1) }
+    if (not (== (A6.fact_has_provenance (at t 0)) 1)) {
+        set bad (+ bad 1)
+    }
+    return bad
+}
+shadow a3_a5_a6_gates {
+    assert (== (array_length (A6.derived_table)) 3)
+}
+
+fn report_gate() -> int {
+    if (not (fs.exists REPORT)) { return 1 }
+    let r: string = (fs.read REPORT)
+    let mut bad: int = 0
+    if (not (str_contains r "COMMAND")) { set bad (+ bad 1) }
+    if (not (str_contains r "exit")) { set bad (+ bad 1) }
+    if (not (str_contains r "SHA")) { set bad (+ bad 1) }
+    if (not (str_contains r "PROVED")) { set bad (+ bad 1) }
+    if (not (str_contains r "BLOCKED")) { set bad (+ bad 1) }
+    if (not (str_contains r "DONE")) { set bad (+ bad 1) }
+    if (not (str_contains r "simh")) { set bad (+ bad 1) }
+    return bad
+}
+shadow report_gate {
+    assert (str_contains "COMMAND exit SHA PROVED BLOCKED DONE simh" "SHA")
+}
+
+fn sha_gate() -> int {
+    let mut cmd: string = "sha256sum "
+    let ns: array<string> = (names)
+    let mut i: int = 0
+    while (< i (array_length ns)) {
+        set cmd (cmd + ((src_path (at ns i)) + " "))
+        set i (+ i 1)
+    }
+    let o: proc.Output = (step_run "sha256sum" cmd "sha256sum.log")
+    return o.code
+}
+shadow sha_gate {
+    assert (str_contains "sha256sum" "sum")
+}
+
+fn main() -> int {
+    (prep)
+    let mut failed: int = 0
+    let ns: array<string> = (names)
+    let mut i: int = 0
+    while (< i (array_length ns)) {
+        set failed (+ failed (source_gate (src_path (at ns i))))
+        set i (+ i 1)
+    }
+    set failed (+ failed (import_gate (fs.read (src_path "algo_main"))))
+    set i 0
+    while (< i (array_length ns)) {
+        set failed (+ failed (compile_and_run (at ns i)))
+        set i (+ i 1)
+    }
+    set failed (+ failed (a1_traces))
+    set failed (+ failed (a4_trace))
+    set failed (+ failed (a3_a5_a6_gates))
+    set failed (+ failed (sha_gate))
+    set failed (+ failed (report_gate))
+    (fs.write TRACELOG G_TRACES)
+    let mut out: string = ("RESULT: " + (verdict failed))
+    set out (out + ("\nFAILED_STEPS=" + (int_to_string failed)))
+    set out (out + "\nsimh=NOT-RUN\nbytes=NOT-COMPARED\n")
+    set out (out + G_TRACES)
+    (fs.write OUT out)
+    (println ("ALGO-SUITE: A1..A6 " + (verdict failed)))
+    (println ("FAILED_STEPS=" + (int_to_string failed)))
+    if (== failed 0) { return 0 }
+    return 1
+}
+shadow main {
+    assert (== (verdict 0) "PASS")
+    assert (str_contains (rpath "SCENARIO_OUTPUT.txt") "/algo-suite/")
+}

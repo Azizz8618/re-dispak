@@ -1,0 +1,197 @@
+# nanodisp/tests/algo_full_suite_scenario.nano
+# Full nano-port suite driver. It compiles the untouched suite/runner.nano and
+# runs it with --run, --tier all, --include-deferred, --run-id algo-full-suite.
+# All logs/artifacts stay under tests/results/algo-full-suite/ and scratch.
+# simh is started only by the runner's T2 gate with --final.
+# The runner is NOT rewritten; this file only drives it and checks its output.
+
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import read, write, mkdir_p
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let RUNNER: string = ND + "/tests/suite/runner.nano"
+let MANIFEST: string = ND + "/tests/suite/manifest.yaml"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let OUT: string = "/tmp/.private/azizz/opencode/algo-full-suite"
+let EXE: string = OUT + "/runner.bin"
+let RES: string = ND + "/tests/results/algo-full-suite"
+let LOG: string = RES + "/suite.log"
+let REPORT: string = RES + "/REPORT.md"
+let SHAS: string = OUT + "/sha256.txt"
+let RUN_ID: string = "algo-full-suite"
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn markers_ok(text: string, markers: array<string>) -> int {
+    let n: int = (array_length markers)
+    let mut i: int = 0
+    while (< i n) {
+        if (< (str_index_of text (at markers i)) 0) { return (+ i 1) }
+        set i (+ i 1)
+    }
+    return 0
+}
+shadow markers_ok {
+    assert (== (markers_ok "a b" ["a", "b"]) 0)
+    assert (== (markers_ok "a b" ["a", "z"]) 2)
+    assert (== (markers_ok "" ["x"]) 1)
+}
+
+fn line_after(text: string, prefix: string) -> string {
+    let p: int = (str_index_of text prefix)
+    if (< p 0) { return "" }
+    let tail: string = (str_substring text p (- (str_length text) p))
+    let e: int = (str_index_of tail "\n")
+    if (< e 0) { return tail }
+    return (str_substring tail 0 e)
+}
+shadow line_after {
+    assert (== (line_after "x\nSUMMARY: A=1\nend" "SUMMARY: ") "SUMMARY: A=1")
+    assert (== (line_after "none" "SUMMARY: ") "")
+}
+
+fn last_failed(text: string) -> string {
+    let lines: array<string> = (str_split text "\n")
+    let mut found: string = ""
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        let line: string = (str_trim (at lines i))
+        set i (+ i 1)
+        if (str_starts_with line "FAIL ") { set found line }
+    }
+    return found
+}
+fn byte_compare_ok(text: string) -> int {
+    let lines: array<string> = (str_split text "\n")
+    let mut seen: int = 0
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        let line: string = (str_trim (at lines i))
+        set i (+ i 1)
+        if (== (str_length line) 0) { continue }
+        if (< (str_index_of line "from_nano.bin: ") 0) { return 1 }
+        if (not (str_ends_with line ": 0")) { return 2 }
+        set seen (+ seen 1)
+    }
+    if (!= seen 2) { return 3 }
+    return 0
+}
+fn main() -> int {
+    if (!= (mkdir_p OUT) 0) { return 1 }
+    if (!= (mkdir_p RES) 0) { return 2 }
+
+    # One nanoc_c at a time; the driver does not compile anything concurrently.
+    let compile_cmd: string = "bash -c 'ulimit -v 2000000; timeout 300 " + NANOC +
+        " " + RUNNER + " -o " + EXE + "'"
+    let run_cmd: string = "bash -c 'cd " + ND + "; ulimit -v 2000000; timeout 3600 " +
+        EXE + " --run --run-id " + RUN_ID + " --tier all --include-deferred" +
+        " > " + LOG + " 2>&1'"
+
+    let c: P.Output = (P.run compile_cmd)
+    if (!= c.code 0) { return 3 }
+
+    let r: P.Output = (P.run run_cmd)
+    let suite: string = (read LOG)
+    let t0: string = (read (RES + "/T0.log"))
+    let t1: string = (read (RES + "/T1.log"))
+    let t2: string = (read (RES + "/T2.log"))
+    let bc: string = (read (RES + "/byte_compare.txt"))
+
+    let mut problems: array<string> = []
+    if (!= r.code 0) {
+        if (not (and (== r.code 1) (str_contains suite "DEFERRED=7"))) {
+            set problems (array_push problems
+                "runner exit=" + (int_to_string r.code) + " (not the policy SKIP/DEFERRED exit 1)")
+        }
+    }
+    if (!= (markers_ok suite ["nanodisp suite orchestrator (NanoLang)",
+            "tests: 359 selected / 359", "dry-run: false",
+            "T0 PASS", "T1 PASS", "T1 BYTE-COMPARE PASS", "T2 PASS"]) 0) {
+        set problems (array_push problems "runner log gate/selection markers missing")
+    }
+    let summary: string = (line_after suite "SUMMARY: ")
+    if (== (str_length summary) 0) {
+        set problems (array_push problems "runner SUMMARY line missing")
+    } else {
+        if (not (str_contains summary "FAIL=0")) {
+            set problems (array_push problems "SUMMARY does not report FAIL=0")
+        }
+        if (not (str_contains summary "TOTAL=359")) {
+            set problems (array_push problems "SUMMARY does not report TOTAL=359")
+        }
+    }
+    let failed_line: string = (last_failed suite)
+    if (!= (str_length failed_line) 0) {
+        set problems (array_push problems "per-test FAIL line: " + failed_line)
+    }
+    if (!= (markers_ok t0 ["failures=0", "ВСЕ ГЕЙТЫ dispak ПРОЙДЕНЫ"]) 0) {
+        set problems (array_push problems "T0 dispak gate markers missing")
+    }
+    if (!= (markers_ok t1 ["POC PASS", "RESULT: BYTE-IDENTICAL"]) 0) {
+        set problems (array_push problems "T1 byte gate markers missing")
+    }
+    if (!= (markers_ok t2 ["All BESM-6 tests passed.", "PASS=9 FAIL=0",
+            "DKS GATE PASS"]) 0) {
+        set problems (array_push problems "T2 simh --final markers missing")
+    }
+    if (!= (byte_compare_ok bc) 0) {
+        set problems (array_push problems "T1 independent byte-compare gate not clean")
+    }
+
+    let hs: P.Output = (P.run ("sha256sum " + RUNNER + " " + MANIFEST + " " + EXE +
+        " " + LOG + " " + (RES + "/T0.log") + " " + (RES + "/T1.log") + " " +
+        (RES + "/T2.log") + " " + (RES + "/byte_compare.txt")))
+    if (!= hs.code 0) { set problems (array_push problems "sha256sum failed") }
+    let sha_text: string = hs.stdout
+    (write SHAS sha_text)
+
+    let mut verdict: string = "PASS"
+    if (> (array_length problems) 0) { set verdict "FAIL" }
+
+    let mut rep: string = "# Full nano-port suite: algo-full-suite\n\n"
+    set rep (rep + "run-id: " + RUN_ID + "\n")
+    set rep (rep + "VERDICT: " + verdict + "\n\n")
+    set rep (rep + "## COMMAND\n```\n" + compile_cmd + "\n" + run_cmd + "\n```\n\n")
+    set rep (rep + "RUNNER-COMPILE-EXIT=" + (int_to_string c.code) + "\n")
+    set rep (rep + "RUNNER-RUN-EXIT=" + (int_to_string r.code) + "\n")
+    set rep (rep + "SELECTED-LINE=" + (line_after suite "tests: ") + "\n")
+    set rep (rep + "SUMMARY=" + summary + "\n\n")
+    set rep (rep + "The runner returns 1 whenever SKIP+DEFERRED>0 even with FAIL=0; "
+        + "the 5 TRAP-* expected_fail cases are SKIP and the 7 R1/R2 cases are "
+        + "DEFERRED by policy. This is not a gate failure.\n\n")
+    set rep (rep + "## T0 dispak gate\n```\n" + t0 + "```\n")
+    set rep (rep + "T0-MARKERS=" + (int_to_string
+        (markers_ok t0 ["failures=0", "ВСЕ ГЕЙТЫ dispak ПРОЙДЕНЫ"])) + "\n\n")
+    set rep (rep + "## T1 byte-compare gate\n```\n" + t1 + "```\n")
+    set rep (rep + "T1-MARKERS=" + (int_to_string
+        (markers_ok t1 ["POC PASS", "RESULT: BYTE-IDENTICAL"])) + "\n")
+    set rep (rep + "T1-INDEPENDENT-BYTE-COMPARE=" + (int_to_string (byte_compare_ok bc)) + "\n")
+    set rep (rep + "```\n" + bc + "```\n\n")
+    set rep (rep + "## T2 simh --final gate\n```\n" + t2 + "```\n")
+    set rep (rep + "T2-MARKERS=" + (int_to_string (markers_ok t2
+        ["All BESM-6 tests passed.", "PASS=9 FAIL=0", "DKS GATE PASS"])) + "\n\n")
+    set rep (rep + "## Full suite log\n`suite.log` in this directory (runner stdout/stderr).\n\n")
+    set rep (rep + "## SHA256\n```\n" + sha_text + "```\n")
+    set rep (rep + "## Problems\n")
+    let mut j: int = 0
+    while (< j (array_length problems)) {
+        set rep (rep + "- " + (at problems j) + "\n")
+        set j (+ j 1)
+    }
+    if (== (array_length problems) 0) { set rep (rep + "- none\n") }
+    (write REPORT rep)
+
+    (println "ALGO-FULL-SUITE RUNNER-COMPILE-EXIT=" + (int_to_string c.code))
+    (println "ALGO-FULL-SUITE RUNNER-RUN-EXIT=" + (int_to_string r.code))
+    (println "ALGO-FULL-SUITE " + summary)
+    (println "ALGO-FULL-SUITE T0/T1/T2 markers checked; VERDICT=" + verdict)
+    if (== (array_length problems) 0) { return 0 }
+    return 4
+}
+shadow main {
+    assert (== (markers_ok "x" []) 0)
+    assert (== (line_after "SUMMARY: PASS=1\n" "SUMMARY: ") "SUMMARY: PASS=1")
+}

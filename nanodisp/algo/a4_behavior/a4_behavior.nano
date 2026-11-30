@@ -1,0 +1,581 @@
+# nanodisp/algo/a4_behavior/a4_behavior.nano
+# A4 of the unified algorithmic package: event-trace comparator.
+# Behavioral model of the DISPAK sysreq/terminal path, reused from the proven
+# semantic/algo_pilot_state/model.nano. I compare abstract event traces, never
+# bytes and never addresses. External references are owner-qualified OWNER.SYM
+# resolved by module A3 through contracts.nano. All lines <= 80.
+
+# ---- TEXT TABLE (imported from A2) --------------------------------------
+# ---- NUMERIC TABLE (imported from A2) ------------------------------------
+# ---- VARIABLE STATE (G_TRACE plus typed state arrays) -------------------
+
+from "../a2_state/a2_state.nano" import k_line_min, k_line_max
+from "../a2_state/a2_state.nano" import k_free_lo, k_free_hi
+from "../a2_state/a2_state.nano" import k_sysreq_none, k_sysreq_connect
+from "../a2_state/a2_state.nano" import k_sysreq_disconnect
+from "../a2_state/a2_state.nano" import k_result_ok, k_result_busy
+from "../a2_state/a2_state.nano" import k_result_nofree
+from "../a2_state/a2_state.nano" import k_st_free, k_st_active, k_st_off
+from "../a2_state/a2_state.nano" import k_ev_trigger, k_ev_sysreq
+from "../a2_state/a2_state.nano" import k_ev_alloc, k_ev_reply, k_ev_term
+from "../a2_state/a2_state.nano" import k_ev_passport, k_ev_ext
+from "../a2_state/a2_state.nano" import k_ev_greet, k_ev_free
+from "../a2_state/a2_state.nano" import k_ev_alarm, k_ev_blocked
+from "../a2_state/a2_state.nano" import k_s_active, k_s_busy, k_s_off
+from "../a2_state/a2_state.nano" import k_ext_cfg, k_ext_abstract
+from "../a2_state/a2_state.nano" import k_ext_blocked
+from "../a2_state/a2_state.nano" import k_st_cfg
+from "../a2_state/a2_state.nano" import RegisterSet, TaskPassport
+from "../a2_state/a2_state.nano" import TerminalLine, SysReq, ModelState
+from "../a2_state/a2_state.nano" import mk_regs, mk_passport, mk_line
+from "../a2_state/a2_state.nano" import mk_sysreq, mk_state, line_ok
+from "../a2_state/a2_state.nano" import unique_terms, admissible
+from "../a3_contracts/a3_contracts.nano" import resolve_external, status_name
+from "../a6_tables/a6_tables.nano" import fact_row
+
+let mut G_LINES: array<TerminalLine> = []
+let mut G_TASKS: array<TaskPassport> = []
+let mut G_STATE: array<ModelState> = []
+let mut G_TRACE: array<string> = []
+
+fn cat(a: string, b: string) -> string {
+    return (+ a b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn record(ev: string) -> int {
+    set G_TRACE (array_push G_TRACE ev)
+    return (array_length G_TRACE)
+}
+shadow record {
+    (reset)
+    assert (== (record "X|1") 1)
+    assert (== (trace_at 0) "X|1")
+}
+
+pub fn trace_at(i: int) -> string {
+    return (at G_TRACE i)
+}
+shadow trace_at {
+    (reset)
+    (record "A")
+    (record "B")
+    assert (== (trace_at 1) "B")
+}
+
+pub fn trace() -> array<string> {
+    return G_TRACE
+}
+shadow trace {
+    (reset)
+    (record "A")
+    assert (== (array_length (trace)) 1)
+}
+
+pub fn trace_len() -> int {
+    return (array_length G_TRACE)
+}
+shadow trace_len {
+    (reset)
+    assert (== (trace_len) 0)
+    (record "A")
+    assert (== (trace_len) 1)
+}
+
+# The comparator reads the event trace only, never a byte or a word.
+pub fn compare_trace(expected: array<string>, actual: array<string>) -> int {
+    if (not (== (array_length expected) (array_length actual))) {
+        return -1
+    }
+    let mut i: int = 0
+    let mut bad: int = 0
+    while (< i (array_length expected)) {
+        if (not (str_equals (at expected i) (at actual i))) {
+            set bad (+ bad 1)
+        }
+        set i (+ i 1)
+    }
+    return bad
+}
+shadow compare_trace {
+    let mut e: array<string> = []
+    set e (array_push e "A")
+    set e (array_push e "B")
+    let mut a: array<string> = []
+    set a (array_push a "A")
+    set a (array_push a "B")
+    assert (== (compare_trace e a) 0)
+    (array_set a 1 "C")
+    assert (== (compare_trace e a) 1)
+}
+
+fn get_line(line: int) -> TerminalLine {
+    return (at G_LINES (- line (k_line_min)))
+}
+shadow get_line {
+    (reset)
+    assert (== (get_line 1).line 1)
+    assert (== (get_line 24).line 24)
+}
+
+fn put_line(line: int, l: TerminalLine) -> int {
+    (array_set G_LINES (- line (k_line_min)) l)
+    return 0
+}
+shadow put_line {
+    (reset)
+    let l: TerminalLine = (mk_line 11 9 1 0 0 (k_st_active))
+    (put_line 11 l)
+    assert (== (get_line 11).term 9)
+}
+
+fn get_state() -> ModelState {
+    return (at G_STATE 0)
+}
+shadow get_state {
+    (reset)
+    assert (== (get_state).step 0)
+}
+
+fn put_state(m: ModelState) -> int {
+    (array_set G_STATE 0 m)
+    return 0
+}
+shadow put_state {
+    (reset)
+    let q: SysReq = (mk_sysreq (k_sysreq_connect) 11 0 (k_result_ok))
+    let m: ModelState = (get_state)
+    (put_state (mk_state q m.regs m.passport 3 m.alarm m.external))
+    assert (== (get_state).sysreq.code 1)
+    assert (== (get_state).step 3)
+}
+
+pub fn state_line(line: int) -> TerminalLine {
+    return (get_line line)
+}
+shadow state_line {
+    (reset)
+    assert (== (state_line 11).state (k_st_free))
+}
+
+pub fn state_passport() -> TaskPassport {
+    return (get_state).passport
+}
+shadow state_passport {
+    (reset)
+    assert (== (state_passport).state (k_st_free))
+}
+
+pub fn state_sysreq() -> SysReq {
+    return (get_state).sysreq
+}
+shadow state_sysreq {
+    (reset)
+    assert (== (state_sysreq).code (k_sysreq_none))
+}
+
+pub fn state_regs() -> RegisterSet {
+    return (get_state).regs
+}
+shadow state_regs {
+    (reset)
+    assert (== (state_regs).acc 0)
+}
+
+pub fn invariants_ok() -> int {
+    let m: ModelState = (get_state)
+    if (not (admissible m)) { return 0 }
+    if (not (unique_terms G_LINES)) { return 0 }
+    if (not (== (array_length G_LINES) 24)) { return 0 }
+    if (not (== (array_length G_TASKS) 1)) { return 0 }
+    return 1
+}
+shadow invariants_ok {
+    (reset)
+    assert (== (invariants_ok) 1)
+    (connect 11 419919)
+    assert (== (invariants_ok) 1)
+}
+
+pub fn reset() -> int {
+    set G_TRACE []
+    set G_LINES []
+    set G_TASKS []
+    set G_STATE []
+    let mut i: int = (k_line_min)
+    while (<= i (k_line_max)) {
+        set G_LINES (array_push G_LINES
+            (mk_line i 0 0 0 0 (k_st_free)))
+        set i (+ i 1)
+    }
+    set G_TASKS (array_push G_TASKS
+        (mk_passport 0 0 0 0 0 (k_st_free)))
+    let q: SysReq = (mk_sysreq (k_sysreq_none) 0 0 (k_result_ok))
+    let r: RegisterSet = (mk_regs 0 0 0 0 0 0 0)
+    let p: TaskPassport = (mk_passport 0 0 0 0 0 (k_st_free))
+    set G_STATE (array_push G_STATE (mk_state q r p 0 0 0))
+    return 0
+}
+shadow reset {
+    assert (== (reset) 0)
+    assert (== (array_length G_LINES) 24)
+    assert (== (trace_len) 0)
+    assert (== (get_line 24).line 24)
+    assert (== (get_state).external 0)
+}
+
+fn term_used(t: int) -> int {
+    let mut i: int = 0
+    while (< i (array_length G_LINES)) {
+        let l: TerminalLine = (at G_LINES i)
+        if (and (== l.up 1) (== l.term t)) { return 1 }
+        set i (+ i 1)
+    }
+    return 0
+}
+shadow term_used {
+    (reset)
+    assert (== (term_used 9) 0)
+}
+
+fn alloc_term() -> int {
+    let mut t: int = (k_free_hi)
+    while (>= t (k_free_lo)) {
+        if (== (term_used t) 0) { return t }
+        set t (- t 1)
+    }
+    return 0
+}
+shadow alloc_term {
+    (reset)
+    assert (== (alloc_term) 9)
+    (connect 11 419919)
+    assert (== (alloc_term) 8)
+}
+
+fn ev_trigger(name: string, line: int) -> string {
+    return (cat (cat (cat (k_ev_trigger) "|") name)
+        (cat "|line=" (int_to_string line)))
+}
+shadow ev_trigger {
+    assert (== (ev_trigger "CONNECT" 11) "TRIGGER|CONNECT|line=11")
+}
+
+fn ev_sysreq(code: int, line: int, term: int) -> string {
+    return (cat (cat (cat (k_ev_sysreq) "|") (int_to_string code))
+        (cat "|line=" (cat (int_to_string line)
+            (cat "|term=" (int_to_string term)))))
+}
+shadow ev_sysreq {
+    assert (== (ev_sysreq 1 11 0) "SYSREQ|1|line=11|term=0")
+}
+
+fn ev_alloc(term: int) -> string {
+    return (cat (cat (k_ev_alloc) "|term=") (int_to_string term))
+}
+shadow ev_alloc {
+    assert (== (ev_alloc 9) "ALLOC|term=9")
+}
+
+fn ev_reply(term: int, result: int) -> string {
+    return (cat (cat (cat (k_ev_reply) "|term=") (int_to_string term))
+        (cat "|result=" (int_to_string result)))
+}
+shadow ev_reply {
+    assert (== (ev_reply 9 0) "REPLY|term=9|result=0")
+}
+
+fn ev_term(line: int, st: string, term: int) -> string {
+    return (cat (cat (cat (k_ev_term) "|line=") (int_to_string line))
+        (cat (cat "|state=" st) (cat "|term=" (int_to_string term))))
+}
+shadow ev_term {
+    assert (== (ev_term 11 (k_s_active) 9)
+        "TERM|line=11|state=ACTIVE|term=9")
+}
+
+fn ev_passport(code: int, term: int, tele: int) -> string {
+    return (cat (cat (cat (k_ev_passport) "|code=") (int_to_string code))
+        (cat (cat "|term=" (int_to_string term))
+            (cat "|tele=" (int_to_string tele))))
+}
+shadow ev_passport {
+    assert (== (ev_passport 419919 9 1)
+        "PASSPORT|code=419919|term=9|tele=1")
+}
+
+fn ev_ext(key: string, status: string) -> string {
+    return (cat (cat (cat (k_ev_ext) "|") key) (cat "|" status))
+}
+shadow ev_ext {
+    assert (== (ev_ext "ДИСП70.ПЕРЕВ" (k_st_cfg))
+        "EXT|ДИСП70.ПЕРЕВ|CFG")
+}
+
+fn ev_greet(term: int) -> string {
+    return (cat (cat (k_ev_greet) "|term=") (int_to_string term))
+}
+shadow ev_greet {
+    assert (== (ev_greet 9) "GREET|term=9")
+}
+
+fn ev_free(term: int) -> string {
+    return (cat (cat (k_ev_free) "|term=") (int_to_string term))
+}
+shadow ev_free {
+    assert (== (ev_free 9) "FREE|term=9")
+}
+
+fn ev_blocked(reason: string) -> string {
+    return (cat (cat (k_ev_blocked) "|") reason)
+}
+shadow ev_blocked {
+    assert (== (ev_blocked "invalid-line") "BLOCKED|invalid-line")
+}
+
+# status_name and resolution are imported from A3 (owner-qualified contracts).
+
+pub fn external_call(owner: string, sym: string, arg: int) -> int {
+    let status: int = (resolve_external owner sym arg)
+    let key: string = (cat owner (cat "." sym))
+    (record (ev_ext key (status_name status)))
+    let m: ModelState = (get_state)
+    (put_state (mk_state m.sysreq m.regs m.passport (+ m.step 1)
+        m.alarm status))
+    return status
+}
+shadow external_call {
+    (reset)
+    assert (== (external_call "ДИСП70" "ПЕРЕВ" 9) (k_ext_cfg))
+    assert (== (external_call "МОТТ" "МОТТ" 9) (k_ext_abstract))
+    assert (== (external_call "БОЭК1" "НПЗ" 9) (k_ext_blocked))
+    assert (== (trace_len) 3)
+    assert (== (get_state).step 3)
+}
+
+pub fn connect(line: int, code: int) -> int {
+    if (not (line_ok line)) {
+        (record (ev_blocked "invalid-line"))
+        return -1
+    }
+    (record (ev_trigger "CONNECT" line))
+    let l: TerminalLine = (get_line line)
+    (record (ev_sysreq (k_sysreq_connect) line l.term))
+    let m: ModelState = (get_state)
+    if (== l.up 1) {
+        let sq: SysReq = (mk_sysreq (k_sysreq_connect) line l.term
+            (k_result_busy))
+        (put_state (mk_state sq m.regs m.passport (+ m.step 1)
+            m.alarm m.external))
+        (record (ev_reply l.term (k_result_busy)))
+        (record (ev_term line (k_s_busy) l.term))
+        return (k_result_busy)
+    }
+    let term: int = (alloc_term)
+    if (== term 0) {
+        let sq: SysReq = (mk_sysreq (k_sysreq_connect) line 0 (k_result_nofree))
+        (put_state (mk_state sq m.regs m.passport (+ m.step 1)
+            m.alarm m.external))
+        (record (ev_reply 0 (k_result_nofree)))
+        (record (ev_term line (k_s_off) 0))
+        return (k_result_nofree)
+    }
+    (record (ev_alloc term))
+    let nl: TerminalLine = (mk_line line term 1 0 0 (k_st_active))
+    (put_line line nl)
+    (record (ev_term line (k_s_active) term))
+    let p: TaskPassport = (mk_passport code 1 line term 1 (k_st_active))
+    let sq: SysReq = (mk_sysreq (k_sysreq_connect) line term (k_result_ok))
+    let r: RegisterSet = (mk_regs 48 2 0 term (k_sysreq_connect) 0 0)
+    (put_state (mk_state sq r p (+ m.step 1) m.alarm m.external))
+    (record (ev_passport code term 1))
+    (external_call "МОТТ" "МОТТ" term)
+    (record (ev_greet term))
+    (record (ev_reply term (k_result_ok)))
+    return (k_result_ok)
+}
+shadow connect {
+    (reset)
+    assert (== (connect 11 419919) (k_result_ok))
+    assert (== (trace_len) 8)
+    assert (== (trace_at 0) "TRIGGER|CONNECT|line=11")
+    assert (== (trace_at 2) "ALLOC|term=9")
+    assert (== (trace_at 7) "REPLY|term=9|result=0")
+    assert (== (state_line 11).term 9)
+    assert (== (state_passport).code 419919)
+    assert (== (state_regs).m2 48)
+    assert (== (invariants_ok) 1)
+}
+
+fn release(line: int, trigger: string) -> int {
+    if (not (line_ok line)) {
+        (record (ev_blocked "invalid-line"))
+        return -1
+    }
+    (record (ev_trigger trigger line))
+    let l: TerminalLine = (get_line line)
+    (record (ev_sysreq (k_sysreq_disconnect) line l.term))
+    if (== l.up 0) {
+        (record (ev_blocked "line-not-up"))
+        return -1
+    }
+    let term: int = l.term
+    (record (ev_free term))
+    let nl: TerminalLine = (mk_line line 0 0 0 1 (k_st_off))
+    (put_line line nl)
+    (record (ev_term line (k_s_off) 0))
+    let m: ModelState = (get_state)
+    let p: TaskPassport = (mk_passport 0 0 0 0 0 (k_st_free))
+    let sq: SysReq = (mk_sysreq (k_sysreq_disconnect) line term (k_result_ok))
+    let r: RegisterSet = (mk_regs 48 2 0 0 (k_sysreq_disconnect) 0 0)
+    (put_state (mk_state sq r p (+ m.step 1) 1 m.external))
+    (record (cat (cat (k_ev_alarm) "|") "set"))
+    return (k_result_ok)
+}
+shadow release {
+    (reset)
+    (connect 11 419919)
+    assert (== (release 11 "DISCONNECT") (k_result_ok))
+    assert (== (state_line 11).state (k_st_off))
+    assert (== (get_state).alarm 1)
+    assert (== (invariants_ok) 1)
+}
+
+pub fn disconnect(line: int) -> int {
+    return (release line "DISCONNECT")
+}
+shadow disconnect {
+    (reset)
+    (connect 11 419919)
+    assert (== (disconnect 11) (k_result_ok))
+    assert (== (trace_at 8) "TRIGGER|DISCONNECT|line=11")
+    assert (== (trace_at 9) "SYSREQ|3|line=11|term=9")
+    assert (== (trace_at 12) "ALARM|set")
+}
+
+pub fn set_tty_off(line: int) -> int {
+    return (release line "SET_TTY_OFF")
+}
+shadow set_tty_off {
+    (reset)
+    (connect 11 419919)
+    assert (== (set_tty_off 11) (k_result_ok))
+    assert (== (trace_at 8) "TRIGGER|SET_TTY_OFF|line=11")
+    assert (== (trace_at 9) "SYSREQ|3|line=11|term=9")
+    assert (== (trace_at 12) "ALARM|set")
+}
+
+# Sequence comparator reused from tests/algo_pilot_cfg_scenario.nano.
+pub fn seq_equal(a: array<string>, b: array<string>) -> int {
+    if (!= (array_length a) (array_length b)) { return 1 }
+    let mut i: int = 0
+    while (< i (array_length a)) {
+        if (!= (at a i) (at b i)) { return (+ 2 i) }
+        set i (+ i 1)
+    }
+    return 0
+}
+shadow seq_equal {
+    assert (== (seq_equal ["x"] ["x"]) 0)
+    assert (== (seq_equal ["x"] ["y"]) 2)
+    assert (== (seq_equal ["x"] []) 1)
+}
+
+pub fn append_arrays(a: array<string>, b: array<string>) -> array<string> {
+    let mut out: array<string> = []
+    let mut i: int = 0
+    while (< i (array_length a)) {
+        set out (array_push out (at a i))
+        set i (+ i 1)
+    }
+    set i 0
+    while (< i (array_length b)) {
+        set out (array_push out (at b i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow append_arrays {
+    let mut a: array<string> = []
+    set a (array_push a "A")
+    let mut b: array<string> = []
+    set b (array_push b "B")
+    assert (== (array_length (append_arrays a b)) 2)
+}
+
+pub fn expected_connect() -> array<string> {
+    let mut a: array<string> = []
+    set a (array_push a "TRIGGER|CONNECT|line=11")
+    set a (array_push a "SYSREQ|1|line=11|term=0")
+    set a (array_push a "ALLOC|term=9")
+    set a (array_push a "TERM|line=11|state=ACTIVE|term=9")
+    set a (array_push a "PASSPORT|code=419919|term=9|tele=1")
+    set a (array_push a "EXT|МОТТ.МОТТ|ABSTRACT")
+    set a (array_push a "GREET|term=9")
+    set a (array_push a "REPLY|term=9|result=0")
+    return a
+}
+shadow expected_connect {
+    assert (== (array_length (expected_connect)) 8)
+}
+
+pub fn expected_release(trigger: string) -> array<string> {
+    let mut a: array<string> = []
+    set a (array_push a (cat (cat "TRIGGER|" trigger) "|line=11"))
+    set a (array_push a "SYSREQ|3|line=11|term=9")
+    set a (array_push a "FREE|term=9")
+    set a (array_push a "TERM|line=11|state=OFF|term=0")
+    set a (array_push a "ALARM|set")
+    return a
+}
+shadow expected_release {
+    assert (== (array_length (expected_release "DISCONNECT")) 5)
+}
+
+pub fn run_sysreq_trace() -> array<string> {
+    (reset)
+    (connect 11 419919)
+    (set_tty_off 11)
+    (connect 11 419919)
+    (disconnect 11)
+    (external_call "БОЭК1" "НПЗ" 9)
+    (connect 0 419919)
+    (disconnect 25)
+    return (trace)
+}
+shadow run_sysreq_trace {
+    assert (== (array_length (run_sysreq_trace)) 29)
+    assert (== (invariants_ok) 1)
+}
+
+pub fn check_sysreq_trace() -> int {
+    let mut exp: array<string> = (expected_connect)
+    set exp (append_arrays exp (expected_release "SET_TTY_OFF"))
+    set exp (append_arrays exp (expected_connect))
+    set exp (append_arrays exp (expected_release "DISCONNECT"))
+    set exp (array_push exp "EXT|БОЭК1.НПЗ|BLOCKED")
+    set exp (array_push exp "BLOCKED|invalid-line")
+    set exp (array_push exp "BLOCKED|invalid-line")
+    let fact: array<string> = (run_sysreq_trace)
+    return (compare_trace exp fact)
+}
+shadow check_sysreq_trace {
+    assert (== (check_sysreq_trace) 0)
+}
+
+pub fn main() -> int {
+    let bad: int = (check_sysreq_trace)
+    if (not (== bad 0)) { return 1 }
+    if (not (== (invariants_ok) 1)) { return 2 }
+    (println "A4-BEHAVIOR EVENT-TRACE")
+    (println (cat "A4-TRACE-EVENTS=" (int_to_string (trace_len))))
+    (println (cat "A4-FACT-ROW=" (fact_row "ДИСП70" "ПЕРЕВ")))
+    (println "A4-BEHAVIOR PASS")
+    return 0
+}
+shadow main {
+    assert (== (seq_equal [] []) 0)
+    assert (== (array_length (expected_connect)) 8)
+}

@@ -1,0 +1,120 @@
+# nanodisp/algo/a5_invariants/a5_invariants.nano
+# A5 of the unified algorithmic package: shadow invariants as specification.
+# Each public predicate has a shadow with exact numbers, not "non-zero".
+# The predicates cross-check A1 counters, A2 typed state, A4 event trace shape
+# and A6 derived-table provenance. No byte, no simh, no disk writing.
+# Invariant style reused from semantic/algo_pilot_state/state.nano and the
+# shadow rules in docs/SEMANTIC_PORT_SPEC.md:114-120.
+
+# ---- TEXT TABLE ---------------------------------------------------------
+let STACK_SEP: string = "|"
+let PROV_SEP: string = ":"
+
+# ---- NUMERIC TABLE ------------------------------------------------------
+let LIFT_EVENTS: int = 4
+let TRACE_EVENTS: int = 29
+let TABLE_ROWS: int = 3
+let OK: int = 1
+
+# ---- VARIABLE STATE -----------------------------------------------------
+let mut G_CHECKS: int = 0
+
+from "../a1_cfg/a1_cfg.nano" import run_lift, steps_get, ext_get
+from "../a2_state/a2_state.nano" import SysReq, RegisterSet, TaskPassport
+from "../a2_state/a2_state.nano" import mk_sysreq, mk_regs, mk_passport
+from "../a2_state/a2_state.nano" import mk_state, admissible
+from "../a4_behavior/a4_behavior.nano" import run_sysreq_trace
+from "../a6_tables/a6_tables.nano" import derived_table
+
+pub fn a1_counter_invariant() -> int {
+    let t: array<string> = (run_lift 2 5 1 256 7)
+    if (not (== (array_length t) LIFT_EVENTS)) { return 0 }
+    if (not (== (steps_get) LIFT_EVENTS)) { return 0 }
+    if (not (== (ext_get) LIFT_EVENTS)) { return 0 }
+    set G_CHECKS (+ G_CHECKS 1)
+    return OK
+}
+shadow a1_counter_invariant {
+    assert (== (a1_counter_invariant) 1)
+}
+
+pub fn a2_admissible_invariant() -> int {
+    let q: SysReq = (mk_sysreq 0 0 0 0)
+    let r: RegisterSet = (mk_regs 0 0 0 0 0 0 0)
+    let p: TaskPassport = (mk_passport 0 0 0 0 0 0)
+    if (not (admissible (mk_state q r p 0 0 0))) { return 0 }
+    let bad: SysReq = (mk_sysreq 7 0 0 0)
+    if (admissible (mk_state bad r p 0 0 0)) { return 0 }
+    set G_CHECKS (+ G_CHECKS 1)
+    return OK
+}
+shadow a2_admissible_invariant {
+    assert (== (a2_admissible_invariant) 1)
+}
+
+pub fn trace_shape_invariant() -> int {
+    let t: array<string> = (run_sysreq_trace)
+    if (not (== (array_length t) TRACE_EVENTS)) { return 0 }
+    let mut i: int = 0
+    while (< i (array_length t)) {
+        if (not (str_contains (at t i) STACK_SEP)) { return 0 }
+        if (== (at t i) "") { return 0 }
+        set i (+ i 1)
+    }
+    set G_CHECKS (+ G_CHECKS 1)
+    return OK
+}
+shadow trace_shape_invariant {
+    assert (== (trace_shape_invariant) 1)
+}
+
+pub fn table_invariant() -> int {
+    let t: array<string> = (derived_table)
+    if (not (== (array_length t) TABLE_ROWS)) { return 0 }
+    let mut i: int = 0
+    while (< i (array_length t)) {
+        if (not (str_contains (at t i) STACK_SEP)) { return 0 }
+        # An unresolved key is an explicit BLOCKED row with empty provenance.
+        if (not (str_contains (at t i) "BLOCKED")) {
+            if (not (str_contains (at t i) PROV_SEP)) { return 0 }
+        }
+        set i (+ i 1)
+    }
+    set G_CHECKS (+ G_CHECKS 1)
+    return OK
+}
+shadow table_invariant {
+    assert (== (table_invariant) 1)
+}
+
+pub fn checks_count() -> int {
+    return G_CHECKS
+}
+shadow checks_count {
+    (all_invariants_ok)
+    assert (== (checks_count) 4)
+}
+
+pub fn all_invariants_ok() -> int {
+    set G_CHECKS 0
+    if (not (== (a1_counter_invariant) OK)) { return 0 }
+    if (not (== (a2_admissible_invariant) OK)) { return 0 }
+    if (not (== (trace_shape_invariant) OK)) { return 0 }
+    if (not (== (table_invariant) OK)) { return 0 }
+    return OK
+}
+shadow all_invariants_ok {
+    assert (== (all_invariants_ok) 1)
+    assert (== (checks_count) 4)
+}
+
+pub fn main() -> int {
+    if (not (== (all_invariants_ok) OK)) { return 1 }
+    (println "A5-INVARIANTS SHADOW-SPEC")
+    (println ("A5-CHECKS=" + (int_to_string (checks_count))))
+    (println "A5-INVARIANTS PASS")
+    return 0
+}
+shadow main {
+    assert (== (a2_admissible_invariant) 1)
+}

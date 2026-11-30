@@ -1,0 +1,74 @@
+# nanodisp/algo/algo_main.nano
+# Single entry point of the unified algorithmic package. Imports all six
+# approaches A1..A6 and runs one combined suite. No byte oracle and no G_PC.
+# Behavioral evidence only: abstract event traces and exact shadow numbers.
+# simh, disks, .be, rvs.src, MANIFEST and semantic/** are read only here.
+# All lines <= 80.
+
+# ---- TEXT TABLE ---------------------------------------------------------
+let SUITE_TAG: string = "ALGO-SUITE: A1..A6"
+let PASS: string = "PASS"
+let FAIL: string = "FAIL"
+
+# ---- NUMERIC TABLE ------------------------------------------------------
+let OK: int = 0
+
+# ---- VARIABLE STATE -----------------------------------------------------
+# State lives in the six imported modules; this entry point is stateless.
+
+module "./a1_cfg/a1_cfg.nano" as A1
+module "./a2_state/a2_state.nano" as A2
+module "./a3_contracts/a3_contracts.nano" as A3
+module "./a4_behavior/a4_behavior.nano" as A4
+module "./a5_invariants/a5_invariants.nano" as A5
+module "./a6_tables/a6_tables.nano" as A6
+
+pub fn verdict(bad: int) -> string {
+    if (== bad OK) { return PASS }
+    return FAIL
+}
+shadow verdict {
+    assert (== (verdict 0) "PASS")
+    assert (== (verdict 1) "FAIL")
+}
+
+pub fn suite_failed_steps() -> int {
+    let mut bad: int = 0
+    set bad (+ bad (A4.check_sysreq_trace))
+    if (not (== (A5.all_invariants_ok) 1)) { set bad (+ bad 1) }
+    return bad
+}
+shadow suite_failed_steps {
+    assert (== (A4.check_sysreq_trace) 0)
+}
+
+pub fn suites_run() -> int {
+    let a1: array<string> = (A1.run_lift 2 5 1 256 7)
+    let a2: int = (A2.k_line_min)
+    let a3: int = (A3.resolve_external "ДИСП70" "ПЕРЕВ" 9)
+    let a4: array<string> = (A4.run_sysreq_trace)
+    let a5: int = (A5.all_invariants_ok)
+    let a6: array<string> = (A6.derived_table)
+    (println ("A1-EVENTS=" + (int_to_string (array_length a1))))
+    (println ("A2-LINE-MIN=" + (int_to_string a2)))
+    (println ("A3-PEREV=" + (int_to_string a3)))
+    (println ("A4-EVENTS=" + (int_to_string (array_length a4))))
+    (println ("A5-INV=" + (int_to_string a5)))
+    (println ("A6-ROWS=" + (int_to_string (array_length a6))))
+    return OK
+}
+shadow suites_run {
+    assert (== (array_length (A6.derived_table)) 3)
+}
+
+pub fn main() -> int {
+    (suites_run)
+    let bad: int = (suite_failed_steps)
+    (println (SUITE_TAG + " " + (verdict bad)))
+    (println ("FAILED_STEPS=" + (int_to_string bad)))
+    return bad
+}
+shadow main {
+    assert (== (verdict 0) "PASS")
+    assert (== (verdict 1) "FAIL")
+}

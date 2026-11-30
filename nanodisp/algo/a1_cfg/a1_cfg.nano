@@ -1,0 +1,292 @@
+# nanodisp/algo/a1_cfg/a1_cfg.nano
+# A1 of the unified algorithmic package. Reuses the proven pilot
+# semantic/algo_pilot_cfg/algo_pilot_cfg.nano verbatim; the only integration
+# change is the extra suite marker in main below. No byte oracle, no G_PC.
+# Structured control-flow lift of four consecutive gens.be blocks (40..43).
+# SOURCE, READ ONLY: semantic/gens/gens.nano:5714-5784 (f_NML..f_MDV),
+#   gens.nano:1504-1507 (L_40..L_43), gens.nano:17156-17173 (step_one),
+#   gens.nano:1264-1322 (G_EXT/op_external), gens.be:40-43,
+#   gens.be.tab:414,245,243,244.
+# BEHAVIORAL INPUT: semantic/runtime/besm_sim.nano (ea, ADDR_BITS, RUU_MOD_RK),
+#   semantic/runtime/contracts.nano (owner-qualified symbols, no addresses).
+# No dispatch on a program counter, no program-counter assignment, no byte
+# compare and no byte-level golden oracle. simh, disks, .be and rvs.src are
+# only read as provenance; they are never written.
+# Both compared paths use these same pure abstraction functions; only the
+# control flow differs (PC dispatch vs named calls).
+
+# ---- TEXT TABLE (COMMENT-SOURCE gens.be:N, verbatim) ----
+# COMMENT-SOURCE gens.be:40: номера системных лент
+# COMMENT-SOURCE gens.be:41: номер МД статистики
+# COMMENT-SOURCE gens.be:42: номер МД ввода
+# COMMENT-SOURCE gens.be:43: номер МД вывода
+# SYMBOL-SOURCE gens.be.tab:414:NМЛ, 245:МДС, 243:МВВ, 244:МДВ
+
+# ---- NUMERIC TABLE (FROM-LIST / SYMBOL-SOURCE) ----
+let LINE_40: int = 40      # gens.nano:1504 L_40
+let LINE_41: int = 41      # gens.nano:1505 L_41
+let LINE_42: int = 42      # gens.nano:1506 L_42
+let LINE_43: int = 43      # gens.nano:1507 L_43
+let ADDR_40: int = 29664   # '71740' gens.be:40, gens.be.tab:414
+let ADDR_41: int = 29665   # '71741' gens.be:41, gens.be.tab:245
+let ADDR_42: int = 29666   # '71742' gens.be:42, gens.be.tab:243
+let ADDR_43: int = 29667   # '71743' gens.be:43, gens.be.tab:244
+let EXT_CODE: int = 99     # gens.nano:5719 op_external 99
+let ADDR_MOD: int = 32768  # 2^15, besm_sim.nano ADDR_BITS
+let RK_BIT: int = 16       # besm_sim.nano RUU_MOD_RK
+
+# ---- VARIABLE STATE (abstract state, not object words) ----
+pub let mut G_STEPS: int = 0
+pub let mut G_EXT: int = 0
+pub let mut G_EXT_CODE: int = 0
+pub let mut G_EXT_IO: int = 0
+pub let mut G_ACC: int = 0
+pub let mut G_RMR: int = 0
+pub let mut G_RAU: int = 0
+pub let mut G_RK: int = 0   # abstract image of G_RUU bit 4
+pub let mut G_REG: array<int> = []
+
+pub fn reset_abs() -> int {
+    set G_STEPS 0
+    set G_EXT 0
+    set G_EXT_CODE 0
+    set G_EXT_IO 0
+    set G_ACC 0
+    set G_RMR 0
+    set G_RAU 0
+    set G_RK 0
+    set G_REG []
+    let mut i: int = 0
+    while (< i 48) {
+        set G_REG (array_push G_REG 0)
+        set i (+ i 1)
+    }
+    return 0
+}
+shadow reset_abs {
+    assert (== (reset_abs) 0)
+    assert (== (array_length G_REG) 48)
+    assert (== (at G_REG 0) 0)
+    assert (== G_STEPS 0)
+}
+
+pub fn load_state(m0: int, m16: int, rk: int, acc: int, rmr: int) -> int {
+    (reset_abs)
+    (array_set G_REG 0 m0)
+    (array_set G_REG 16 m16)
+    if (== rk 1) { set G_RK RK_BIT }
+    set G_ACC acc
+    set G_RMR rmr
+    set G_RAU 4
+    return 0
+}
+shadow load_state {
+    assert (== (load_state 2 5 1 256 7) 0)
+    assert (== (reg0) 2)
+    assert (== (reg16) 5)
+    assert (== (rk_get) RK_BIT)
+    assert (== (steps_get) 0)
+}
+
+pub fn reg0() -> int { return (at G_REG 0) }
+shadow reg0 {
+    (load_state 9 0 0 0 0)
+    assert (== (reg0) 9)
+}
+pub fn reg16() -> int { return (at G_REG 16) }
+shadow reg16 {
+    (load_state 0 8 0 0 0)
+    assert (== (reg16) 8)
+}
+pub fn rk_get() -> int { return G_RK }
+shadow rk_get {
+    (load_state 0 0 1 0 0)
+    assert (== (rk_get) RK_BIT)
+}
+pub fn steps_get() -> int { return G_STEPS }
+shadow steps_get {
+    (reset_abs)
+    (bump_step)
+    assert (== (steps_get) 1)
+}
+pub fn ext_get() -> int { return G_EXT }
+shadow ext_get {
+    (reset_abs)
+    (ext_call 99 17)
+    assert (== (ext_get) 1)
+}
+
+# gens.nano:5716 G_STEPS increment, extracted as a pure state transition.
+pub fn bump_step() -> int {
+    set G_STEPS (+ G_STEPS 1)
+    return G_STEPS
+}
+shadow bump_step {
+    (reset_abs)
+    assert (== (bump_step) 1)
+    assert (== (bump_step) 2)
+}
+
+# gens.nano:1311-1315 op_external(code, addr).
+pub fn ext_call(code: int, io: int) -> int {
+    set G_EXT (+ G_EXT 1)
+    set G_EXT_CODE code
+    set G_EXT_IO io
+    return code
+}
+shadow ext_call {
+    (reset_abs)
+    assert (== (ext_call 99 29664) 99)
+    assert (== G_EXT 1)
+    assert (== G_EXT_CODE 99)
+    assert (== G_EXT_IO 29664)
+}
+
+# gens.nano:505-513 ea(0, addr): 15-bit address plus consumed modifier.
+pub fn eff_addr(base: int, m0: int, m16: int, rk: int) -> int {
+    let mut a: int = (% (+ base m0) ADDR_MOD)
+    if (> rk 0) {
+        set a (% (+ a m16) ADDR_MOD)
+    }
+    return a
+}
+shadow eff_addr {
+    assert (== (eff_addr 29664 0 0 0) 29664)
+    assert (== (eff_addr 29664 2 5 16) 29671)
+    assert (== (eff_addr 29664 4095 7 16) 998)
+}
+
+# One abstract event: line, symbol, code, effective address and the exact
+# register/flag state at that transition. No bytes are involved.
+pub fn event(line: int, sym: string, code: int, io: int) -> string {
+    let mut s: string = "L" + (int_to_string line)
+    set s (s + "|" + sym)
+    set s (s + "|code=" + (int_to_string code))
+    set s (s + "|io=" + (int_to_string io))
+    set s (s + "|steps=" + (int_to_string G_STEPS))
+    set s (s + "|ext=" + (int_to_string G_EXT))
+    set s (s + "|M0=" + (int_to_string (reg0)))
+    set s (s + "|M16=" + (int_to_string (reg16)))
+    set s (s + "|rk=" + (int_to_string G_RK))
+    set s (s + "|ACC=" + (int_to_string G_ACC))
+    set s (s + "|RMR=" + (int_to_string G_RMR))
+    set s (s + "|RAU=" + (int_to_string G_RAU))
+    return s
+}
+shadow event {
+    (reset_abs)
+    assert (== (event 40 "NМЛ" 99 29664)
+        ("L40|NМЛ|code=99|io=29664|steps=0|ext=0|" +
+            "M0=0|M16=0|rk=0|ACC=0|RMR=0|RAU=0"))
+    (bump_step)
+    (ext_call 99 29664)
+    assert (== (event 40 "NМЛ" 99 29664)
+        ("L40|NМЛ|code=99|io=29664|steps=1|ext=1|" +
+            "M0=0|M16=0|rk=0|ACC=0|RMR=0|RAU=0"))
+}
+
+# PRE: state loaded by load_state; M0, M16 and RK are finite ints.
+# POST: G_STEPS +1, G_EXT +1, one NМЛ event returned; M0/M16 unchanged.
+# COMMENT-SOURCE gens.be:40: номера системных лент
+pub fn lift_nml() -> string {
+    (bump_step)
+    let io: int = (eff_addr ADDR_40 (reg0) (reg16) (rk_get))
+    (ext_call EXT_CODE io)
+    return (event LINE_40 "NМЛ" EXT_CODE io)
+}
+shadow lift_nml {
+    (load_state 2 5 1 256 7)
+    assert (== (lift_nml)
+        ("L40|NМЛ|code=99|io=29671|steps=1|ext=1|" +
+            "M0=2|M16=5|rk=16|ACC=256|RMR=7|RAU=4"))
+    assert (== (steps_get) 1)
+}
+
+# PRE: state loaded by load_state.
+# POST: G_STEPS +1, G_EXT +1, one МДС event returned.
+# COMMENT-SOURCE gens.be:41: номер МД статистики
+pub fn lift_mds() -> string {
+    (bump_step)
+    let io: int = (eff_addr ADDR_41 (reg0) (reg16) (rk_get))
+    (ext_call EXT_CODE io)
+    return (event LINE_41 "МДС" EXT_CODE io)
+}
+shadow lift_mds {
+    (load_state 2 5 1 256 7)
+    assert (== (lift_mds)
+        ("L41|МДС|code=99|io=29672|steps=1|ext=1|" +
+            "M0=2|M16=5|rk=16|ACC=256|RMR=7|RAU=4"))
+}
+
+# PRE: state loaded by load_state.
+# POST: G_STEPS +1, G_EXT +1, one МВВ event returned.
+# COMMENT-SOURCE gens.be:42: номер МД ввода
+pub fn lift_mvv() -> string {
+    (bump_step)
+    let io: int = (eff_addr ADDR_42 (reg0) (reg16) (rk_get))
+    (ext_call EXT_CODE io)
+    return (event LINE_42 "МВВ" EXT_CODE io)
+}
+shadow lift_mvv {
+    (load_state 2 5 1 256 7)
+    assert (== (lift_mvv)
+        ("L42|МВВ|code=99|io=29673|steps=1|ext=1|" +
+            "M0=2|M16=5|rk=16|ACC=256|RMR=7|RAU=4"))
+}
+
+# PRE: state loaded by load_state.
+# POST: G_STEPS +1, G_EXT +1, one МДВ event returned.
+# COMMENT-SOURCE gens.be:43: номер МД вывода
+pub fn lift_mdv() -> string {
+    (bump_step)
+    let io: int = (eff_addr ADDR_43 (reg0) (reg16) (rk_get))
+    (ext_call EXT_CODE io)
+    return (event LINE_43 "МДВ" EXT_CODE io)
+}
+shadow lift_mdv {
+    (load_state 2 5 1 256 7)
+    assert (== (lift_mdv)
+        ("L43|МДВ|code=99|io=29674|steps=1|ext=1|" +
+            "M0=2|M16=5|rk=16|ACC=256|RMR=7|RAU=4"))
+}
+
+# PRE: the five vector components are finite ints.
+# POST: four events in source order 40,41,42,43; steps=4, ext=4.
+pub fn run_lift(m0: int, m16: int, rk: int,
+    acc: int, rmr: int) -> array<string> {
+    (load_state m0 m16 rk acc rmr)
+    let mut out: array<string> = []
+    set out (array_push out (lift_nml))
+    set out (array_push out (lift_mds))
+    set out (array_push out (lift_mvv))
+    set out (array_push out (lift_mdv))
+    return out
+}
+shadow run_lift {
+    let t: array<string> = (run_lift 2 5 1 256 7)
+    assert (== (array_length t) 4)
+    assert (== (at t 0)
+        ("L40|NМЛ|code=99|io=29671|steps=1|ext=1|" +
+            "M0=2|M16=5|rk=16|ACC=256|RMR=7|RAU=4"))
+    assert (== (at t 3)
+        ("L43|МДВ|code=99|io=29674|steps=4|ext=4|" +
+            "M0=2|M16=5|rk=16|ACC=256|RMR=7|RAU=4"))
+    assert (== (steps_get) 4)
+    assert (== (ext_get) 4)
+}
+
+pub fn main() -> int {
+    let t: array<string> = (run_lift 2 5 1 256 7)
+    (println "ALGO-PILOT-CFG structured-lift")
+    (println (at t 0))
+    (println (at t 1))
+    (println (at t 2))
+    (println (at t 3))
+    (println "ALGO-PILOT-CFG PASS")
+    (println "A1-CFG PASS")
+    return 0
+}
+shadow main {
+    assert (== (array_length (run_lift 0 0 0 0 0)) 4)
+    assert (== (steps_get) 4)
+}
