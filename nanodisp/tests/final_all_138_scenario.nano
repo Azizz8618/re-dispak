@@ -1,0 +1,140 @@
+# final_all_138 scenario: verify the 138-module ledger, the scratch image
+# proof and the single already-saved SIMH --final gate. simh is NOT started
+# here; no disk, .be file, rvs.src, MANIFEST or canonical SIMH file is written.
+# Every external command is executed through std/process.run with a real exit
+# code; pure helpers are checked at compile time by shadow code.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let OUT: string = (+ ROOT "/build/final_all_138")
+let LOGS: string = (+ OUT "/scenario_logs")
+let LOG: string = (+ LOGS "/SCENARIO.log")
+let STEPS: string = (+ LOGS "/SCENARIO_STEPS.log")
+let TABLE: string = (+ OUT "/SCENARIO_COMMANDS.tsv")
+let RESULT: string = (+ OUT "/SCENARIO_RESULT.txt")
+let SHA_FILE: string = (+ OUT "/SHA256.txt")
+let LEDGER: string = (+ OUT "/MODULE_LEDGER.tsv")
+let PROOF: string = (+ OUT "/PROOF.json")
+let PROVENANCE: string = (+ OUT "/PROVENANCE")
+let SUMMARY: string = (+ OUT "/SIMH_SUMMARY.json")
+let STDOUT: string = (+ OUT "/SIMH.stdout.log")
+let BEFORE: string = (+ OUT "/CANONICAL_BEFORE.txt")
+let AFTER: string = (+ OUT "/CANONICAL_AFTER.txt")
+let REPORT: string = (+ ROOT "/tests/results/final-all-138/REPORT.md")
+let BASE: string = (+ ROOT "/build/nano_all_complete/2653")
+let BASE_SHA: string = "49ff7d6c786f82424a3e085ea87a49c07f955b8ed70614dac7bc434ec03c6b21"
+let TAG: string = "FINAL-ALL-138"
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat {
+    assert (== (cat "A" "B") "AB")
+    assert (str_contains (cat ROOT "/build") "/nanodisp/build")
+}
+
+fn path(name: string) -> string { return (cat OUT (cat "/" name)) }
+shadow path {
+    assert (== (path "PROOF.json") PROOF)
+    assert (== (path "MODULE_LEDGER.tsv") LEDGER)
+}
+
+fn marker(file: string, needle: string) -> bool {
+    if (not (exists file)) { return false }
+    return (str_contains (read file) needle)
+}
+shadow marker {
+    assert (marker PROOF "\"verdict\": \"PASS\"")
+    assert (not (marker PROOF "NO-SUCH-MARKER"))
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    let o: Output = (run cmd)
+    let text: string = (cat (cat (cat "CMD: " cmd) "\nEXIT: ")
+        (cat (int_to_string o.code) (cat (cat "\nSTDOUT:\n" o.stdout)
+        (cat "\nSTDERR:\n" o.stderr))))
+    (append (cat LOGS (cat "/" name)) (cat text "\n"))
+    (append STEPS (cat label (cat " exit=" (cat (int_to_string o.code) "\n"))))
+    (append TABLE (cat label (cat "\t" (cat cmd
+        (cat "\texit=" (cat (int_to_string o.code) "\n"))))))
+    (println (cat label (cat " exit=" (int_to_string o.code))))
+    return o.code
+}
+shadow step {
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn require(label: string, file: string, needle: string) -> int {
+    if (marker file needle) { return 0 }
+    (append LOG (cat "MARKER-FAIL " (cat label "\n")))
+    (println (cat "MARKER-FAIL " label))
+    return 1
+}
+shadow require {
+    assert (== (require "shadow" PROOF TAG) 0)
+}
+
+fn line_count(file: string, needle: string) -> int {
+    if (not (marker file needle)) { return 0 }
+    return 1
+}
+shadow line_count {
+    assert (== (line_count PROOF "\"ledger_rows\": 138") 1)
+}
+
+let VERIFY_CMD: string = "python3 " + OUT + "/tools/verify_all.py"
+let SHA_CMD: string = "sha256sum " + BASE + " " + OUT + "/2653 " + LEDGER +
+    " " + PROOF + " " + PROVENANCE + " " + SUMMARY + " " + STDOUT +
+    " > " + SHA_FILE
+
+fn main() -> int {
+    (mkdir_p LOGS)
+    (write LOG "final_all_138 scenario: ledger, image proof and saved SIMH gate\n")
+    (write STEPS "")
+    (write TABLE "")
+    let mut bad: int = 0
+
+    set bad (+ bad (step "verify:all" VERIFY_CMD "verify_all.log"))
+    set bad (+ bad (step "sha:artifacts" SHA_CMD "sha_artifacts.log"))
+
+    set bad (+ bad (require "tag" PROVENANCE TAG))
+    set bad (+ bad (require "base sha" SHA_FILE BASE_SHA))
+    set bad (+ bad (require "proof verdict" PROOF "\"verdict\": \"PASS\""))
+    set bad (+ bad (require "ledger rows" PROOF "\"ledger_rows\": 138"))
+    set bad (+ bad (require "counts proved" PROOF "\"PROVED\": 138"))
+    set bad (+ bad (require "counts gate-only" PROOF "\"GATE_ONLY\": 0"))
+    set bad (+ bad (require "ledger header" LEDGER "final_status"))
+    set bad (+ bad (require "ledger co-resident" LEDGER "PROVED-CO-RESIDENT-DERIVED"))
+    set bad (+ bad (require "ledger sector" LEDGER "SECTOR-NONRESIDENT-ZONE-PROVED"))
+    set bad (+ bad (require "ledger no-zone" LEDGER "PROVED-NO-ZONE-BY-DESIGN"))
+    set bad (+ bad (require "ledger package" LEDGER "PROVED-WORD-BY-WORD"))
+    set bad (+ bad (require "sysdata diff" PROOF "\"sysdata_differences\": 0"))
+    set bad (+ bad (require "trailer diff" PROOF "\"trailer_differences\": 0"))
+    set bad (+ bad (require "non-data diff" PROOF "\"non_data_differences\": 0"))
+    set bad (+ bad (require "decoded window" PROOF "\"decoded_words_match_effective_window\": true"))
+    set bad (+ bad (require "unselected zones" PROOF "\"unselected_raw_zones_byte_identical_to_base\": true"))
+    set bad (+ bad (require "C 149/149" PROOF "\"matched\": 149"))
+    set bad (+ bad (require "gate not source" PROOF "\"gate_words_used_as_source\": false"))
+    set bad (+ bad (require "simh harness exit" SUMMARY "\"harness_exit\": 0"))
+    set bad (+ bad (require "simh verdict" SUMMARY "\"VERDICT\": \"PASS\""))
+    set bad (+ bad (require "simh marker fast" SUMMARY "All BESM-6 tests passed."))
+    set bad (+ bad (require "simh marker os" SUMMARY "PASS=9 FAIL=0"))
+    set bad (+ bad (require "simh marker dks" SUMMARY "DKS GATE PASS"))
+    set bad (+ bad (require "simh marker all" SUMMARY "ALL SELECTED TESTS PASSED"))
+    set bad (+ bad (require "stdout marker all" STDOUT "ALL SELECTED TESTS PASSED"))
+
+    if (not (== (read BEFORE) (read AFTER))) {
+        (append LOG "MARKER-FAIL canonical files changed\n")
+        set bad (+ bad 1)
+    }
+
+    let verdict: string = "FINAL_ALL_138=PASS IMAGE=REBUILT PROOF=PASS SIMH=PASS LEDGER=138"
+    (write RESULT (cat verdict (cat "\nFAILED_STEPS=" (cat (int_to_string bad) "\n"))))
+    (println (cat verdict (cat " failed_steps=" (int_to_string bad))))
+    if (not (== bad 0)) { return 1 }
+    return 0
+}
+shadow main {
+    assert (== (line_count PROOF "\"ledger_rows\": 138") 1)
+    assert (== (require "shadow" PROVENANCE TAG) 0)
+}

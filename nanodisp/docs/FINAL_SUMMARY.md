@@ -246,3 +246,14 @@ provenance источника, а не байты диска.
 
 Полный диск `49ff7d6c…c6b21` с C-модулем зоны 0520 прошел один simh `--final`
 с `PASS=9 FAIL=0` и `DKS GATE PASS` (`tests/results/full-nano-disk/REPORT.md`).
+
+## 18. Полный реестр 138 модулей (финальное состояние)
+
+`build/final_all_138/MODULE_LEDGER.tsv`: все 138 модулей имеют объяснённый статус
+`PROVED` (126 previous, 8 co-resident, 2 sector nonresident, 2 no-zone/package).
+136/138 имеют пословное доказательство; `pibesm`/`plbesm` доказаны по зоне/сектору
+и механизму загрузки (НОММБ1, тракты 21/23), но не по разделению слов внутри
+общей sector-зоны — это честно отмечено `word_status=BLOCKED`.
+
+Финальный диск 2653 SHA `49ff7d6c…c6b21` с C-модулем зоны 0520 прошёл один
+simh `--final` PASS (`PASS=9 FAIL=0`, `DKS GATE PASS`). simh/disk/.be/rvs.src не изменялись.

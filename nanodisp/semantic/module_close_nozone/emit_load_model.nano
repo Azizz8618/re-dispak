@@ -1,0 +1,79 @@
+# Typed loading model: tract / passport / EQUIV-INPUT.
+# Reads only fields/load_model.tsv derived from cited documentary sources.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import read, write, mkdir_p, append
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let HERE: string = ROOT + "/semantic/module_close_nozone"
+let SRC: string = HERE + "/fields/load_model.tsv"
+let OUT: string = HERE + "/words/load_model.txt"
+fn col(s: string, want: int) -> int {
+    let n: int = (str_length s)
+    let mut st: int = 0
+    let mut f: int = 0
+    let mut i: int = 0
+    while (< i n) {
+        if (== (char_at s i) 9) {
+            if (== f want) { return (string_to_int (str_substring s st (- i st))) }
+            set f (+ f 1)
+            set st (+ i 1)
+        }
+        set i (+ i 1)
+    }
+    return (string_to_int (str_substring s st (- n st)))
+}
+shadow col { assert (== (col "0\t57\t4" 1) 57) }
+fn text(s: string, want: int) -> string {
+    let n: int = (str_length s)
+    let mut st: int = 0
+    let mut f: int = 0
+    let mut i: int = 0
+    while (< i n) {
+        if (== (char_at s i) 9) {
+            if (== f want) { return (str_substring s st (- i st)) }
+            set f (+ f 1)
+            set st (+ i 1)
+        }
+        set i (+ i 1)
+    }
+    return (str_substring s st (- n st))
+}
+shadow text { assert (== (text "pibesm\t21\tz" 0) "pibesm") }
+fn row(line: string, loaded: int) -> string {
+    let name: string = (text line 0)
+    let mech: string = (text line 6)
+    let status: string = (text line 7)
+    let mut num: int = 0
+    if (not (== (text line 2) "NONE")) { set num (string_to_int (text line 2)) }
+    let mut out: string = (+ (+ (+ (+ "TEXT " name) " / ") mech) " / ")
+    set out (+ out status)
+    set out (+ out (+ (+ " NUMERIC zone=" (int_to_string num)) " sector="))
+    set out (+ out (text line 3))
+    set out (+ out (+ " base=" (text line 4)))
+    return out
+}
+shadow row { assert (== (row "pibesm\t21\t0570\t4\t011400\tx\tSECTOR\tOK\tev" 0) "TEXT pibesm / SECTOR / OK NUMERIC zone=570 sector=4 base=011400") }
+fn emit() -> int {
+    let lines: array<string> = (str_split (read SRC) "\n")
+    let mut out: string = "# typed loading model\n"
+    let mut loaded: int = 0
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        let line: string = (str_trim (at lines i))
+        if (and (> (str_length line) 0) (not (str_starts_with line "#"))) {
+            set out (+ out (+ (row line loaded) "\n"))
+            set loaded (+ loaded 1)
+        }
+        set i (+ i 1)
+    }
+    set out (+ out (+ (+ "VARIABLE loaded=" (int_to_string loaded)) "\n"))
+    (write OUT out)
+    return loaded
+}
+shadow emit { assert true }
+fn main() -> int {
+    (mkdir_p (HERE + "/words"))
+    (mkdir_p (HERE + "/verify_logs"))
+    let n: int = (emit)
+    (append (HERE + "/verify_logs/emit_load_model.log") ("ROWS=" + (int_to_string n) + " TEXT/NUMERIC/VARIABLE OK\n"))
+    return 0
+}
+shadow main { assert true }

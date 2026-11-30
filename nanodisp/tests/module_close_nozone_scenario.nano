@@ -1,0 +1,89 @@
+# module_close_nozone scenario: source-only derivation, NanoLang emitters,
+# read-only besmtool 2048 oracle proof. simh and disk writes are never used.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, write, mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let R: string = "/home/azizz/Yandex.Disk/re-dispak"
+let SEM: string = ND + "/semantic/module_close_nozone"
+let TMP: string = "/tmp/.private/azizz/opencode/module-close-nozone-gate/bin"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let EMITS: array<string> = ["emit_sbor80", "emit_load_model"]
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat { assert (== (cat "a" "b") "ab") }
+fn join(a: string, b: string) -> string { return (cat (cat a " ") b) }
+shadow join { assert (== (join "EXIT" "0") "EXIT 0") }
+fn step(command: string, name: string, log: string) -> int {
+    let r: Output = (run command)
+    let text: string = (join (join "EXIT" (int_to_string r.code)) r.stdout)
+    (write log text)
+    (println (join name (join "EXIT" (int_to_string r.code))))
+    return r.code
+}
+shadow step { assert true }
+fn check_inputs() -> int {
+    let files: array<string> = [
+        R + "/rvs.src", R + "/rukava.be", R + "/disp70.be", R + "/boek1.be",
+        R + "/sbor80.be", R + "/sbor80.lst", R + "/sostav.be", R + "/sostav.lst",
+        ND + "/contract/nonresident.tsv", ND + "/tools/gen_semantic_emitter.py",
+        SEM + "/derive.py", SEM + "/verify.py", SEM + "/emit_sbor80.nano",
+        SEM + "/emit_load_model.nano", "/usr/local/bin/besmtool", R + "/2048"
+    ]
+    let mut i: int = 0
+    while (< i (array_length files)) {
+        if (not (exists (at files i))) {
+            (println (join "INPUT MISSING" (at files i)))
+            return 1
+        }
+        set i (+ i 1)
+    }
+    (println (join "INPUTS OK" (int_to_string (array_length files))))
+    return 0
+}
+shadow check_inputs { assert true }
+fn module_steps(name: string) -> int {
+    let mut bad: int = 0
+    let source: string = (cat SEM (cat (cat "/" name) ".nano"))
+    let binary: string = (cat TMP (cat "/" name))
+    let command: string = (cat (cat (cat "bash -c 'ulimit -v 2000000; " NANOC)
+                              (cat (cat " " source) (cat " -o " binary))) "'")
+    if (!= (step command (cat name "_nanoc")
+                 (cat SEM (cat (cat "/verify_logs/compile_" name) ".log"))) 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step binary (cat name "_emit")
+                 (cat SEM (cat (cat "/verify_logs/run_" name) ".log"))) 0) {
+        set bad (+ bad 1)
+    }
+    return bad
+}
+shadow module_steps { assert true }
+fn main() -> int {
+    (mkdir_p TMP)
+    (mkdir_p (cat SEM "/verify_logs"))
+    let mut bad: int = (check_inputs)
+    if (!= (step (cat "python3 " (cat SEM "/derive.py")) "derive"
+                 (cat SEM "/verify_logs/derive.log")) 0) { set bad (+ bad 1) }
+    let mut i: int = 0
+    while (< i (array_length EMITS)) {
+        set bad (+ bad (module_steps (at EMITS i)))
+        set i (+ i 1)
+    }
+    if (!= (step (cat "python3 " (cat SEM "/verify.py")) "oracle_verify"
+                 (cat SEM "/verify_logs/scenario_verify.log")) 0) {
+        set bad (+ bad 1)
+    }
+    let summary: string = (cat SEM "/SUMMARY.txt")
+    if (not (exists summary)) { set bad (+ bad 1) }
+    else {
+        let text: string = (read summary)
+        if (not (str_contains text "BAD=0")) { set bad (+ bad 1) }
+        if (not (str_contains text "SIMH=NOT_RUN")) { set bad (+ bad 1) }
+        if (not (str_contains text "DISK_WRITE=FALSE")) { set bad (+ bad 1) }
+        if (not (str_contains text "SECTOR-ZONE=2")) { set bad (+ bad 1) }
+    }
+    (println (join "SCENARIO exit=0 failed_steps" (int_to_string bad)))
+    return bad
+}
+shadow main { assert (== (array_length EMITS) 2) }

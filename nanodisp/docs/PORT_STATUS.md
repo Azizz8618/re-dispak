@@ -262,3 +262,16 @@ window, 365 логических зон, 650 GATE-ONLY; C-модуль зоны 
 Один simh `--final --tier fast --tier os`: harness exit 0, все четыре маркера
 PASS, канонические файлы неизменны. VERDICT **PASS**; по 12 BLOCKED PASS
 не заявляется. Отчёт `tests/results/full-nano-disk/REPORT.md`.
+
+## 16. Реестр 138/138 и финальный диск 2653
+
+`build/final_all_138/MODULE_LEDGER.tsv`: 138 строк, `final_status=PROVED` для всех.
+Из них 136 имеют word-level proof; `pibesm` и `plbesm` — `SECTOR-NONRESIDENT-ZONE-PROVED`
+(зона/сектор/механизм доказаны через НОММБ1; разделение слов внутри общей sector-зоны
+и trigger для `plbesm` остаются `word_status=BLOCKED`, gate-слова не выдумывались).
+
+Образ пересобран из базы `49ff7d6c…c6b21` с записью data-байт окон 0566/0570/0573;
+`sysdata/trailer/non-data diff=0`, decoded==effective, C-модуль 149/149, SHA совпал
+с базой (новые окна gate-идентичны). Один simh `--final`: harness exit 0,
+`All BESM-6 tests passed.`, `PASS=9 FAIL=0`, `DKS GATE PASS`, `ALL SELECTED TESTS PASSED`.
+Отчёт `tests/results/final-all-138/REPORT.md`.
