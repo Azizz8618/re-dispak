@@ -1,0 +1,80 @@
+# verify_vast.nano -- read-only NanoLang gate; no process, simh or disk writes.
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as F
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/zone_data_vast"
+let REPORT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/nano-zones-vast/REPORT.md"
+let SHA: string = "57395f0e3495c40a10bf5e906907e4ea64f3be15ccb43798272dd5d64aeb3645"
+
+fn data_lines(text: string) -> array<string> {
+    let lines: array<string> = (str_split text "\n")
+    let mut out: array<string> = []
+    let mut i: int = 1
+    while (< i (array_length lines)) {
+        let line: string = (at lines i)
+        if (> (str_length line) 0) { set out (array_push out line) }
+        set i (+ i 1)
+    }
+    return out
+}
+shadow data_lines {
+    assert (== (array_length (data_lines "hdr\na\nb\n")) 2)
+    assert (== (array_length (data_lines "hdr\n")) 0)
+}
+
+fn check_all() -> int {
+    let mut bad: int = 0
+    let sum: string = (F.read (+ ROOT "/SUMMARY.txt"))
+    let want: array<string> = ["ROWS=503", "PROVED=8", "BLOCKED=495",
+        "ZERO_EXPECTATIONS=9", "WINDOWS=503", "WINDOW_BYTES_EACH=6144",
+        (+ "GATE_SHA256=" SHA), "RESULT BAD=0"]
+    let mut i: int = 0
+    while (< i (array_length want)) {
+        if (not (str_contains sum (at want i))) { set bad (+ bad 1) }
+        set i (+ i 1)
+    }
+    let rows: array<string> = (data_lines (F.read (+ ROOT "/MANIFEST.tsv")))
+    if (!= (array_length rows) 503) { set bad (+ bad 1) }
+    let mut proved: int = 0
+    set i 0
+    while (< i (array_length rows)) {
+        let c: array<string> = (str_split (at rows i) "\t")
+        if (!= (array_length c) 12) { set bad (+ bad 1) }
+        else {
+            if (str_equals (at c 5) "PROVED-NANO") {
+                set proved (+ proved 1)
+                if (not (str_equals (at c 7) "1024")) { set bad (+ bad 1) }
+                if (not (str_contains (at c 3) "rukava.be")) { set bad (+ bad 1) }
+                if (not (F.exists (at c 11))) { set bad (+ bad 1) }
+            } else { if (not (str_equals (at c 5) "BLOCKED")) { set bad (+ bad 1) } }
+        }
+        set i (+ i 1)
+    }
+    if (!= proved 8) { set bad (+ bad 1) }
+    let p: array<string> = (data_lines (F.read (+ ROOT "/PROVED.tsv")))
+    if (!= (array_length p) 8) { set bad (+ bad 1) }
+    let m: array<string> = (data_lines (F.read (+ ROOT "/MAPPING_CHECK.tsv")))
+    if (!= (array_length m) 4) { set bad (+ bad 1) }
+    set i 0
+    while (< i (array_length m)) {
+        let c: array<string> = (str_split (at m i) "\t")
+        if (!= (array_length c) 6) { set bad (+ bad 1) }
+        else { if (not (str_equals (at c 5) "YES")) { set bad (+ bad 1) } }
+        set i (+ i 1)
+    }
+    let r: string = (F.read REPORT)
+    if (not (str_contains r "VERDICT:")) { set bad (+ bad 1) }
+    if (not (str_contains r "PROVED-NANO")) { set bad (+ bad 1) }
+    return bad
+}
+shadow check_all {
+    assert (== (array_length (str_split "a,b" ",")) 2)
+    assert (str_contains "VERIFY BAD=0" "BAD=0")
+}
+
+fn main() -> int {
+    let bad: int = (check_all)
+    println (+ "VERIFY BAD=" (int_to_string bad))
+    return bad
+}
+shadow main {
+    assert (== (array_length (str_split "1 2" " ")) 2)
+}

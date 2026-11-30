@@ -230,3 +230,20 @@ targets 0/74; W2 0070-0073 BLOCKED-FOR-IMAGE.
 (FOREIGN-LIBRARY 479, PASSPORT-JOURNAL 131, RUNTIME-DATA 126, PERSO 21,
 DOC-ZERO 6) не имеют word source в re-dispak; для них нужны исходные тома/архивы,
 которых в разрешённом источнике нет. Это не оправдание, а непокрытый источник.
+
+## 14. C-путь закрыт (C → БЕМШ → объектный модуль → зона 0520)
+
+Полный конвейер реализован и доказан:
+- `tools/c_source_to_bemsh.py`: `tupr_pilot.c` → `parse` → `lower -t besm6`
+  → `genbesm --bemsh`; `C_SOURCE_VS_ORACLE=149/149`, `MODULE_VS_ORACLE=149/149`;
+- `tools/c_zone_deck.py`: 149 слов → БЕМШ-колода `СТАРТ/КОНД/ФИНИШ`,
+  `ДЛИНА ПРОГ=00225`, `ЗОНМОД430520  0001` → dispak `ОШИБОК=0000`;
+- `disbesm6` показывает `СТАРТ`/`ФИНИШ` и 149 программных слов, маркеры
+  PERSO/РАSСОМРL/СSОМ отсутствуют;
+- `build/c_final_image/2653`: C-модуль встроен в зону 0520 с сохранением
+  sysdata/trailer и DATA-слотов 697-699; `PROOF.json` PASS, image SHA
+  `49ff7d6c…c6b21` (байты совпали с базовым образом, потому что слова C-пилота
+  совпали с эталонными); один simh `--final`: harness exit 0,
+  `All BESM-6 tests passed.`, `PASS=9 FAIL=0`, `DKS GATE PASS`.
+Отчёты: `tests/results/{c-source-bemsh,c-zone-deck,c-final}/REPORT.md`.
+BLOCKED остаётся только PERSO-загрузка `*to perso:` — она больше не используется.

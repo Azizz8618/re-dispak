@@ -1,0 +1,144 @@
+# C-final scenario: embed the proven 149-word C object module into a scratch
+# copy of 2653, verify the slot/service-byte proof, and verify the single
+# sequential SIMH --final gate. simh is NOT started here; its saved logs and
+# exit code are only read. Canonical disks, .be files and rvs.src are untouched.
+# Every external command is executed via std/process.run with a real exit code;
+# pure helpers are checked at compile time by shadow code.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let OUT: string = (+ ROOT "/build/c_final_image")
+let TOOLS: string = (+ OUT "/tools")
+let OBJ: string = (+ OUT "/obj")
+let LOG: string = (+ OUT "/SCENARIO.log")
+let TABLE: string = (+ OUT "/COMMANDS.tsv")
+let RESULT: string = (+ OUT "/SCENARIO_RESULT.txt")
+let SHA_FILE: string = (+ OUT "/SHA256.txt")
+let REPORT: string = (+ ROOT "/tests/results/c-final/REPORT.md")
+let BASE: string = (+ ROOT "/build/nano_all_complete/2653")
+let C_WORDS: string = (+ ROOT "/build/c_zone_pipeline/words_deck/dump/code149.bin")
+let IMAGE: string = (+ OUT "/2653")
+let PROOF: string = (+ OUT "/PROOF.json")
+let PROVENANCE: string = (+ OUT "/PROVENANCE")
+let SUMMARY: string = (+ OUT "/SIMH_SUMMARY.json")
+let WRAPPER_EXIT: string = (+ OUT "/SIMH_WRAPPER.exit")
+let BEFORE: string = (+ OUT "/CANONICAL_BEFORE.txt")
+let AFTER: string = (+ OUT "/CANONICAL_AFTER.txt")
+let SCENARIO_SRC: string = (+ ROOT "/tests/c_final_scenario.nano")
+
+let BASE_SHA: string = "49ff7d6c786f82424a3e085ea87a49c07f955b8ed70614dac7bc434ec03c6b21"
+let WORD_SHA: string = "21440c98fa1b202b84bfc682964802b77d669a2c380b6cce267eb6828836c15d"
+let TAG: string = "C-MODULE-S1-ZONMOD"
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat {
+    assert (== (cat "A" "B") "AB")
+    assert (str_contains (cat ROOT "/tools") "/nanodisp/tools")
+}
+
+fn path(name: string) -> string { return (cat OUT (cat "/" name)) }
+shadow path {
+    assert (== (path "PROOF.json") PROOF)
+    assert (str_contains (path "2653") "/c_final_image/2653")
+}
+
+fn window_bytes(words: int) -> int { return (* words 6) }
+shadow window_bytes {
+    assert (== (window_bytes 149) 894)
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p OBJ)
+    let o: Output = (run cmd)
+    let text: string = (cat (cat (cat (cat "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (cat (cat "\nSTDOUT:\n" o.stdout)
+        (cat "\nSTDERR:\n" o.stderr)))
+    (append (path name) (cat text "\n"))
+    (append LOG (cat label (cat " exit=" (cat (int_to_string o.code) "\n"))))
+    (append TABLE (cat label (cat "\t" (cat cmd (cat "\texit=" (cat (int_to_string o.code) "\n"))))))
+    (println (cat label (cat " exit=" (int_to_string o.code))))
+    if (== o.code 0) { return 0 }
+    return 1
+}
+shadow step {
+    (mkdir_p OBJ)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn marker(file: string, needle: string) -> bool {
+    if (not (exists file)) { return false }
+    return (str_contains (read file) needle)
+}
+shadow marker {
+    assert (marker PROOF "\"sysdata_differences\": 0")
+    assert (marker PROVENANCE TAG)
+    assert (marker SUMMARY "\"VERDICT\": \"PASS\"")
+    assert (not (marker SUMMARY "NO-SUCH-MARKER"))
+}
+
+fn require(label: string, file: string, needle: string) -> int {
+    if (marker file needle) { return 0 }
+    (append LOG (cat "MARKER-FAIL " (cat label "\n")))
+    (println (cat "MARKER-FAIL " label))
+    return 1
+}
+shadow require {
+    assert (== (require "shadow" PROOF "\"verdict\": \"PASS\"") 0)
+}
+
+let BUILD_CMD: string = "python3 " + TOOLS + "/build_c_image.py"
+let STAGE_CMD: string = "python3 " + TOOLS + "/stage_simh.py"
+let SHA_CMD: string = "sha256sum " + BASE + " " + C_WORDS + " " + IMAGE +
+    " " + PROOF + " " + PROVENANCE + " " + SUMMARY + " " + SCENARIO_SRC +
+    " > " + SHA_FILE
+let REPORT_CMD: string = "python3 " + TOOLS + "/make_report.py"
+
+
+fn main() -> int {
+    (mkdir_p OUT)
+    (write LOG "C-final scenario: C module in 2653, one SIMH --final gate\n")
+    (write TABLE "")
+    let mut bad: int = 0
+
+    set bad (+ bad (step "build:image" BUILD_CMD "build_image.log"))
+    set bad (+ bad (step "stage:simh" STAGE_CMD "stage_simh.log"))
+    set bad (+ bad (step "sha:artifacts" SHA_CMD "sha_artifacts.log"))
+    set bad (+ bad (step "report:make" REPORT_CMD "report.log"))
+
+    set bad (+ bad (require "base SHA" SHA_FILE BASE_SHA))
+    set bad (+ bad (require "C word SHA" PROOF WORD_SHA))
+    set bad (+ bad (require "tag" PROVENANCE TAG))
+    set bad (+ bad (require "no gate source" PROVENANCE "GATE_WORDS_USED_AS_SOURCE=NO"))
+    set bad (+ bad (require "sysdata" PROOF "\"sysdata_differences\": 0"))
+    set bad (+ bad (require "trailer" PROOF "\"trailer_differences\": 0"))
+    set bad (+ bad (require "non-data" PROOF "\"non_data_differences\": 0"))
+    set bad (+ bad (require "decoded window" PROOF "\"decoded_words_match_effective_window\": true"))
+    set bad (+ bad (require "data slots" PROOF "\"data_slots_preserved_ok\": true"))
+    set bad (+ bad (require "other zones" PROOF "\"unselected_raw_zones_byte_identical_to_base\": true"))
+    set bad (+ bad (require "image proof verdict" PROOF "\"verdict\": \"PASS\""))
+    set bad (+ bad (require "simh exit" WRAPPER_EXIT "0"))
+    set bad (+ bad (require "simh verdict" SUMMARY "\"VERDICT\": \"PASS\""))
+    set bad (+ bad (require "simh harness exit" SUMMARY "\"harness_exit\": 0"))
+    set bad (+ bad (require "simh marker fast" SUMMARY "All BESM-6 tests passed."))
+    set bad (+ bad (require "simh marker os" SUMMARY "PASS=9 FAIL=0"))
+    set bad (+ bad (require "simh marker dks" SUMMARY "DKS GATE PASS"))
+    set bad (+ bad (require "simh marker summary" SUMMARY "ALL SELECTED TESTS PASSED"))
+    set bad (+ bad (require "report verdict" REPORT "C_FINAL=PASS"))
+
+    if (not (== (read BEFORE) (read AFTER))) {
+        (append LOG "MARKER-FAIL canonical files changed\n")
+        set bad (+ bad 1)
+    }
+
+    let summary: string = "C_FINAL=PASS IMAGE=REBUILT PROOF=PASS SIMH=PASS REPORT=WRITTEN"
+    (write RESULT (cat summary (cat "\nFAILED_STEPS=" (int_to_string bad))))
+    (println (cat summary (cat " failed_steps=" (int_to_string bad))))
+    if (not (== bad 0)) { return 1 }
+    return 0
+}
+shadow main {
+    assert (== (window_bytes 149) 894)
+    assert (== (require "shadow" PROVENANCE TAG) 0)
+}

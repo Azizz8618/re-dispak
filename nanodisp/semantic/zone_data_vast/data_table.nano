@@ -1,0 +1,74 @@
+# data_table.nano -- TEXT / NUMERIC TABLE constructors for VAST data zones.
+#
+# Expectation source ledger: SOURCES.md.  RUKAVA section 1.2 names the data
+# zones (output buffer 1000-1277, NITI text 1300-1734, ISO text 1700-1727,
+# PERSO biorythms 1730-1733) but gives no cell words.  The constructors below
+# are the mechanism for a documented table; no documented string or numeric
+# cell exists for any zone in this task, so no table is instantiated and those
+# zones stay BLOCKED.  A gate byte is never used as a table cell.
+
+let BASE: int = 256
+let CELLS: int = 1024
+
+# Pack at most six 8-bit values into one BESM word (48 bits), big endian.
+fn pack_word(bytes: array<int>) -> int {
+    let mut word: int = 0
+    let mut i: int = 0
+    while (< i (array_length bytes)) {
+        set word (+ (* word BASE) (at bytes i))
+        set i (+ i 1)
+    }
+    return word
+}
+shadow pack_word {
+    assert (== (pack_word []) 0)
+    assert (== (pack_word [0, 0, 0, 0, 0, 1]) 1)
+    assert (== (pack_word [1, 0, 0, 0, 0, 0]) 1099511627776)
+}
+
+# A TEXT TABLE row: one documented 6-byte text group per word.
+fn text_table(rows: array<array<int>>) -> array<int> {
+    let mut words: array<int> = []
+    let mut i: int = 0
+    while (< i (array_length rows)) {
+        set words (array_push words (pack_word (at rows i)))
+        set i (+ i 1)
+    }
+    return words
+}
+shadow text_table {
+    assert (== (array_length (text_table [])) 0)
+    assert (== (at (text_table [[0, 0, 0, 0, 0, 7]]) 0) 7)
+}
+
+# A NUMERIC TABLE row: one documented 48-bit integer per word.
+fn numeric_table(values: array<int>) -> array<int> {
+    let mut words: array<int> = []
+    let mut i: int = 0
+    while (< i (array_length values)) {
+        set words (array_push words (at values i))
+        set i (+ i 1)
+    }
+    return words
+}
+shadow numeric_table {
+    assert (== (array_length (numeric_table [1, 2])) 2)
+    assert (== (at (numeric_table [1, 2]) 1) 2)
+}
+
+# A full zone-length table is CELLS words; never silently truncate.
+fn full_table(words: array<int>) -> array<int> {
+    if (!= (array_length words) CELLS) { return [] }
+    return words
+}
+shadow full_table {
+    assert (== (array_length (full_table [])) 0)
+}
+
+fn main() -> int {
+    println "DATA_TABLE OK"
+    return 0
+}
+shadow main {
+    assert (== (array_length (full_table (numeric_table [0]))) 0)
+}

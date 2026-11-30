@@ -1,0 +1,80 @@
+# === BLOCK: PROVENANCE ===
+# emit_w5_b: documented words only; gate read later as oracle.
+# rukava.be:2961 ПАТТЕРН 0O52; gens2.be:1030 КРАЗ; BIAS=4.
+from "stdio.nano" import nl_stdio_fopen, nl_stdio_fclose,
+    nl_stdio_fputc
+# === BLOCK: TEXT TABLE ===
+let T_OUT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/" +
+    "semantic/zone_data_gate_close_w5/windows"
+# === BLOCK: NUMERIC TABLE ===
+let EVEN_BASE: int = 187649984471040
+let ODD_BASE: int = 93824992235520
+let MASK12: int = 4095
+let HALF: int = 512
+let BIAS: int = 4
+let ZONE_TEXT: string = (
+    "13621363136413651366136713701371137213731374137513761377140014011402" +
+    "14031404140514061407141014111412141314141415141614171420142114221423" +
+    "14241425142614271430143114321433143414351436143714401441144214431444" +
+    "14451446144714501451145214531454145514561457146014611462146314671470" +
+    "14711472150015011502150315041505150615071510151115121513151415151516" +
+    "15171520152115221523152415251526152715301531153215331534153515361537" +
+    "15401541154215431544154515461547155015511552155315541555155615571560" +
+    "15611562156315641565156615671570157115721573157415751576157716001601" +
+    "16021603160416051606160716101611161216131614161516161617162016211622" +
+    "16231624162516261627163016311632163316341635163616371640164116421643" +
+    "16441645164616471650165116521653165416551656165716601661166216631664" +
+    "16651666166716701671167216731674167516761677170017011702170317041705" +
+    "17061707171017111712171317141715171617171720172117221723172417251726" +
+    "17271730173117321733173417351736173717401741174217431744174517461747" +
+    "175017511752175317541755175617571760176117621763176417651766")
+# === BLOCK: VARIABLE STATE: all values are loop locals ===
+fn emit3(v: int, f: int) -> int {
+    unsafe { (nl_stdio_fputc (% (/ v 65536) 256) f) }
+    unsafe { (nl_stdio_fputc (% (/ v 256) 256) f) }
+    unsafe { (nl_stdio_fputc (% v 256) f) }
+    return 0
+}
+shadow emit3 { assert (== (emit3 0 0) 0) }
+fn emit_word(w: int, f: int) -> int {
+    (emit3 (/ w 16777216) f)
+    (emit3 (% w 16777216) f)
+    return 0
+}
+shadow emit_word { assert (== (emit_word 0 0) 0) }
+fn wpred(z: string, i: int) -> int {
+    let mut v: int = 0
+    let mut j: int = 0
+    while (< j (str_length z)) {
+        set v (+ (* v 8) (digit_value (char_at z j)))
+        set j (+ j 1)
+    }
+    let o: int = (+ (* (+ v BIAS) 2) (/ i HALF))
+    if (== (% i 2) 0) { return (+ EVEN_BASE (- MASK12 o)) }
+    return (+ ODD_BASE o)
+}
+shadow wpred { assert (== (wpred "1362" 0) 187649984473619) }
+fn emit_zone(z: string, f: int) -> int {
+    let mut i: int = 0
+    while (< i 1024) {
+        (emit_word (wpred z i) f)
+        set i (+ i 1)
+    }
+    return 0
+}
+shadow emit_zone { assert (== (wpred "1362" 0) (wpred "1362" 2)) }
+fn main() -> int {
+    let mut k: int = 0
+    while (< k (/ (str_length ZONE_TEXT) 4)) {
+        let z: string = (str_substring ZONE_TEXT (* k 4) 4)
+        let p: string = (+ (+ (+ T_OUT "/") z) ".window.bin")
+        let mut f: int = 0
+        unsafe { set f (nl_stdio_fopen p "wb") }
+        assert (!= f 0)
+        (emit_zone z f)
+        unsafe { (nl_stdio_fclose f) }
+        set k (+ k 1)
+    }
+    return 0
+}
+shadow main { assert (== (% (str_length ZONE_TEXT) 4) 0) }

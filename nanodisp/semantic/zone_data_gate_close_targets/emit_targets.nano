@@ -1,0 +1,76 @@
+# TEXT = documentary glyphs, NUMERIC = word arithmetic, VARIABLE = loop state.
+# Gate is never opened here; it is an oracle only after windows are fixed.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import
+    read, write, mkdir_p
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/" +
+    "semantic/zone_data_gate_close_targets"
+let PLAN: string = (ROOT + "/EXPECTATIONS.tsv")
+let WORDS: string = (ROOT + "/words")
+let TEXT_ZERO: string = "0000000000000000"
+let TEXT_PROOF: string = "# words from documentary zero fill"
+let TEXT_BLOCK: string = "# NOT-A-PROOF placeholder: no documentary word source"
+let NUM_ZERO: int = 0
+let WPZ: int = 1024
+fn oct16(word: int) -> string {
+    let mut n: int = word
+    let mut s: string = ""
+    let mut i: int = 0
+    while (< i 16) {
+        set s (+ (int_to_string (% n 8)) s)
+        set n (/ n 8)
+        set i (+ i 1)
+    }
+    return s
+}
+shadow oct16 { assert (== (oct16 NUM_ZERO) TEXT_ZERO) }
+fn oct_value(text: string) -> int {
+    let mut v: int = 0
+    let mut i: int = 0
+    while (< i (str_length text)) {
+        set v (+ (* v 8) (string_to_int (str_substring text i 1)))
+        set i (+ i 1)
+    }
+    return v
+}
+shadow oct_value { assert (== (oct_value TEXT_ZERO) NUM_ZERO) }
+fn col(line: string, n: int) -> string {
+    let fields: array<string> = (str_split line "\t")
+    return (at fields n)
+}
+shadow col { assert (== (col "a\tb" 1) "b") }
+fn emit_zone(raw: string, fill: string, status: string) -> int {
+    let word: int = (oct_value fill)
+    if (!= (oct16 word) TEXT_ZERO) { return 1 }
+    let mut head: string = TEXT_BLOCK
+    if (str_equals status "PROVED-NANO") { set head TEXT_PROOF }
+    let mut out: string = (+ head "\n")
+    let mut i: int = 0
+    while (< i WPZ) {
+        set out (+ out (+ (oct16 word) "\n"))
+        set i (+ i 1)
+    }
+    (write (+ (+ WORDS "/") (+ raw ".oct")) out)
+    return 0
+}
+shadow emit_zone {
+    assert (== (oct_value (oct16 NUM_ZERO)) NUM_ZERO)
+    assert (str_contains TEXT_BLOCK "NOT-A-PROOF")
+}
+fn main() -> int {
+    (mkdir_p WORDS)
+    let lines: array<string> = (str_split (read PLAN) "\n")
+    let mut bad: int = 0
+    let mut i: int = 1
+    while (< i (array_length lines)) {
+        let line: string = (at lines i)
+        if (> (str_length line) 0) {
+            if (!= (emit_zone (col line 0) (col line 6) (col line 7)) 0) {
+                set bad (+ bad 1)
+            }
+        }
+        set i (+ i 1)
+    }
+    println (+ "TARGETS_EMITTED=" (int_to_string (- i 2)))
+    return bad
+}
+shadow main { assert (== (array_length (str_split "a\tb" "\t")) 2) }

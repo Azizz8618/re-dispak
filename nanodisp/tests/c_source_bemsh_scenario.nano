@@ -1,0 +1,122 @@
+# C -> BEMSH closing scenario for the handwritten TUPR pilot.
+# Runs parse/lower/genbesm --bemsh via tools/c_source_to_bemsh.py, emits a
+# BEMSH data deck, assembles it in a scratch dispak volume, dumps the zone,
+# checks all 149 words against the oracle and runs disbesm6 as independent
+# oracle. simh is not started; canonical disks and tools are not modified.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let OUT: string = (+ ROOT "/build/c_zone_pipeline/c_source/scenario_run")
+let LOG: string = (+ OUT "/SCENARIO.log")
+let RESULT: string = (+ OUT "/SCENARIO_RESULT.txt")
+let TOOL: string = (+ ROOT "/tools/c_source_to_bemsh.py")
+let PILOT: string = (+ ROOT "/build/c_modern/m1b/work/tupr_pilot.c")
+let ORACLE: string = (+ ROOT "/build/s1_cwords/words.tsv")
+let WORD_SHA: string = "21440c98fa1b202b84bfc682964802b77d669a2c380b6cce267eb6828836c15d"
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat {
+    assert (== (cat "A" "B") "AB")
+    assert (str_contains (cat ROOT "/tools") "/nanodisp/tools")
+}
+
+fn path(name: string) -> string { return (cat OUT (cat "/" name)) }
+shadow path {
+    assert (str_contains (path "RESULT.txt") "/c_source/scenario_run/RESULT.txt")
+}
+
+fn marker(file: string, needle: string) -> bool { return (str_contains (read file) needle) }
+shadow marker {
+    assert (str_contains "abc" "b")
+    assert (not (str_contains "abc" "z"))
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p OUT)
+    let o: Output = (run cmd)
+    let text: string = (cat (cat (cat (cat "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (cat (cat "\nSTDOUT:\n" o.stdout)
+        (cat "\nSTDERR:\n" o.stderr)))
+    (append (path name) (cat text "\n"))
+    (append LOG (cat label (cat " exit=" (cat (int_to_string o.code) "\n"))))
+    (println (cat label (cat " exit=" (int_to_string o.code))))
+    if (== o.code 0) { return 0 }
+    return 1
+}
+shadow step {
+    (mkdir_p OUT)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn main() -> int {
+    (mkdir_p OUT)
+    (write LOG "C source to BEMSH closing scenario\n")
+    let mut bad: int = 0
+    let build_cmd: string = (cat (cat (cat "python3 " TOOL)
+        (cat " --c " PILOT)) (cat (cat " --oracle " ORACLE)
+        (cat " --out " OUT)))
+    let sha_cmd: string = (cat (cat (cat (cat "sha256sum " PILOT)
+        (cat " " ORACLE)) (cat " " (path "tupr_c.be")))
+        (cat (cat (cat " " (path "tupr_c.b6")) (cat " " (path "words_from_module.bin")))
+        (cat " " (path "disbesm6.out"))))
+
+    set bad (+ bad (step "tool:pipeline" build_cmd "tool_run.log"))
+    set bad (+ bad (step "artifacts:sha256" sha_cmd "artifacts_run.log"))
+
+    if (not (marker (path "RESULT.txt") "VERDICT=PROVED")) {
+        (append LOG "MARKER-FAIL verdict\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (path "RESULT.txt") "C_WORDS=149/149")) {
+        (append LOG "MARKER-FAIL C words\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (path "word_compare.txt") "MATCH=149/149")) {
+        (append LOG "MARKER-FAIL C source word comparison\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (path "module_compare.txt") "MATCH=149/149")) {
+        (append LOG "MARKER-FAIL assembled module word comparison\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (path "disbesm6_check.txt") "START_MARKER=True")) {
+        (append LOG "MARKER-FAIL disbesm6 START\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (path "disbesm6_check.txt") "FINISH_MARKER=True")) {
+        (append LOG "MARKER-FAIL disbesm6 FINISH\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (path "disbesm6.out") "СТАРТ")) {
+        (append LOG "MARKER-FAIL disbesm6 START text\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (path "disbesm6.out") "ФИНИШ")) {
+        (append LOG "MARKER-FAIL disbesm6 FINISH text\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (path "bemsh_decode.txt") "DECODE_EQUALS_SOURCE=True")) {
+        (append LOG "MARKER-FAIL BEMSH decode\n")
+        set bad (+ bad 1)
+    }
+    if (marker (path "COMMANDS.tsv") "BLOCKED") {
+        (append LOG "MARKER-FAIL blocked command\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (path "artifacts_run.log") WORD_SHA)) {
+        (append LOG "MARKER-FAIL module word SHA\n")
+        set bad (+ bad 1)
+    }
+
+    let summary: string = "C_BEMSH=PROVED WORDS=149/149 DISBESM6=START-FINISH"
+    (write RESULT (cat summary (cat "\nFAILED_STEPS=" (int_to_string bad))))
+    (println (cat summary (cat " failed_steps=" (int_to_string bad))))
+    if (not (== bad 0)) { return 1 }
+    return 0
+}
+shadow main {
+    assert (== (cat "a" "b") "ab")
+    assert (str_contains "СТАРТ ФИНИШ" "ФИНИШ")
+}

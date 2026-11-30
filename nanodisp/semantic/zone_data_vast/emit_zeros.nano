@@ -1,0 +1,73 @@
+# emit_zeros.nano -- documentary zero word source for the VAST zone windows.
+#
+# Source of the expectation, fixed before any gate/disk read:
+#   rukava.be:2845  physical zones 1464-1466 = "000000...000000"
+#   rukava.be:2846  physical zones 1473-1477 = "000000...000000"
+#   rukava.be:2859  physical zone  1735      = "0000...0000"
+# The gate image is opened later by the builder and used strictly as an
+# oracle: this module never reads a gate byte and never copies a gate word.
+# A BESM-6 word is 48 bits = six 8-bit bytes; a zone is 1024 words.
+
+let ZERO_WORD: int = 0
+let WORDS_PER_ZONE: int = 1024
+let BYTES_PER_WORD: int = 6
+
+# One zero word per element.  This is the whole word source for ZERO_DOC.
+fn emit_zeros(n: int) -> array<int> {
+    let mut words: array<int> = []
+    let mut i: int = 0
+    while (< i n) {
+        set words (array_push words ZERO_WORD)
+        set i (+ i 1)
+    }
+    return words
+}
+shadow emit_zeros {
+    assert (== (array_length (emit_zeros 0)) 0)
+    assert (== (array_length (emit_zeros WORDS_PER_ZONE)) 1024)
+    assert (== (at (emit_zeros 3) 2) 0)
+}
+
+# Serialise words as the six bytes the window format stores per word.
+fn emit_zeros_bytes(n: int) -> array<int> {
+    let words: array<int> = (emit_zeros n)
+    let mut bytes: array<int> = []
+    let mut i: int = 0
+    while (< i (array_length words)) {
+        let mut b: int = 0
+        while (< b BYTES_PER_WORD) {
+            set bytes (array_push bytes (at words i))
+            set b (+ b 1)
+        }
+        set i (+ i 1)
+    }
+    return bytes
+}
+shadow emit_zeros_bytes {
+    assert (== (array_length (emit_zeros_bytes 1)) BYTES_PER_WORD)
+    assert (== (array_length (emit_zeros_bytes WORDS_PER_ZONE)) 6144)
+    assert (== (at (emit_zeros_bytes 2) 5) 0)
+}
+
+# Oracle-side predicate: true only when every word equals the source word.
+fn matches_zero_source(observed: array<int>) -> bool {
+    let mut i: int = 0
+    while (< i (array_length observed)) {
+        if (!= (at observed i) ZERO_WORD) { return false }
+        set i (+ i 1)
+    }
+    return true
+}
+shadow matches_zero_source {
+    assert (matches_zero_source [])
+    assert (matches_zero_source [0, 0, 0])
+    assert (not (matches_zero_source [0, 1, 0]))
+}
+
+fn main() -> int {
+    println "EMIT_ZEROS OK"
+    return 0
+}
+shadow main {
+    assert (== (array_length (emit_zeros WORDS_PER_ZONE)) 6144 / BYTES_PER_WORD)
+}
