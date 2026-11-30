@@ -106,8 +106,12 @@
 
 - 4 slice-коммита (контур; text sources; reports; tools/manifest), canonical filenames,
   `.gitignore` machine-local policy; `MANIFEST.tsv` and CAS for large images.
-- Patch-файлы вместо hand-edited generated output; `bootstrap_generators.py --check`
-  138/138 regenerate idempotence.
+- **Решение пользователя:** отказываемся от постоянной перегенерации как
+  критерия. Source of truth - закоммиченные `semantic/<mod>/<mod>.nano`;
+  генераторы и patch-файлы остаются только как provenance. Acceptance R5:
+  `bootstrap_generators.py --check` → `CHECK: 138/138 SHA MATCH` (целостность),
+  а не `SOURCE-REGENERATED: 138/138`. Informational счётчики 40 source / 98 payload
+  не являются блокером и не требуют расширения до 138.
 - Декомпозиция `.nano` >500 КБ по `.be`-блокам; `find ... -size +500k | wc -l` = 0;
   SHA `.bin` не меняется.
 - Восстановить `readable/**` generators и `COMMENT-SOURCE` coverage.

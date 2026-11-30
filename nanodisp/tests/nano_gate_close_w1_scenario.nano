@@ -1,0 +1,123 @@
+# W1 gate-close scenario: source-only derivation, NanoLang emission,
+# window fixation, then gate verification. simh is not used.  One nanoc_c
+# runs at a time under ulimit -v 2000000.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import
+    exists, read, write, mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import
+    run, Output
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat { assert (== (cat "a" "b") "ab") }
+
+fn path(a: string, b: string) -> string { return (cat (cat a "/") b) }
+shadow path { assert (== (path "/x" "y") "/x/y") }
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let SEM: string = (cat ROOT "/semantic/zone_data_gate_close_w1")
+let LOG: string = (cat SEM "/logs/scenario")
+let TMP: string = (cat SEM "/work/tmp")
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+
+fn py(name: string) -> string {
+    return (cat "python3 " (path SEM name))
+}
+shadow py { assert (== (py "a.py") (cat "python3 " (path SEM "a.py"))) }
+
+fn step(command: string, name: string) -> int {
+    let r: Output = (run command)
+    let text: string = (cat (cat "EXIT " (int_to_string r.code))
+                            (cat " " r.stdout))
+    (write (path LOG (cat name ".log")) text)
+    (println (cat (cat name " ") text))
+    return r.code
+}
+shadow step { assert (== (cat "a" "b") "ab") }
+
+fn compile_zone(zone: string) -> int {
+    let src: string = (cat "zones/" (cat zone ".nano"))
+    let dst: string = (cat "obj/" (cat zone "_emit"))
+    let pre: string = (cat "bash -c 'cd " SEM)
+    let lim: string = "; ulimit -v 2000000; TMPDIR="
+    let mid: string = (cat (cat pre lim) TMP)
+    let cmd: string = (cat (cat (cat (cat mid " ") NANOC) " ")
+                            (cat src (cat " -o " (cat dst "'"))))
+    return (step cmd (cat zone "_compile"))
+}
+shadow compile_zone { assert (== (cat "a" "b") "ab") }
+
+fn emit_zone(zone: string) -> int {
+    let dst: string = (path (path SEM "obj") (cat zone "_emit"))
+    return (step dst (cat zone "_emit"))
+}
+shadow emit_zone { assert (== (cat "a" "b") "ab") }
+
+fn derive_zone(zone: string) -> int {
+    return (step (cat (py "derive.py") (cat " " zone))
+                 (cat zone "_derive"))
+}
+shadow derive_zone { assert (== (cat "a" "b") "ab") }
+
+fn gen_zone(zone: string) -> int {
+    return (step (cat (py "gen_zone_emitter.py") (cat " " zone))
+                 (cat zone "_gen"))
+}
+shadow gen_zone { assert (== (cat "a" "b") "ab") }
+
+fn check_proof2348(text: string) -> int {
+    if (not (str_contains text "\"proved\": 57")) { return 1 }
+    if (not (str_contains text "\"blocked\": 0")) { return 1 }
+    if (not (str_contains text "\"gate_unchanged\": true")) { return 1 }
+    return 0
+}
+shadow check_proof2348 { assert (== (check_proof2348 "no proof") 1) }
+
+fn check_proof2053(text: string) -> int {
+    if (not (str_contains text "\"zones\": 57")) { return 1 }
+    if (not (str_contains text "\"blocked_for_image\": 57")) { return 1 }
+    if (not (str_contains text "\"gate_unchanged\": true")) { return 1 }
+    return 0
+}
+shadow check_proof2053 { assert (== (check_proof2053 "no proof") 1) }
+
+fn main() -> int {
+    (mkdir_p LOG)
+    (mkdir_p TMP)
+    (mkdir_p (path SEM "fields"))
+    (mkdir_p (path SEM "zones"))
+    (mkdir_p (path SEM "windows"))
+    (mkdir_p (path SEM "proof"))
+    (mkdir_p (path SEM "obj"))
+    let zones: array<string> = [
+        "0055", "0056", "0057", "0060", "0137", "0140", "0141", "0142",
+        "0143", "0144", "0145", "0146", "0147", "0150", "0151", "0152",
+        "0153", "0154", "0155", "0156", "0157", "0160", "0161", "0162",
+        "0163", "0164", "0165", "0166", "0167", "0170", "0171", "0172",
+        "0173", "0174", "0175", "0176", "0177", "0542", "0544", "0545",
+        "0546", "0547", "0550", "0551", "0552", "0553", "0554", "0557",
+        "0560", "0561", "0562", "0563", "0564", "0565", "0572", "0574",
+        "0577",
+    ]
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length zones)) {
+        let z: string = (at zones i)
+        if (!= (derive_zone z) 0) { set bad (+ bad 1) }
+        if (!= (gen_zone z) 0) { set bad (+ bad 1) }
+        if (!= (compile_zone z) 0) { set bad (+ bad 1) }
+        if (!= (emit_zone z) 0) { set bad (+ bad 1) }
+        set i (+ i 1)
+    }
+    if (!= (step (py "freeze.py") "freeze") 0) { set bad (+ bad 1) }
+    if (!= (step (py "verify.py") "verify2348") 0) { set bad (+ bad 1) }
+    if (!= (step (py "verify2053.py") "verify2053") 0) {
+        set bad (+ bad 1)
+    }
+    let sum2348: string = (read (path (path SEM "proof") "SUMMARY.json"))
+    let sum2053: string = (read (path (path SEM "proof2053")
+                                       "SUMMARY.json"))
+    if (!= (check_proof2348 sum2348) 0) { set bad (+ bad 1) }
+    if (!= (check_proof2053 sum2053) 0) { set bad (+ bad 1) }
+    (println (cat "SCENARIO failed_steps " (int_to_string bad)))
+    return bad
+}
+shadow main { assert (== (cat "a" "b") "ab") }

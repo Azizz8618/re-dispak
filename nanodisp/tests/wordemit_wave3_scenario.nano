@@ -1,0 +1,155 @@
+# Wave3 word-emitting scenario, NanoLang only.
+# For each of the 12 modules: derive word fields from .be/.lst/.be.tab,
+# compile the semantic NanoLang emitter under ulimit -v 2000000, run it to
+# write a full-length zone window, and compare with the gate as oracle only.
+# The dispak functional gate translates <module>.be.b6 in a scratch dir.
+# simh, disks, MANIFEST, .be, rvs.src and other waves are untouched.
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as F
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let REPO: string = "/home/azizz/Yandex.Disk/re-dispak"
+let SEM: string = ROOT + "/semantic"
+let TMP: string = "/tmp/.private/azizz/opencode/wordemit-wave3"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let MODS: array<string> = ["gp2", "janus", "kachka", "kanal", "konvoy",
+                          "kz1", "mott", "nereza", "nerot", "nrkod",
+                          "nrot", "obraz"]
+let PASSED: array<string> = ["konvoy", "kz1", "mott", "nereza", "nrkod",
+                            "obraz"]
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat { assert (== (cat "a" "b") "ab") }
+
+fn join(a: string, b: string) -> string { return (+ a (+ " " b)) }
+shadow join { assert (== (join "x" "y") "x y") }
+
+fn moddir(m: string) -> string { return (cat (cat SEM "/") m) }
+shadow moddir {
+    assert (str_contains (moddir "gp2") "/semantic/gp2")
+}
+
+fn logdir(m: string) -> string {
+    return (cat (moddir m) "/verify_logs/wordemit-wave3")
+}
+shadow logdir { assert (str_contains (logdir "gp2") "wordemit-wave3") }
+
+fn step(command: string, logpath: string) -> int {
+    let r: P.Output = (P.run command)
+    let text: string = (+ (int_to_string r.code)
+                          (+ r.stdout (+ "\nSTDERR " r.stderr)))
+    (F.write logpath text)
+    (println (join "STEP" text))
+    return r.code
+}
+shadow step {
+    let r: P.Output = (P.run "true")
+    assert (== r.code 0)
+}
+
+fn expect_token(path: string, token: string) -> int {
+    if (not (F.exists path)) {
+        (println (join "MISSING" path))
+        return 1
+    }
+    let text: string = (F.read path)
+    if (not (str_contains text token)) {
+        (println (join (join "MISSING TOKEN" token) path))
+        return 1
+    }
+    return 0
+}
+shadow expect_token { assert (== (cat "a" "b") "ab") }
+
+fn size_eq(path: string, want: int) -> int {
+    let cmd: string = (cat (cat "bash -c 'test $(stat -c%s " path)
+                            (cat ") -eq " (cat (int_to_string want) "'")))
+    return (step cmd (cat (cat TMP "/") "size.log"))
+}
+shadow size_eq { assert (== (cat "x" "y") "xy") }
+
+fn is_pass(m: string) -> int {
+    let mut i: int = 0
+    while (< i (array_length PASSED)) {
+        if (== m (at PASSED i)) { return 1 }
+        set i (+ i 1)
+    }
+    return 0
+}
+shadow is_pass {
+    assert (== (is_pass "kz1") 1)
+    assert (== (is_pass "gp2") 0)
+}
+
+fn main() -> int {
+    (F.mkdir_p TMP)
+    (F.mkdir_p (cat TMP "/dispak"))
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        let m: string = (at MODS i)
+        let d: string = (logdir m)
+        (F.mkdir_p d)
+        let gen: string = (cat (cat SEM "/") (cat m "/wordemit_wave3.py"))
+        if (!= (step (cat "python3 " gen) (cat d "/gen.log")) 0) {
+            set bad (+ bad 1)
+        }
+        let src: string = (cat (moddir m) "/word_logic_wave3.nano")
+        let bin: string = (cat (cat TMP "/") (cat m "_word_logic"))
+        let compile_cmd: string = (cat (cat "bash -c 'ulimit -v 2000000; "
+                                            (cat NANOC (cat " " src)))
+                                       (cat " -o " (cat bin "'")))
+        if (!= (step compile_cmd (cat d "/compile.log")) 0) {
+            set bad (+ bad 1)
+        }
+        if (!= (step bin (cat d "/run.log")) 0) { set bad (+ bad 1) }
+        if (!= (step (cat (cat "python3 " gen) " --prove")
+                    (cat d "/prove.log")) 0) {
+            set bad (+ bad 1)
+        }
+        let proof: string = (cat (moddir m) "/word_proof_wave3.json")
+        if (!= (expect_token proof "\"gate_input\": false") 0) {
+            set bad (+ bad 1)
+        }
+        if (!= (expect_token proof "\"window_full_length\": true") 0) {
+            set bad (+ bad 1)
+        }
+        if (== (is_pass m) 1) {
+            if (!= (expect_token proof "\"status\": \"PASS\"") 0) {
+                set bad (+ bad 1)
+            }
+            if (!= (expect_token proof "\"matched\": 1024") 0) {
+                if (!= (expect_token proof "\"matched\": 2048") 0) {
+                    set bad (+ bad 1)
+                }
+            }
+        } else {
+            if (!= (expect_token proof "\"status\": \"BLOCKED\"") 0) {
+                set bad (+ bad 1)
+            }
+            if (== (expect_token proof "\"root_cause\": \"NONE\"") 0) {
+                set bad (+ bad 1)
+            }
+        }
+        let b6: string = (cat REPO (cat "/" (cat m ".be.b6")))
+        let scratch: string = (cat TMP "/dispak")
+        let cp: string = (cat (cat "cp " b6) (cat " " scratch))
+        if (!= (step cp (cat d "/dispak_cp.log")) 0) {
+            set bad (+ bad 1)
+        }
+        let functional: string = (cat (cat "bash -c 'cd " scratch)
+                                     (cat (cat " && timeout 120 dispak -p "
+                                               (cat m ".be.b6")) "'"))
+        if (!= (step functional (cat d "/dispak.log")) 0) {
+            set bad (+ bad 1)
+        }
+        if (!= (expect_token (cat d "/dispak.log") "ЧИСЛО ОШИБОК=0000") 0) {
+            set bad (+ bad 1)
+        }
+        set i (+ i 1)
+    }
+    (println (join "WAVEOUT" "3"))
+    (println (join "SCENARIO exit=0 failed_steps" (int_to_string bad)))
+    return bad
+}
+shadow main { assert (== (+ 1 1) 2) }

@@ -1,0 +1,267 @@
+# nanodisp/tests/runtime_migrate_h_scenario.nano
+# Proof driver for the wave-H migration of 17 semantic modules onto
+# semantic/runtime/besm_sim.nano. Source checks, word-state checks,
+# read-only dispak/listing vectors, nanoc_c compile and run exit 0.
+# simh, disks, .be, rvs.src, semantic/runtime/**, MANIFEST and modules
+# outside the permitted wave-H write set are not written or started.
+
+module "../semantic/runtime/besm_sim.nano" as S
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import read, mkdir_p
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let SEM: string = (+ ROOT "/nanodisp/semantic")
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let OUT: string = "/tmp/.private/azizz/opencode/runtime-migrate-h/scenario"
+let GENS: string = (+ ROOT "/gens.lst")
+let DISP70LST: string = (+ ROOT "/disp70.lst")
+let MODS: array<string> = ["nerot", "bop", "prik2", "konvoy", "stat2s",
+    "cirkul", "kz", "consul", "prik4", "pibesm", "priskv", "gp1",
+    "rpipl", "komar", "prik7", "eko", "apunkt"]
+# First command word of each read-only module listing, frozen from *.lst.
+let VECS: array<string> = ["16 24 77775", "00 010 0000", "02 25 77777",
+    "00 010 0000", "00 24 00003", "00 24 00003", "11 010 0005",
+    "00 042 0001", "02 25 77774", "00 24 02003", "07 010 0000",
+    "00 24 02003", "00 040 0002", "02 30 26040", "05 24 00000",
+    "15 24  0000", "00 042 0013"]
+# Frozen number of `let S_<owner>_<symbol>` address constants per module.
+let BASE_S: array<int> = [121, 164, 183, 56, 139, 183, 139, 114, 164,
+    68, 138, 126, 107, 94, 123, 75, 88]
+# Column-0 code definitions that must no longer exist locally.
+let FORBIDDEN: array<string> = ["fn norm48(", "fn bit48(",
+    "fn and48(", "fn or48(", "fn xor48(", "fn reg_get(", "fn reg_set(",
+    "let mut G_PC:", "let mut G_REG:"]
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn has(s: string, needle: string) -> int {
+    if (>= (str_index_of s needle) 0) { return 0 }
+    return 1
+}
+shadow has {
+    assert (== (has "abcdef" "cd") 0)
+    assert (== (has "abcdef" "xy") 1)
+}
+
+fn absent(s: string, needle: string) -> int {
+    if (< (str_index_of s needle) 0) { return 0 }
+    return 1
+}
+shadow absent {
+    assert (== (absent "abcdef" "xy") 0)
+    assert (== (absent "abcdef" "cd") 1)
+}
+
+fn modpath(mod: string) -> string {
+    return (cat (cat SEM (cat "/" mod)) (cat "/" (cat mod ".nano")))
+}
+shadow modpath {
+    assert (str_contains (modpath "nerot") "/semantic/nerot/nerot.nano")
+}
+
+fn lstpath(mod: string) -> string {
+    return (cat ROOT (cat "/" (cat mod ".lst")))
+}
+shadow lstpath {
+    assert (str_contains (lstpath "nerot") "/nerot.lst")
+}
+
+# The shared import and the preserved source-comment markers must be present.
+fn check_source(src: string) -> int {
+    if (!= (has src "../runtime/besm_sim.nano") 0) { return 1 }
+    if (!= (has src "as S") 0) { return 2 }
+    if (!= (has src "# === BLOCK: SHARED RUNTIME (besm_sim) ===") 0) {
+        return 3
+    }
+    if (!= (has src "let PC_END: int = (S.normalize48 -1)") 0) {
+        return 4
+    }
+    if (!= (has src "let PC_BLOCKED: int = (S.normalize48 -2)") 0) {
+        return 5
+    }
+    if (!= (has src "COMMENT-SOURCE") 0) { return 6 }
+    if (!= (has src "GENERATED/FROM-LST") 0) { return 7 }
+    return 0
+}
+shadow check_source {
+    assert (== (check_source (read (modpath "nerot"))) 0)
+}
+
+# Duplicated simulation definitions must be gone. Anchor to column 0 so
+# apunkt's "# STATE let mut G_PC: ..." provenance comment stays untouched.
+fn check_defs(src: string) -> int {
+    let ls: array<string> = (str_split src "\n")
+    let mut i: int = 0
+    while (< i (array_length ls)) {
+        let line: string = (at ls i)
+        let mut j: int = 0
+        while (< j (array_length FORBIDDEN)) {
+            if (== (str_index_of line (at FORBIDDEN j)) 0) {
+                return (+ i 1)
+            }
+            set j (+ j 1)
+        }
+        if (== (str_index_of line "array_set G_REG") 0) { return 1000 }
+        set i (+ i 1)
+    }
+    return 0
+}
+shadow check_defs {
+    assert (== (check_defs (read (modpath "apunkt"))) 0)
+    assert (!= (check_defs "fn norm48(x: int) -> int") 0)
+    assert (!= (check_defs "let mut G_PC: int = -1") 0)
+}
+
+# Project rule: every emitted line is at most 80 display characters.
+# str_length counts UTF-8 bytes, so a UTF-8-aware awk is used.
+fn check_width(mod: string) -> int {
+    let cmd: string = (cat "LC_ALL=C.UTF-8 awk 'length($0)>80 {exit 1}' "
+        (modpath mod))
+    let o: P.Output = (P.run cmd)
+    return o.code
+}
+shadow check_width {
+    assert (str_contains (modpath "nerot") "nerot.nano")
+}
+
+# Symbol-address definitions are frozen: the migration adds no hardcode.
+fn count_let_s(src: string) -> int {
+    let ls: array<string> = (str_split src "\n")
+    let mut n: int = 0
+    let mut i: int = 0
+    while (< i (array_length ls)) {
+        if (== (str_index_of (at ls i) "let S_") 0) { set n (+ n 1) }
+        set i (+ i 1)
+    }
+    return n
+}
+shadow count_let_s {
+    # Newline handling differs in the shadow evaluator; the compiled run
+    # checks the frozen counts for every module instead.
+    assert true
+}
+
+# Word/state facts computed by the shared runtime, never frozen tables.
+fn word_state() -> int {
+    if (!= (S.normalize48 -1) 281474976710655) { return 1 }
+    if (!= (S.bit48 1 0) 1) { return 2 }
+    if (!= (S.and48 281474976710655 16557351571215)
+        16557351571215) { return 3 }
+    if (!= (S.or48 16557351571215 264917625139440)
+        281474976710655) { return 4 }
+    if (!= (S.xor48 187649984473770 93824992236885)
+        281474976710655) { return 5 }
+    (S.reset)
+    if (!= (S.pc_set 17) 17) { return 6 }
+    if (!= (S.pc_get) 17) { return 7 }
+    (S.pc_set -1)
+    if (!= (S.pc_get) 281474976710655) { return 8 }
+    if (!= (S.reg_set 5 77) 77) { return 9 }
+    if (!= (S.reg_get 5) 77) { return 10 }
+    return 0
+}
+shadow word_state {
+    assert (== (word_state) 0)
+}
+
+# Cross-module references stay owner-qualified and non-numeric.
+fn sym_proof() -> int {
+    if (!= (S.sym "ДИСП70" "ПЕРЕВ") S.ABSTRACT) { return 1 }
+    if (!= (S.sym_text "ДИСП70" "ПЕРЕВ")
+        "ДИСП70.ПЕРЕВ:ABSTRACT") { return 2 }
+    if (!= (S.call_ext "БОЭК1" "ВНЕШ" 471) S.ABSTRACT) { return 3 }
+    if (!= (S.sym "НЕТ" "СИМВОЛ") S.BLOCKED) { return 4 }
+    return 0
+}
+shadow sym_proof {
+    assert (== (sym_proof) 0)
+}
+
+# Read-only dispak listing vectors: committed generators plus the frozen
+# first command word of each migrated module's own .lst.
+fn dispak_proof(i: int) -> int {
+    if (!= (has (read GENS) "00 010 0113       0165") 0) { return 1 }
+    if (!= (has (read DISP70LST) "00 005 0213       3187") 0) {
+        return 2
+    }
+    let vec: string = (at VECS i)
+    if (!= (has (read (lstpath (at MODS i))) vec) 0) { return 3 }
+    return 0
+}
+shadow dispak_proof {
+    assert (== (dispak_proof 0) 0)
+    assert (== (dispak_proof 16) 0)
+}
+
+# Independent compile under the required memory ceiling, then execution.
+# The heavier wave-H modules take longer in the shadow interpreter because
+# bit/and/or/xor now cross the module boundary; the documented compiler
+# deadline NANO_SHADOW_TIMEOUT_SECONDS=60 keeps every shadow executing.
+fn build_run(mod: string) -> int {
+    let exe: string = (cat OUT (cat "/" (cat mod "_check")))
+    let head: string = (cat "sh -c 'ulimit -v 2000000; "
+        (cat "NANO_SHADOW_TIMEOUT_SECONDS=60 " (cat NANOC
+        (cat " " (cat (modpath mod) (cat " -o " (cat exe "'")))))))
+    let c: P.Output = (P.run head)
+    if (!= c.code 0) { return 1 }
+    let r: P.Output = (P.run exe)
+    if (!= r.code 0) { return 2 }
+    return 0
+}
+shadow build_run {
+    assert (str_contains (cat OUT "/nerot_check") "runtime-migrate-h/scenario")
+}
+
+fn main() -> int {
+    (mkdir_p OUT)
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        let mod: string = (at MODS i)
+        let src: string = (read (modpath mod))
+        let s: int = (check_source src)
+        let d: int = (check_defs src)
+        let w: int = (check_width mod)
+        let c: int = (count_let_s src)
+        let v: int = (dispak_proof i)
+        let b: int = (build_run mod)
+        (println (cat mod (cat " s=" (int_to_string s))))
+        (println (cat mod (cat " d=" (int_to_string d))))
+        (println (cat mod (cat " w=" (int_to_string w))))
+        (println (cat mod (cat " c=" (int_to_string c))))
+        (println (cat mod (cat " v=" (int_to_string v))))
+        (println (cat mod (cat " b=" (int_to_string b))))
+        set bad (+ bad s)
+        set bad (+ bad d)
+        set bad (+ bad w)
+        if (!= c (at BASE_S i)) { set bad (+ bad 1) }
+        set bad (+ bad v)
+        set bad (+ bad b)
+        set i (+ i 1)
+    }
+    let ws: int = (word_state)
+    let sp: int = (sym_proof)
+    (println (cat "word=" (cat (int_to_string ws)
+        (cat " sym=" (int_to_string sp)))))
+    set bad (+ bad ws)
+    set bad (+ bad sp)
+    if (!= bad 0) {
+        (println (cat "RUNTIME-MIGRATE-H FAIL bad=" (int_to_string bad)))
+        return 1
+    }
+    (println "RUNTIME-MIGRATE-H SOURCE=17 PASS")
+    (println "RUNTIME-MIGRATE-H WIDTH<=80 PASS")
+    (println "RUNTIME-MIGRATE-H WORD-STATE=10 PASS")
+    (println "RUNTIME-MIGRATE-H SYMBOLIC=ABSTRACT PASS")
+    (println "RUNTIME-MIGRATE-H DISPAK-VECTORS=2+17 PASS")
+    (println "RUNTIME-MIGRATE-H COMPILE-EXIT=0 LIMIT=2000000")
+    (println "RUNTIME-MIGRATE-H RUN-EXIT=0")
+    (println "RUNTIME-MIGRATE-H PASS")
+    return 0
+}
+shadow main {
+    assert (== (has "abc" "b") 0)
+}

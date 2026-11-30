@@ -1,0 +1,78 @@
+# nano_zones_vast_scenario.nano -- GATE-ONLY 1000..7777 proof orchestration.
+# Only the local builder/scanner, nanoc and NanoLang verifiers run; logs stay
+# in semantic/zone_data_vast/logs. No disk/.be/rvs.src/ZONES.tsv/simh write.
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as F
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let V: string = ND + "/semantic/zone_data_vast"
+let O: string = V + "/obj"
+let L: string = V + "/logs"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+
+fn step(label: string, command: string, name: string) -> int {
+    (F.mkdir_p L)
+    (F.mkdir_p O)
+    let r: P.Output = (P.run command)
+    let text: string = (+ (+ (+ "CMD: " command) "\nEXIT: ")
+                          (+ (int_to_string r.code)
+                             (+ "\nSTDOUT:\n" (+ r.stdout
+                                (+ "\nSTDERR:\n" r.stderr)))))
+    (F.write (+ L (+ "/" name)) text)
+    (F.append (+ L "/SCENARIO.log") (+ label (+ " exit=" (+ (int_to_string r.code) "\n"))))
+    println (+ label (+ " exit=" (int_to_string r.code)))
+    return r.code
+}
+shadow step {
+    (F.mkdir_p L)
+    let r: P.Output = (P.run "true")
+    assert (== r.code 0)
+}
+
+fn expect(path: string, token: string) -> int {
+    if (not (F.exists path)) { return 1 }
+    if (str_contains (F.read path) token) { return 0 }
+    (F.append (+ L "/SCENARIO.log") (+ "MARKER-FAIL " path))
+    return 1
+}
+shadow expect {
+    assert (str_contains "RESULT BAD=0" "BAD=0")
+    assert (not (str_contains "RESULT BAD=0" "BAD=1"))
+}
+
+fn main() -> int {
+    (F.mkdir_p V)
+    (F.mkdir_p O)
+    (F.mkdir_p L)
+    (F.write (+ L "/SCENARIO.log") "nano_zones_vast scenario\n")
+    let mut bad: int = 0
+    set bad (+ bad (step "classify" ("python3 " + V + "/classify_zones.py") "classify.log"))
+    set bad (+ bad (expect (+ L "/classify.log") "ROWS=503"))
+    set bad (+ bad (step "wordproof" ("python3 " + V + "/scan_wordproofs.py") "wordproof.log"))
+    set bad (+ bad (expect (+ V "/WORD_PROOF_SCAN.tsv") "NO_WORD_SOURCE"))
+    set bad (+ bad (step "oracle" ("python3 " + V + "/oracle_scan.py") "oracle.log"))
+    set bad (+ bad (expect (+ L "/oracle.log") "GATE_SHA="))
+    set bad (+ bad (step "build" ("python3 " + V + "/build_vast.py") "build.log"))
+    set bad (+ bad (expect (+ V "/SUMMARY.txt") "PROVED=8"))
+    set bad (+ bad (expect (+ V "/SUMMARY.txt") "BLOCKED=495"))
+    set bad (+ bad (expect (+ V "/MAPPING_CHECK.tsv") "physical_mapping_ok"))
+    let mods: array<string> = ["emit_zeros", "data_table", "word_emit", "verify_vast"]
+    let tags: array<string> = ["EMIT_ZEROS OK", "DATA_TABLE OK", "WORD_EMIT OK", "VERIFY BAD=0"]
+    let mut i: int = 0
+    while (< i (array_length mods)) {
+        let m: string = (at mods i)
+        let cc: string = (+ (+ "bash -c 'ulimit -v 2000000; " NANOC)
+                           (+ " " (+ V (+ "/" (+ m (+ ".nano -o " (+ O (+ "/" (+ m "'")))))))))
+        set bad (+ bad (step (+ "compile:" m) cc (+ "compile_" (+ m ".log"))))
+        set bad (+ bad (step (+ "run:" m) (+ O (+ "/" m)) (+ "run_" (+ m ".log"))))
+        set bad (+ bad (expect (+ L (+ "/run_" (+ m ".log"))) (at tags i)))
+        set i (+ i 1)
+    }
+    set bad (+ bad (expect (+ ND "/tests/results/nano-zones-vast/REPORT.md") "VERDICT:"))
+    (F.append (+ L "/SCENARIO.log") ("RESULT BAD=" + (int_to_string bad) + "\n"))
+    println ("RESULT BAD=" + (int_to_string bad))
+    return bad
+}
+shadow main {
+    assert (== (array_length (str_split "a b" " ")) 2)
+    assert (== (array_length (str_split "a b c d" " ")) 4)
+}

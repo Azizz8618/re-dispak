@@ -15,6 +15,18 @@
 # NanoLang has no bitwise operators: masks/shifts use / and %,
 # following the proven semantic/runtime/besm.nano arithmetic.
 
+# === BLOCK: SHARED RUNTIME (besm_sim) ===
+# REUSE semantic/runtime/besm_sim.nano: proven 48-bit word primitives,
+# register file, PC accessors and owner-qualified symbolic call contract.
+# Only pub fn is reachable across modules (nanoc_c forbids global writes);
+# module-specific raw state stays local with unchanged geometry.
+module "../runtime/besm_sim.nano" as S
+# Boundary sentinels: normalize48(-1/-2) keeps the local control-flow
+# meaning while the PC itself lives in the shared runtime.
+let PC_END: int = (S.normalize48 -1)
+let PC_BLOCKED: int = (S.normalize48 -2)
+# === END BLOCK: SHARED RUNTIME (besm_sim) ===
+
 let WORD_BITS: int = 48
 let ADDR_BITS: int = 15
 let REG_COUNT: int = 48
@@ -71,13 +83,6 @@ shadow low_mask {
     assert (== (low_mask 8) 255)
 }
 # REUSE semantic/runtime/besm.nano:95 norm48
-fn norm48(x: int) -> int {
-    let b: int = (pow2 WORD_BITS)
-    return (% (+ (% x b) b) b)
-}
-shadow norm48 {
-    assert (== (norm48 (- 1)) 281474976710655)
-}
 # REUSE semantic/runtime/besm.nano:109 shl_mod
 fn shl_mod(v: int, n: int, bits: int) -> int {
     return (% (* (% v (pow2 (- bits n))) (pow2 n)) (pow2 bits))
@@ -86,45 +91,12 @@ shadow shl_mod {
     assert (== (shl_mod 1 3 8) 8)
 }
 # REUSE semantic/runtime/besm.nano:107 bit48
-fn bit48(x: int, i: int) -> int {
-    return (% (/ (norm48 x) (pow2 i)) 2)
-}
-shadow bit48 {
-    assert (== (bit48 1 0) 1)
-    assert (== (bit48 281474976710655 47) 1)
-}
 # REUSE semantic/runtime/besm.nano:119 and48
-fn and48(a: int, b: int) -> int {
-    let mut out: int = 0
-    let mut i: int = 0
-    while (< i WORD_BITS) {
-        if (== (* (bit48 a i) (bit48 b i)) 1) {
-            set out (+ out (pow2 i))
-        }
-        set i (+ i 1)
-    }
-    return out
-}
-shadow and48 {
-    assert (== (and48 255 15) 15)
-}
 # REUSE semantic/runtime/besm.nano:137 or48
-fn or48(a: int, b: int) -> int {
-    return (- (+ (norm48 a) (norm48 b)) (and48 a b))
-}
-shadow or48 {
-    assert (== (or48 240 15) 255)
-}
 # REUSE semantic/runtime/besm.nano:145 xor48
-fn xor48(a: int, b: int) -> int {
-    return (- (+ (norm48 a) (norm48 b)) (* 2 (and48 a b)))
-}
-shadow xor48 {
-    assert (== (xor48 255 15) 240)
-}
 # REUSE semantic/runtime/besm.nano:157 ones_complement
 fn ones_complement(x: int, n: int) -> int {
-    return (- (low_mask n) (% (norm48 x) (pow2 n)))
+    return (- (low_mask n) (% (S.normalize48 x) (pow2 n)))
 }
 shadow ones_complement {
     assert (== (ones_complement 240 8) 15)
@@ -145,12 +117,12 @@ shadow highest_bit {
 }
 # besm6_arith.c:512 count_ones, exact by division.
 fn count_ones(v0: int) -> int {
-    let mut v: int = (norm48 v0)
+    let mut v: int = (S.normalize48 v0)
     let mut c: int = 0
     let mut i: int = 0
     while (< i WORD_BITS) {
-        if (== (bit48 v 0) 1) { set c (+ c 1) }
-        set v (- v (* (bit48 v 0) 1))
+        if (== (S.bit48 v 0) 1) { set c (+ c 1) }
+        set v (- v (* (S.bit48 v 0) 1))
         set v (/ v 2)
         set i (+ i 1)
     }
@@ -162,7 +134,7 @@ shadow count_ones {
 }
 # besm6_arith.c:525 besm6_shift, exact right/left shift with RMR.
 fn shift48(acc0: int, n: int) -> array<int> {
-    let mut acc: int = (norm48 acc0)
+    let mut acc: int = (S.normalize48 acc0)
     let mut rmr: int = 0
     if (> n 0) {
         if (< n 48) {
@@ -198,8 +170,8 @@ shadow shift48 {
 }
 # besm6_arith.c:474 pack, exact by division (loop over 48 bits).
 fn pack48(val0: int, mask0: int) -> int {
-    let mut val: int = (norm48 val0)
-    let mut mask: int = (norm48 mask0)
+    let mut val: int = (S.normalize48 val0)
+    let mut mask: int = (S.normalize48 mask0)
     let mut result: int = 0
     let mut i: int = 0
     while (< i WORD_BITS) {
@@ -220,8 +192,8 @@ shadow pack48 {
 }
 # besm6_arith.c:491 unpack, exact by multiplication.
 fn unpack48(val0: int, mask0: int) -> int {
-    let mut val: int = (norm48 val0)
-    let mut mask: int = (norm48 mask0)
+    let mut val: int = (S.normalize48 val0)
+    let mut mask: int = (S.normalize48 mask0)
     let mut result: int = 0
     let mut i: int = 0
     while (< i WORD_BITS) {
@@ -242,8 +214,8 @@ shadow unpack48 {
 # REUSE semantic/runtime/besm.nano:209 alu_mant / alu_exp / alu_negate /
 # alu_normalize / alu_add. Ported here because those functions are private.
 fn alu_mant(word: int) -> int {
-    let m: int = (% (norm48 word) (pow2 41))
-    if (== (bit48 m 40) 1) { return (+ m (pow2 41)) }
+    let m: int = (% (S.normalize48 word) (pow2 41))
+    if (== (S.bit48 m 40) 1) { return (+ m (pow2 41)) }
     return m
 }
 shadow alu_mant {
@@ -251,14 +223,14 @@ shadow alu_mant {
     assert (== (alu_mant 141287244169216) 549755813888)
 }
 fn alu_exp(word: int) -> int {
-    return (% (/ (norm48 word) (pow2 41)) 128)
+    return (% (/ (S.normalize48 word) (pow2 41)) 128)
 }
 shadow alu_exp {
     assert (== (alu_exp 0) 0)
     assert (== (alu_exp 141287244169216) 64)
 }
 fn alu_is_neg(m: int) -> int {
-    return (bit48 m 40)
+    return (S.bit48 m 40)
 }
 shadow alu_is_neg {
     assert (== (alu_is_neg 1099511627776) 1)
@@ -267,15 +239,15 @@ fn alu_negate(m0: int, e0: int) -> array<int> {
     let mut nm: int = m0
     let mut ne: int = e0
     if (== (alu_is_neg nm) 1) {
-        if (== (bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
+        if (== (S.bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
     }
     set nm (% (- (pow2 42) nm) (pow2 42))
-    if (== (xor48 (bit48 nm 41) (bit48 nm 40)) 1) {
+    if (== (S.xor48 (S.bit48 nm 41) (S.bit48 nm 40)) 1) {
         set nm (/ nm 2)
         set ne (+ ne 1)
     }
     if (== (alu_is_neg nm) 1) {
-        if (== (bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
+        if (== (S.bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
     }
     let mut out: array<int> = []
     set out (array_push out nm)
@@ -295,7 +267,7 @@ fn alu_normalize(m0: int, e0: int, mr0: int, rnd0: int,
     let mut rnd: int = rnd0
     let mut rr: int = 0
     let mut phase: int = 0
-    if (== (bit48 rau 0) 0) {
+    if (== (S.bit48 rau 0) 0) {
         set phase 1
         let i: int = (% (/ m (pow2 39)) 4)
         if (== i 0) {
@@ -358,14 +330,14 @@ fn alu_normalize(m0: int, e0: int, mr0: int, rnd0: int,
         if (!= rr 0) { set rnd 0 }
     }
     let e16: int = (% (+ (% e (pow2 16)) (pow2 16)) (pow2 16))
-    if (== (bit48 e16 15) 1) {
+    if (== (S.bit48 e16 15) 1) {
         let zz: array<int> = [0, 0, 0]
         return zz
     }
-    if (and (== (bit48 rau 1) 0) (!= rnd 0)) {
-        if (== (bit48 m 0) 0) { set m (+ m 1) }
+    if (and (== (S.bit48 rau 1) 0) (!= rnd 0)) {
+        if (== (S.bit48 m 0) 0) { set m (+ m 1) }
     }
-    if (and (== m 0) (== (bit48 rau 0) 0)) {
+    if (and (== m 0) (== (S.bit48 rau 0) 0)) {
         let zz: array<int> = [0, 0, 0]
         return zz
     }
@@ -373,7 +345,7 @@ fn alu_normalize(m0: int, e0: int, mr0: int, rnd0: int,
     let keep: int = (- rmr0 (% rmr0 (pow2 40)))
     let rmr_out: int = (+ keep (% mr (pow2 40)))
     let mut ovf: int = 0
-    if (and (== (bit48 e16 7) 1) (== (bit48 rau 5) 0)) {
+    if (and (== (S.bit48 e16 7) 1) (== (S.bit48 rau 5) 0)) {
         set ovf 1
     }
     let mut out: array<int> = []
@@ -390,13 +362,13 @@ shadow alu_normalize {
 
 # Machine state. Registers hold 15-bit BESM addresses; G_PC holds the
 # authoritative .be source line of the next instruction (unique per command).
-let mut G_REG: array<int> = (zeros REG_COUNT)
+
 let mut G_MEM: array<int> = (zeros MEM_WORDS)
 let mut G_ACC: int = 0
 let mut G_RMR: int = 0
 let mut G_RAU: int = 0
 let mut G_RUU: int = 0
-let mut G_PC: int = -1
+
 let mut G_MOD_VALUE: int = 0
 let mut G_HALTED: int = 0
 let mut G_STEPS: int = 0
@@ -412,13 +384,13 @@ let mut G_EXT_IO: int = 0
 
 
 fn reset_state() -> int {
-    set G_REG (zeros REG_COUNT)
+    (S.reset)
     set G_MEM (zeros MEM_WORDS)
     set G_ACC 0
     set G_RMR 0
     set G_RAU 0
     set G_RUU 0
-    set G_PC -1
+    (S.pc_set -1)
     set G_MOD_VALUE 0
     set G_HALTED 0
     set G_STEPS 0
@@ -435,35 +407,20 @@ fn reset_state() -> int {
 shadow reset_state {
     assert (== (reset_state) 0)
     assert (== (at G_MEM 0) 0)
-    assert (== G_PC -1)
-}
-fn reg_get(i: int) -> int {
-    return (at G_REG (% i REG_COUNT))
-}
-shadow reg_get {
-    assert (== (reg_get 0) 0)
-}
-fn reg_set(i: int, v: int) -> int {
-    (array_set G_REG (% i REG_COUNT) v)
-    return v
-}
-shadow reg_set {
-    (reset_state)
-    assert (== (reg_set 5 17) 17)
-    assert (== (reg_get 5) 17)
+    assert (== (S.pc_get) PC_END)
 }
 fn ea(reg: int, addr: int) -> int {
-    let mut a: int = (addr15 (+ addr (reg_get reg)))
-    if (== (bit48 G_RUU 4) 1) {
-        set a (% (+ a (reg_get MOD_REG)) (pow2 ADDR_BITS))
-        (array_set G_REG MOD_REG G_MOD_VALUE)
+    let mut a: int = (addr15 (+ addr (S.reg_get reg)))
+    if (== (S.bit48 G_RUU 4) 1) {
+        set a (% (+ a (S.reg_get MOD_REG)) (pow2 ADDR_BITS))
+        (S.reg_set MOD_REG G_MOD_VALUE)
         set G_RUU (- G_RUU RUU_MOD_RK)
     }
     return a
 }
 shadow ea {
     (reset_state)
-    (reg_set 3 5)
+    (S.reg_set 3 5)
     assert (== (ea 3 2) 7)
 }
 fn rd(a: int) -> int {
@@ -548,7 +505,7 @@ fn alu_add(x: int, y: int, nx: int, ny: int) -> array<int> {
             if (== nflag 1) {
                 set fill (- (low_mask 42) (low_mask (- 40 diff)))
             }
-            set a1m (% (or48 (/ a1m (pow2 diff)) fill) (pow2 42))
+            set a1m (% (S.or48 (/ a1m (pow2 diff)) fill) (pow2 42))
         } else {
             if (<= diff 80) {
                 set diff (- diff 40)
@@ -557,7 +514,7 @@ fn alu_add(x: int, y: int, nx: int, ny: int) -> array<int> {
                 if (== nflag 1) {
                     set fill (- (low_mask 42) (low_mask (- 40 diff)))
                 }
-                set mr (% (or48 (/ a1m (pow2 diff)) fill) (pow2 40))
+                set mr (% (S.or48 (/ a1m (pow2 diff)) fill) (pow2 40))
                 if (== nflag 1) {
                     set a1m (low_mask 42)
                 } else {
@@ -667,7 +624,7 @@ fn cmd_zp(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     (wr a G_ACC)
     if (and (== addr 0) (== reg 17)) {
-        (reg_set 17 (% (+ (reg_get 17) 1) (pow2 ADDR_BITS)))
+        (S.reg_set 17 (% (+ (S.reg_get 17) 1) (pow2 ADDR_BITS)))
     }
     return 0
 }
@@ -680,8 +637,8 @@ shadow cmd_zp {
 fn cmd_zpm(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     (wr a G_ACC)
-    (reg_set 17 (addr15 (- (reg_get 17) 1)))
-    set G_ACC (rd (reg_get 17))
+    (S.reg_set 17 (addr15 (- (S.reg_get 17) 1)))
+    set G_ACC (rd (S.reg_get 17))
     (rau_set RAU_LOG)
     return 0
 }
@@ -701,7 +658,7 @@ fn cmd_reg(addr: int) -> int {
         return 0
     }
     if (== addr 31) {
-        set G_GRP (and48 G_GRP G_ACC)
+        set G_GRP (S.and48 G_GRP G_ACC)
         return 0
     }
     if (== addr 28) {
@@ -726,13 +683,13 @@ shadow cmd_reg {
     assert (== G_ACC 5)
 }
 fn cmd_stk_push() -> int {
-    (wr (reg_get 17) G_ACC)
-    (reg_set 17 (% (+ (reg_get 17) 1) (pow2 ADDR_BITS)))
+    (wr (S.reg_get 17) G_ACC)
+    (S.reg_set 17 (% (+ (S.reg_get 17) 1) (pow2 ADDR_BITS)))
     return 0
 }
 shadow cmd_stk_push {
     (reset_state)
-    (reg_set 17 40)
+    (S.reg_set 17 40)
     set G_ACC 3
     (cmd_stk_push)
     assert (== (rd 40) 3)
@@ -746,7 +703,7 @@ fn cmd_schm(reg: int, addr: int) -> int {
 }
 shadow cmd_schm {
     (reset_state)
-    (reg_set 17 40)
+    (S.reg_set 17 40)
     (wr 9 11)
     (cmd_schm 0 9)
     assert (== G_ACC 11)
@@ -754,7 +711,7 @@ shadow cmd_schm {
 fn cmd_add(reg: int, addr: int, nx: int, ny: int, log: int) -> int {
     let a: int = (ea reg addr)
     if (and (== addr 0) (== reg 17)) {
-        (reg_set 17 (addr15 (- (reg_get 17) 1)))
+        (S.reg_set 17 (addr15 (- (S.reg_get 17) 1)))
     }
     let r: array<int> = (alu_add G_ACC (rd a) nx ny)
     set G_ACC (at r 0)
@@ -783,7 +740,7 @@ shadow cmd_sch {
 }
 fn cmd_i(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
-    set G_ACC (and48 G_ACC (rd a))
+    set G_ACC (S.and48 G_ACC (rd a))
     set G_RMR 0
     (rau_set RAU_LOG)
     return 0
@@ -798,7 +755,7 @@ shadow cmd_i {
 fn cmd_ntzh(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     set G_RMR G_ACC
-    set G_ACC (xor48 G_ACC (rd a))
+    set G_ACC (S.xor48 G_ACC (rd a))
     (rau_set RAU_LOG)
     return 0
 }
@@ -812,7 +769,7 @@ shadow cmd_ntzh {
 fn cmd_slts(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     set G_ACC (% (+ G_ACC (rd a)) (pow2 49))
-    if (== (bit48 G_ACC 48) 1) {
+    if (== (S.bit48 G_ACC 48) 1) {
         set G_ACC (% (+ G_ACC 1) (pow2 48))
     }
     set G_RMR 0
@@ -848,7 +805,7 @@ shadow cmd_znak {
 }
 fn cmd_or(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
-    set G_ACC (or48 G_ACC (rd a))
+    set G_ACC (S.or48 G_ACC (rd a))
     set G_RMR 0
     (rau_set RAU_LOG)
     return 0
@@ -917,7 +874,7 @@ fn cmd_ch(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     let c: int = (count_ones G_ACC)
     set G_ACC (% (+ c (rd a)) (pow2 49))
-    if (== (bit48 G_ACC 48) 1) {
+    if (== (S.bit48 G_ACC 48) 1) {
         set G_ACC (% (+ G_ACC 1) (pow2 48))
     }
     (rau_set RAU_LOG)
@@ -937,7 +894,7 @@ fn cmd_ned(reg: int, addr: int) -> int {
         set G_ACC (at s 0)
         set G_RMR (at s 1)
         set G_ACC (% (+ n (rd a)) (pow2 49))
-        if (== (bit48 G_ACC 48) 1) {
+        if (== (S.bit48 G_ACC 48) 1) {
             set G_ACC (% (+ G_ACC 1) (pow2 48))
         }
     } else {
@@ -1004,7 +961,7 @@ shadow cmd_rzh {
 }
 fn cmd_schrzh(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
-    set G_ACC (* (% (and48 G_RAU a) 127) (pow2 41))
+    set G_ACC (* (% (S.and48 G_RAU a) 127) (pow2 41))
     (rau_set RAU_LOG)
     return 0
 }
@@ -1038,46 +995,46 @@ shadow cmd_schmr {
 }
 fn cmd_ui(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
-    (reg_set (% a 31) (% G_ACC (pow2 ADDR_BITS)))
-    (reg_set 0 0)
+    (S.reg_set (% a 31) (% G_ACC (pow2 ADDR_BITS)))
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_ui {
     (reset_state)
     set G_ACC 15
     (cmd_ui 0 5)
-    assert (== (reg_get 5) 15)
+    assert (== (S.reg_get 5) 15)
 }
 fn cmd_uia(reg: int, addr: int) -> int {
-    (reg_set reg (% addr (pow2 ADDR_BITS)))
-    (reg_set 0 0)
+    (S.reg_set reg (% addr (pow2 ADDR_BITS)))
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_uia {
     (reset_state)
     (cmd_uia 16 41)
-    assert (== (reg_get 16) 41)
+    assert (== (S.reg_get 16) 41)
 }
 fn cmd_uia_pc(reg: int, pc: int) -> int {
-    (reg_set reg pc)
-    (reg_set 0 0)
+    (S.reg_set reg pc)
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_uia_pc {
     (reset_state)
     (cmd_uia_pc 16 77)
-    assert (== (reg_get 16) 77)
+    assert (== (S.reg_get 16) 77)
 }
 fn cmd_uim(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     let rg: int = (% a 31)
     let ad: int = (% G_ACC (pow2 ADDR_BITS))
     if (!= rg 17) {
-        (reg_set 17 (addr15 (- (reg_get 17) 1)))
-        set G_ACC (rd (reg_get 17))
+        (S.reg_set 17 (addr15 (- (S.reg_get 17) 1)))
+        set G_ACC (rd (S.reg_get 17))
     }
-    (reg_set rg ad)
-    (reg_set 0 0)
+    (S.reg_set rg ad)
+    (S.reg_set 0 0)
     (rau_set RAU_LOG)
     return 0
 }
@@ -1085,55 +1042,55 @@ shadow cmd_uim {
     (reset_state)
     set G_ACC 22
     (cmd_uim 0 5)
-    assert (== (reg_get 5) 22)
+    assert (== (S.reg_get 5) 22)
 }
 fn cmd_schi(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
-    set G_ACC (% (reg_get (% a 31)) (pow2 ADDR_BITS))
+    set G_ACC (% (S.reg_get (% a 31)) (pow2 ADDR_BITS))
     (rau_set RAU_LOG)
     return 0
 }
 shadow cmd_schi {
     (reset_state)
-    (reg_set 5 99)
+    (S.reg_set 5 99)
     (cmd_schi 0 5)
     assert (== G_ACC 99)
 }
 fn cmd_schim(reg: int, addr: int) -> int {
     (cmd_stk_push)
     let a: int = (ea reg addr)
-    set G_ACC (% (reg_get (% a 31)) (pow2 ADDR_BITS))
+    set G_ACC (% (S.reg_get (% a 31)) (pow2 ADDR_BITS))
     (rau_set RAU_LOG)
     return 0
 }
 shadow cmd_schim {
     (reset_state)
-    (reg_set 5 99)
+    (S.reg_set 5 99)
     (cmd_schim 0 5)
     assert (== G_ACC 99)
 }
 fn cmd_uii(dst: int, src: int) -> int {
-    (reg_set dst (reg_get src))
-    (reg_set 0 0)
+    (S.reg_set dst (S.reg_get src))
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_uii {
     (reset_state)
-    (reg_set 5 61)
+    (S.reg_set 5 61)
     (cmd_uii 6 5)
-    assert (== (reg_get 6) 61)
+    assert (== (S.reg_get 6) 61)
 }
 fn cmd_sli(dst: int, src: int) -> int {
-    (reg_set dst (% (+ (reg_get dst) (reg_get src)) (pow2 ADDR_BITS)))
-    (reg_set 0 0)
+    (S.reg_set dst (% (+ (S.reg_get dst) (S.reg_get src)) (pow2 ADDR_BITS)))
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_sli {
     (reset_state)
-    (reg_set 5 7)
-    (reg_set 6 3)
+    (S.reg_set 5 7)
+    (S.reg_set 6 3)
     (cmd_sli 6 5)
-    assert (== (reg_get 6) 10)
+    assert (== (S.reg_get 6) 10)
 }
 fn cmd_rau_a(addr: int) -> int {
     set G_RAU (% addr 64)
@@ -1146,14 +1103,14 @@ shadow cmd_rau_a {
 }
 fn cmd_moda(a: int) -> int {
     set G_MOD_VALUE a
-    (reg_set MOD_REG a)
+    (S.reg_set MOD_REG a)
     set G_RUU (+ G_RUU RUU_MOD_RK)
     return 0
 }
 shadow cmd_moda {
     (reset_state)
     (cmd_moda 17)
-    assert (== (reg_get MOD_REG) 17)
+    assert (== (S.reg_get MOD_REG) 17)
 }
 fn cmd_mod(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
@@ -1164,7 +1121,7 @@ shadow cmd_mod {
     (reset_state)
     (wr 30 321)
     (cmd_mod 0 30)
-    assert (== (reg_get MOD_REG) 321)
+    assert (== (S.reg_get MOD_REG) 321)
 }
 # Exact branch predicates, simh besm6_cpu.c:1625-1663.
 fn take_po() -> int {
@@ -1173,10 +1130,10 @@ fn take_po() -> int {
         if (!= G_ACC 0) { return 1 }
     } else {
         if (== mode RAU_ADD) {
-            if (== (bit48 G_ACC 40) 0) { return 1 }
+            if (== (S.bit48 G_ACC 40) 0) { return 1 }
         } else {
             if (== mode RAU_MULT) {
-                if (== (bit48 G_ACC 47) 0) { return 1 }
+                if (== (S.bit48 G_ACC 47) 0) { return 1 }
             }
         }
     }
@@ -1195,10 +1152,10 @@ fn take_pe() -> int {
         if (== G_ACC 0) { return 1 }
     } else {
         if (== mode RAU_ADD) {
-            if (== (bit48 G_ACC 40) 1) { return 1 }
+            if (== (S.bit48 G_ACC 40) 1) { return 1 }
         } else {
             if (== mode RAU_MULT) {
-                if (== (bit48 G_ACC 47) 1) { return 1 }
+                if (== (S.bit48 G_ACC 47) 1) { return 1 }
             }
         }
     }
@@ -1476,14 +1433,14 @@ shadow addr_to_pc {
 }
 
 fn cmd_link(reg: int, pc: int) -> int {
-    (reg_set reg pc)
-    (reg_set 0 0)
+    (S.reg_set reg pc)
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_link {
     (reset_state)
     (cmd_link 16 77)
-    assert (== (reg_get 16) 77)
+    assert (== (S.reg_get 16) 77)
 }
 fn cmd_stop() -> int {
     set G_HALTED 1
@@ -1496,13 +1453,13 @@ shadow cmd_stop {
 }
 fn cmd_iret(reg: int) -> int {
     let a: int = (% (+ reg 3) 4)
-    set G_PC (addr_to_pc (reg_get a))
+    (S.pc_set (addr_to_pc (S.reg_get a)))
     return 0
 }
 shadow cmd_iret {
     (reset_state)
     (cmd_iret 0)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn cmd_uvv(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
@@ -1517,15 +1474,15 @@ shadow cmd_uvv {
     assert (== G_EXT_IO 24)
 }
 fn vozvrat(reg: int) -> int {
-    set G_PC (reg_get reg)
-    (reg_set 0 0)
+    (S.pc_set (S.reg_get reg))
+    (S.reg_set 0 0)
     return 0
 }
 shadow vozvrat {
     (reset_state)
-    (reg_set 3 55)
+    (S.reg_set 3 55)
     (vozvrat 3)
-    assert (== G_PC 55)
+    assert (== (S.pc_get) 55)
 }
 
 # External transfers. Targets are owner-qualified from *.be.tab.
@@ -1533,785 +1490,785 @@ shadow vozvrat {
 # transition is modelled, no cross-module boot oracle is available.
 fn ext_DISP70_VSEED() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_VSEED)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_VSEED {
     (reset_state)
     (ext_DISP70_VSEED)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_BOEK1_ZAPVYH() -> int {
     (array_set G_EXT_CALL 1 S_BOEK1_ZAPVYH)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_BOEK1_ZAPVYH {
     (reset_state)
     (ext_BOEK1_ZAPVYH)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_TRUBKA_KUS7N() -> int {
     (array_set G_EXT_CALL 1 S_TRUBKA_KUS7N)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_TRUBKA_KUS7N {
     (reset_state)
     (ext_TRUBKA_KUS7N)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_TRUBKA_LISTCh() -> int {
     (array_set G_EXT_CALL 1 S_TRUBKA_LISTCH)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_TRUBKA_LISTCh {
     (reset_state)
     (ext_TRUBKA_LISTCh)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_TRUBKA_POLZ() -> int {
     (array_set G_EXT_CALL 1 S_TRUBKA_POLZ)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_TRUBKA_POLZ {
     (reset_state)
     (ext_TRUBKA_POLZ)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_TBUF() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_TBUF)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_TBUF {
     (reset_state)
     (ext_DISP70_TBUF)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 
 fn f_start() -> int {
-    while (and (== G_PC L_11) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_11) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:26
         (cmd_sch 2 0)
-        set G_PC L_12
+        (S.pc_set L_12)
     }
-    while (and (== G_PC L_12) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_12) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:27
 # SYMBOL-RESOLVED GP3.G10010@10010 FROM-LST 27
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_26
+            (S.pc_set L_26)
         } else {
-            set G_PC L_13
+            (S.pc_set L_13)
         }
     }
-    while (and (== G_PC L_13) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_13) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:28
 # SYMBOL-RESOLVED ДИСП70.ВСЕЕД@00163 FROM-LST 28
         (cmd_sch 0 115)
-        set G_PC L_14
+        (S.pc_set L_14)
     }
-    while (and (== G_PC L_14) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_14) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:29
 # SYMBOL-RESOLVED ДИСП70.Е41@00112 FROM-LST 29
         (cmd_ntzh 0 74)
-        set G_PC L_15
+        (S.pc_set L_15)
     }
-    while (and (== G_PC L_15) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_15) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:30
         (cmd_ui 0 0)
-        set G_PC L_16
+        (S.pc_set L_16)
     }
-    while (and (== G_PC L_16) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_16) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:31
         (cmd_reg (ea 0 31))
-        set G_PC L_17
+        (S.pc_set L_17)
     }
-    while (and (== G_PC L_17) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_17) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:32
         (cmd_ui 0 0)
-        set G_PC L_18
+        (S.pc_set L_18)
     }
-    while (and (== G_PC L_18) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_18) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:33
         (cmd_uia 0 1027)
-        set G_PC L_19
+        (S.pc_set L_19)
     }
-    while (and (== G_PC L_19) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_19) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:34
 # SYMBOL-RESOLVED ДИСП70.Е3@00160 FROM-LST 34
         (cmd_sch 0 112)
-        set G_PC L_20
+        (S.pc_set L_20)
     }
-    while (and (== G_PC L_20) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_20) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:35
         (cmd_uvv 0 9)
-        set G_PC L_21
+        (S.pc_set L_21)
     }
-    while (and (== G_PC L_21) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_21) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:36
         (cmd_ui 0 0)
-        set G_PC L_22
+        (S.pc_set L_22)
     }
-    while (and (== G_PC L_22) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_22) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:37
         (cmd_sd 0 0)
-        set G_PC L_23
+        (S.pc_set L_23)
     }
-    while (and (== G_PC L_23) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_23) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:38
         (cmd_uvv 0 0)
-        set G_PC L_24
+        (S.pc_set L_24)
     }
-    while (and (== G_PC L_24) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_24) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:39
         (cmd_ui 0 0)
-        set G_PC L_25
+        (S.pc_set L_25)
     }
-    while (and (== G_PC L_25) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_25) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:40
 # SYMBOL-RESOLVED GP3.G10111@10111 FROM-LST 40
 # BOUNDARY-FROM-LST 40: external transfer ASSUMED
-        set G_PC -1
+        (S.pc_set -1)
     }
     return 0
 }
 shadow f_start {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_11
+    (S.pc_set L_11)
     (f_start)
     # ASSUMED-Until-Boot: data-dependent exit; CFG invariant below
     let mut ok_disp70: int = 0
-    if (== G_PC -1) { set ok_disp70 1 }
-    if (== G_PC L_11) { set ok_disp70 1 }
-    if (== G_PC L_12) { set ok_disp70 1 }
-    if (== G_PC L_13) { set ok_disp70 1 }
-    if (== G_PC L_14) { set ok_disp70 1 }
-    if (== G_PC L_15) { set ok_disp70 1 }
-    if (== G_PC L_16) { set ok_disp70 1 }
-    if (== G_PC L_17) { set ok_disp70 1 }
-    if (== G_PC L_18) { set ok_disp70 1 }
-    if (== G_PC L_19) { set ok_disp70 1 }
-    if (== G_PC L_20) { set ok_disp70 1 }
-    if (== G_PC L_21) { set ok_disp70 1 }
-    if (== G_PC L_22) { set ok_disp70 1 }
-    if (== G_PC L_23) { set ok_disp70 1 }
-    if (== G_PC L_24) { set ok_disp70 1 }
-    if (== G_PC L_25) { set ok_disp70 1 }
-    if (== G_PC L_26) { set ok_disp70 1 }
+    if (== (S.pc_get) PC_END) { set ok_disp70 1 }
+    if (== (S.pc_get) L_11) { set ok_disp70 1 }
+    if (== (S.pc_get) L_12) { set ok_disp70 1 }
+    if (== (S.pc_get) L_13) { set ok_disp70 1 }
+    if (== (S.pc_get) L_14) { set ok_disp70 1 }
+    if (== (S.pc_get) L_15) { set ok_disp70 1 }
+    if (== (S.pc_get) L_16) { set ok_disp70 1 }
+    if (== (S.pc_get) L_17) { set ok_disp70 1 }
+    if (== (S.pc_get) L_18) { set ok_disp70 1 }
+    if (== (S.pc_get) L_19) { set ok_disp70 1 }
+    if (== (S.pc_get) L_20) { set ok_disp70 1 }
+    if (== (S.pc_get) L_21) { set ok_disp70 1 }
+    if (== (S.pc_get) L_22) { set ok_disp70 1 }
+    if (== (S.pc_get) L_23) { set ok_disp70 1 }
+    if (== (S.pc_get) L_24) { set ok_disp70 1 }
+    if (== (S.pc_get) L_25) { set ok_disp70 1 }
+    if (== (S.pc_get) L_26) { set ok_disp70 1 }
     assert (== ok_disp70 1)
 }
 
 fn f_G10010() -> int {
-    while (and (== G_PC L_26) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_26) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:42
         (cmd_sch 2 0)
-        set G_PC L_27
+        (S.pc_set L_27)
     }
-    while (and (== G_PC L_27) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_27) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:43
 # SYMBOL-RESOLVED ДИСП70.Е48@00103 FROM-LST 43
         (cmd_ntzh 0 67)
-        set G_PC L_28
+        (S.pc_set L_28)
     }
-    while (and (== G_PC L_28) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_28) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:44
 # SYMBOL-RESOLVED GP3.G10051@10051 FROM-LST 44
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_90
+            (S.pc_set L_90)
         } else {
-            set G_PC L_29
+            (S.pc_set L_29)
         }
     }
-    while (and (== G_PC L_29) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_29) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:45
         (cmd_ui 0 16)
-        set G_PC L_30
+        (S.pc_set L_30)
     }
-    while (and (== G_PC L_30) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_30) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:46
 # SYMBOL-RESOLVED APUNKT.G10114@10114 FROM-LST 46
         (cmd_moda (ea 0 4172))
-        set G_PC L_31
+        (S.pc_set L_31)
     }
-    while (and (== G_PC L_31) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_31) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:47
         (cmd_uia 15 0)
-        set G_PC L_32
+        (S.pc_set L_32)
     }
-    while (and (== G_PC L_32) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_32) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:48
         (cmd_schi 0 15)
-        set G_PC L_33
+        (S.pc_set L_33)
     }
-    while (and (== G_PC L_33) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_33) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:49
 # SYMBOL-RESOLVED БОЭК1.ЗАПВЫХ@15717 FROM-LST 49
         (cmd_link 15 L_34)
         (ext_BOEK1_ZAPVYH)
-        set G_PC L_34
+        (S.pc_set L_34)
     }
-    while (and (== G_PC L_34) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_34) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:50
         (cmd_uia 0 0)
-        set G_PC L_35
+        (S.pc_set L_35)
     }
-    while (and (== G_PC L_35) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_35) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:51
         (cmd_sch 16 0)
-        set G_PC L_36
+        (S.pc_set L_36)
     }
-    while (and (== G_PC L_36) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_36) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:52
         (cmd_sch 16 255)
-        set G_PC L_37
+        (S.pc_set L_37)
     }
-    while (and (== G_PC L_37) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_37) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:53
         (cmd_uia 0 3)
-        set G_PC L_38
+        (S.pc_set L_38)
     }
-    while (and (== G_PC L_38) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_38) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:54
         (cmd_sch 0 0)
-        set G_PC L_39
+        (S.pc_set L_39)
     }
-    while (and (== G_PC L_39) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_39) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:55
 # SYMBOL-RESOLVED ТРУБКА.КУС7Н@10043; ДИСП70.Т@02341 FROM-LST 55
         (cmd_zp 7 2882)
-        set G_PC L_40
+        (S.pc_set L_40)
     }
-    while (and (== G_PC L_40) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_40) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:56
         (cmd_uia 14 5)
-        set G_PC L_41
+        (S.pc_set L_41)
     }
-    while (and (== G_PC L_41) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_41) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:57
         (cmd_uia 13 -1023)
-        set G_PC L_42
+        (S.pc_set L_42)
     }
-    while (and (== G_PC L_42) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_42) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:58
         (cmd_sch 2 0)
-        set G_PC L_43
+        (S.pc_set L_43)
     }
-    while (and (== G_PC L_43) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_43) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:59
 # SYMBOL-RESOLVED ДИСП70.Е40@00113 FROM-LST 59
         (cmd_i 0 75)
-        set G_PC L_44
+        (S.pc_set L_44)
     }
-    while (and (== G_PC L_44) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_44) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:60
 # SYMBOL-RESOLVED BENSON.G10062@10062 FROM-LST 60
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_108
+            (S.pc_set L_108)
         } else {
-            set G_PC L_46
+            (S.pc_set L_46)
         }
     }
-    while (and (== G_PC L_46) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_46) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:63
         (cmd_uia 15 1)
-        set G_PC L_47
+        (S.pc_set L_47)
     }
     return 0
 }
 shadow f_G10010 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_26
+    (S.pc_set L_26)
     (f_G10010)
     # ASSUMED-Until-Boot: data-dependent exit; CFG invariant below
     let mut ok_disp70: int = 0
-    if (== G_PC -1) { set ok_disp70 1 }
-    if (== G_PC L_26) { set ok_disp70 1 }
-    if (== G_PC L_27) { set ok_disp70 1 }
-    if (== G_PC L_28) { set ok_disp70 1 }
-    if (== G_PC L_29) { set ok_disp70 1 }
-    if (== G_PC L_30) { set ok_disp70 1 }
-    if (== G_PC L_31) { set ok_disp70 1 }
-    if (== G_PC L_32) { set ok_disp70 1 }
-    if (== G_PC L_33) { set ok_disp70 1 }
-    if (== G_PC L_34) { set ok_disp70 1 }
-    if (== G_PC L_35) { set ok_disp70 1 }
-    if (== G_PC L_36) { set ok_disp70 1 }
-    if (== G_PC L_37) { set ok_disp70 1 }
-    if (== G_PC L_38) { set ok_disp70 1 }
-    if (== G_PC L_39) { set ok_disp70 1 }
-    if (== G_PC L_40) { set ok_disp70 1 }
-    if (== G_PC L_41) { set ok_disp70 1 }
-    if (== G_PC L_42) { set ok_disp70 1 }
-    if (== G_PC L_43) { set ok_disp70 1 }
-    if (== G_PC L_44) { set ok_disp70 1 }
-    if (== G_PC L_46) { set ok_disp70 1 }
-    if (== G_PC L_47) { set ok_disp70 1 }
-    if (== G_PC L_90) { set ok_disp70 1 }
-    if (== G_PC L_108) { set ok_disp70 1 }
+    if (== (S.pc_get) PC_END) { set ok_disp70 1 }
+    if (== (S.pc_get) L_26) { set ok_disp70 1 }
+    if (== (S.pc_get) L_27) { set ok_disp70 1 }
+    if (== (S.pc_get) L_28) { set ok_disp70 1 }
+    if (== (S.pc_get) L_29) { set ok_disp70 1 }
+    if (== (S.pc_get) L_30) { set ok_disp70 1 }
+    if (== (S.pc_get) L_31) { set ok_disp70 1 }
+    if (== (S.pc_get) L_32) { set ok_disp70 1 }
+    if (== (S.pc_get) L_33) { set ok_disp70 1 }
+    if (== (S.pc_get) L_34) { set ok_disp70 1 }
+    if (== (S.pc_get) L_35) { set ok_disp70 1 }
+    if (== (S.pc_get) L_36) { set ok_disp70 1 }
+    if (== (S.pc_get) L_37) { set ok_disp70 1 }
+    if (== (S.pc_get) L_38) { set ok_disp70 1 }
+    if (== (S.pc_get) L_39) { set ok_disp70 1 }
+    if (== (S.pc_get) L_40) { set ok_disp70 1 }
+    if (== (S.pc_get) L_41) { set ok_disp70 1 }
+    if (== (S.pc_get) L_42) { set ok_disp70 1 }
+    if (== (S.pc_get) L_43) { set ok_disp70 1 }
+    if (== (S.pc_get) L_44) { set ok_disp70 1 }
+    if (== (S.pc_get) L_46) { set ok_disp70 1 }
+    if (== (S.pc_get) L_47) { set ok_disp70 1 }
+    if (== (S.pc_get) L_90) { set ok_disp70 1 }
+    if (== (S.pc_get) L_108) { set ok_disp70 1 }
     assert (== ok_disp70 1)
 }
 
 fn f_G10023() -> int {
-    while (and (== G_PC L_47) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_47) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:65
         (cmd_reg (ea 0 159))
-        set G_PC L_48
+        (S.pc_set L_48)
     }
-    while (and (== G_PC L_48) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_48) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:66
         (cmd_ui 0 0)
-        set G_PC L_49
+        (S.pc_set L_49)
     }
-    while (and (== G_PC L_49) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_49) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:67
 # SYMBOL-RESOLVED ДИСП70.Е41@00112 FROM-LST 67
         (cmd_i 0 74)
-        set G_PC L_50
+        (S.pc_set L_50)
     }
-    while (and (== G_PC L_50) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_50) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:68
 # SYMBOL-RESOLVED GP3.G10031@10031 FROM-LST 68
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_58
+            (S.pc_set L_58)
         } else {
-            set G_PC L_51
+            (S.pc_set L_51)
         }
     }
-    while (and (== G_PC L_51) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_51) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:69
 # SYMBOL-RESOLVED GP3.G10023@10023 FROM-LST 69
         (cmd_moda (ea 0 4115))
-        set G_PC L_52
+        (S.pc_set L_52)
     }
-    while (and (== G_PC L_52) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_52) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:70
-        if (!= (reg_get 15) 0) {
-            (reg_set 15 (% (+ (reg_get 15) 1) (pow2 ADDR_BITS)))
-            set G_PC -1
+        if (!= (S.reg_get 15) 0) {
+            (S.reg_set 15 (% (+ (S.reg_get 15) 1) (pow2 ADDR_BITS)))
+            (S.pc_set -1)
         } else {
-            set G_PC L_53
+            (S.pc_set L_53)
         }
     }
-    while (and (== G_PC L_53) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_53) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:71
         (cmd_uia 16 (ea 16 -1))
-        set G_PC L_54
+        (S.pc_set L_54)
     }
-    while (and (== G_PC L_54) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_54) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:72
         (cmd_schi 0 16)
-        set G_PC L_55
+        (S.pc_set L_55)
     }
-    while (and (== G_PC L_55) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_55) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:73
         (cmd_zp 2 0)
-        set G_PC L_56
+        (S.pc_set L_56)
     }
-    while (and (== G_PC L_56) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_56) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:74
         (cmd_uia 0 1027)
-        set G_PC L_57
+        (S.pc_set L_57)
     }
-    while (and (== G_PC L_57) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_57) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:75
 # SYMBOL-RESOLVED GP3.G10046@10046 FROM-LST 75
-        set G_PC L_84
+        (S.pc_set L_84)
     }
     return 0
 }
 shadow f_G10023 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_47
+    (S.pc_set L_47)
     (f_G10023)
     # ASSUMED-Until-Boot: data-dependent exit; CFG invariant below
     let mut ok_disp70: int = 0
-    if (== G_PC -1) { set ok_disp70 1 }
-    if (== G_PC L_47) { set ok_disp70 1 }
-    if (== G_PC L_48) { set ok_disp70 1 }
-    if (== G_PC L_49) { set ok_disp70 1 }
-    if (== G_PC L_50) { set ok_disp70 1 }
-    if (== G_PC L_51) { set ok_disp70 1 }
-    if (== G_PC L_52) { set ok_disp70 1 }
-    if (== G_PC L_53) { set ok_disp70 1 }
-    if (== G_PC L_54) { set ok_disp70 1 }
-    if (== G_PC L_55) { set ok_disp70 1 }
-    if (== G_PC L_56) { set ok_disp70 1 }
-    if (== G_PC L_57) { set ok_disp70 1 }
-    if (== G_PC L_58) { set ok_disp70 1 }
-    if (== G_PC L_84) { set ok_disp70 1 }
+    if (== (S.pc_get) PC_END) { set ok_disp70 1 }
+    if (== (S.pc_get) L_47) { set ok_disp70 1 }
+    if (== (S.pc_get) L_48) { set ok_disp70 1 }
+    if (== (S.pc_get) L_49) { set ok_disp70 1 }
+    if (== (S.pc_get) L_50) { set ok_disp70 1 }
+    if (== (S.pc_get) L_51) { set ok_disp70 1 }
+    if (== (S.pc_get) L_52) { set ok_disp70 1 }
+    if (== (S.pc_get) L_53) { set ok_disp70 1 }
+    if (== (S.pc_get) L_54) { set ok_disp70 1 }
+    if (== (S.pc_get) L_55) { set ok_disp70 1 }
+    if (== (S.pc_get) L_56) { set ok_disp70 1 }
+    if (== (S.pc_get) L_57) { set ok_disp70 1 }
+    if (== (S.pc_get) L_58) { set ok_disp70 1 }
+    if (== (S.pc_get) L_84) { set ok_disp70 1 }
     assert (== ok_disp70 1)
 }
 
 fn f_G10031() -> int {
-    while (and (== G_PC L_58) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_58) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:77
         (cmd_uia 0 1027)
-        set G_PC L_59
+        (S.pc_set L_59)
     }
-    while (and (== G_PC L_59) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_59) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:78
 # SYMBOL-RESOLVED ДИСП70.Е1@00162 FROM-LST 78
         (cmd_sch 0 114)
-        set G_PC L_60
+        (S.pc_set L_60)
     }
-    while (and (== G_PC L_60) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_60) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:81
         (cmd_uvv 0 9)
-        set G_PC L_61
+        (S.pc_set L_61)
     }
-    while (and (== G_PC L_61) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_61) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:82
         (cmd_ui 0 0)
-        set G_PC L_62
+        (S.pc_set L_62)
     }
-    while (and (== G_PC L_62) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_62) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:83
         (cmd_sd 0 0)
-        set G_PC L_63
+        (S.pc_set L_63)
     }
-    while (and (== G_PC L_63) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_63) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:84
         (cmd_uvv 0 9)
-        set G_PC L_64
+        (S.pc_set L_64)
     }
-    while (and (== G_PC L_64) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_64) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:85
         (cmd_ui 0 0)
-        set G_PC L_65
+        (S.pc_set L_65)
     }
-    while (and (== G_PC L_65) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_65) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:86
         (cmd_uvv 0 2061)
-        set G_PC L_66
+        (S.pc_set L_66)
     }
-    while (and (== G_PC L_66) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_66) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:87
 # SYMBOL-RESOLVED ТРУБКА.КУС7Н@10043; ДИСП70.Т@02341 FROM-LST 87
         (cmd_or 7 2882)
-        set G_PC L_67
+        (S.pc_set L_67)
     }
-    while (and (== G_PC L_67) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_67) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:88
         (cmd_uia 0 3)
-        set G_PC L_68
+        (S.pc_set L_68)
     }
-    while (and (== G_PC L_68) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_68) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:89
 # SYMBOL-RESOLVED GP3.G10041@10041 FROM-LST 89
         (cmd_moda (ea 0 4129))
-        set G_PC L_69
+        (S.pc_set L_69)
     }
-    while (and (== G_PC L_69) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_69) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:90
-        if (== (reg_get 14) 0) {
-            set G_PC -1
+        if (== (S.reg_get 14) 0) {
+            (S.pc_set -1)
         } else {
-            set G_PC L_70
+            (S.pc_set L_70)
         }
     }
-    while (and (== G_PC L_70) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_70) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:91
         (cmd_sd 0 56)
-        set G_PC L_71
+        (S.pc_set L_71)
     }
-    while (and (== G_PC L_71) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_71) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:92
 # SYMBOL-RESOLVED ТРУБКА.КУС7Н@10043; ДИСП70.Т@02341 FROM-LST 92
         (cmd_zp 7 2882)
-        set G_PC L_72
+        (S.pc_set L_72)
     }
-    while (and (== G_PC L_72) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_72) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:93
         (cmd_uia 14 (ea 14 -1))
-        set G_PC L_73
+        (S.pc_set L_73)
     }
-    while (and (== G_PC L_73) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_73) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:94
 # SYMBOL-RESOLVED GP3.G10031@10031 FROM-LST 94
-        set G_PC L_58
+        (S.pc_set L_58)
     }
     return 0
 }
 shadow f_G10031 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_58
+    (S.pc_set L_58)
     (f_G10031)
     # ASSUMED-Until-Boot: data-dependent exit; CFG invariant below
     let mut ok_disp70: int = 0
-    if (== G_PC -1) { set ok_disp70 1 }
-    if (== G_PC L_58) { set ok_disp70 1 }
-    if (== G_PC L_59) { set ok_disp70 1 }
-    if (== G_PC L_60) { set ok_disp70 1 }
-    if (== G_PC L_61) { set ok_disp70 1 }
-    if (== G_PC L_62) { set ok_disp70 1 }
-    if (== G_PC L_63) { set ok_disp70 1 }
-    if (== G_PC L_64) { set ok_disp70 1 }
-    if (== G_PC L_65) { set ok_disp70 1 }
-    if (== G_PC L_66) { set ok_disp70 1 }
-    if (== G_PC L_67) { set ok_disp70 1 }
-    if (== G_PC L_68) { set ok_disp70 1 }
-    if (== G_PC L_69) { set ok_disp70 1 }
-    if (== G_PC L_70) { set ok_disp70 1 }
-    if (== G_PC L_71) { set ok_disp70 1 }
-    if (== G_PC L_72) { set ok_disp70 1 }
-    if (== G_PC L_73) { set ok_disp70 1 }
-    if (== G_PC L_74) { set ok_disp70 1 }
+    if (== (S.pc_get) PC_END) { set ok_disp70 1 }
+    if (== (S.pc_get) L_58) { set ok_disp70 1 }
+    if (== (S.pc_get) L_59) { set ok_disp70 1 }
+    if (== (S.pc_get) L_60) { set ok_disp70 1 }
+    if (== (S.pc_get) L_61) { set ok_disp70 1 }
+    if (== (S.pc_get) L_62) { set ok_disp70 1 }
+    if (== (S.pc_get) L_63) { set ok_disp70 1 }
+    if (== (S.pc_get) L_64) { set ok_disp70 1 }
+    if (== (S.pc_get) L_65) { set ok_disp70 1 }
+    if (== (S.pc_get) L_66) { set ok_disp70 1 }
+    if (== (S.pc_get) L_67) { set ok_disp70 1 }
+    if (== (S.pc_get) L_68) { set ok_disp70 1 }
+    if (== (S.pc_get) L_69) { set ok_disp70 1 }
+    if (== (S.pc_get) L_70) { set ok_disp70 1 }
+    if (== (S.pc_get) L_71) { set ok_disp70 1 }
+    if (== (S.pc_get) L_72) { set ok_disp70 1 }
+    if (== (S.pc_get) L_73) { set ok_disp70 1 }
+    if (== (S.pc_get) L_74) { set ok_disp70 1 }
     assert (== ok_disp70 1)
 }
 
 fn f_G10041() -> int {
-    while (and (== G_PC L_74) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_74) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:95
         (cmd_uia 0 1024)
-        set G_PC L_75
+        (S.pc_set L_75)
     }
-    while (and (== G_PC L_75) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_75) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:96
         (cmd_moda (ea 16 0))
-        set G_PC L_76
+        (S.pc_set L_76)
     }
-    while (and (== G_PC L_76) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_76) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:97
         (cmd_zp 13 1023)
-        set G_PC L_77
+        (S.pc_set L_77)
     }
-    while (and (== G_PC L_77) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_77) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:98
         (cmd_uia 0 1027)
-        set G_PC L_78
+        (S.pc_set L_78)
     }
-    while (and (== G_PC L_78) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_78) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:99
         (cmd_uia 14 5)
-        set G_PC L_79
+        (S.pc_set L_79)
     }
-    while (and (== G_PC L_79) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_79) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:100
         (cmd_sch 0 0)
-        set G_PC L_80
+        (S.pc_set L_80)
     }
-    while (and (== G_PC L_80) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_80) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:101
 # SYMBOL-RESOLVED ТРУБКА.КУС7Н@10043; ДИСП70.Т@02341 FROM-LST 101
         (cmd_zp 7 2882)
-        set G_PC L_81
+        (S.pc_set L_81)
     }
-    while (and (== G_PC L_81) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_81) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:102
 # SYMBOL-RESOLVED GP3.G10031@10031 FROM-LST 102
         (cmd_moda (ea 0 4121))
-        set G_PC L_82
+        (S.pc_set L_82)
     }
-    while (and (== G_PC L_82) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_82) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:103
-        if (!= (reg_get 13) 0) {
-            (reg_set 13 (% (+ (reg_get 13) 1) (pow2 ADDR_BITS)))
-            set G_PC -1
+        if (!= (S.reg_get 13) 0) {
+            (S.reg_set 13 (% (+ (S.reg_get 13) 1) (pow2 ADDR_BITS)))
+            (S.pc_set -1)
         } else {
-            set G_PC L_83
+            (S.pc_set L_83)
         }
     }
-    while (and (== G_PC L_83) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_83) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:104
         (cmd_zp 2 0)
-        set G_PC L_84
+        (S.pc_set L_84)
     }
     return 0
 }
 shadow f_G10041 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_74
+    (S.pc_set L_74)
     (f_G10041)
     # ASSUMED-Until-Boot: data-dependent exit; CFG invariant below
     let mut ok_disp70: int = 0
-    if (== G_PC -1) { set ok_disp70 1 }
-    if (== G_PC L_74) { set ok_disp70 1 }
-    if (== G_PC L_75) { set ok_disp70 1 }
-    if (== G_PC L_76) { set ok_disp70 1 }
-    if (== G_PC L_77) { set ok_disp70 1 }
-    if (== G_PC L_78) { set ok_disp70 1 }
-    if (== G_PC L_79) { set ok_disp70 1 }
-    if (== G_PC L_80) { set ok_disp70 1 }
-    if (== G_PC L_81) { set ok_disp70 1 }
-    if (== G_PC L_82) { set ok_disp70 1 }
-    if (== G_PC L_83) { set ok_disp70 1 }
-    if (== G_PC L_84) { set ok_disp70 1 }
+    if (== (S.pc_get) PC_END) { set ok_disp70 1 }
+    if (== (S.pc_get) L_74) { set ok_disp70 1 }
+    if (== (S.pc_get) L_75) { set ok_disp70 1 }
+    if (== (S.pc_get) L_76) { set ok_disp70 1 }
+    if (== (S.pc_get) L_77) { set ok_disp70 1 }
+    if (== (S.pc_get) L_78) { set ok_disp70 1 }
+    if (== (S.pc_get) L_79) { set ok_disp70 1 }
+    if (== (S.pc_get) L_80) { set ok_disp70 1 }
+    if (== (S.pc_get) L_81) { set ok_disp70 1 }
+    if (== (S.pc_get) L_82) { set ok_disp70 1 }
+    if (== (S.pc_get) L_83) { set ok_disp70 1 }
+    if (== (S.pc_get) L_84) { set ok_disp70 1 }
     assert (== ok_disp70 1)
 }
 
 fn f_G10046() -> int {
-    while (and (== G_PC L_84) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_84) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:105
 # SYMBOL-RESOLVED ДИСП70.ВСЕЕД@00163 FROM-LST 105
         (cmd_sch 0 115)
-        set G_PC L_85
+        (S.pc_set L_85)
     }
-    while (and (== G_PC L_85) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_85) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:106
 # SYMBOL-RESOLVED ДИСП70.Е41@00112 FROM-LST 106
         (cmd_ntzh 0 74)
-        set G_PC L_86
+        (S.pc_set L_86)
     }
-    while (and (== G_PC L_86) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_86) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:107
         (cmd_ui 0 0)
-        set G_PC L_87
+        (S.pc_set L_87)
     }
-    while (and (== G_PC L_87) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_87) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:108
         (cmd_reg (ea 0 31))
-        set G_PC L_88
+        (S.pc_set L_88)
     }
-    while (and (== G_PC L_88) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_88) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:109
         (cmd_ui 0 0)
-        set G_PC L_89
+        (S.pc_set L_89)
     }
-    while (and (== G_PC L_89) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_89) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:110
 # SYMBOL-RESOLVED GP3.G10111@10111 FROM-LST 110
 # BOUNDARY-FROM-LST 110: external transfer ASSUMED
-        set G_PC -1
+        (S.pc_set -1)
     }
     return 0
 }
 shadow f_G10046 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_84
+    (S.pc_set L_84)
     (f_G10046)
     # ASSUMED-Until-Boot: data-dependent exit; CFG invariant below
     let mut ok_disp70: int = 0
-    if (== G_PC -1) { set ok_disp70 1 }
-    if (== G_PC L_84) { set ok_disp70 1 }
-    if (== G_PC L_85) { set ok_disp70 1 }
-    if (== G_PC L_86) { set ok_disp70 1 }
-    if (== G_PC L_87) { set ok_disp70 1 }
-    if (== G_PC L_88) { set ok_disp70 1 }
-    if (== G_PC L_89) { set ok_disp70 1 }
-    if (== G_PC L_90) { set ok_disp70 1 }
+    if (== (S.pc_get) PC_END) { set ok_disp70 1 }
+    if (== (S.pc_get) L_84) { set ok_disp70 1 }
+    if (== (S.pc_get) L_85) { set ok_disp70 1 }
+    if (== (S.pc_get) L_86) { set ok_disp70 1 }
+    if (== (S.pc_get) L_87) { set ok_disp70 1 }
+    if (== (S.pc_get) L_88) { set ok_disp70 1 }
+    if (== (S.pc_get) L_89) { set ok_disp70 1 }
+    if (== (S.pc_get) L_90) { set ok_disp70 1 }
     assert (== ok_disp70 1)
 }
 
 fn f_G10051() -> int {
-    while (and (== G_PC L_90) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_90) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:111
         (cmd_uvv 0 2114)
-        set G_PC L_91
+        (S.pc_set L_91)
     }
-    while (and (== G_PC L_91) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_91) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:112
 # SYMBOL-RESOLVED ДИСП70.Е11@00150 FROM-LST 112
         (cmd_i 0 104)
-        set G_PC L_92
+        (S.pc_set L_92)
     }
-    while (and (== G_PC L_92) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_92) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:113
         (cmd_zp 2 0)
-        set G_PC L_93
+        (S.pc_set L_93)
     }
-    while (and (== G_PC L_93) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_93) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:114
 # SYMBOL-RESOLVED DUDKA.G10054@10054 FROM-LST 114
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_96
+            (S.pc_set L_96)
         } else {
-            set G_PC L_94
+            (S.pc_set L_94)
         }
     }
     return 0
@@ -2319,1300 +2276,1300 @@ fn f_G10051() -> int {
 shadow f_G10051 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_90
+    (S.pc_set L_90)
     (f_G10051)
     # ASSUMED-Until-Boot: data-dependent exit; CFG invariant below
     let mut ok_disp70: int = 0
-    if (== G_PC L_90) { set ok_disp70 1 }
-    if (== G_PC L_91) { set ok_disp70 1 }
-    if (== G_PC L_92) { set ok_disp70 1 }
-    if (== G_PC L_93) { set ok_disp70 1 }
-    if (== G_PC L_94) { set ok_disp70 1 }
-    if (== G_PC L_96) { set ok_disp70 1 }
+    if (== (S.pc_get) L_90) { set ok_disp70 1 }
+    if (== (S.pc_get) L_91) { set ok_disp70 1 }
+    if (== (S.pc_get) L_92) { set ok_disp70 1 }
+    if (== (S.pc_get) L_93) { set ok_disp70 1 }
+    if (== (S.pc_get) L_94) { set ok_disp70 1 }
+    if (== (S.pc_get) L_96) { set ok_disp70 1 }
     assert (== ok_disp70 1)
 }
 
 fn f_G10053() -> int {
-    while (and (== G_PC L_94) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_94) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:115
         (cmd_uia 0 1027)
-        set G_PC L_95
+        (S.pc_set L_95)
     }
-    while (and (== G_PC L_95) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_95) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:116
 # SYMBOL-RESOLVED GP3.G10111@10111 FROM-LST 116
 # BOUNDARY-FROM-LST 116: external transfer ASSUMED
-        set G_PC -1
+        (S.pc_set -1)
     }
     return 0
 }
 shadow f_G10053 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_94
+    (S.pc_set L_94)
     (f_G10053)
     # ASSUMED-Until-Boot: data-dependent exit; CFG invariant below
     let mut ok_disp70: int = 0
-    if (== G_PC -1) { set ok_disp70 1 }
-    if (== G_PC L_94) { set ok_disp70 1 }
-    if (== G_PC L_95) { set ok_disp70 1 }
-    if (== G_PC L_96) { set ok_disp70 1 }
+    if (== (S.pc_get) PC_END) { set ok_disp70 1 }
+    if (== (S.pc_get) L_94) { set ok_disp70 1 }
+    if (== (S.pc_get) L_95) { set ok_disp70 1 }
+    if (== (S.pc_get) L_96) { set ok_disp70 1 }
     assert (== ok_disp70 1)
 }
 
 fn f_G10054() -> int {
-    while (and (== G_PC L_96) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_96) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:117
 # SYMBOL-RESOLVED ДИСП70.ВСЕЕД@00163 FROM-LST 117
         (cmd_sch 0 115)
-        set G_PC L_97
+        (S.pc_set L_97)
     }
-    while (and (== G_PC L_97) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_97) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:118
 # SYMBOL-RESOLVED ДИСП70.Е15@00144 FROM-LST 118
         (cmd_ntzh 0 100)
-        set G_PC L_98
+        (S.pc_set L_98)
     }
-    while (and (== G_PC L_98) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_98) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:119
         (cmd_uvv 0 24)
-        set G_PC L_99
+        (S.pc_set L_99)
     }
-    while (and (== G_PC L_99) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_99) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:120
         (cmd_ui 0 0)
-        set G_PC L_100
+        (S.pc_set L_100)
     }
-    while (and (== G_PC L_100) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_100) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:121
         (cmd_uia 0 1027)
-        set G_PC L_101
+        (S.pc_set L_101)
     }
-    while (and (== G_PC L_101) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_101) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:122
 # SYMBOL-RESOLVED ДИСП70.Е5@00156 FROM-LST 122
         (cmd_sch 0 110)
-        set G_PC L_102
+        (S.pc_set L_102)
     }
-    while (and (== G_PC L_102) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_102) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:123
         (cmd_uvv 0 121)
-        set G_PC L_103
+        (S.pc_set L_103)
     }
-    while (and (== G_PC L_103) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_103) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:124
         (cmd_ui 0 0)
-        set G_PC L_104
+        (S.pc_set L_104)
     }
-    while (and (== G_PC L_104) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_104) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:125
         (cmd_sd 0 0)
-        set G_PC L_105
+        (S.pc_set L_105)
     }
-    while (and (== G_PC L_105) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_105) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:126
         (cmd_uvv 0 0)
-        set G_PC L_106
+        (S.pc_set L_106)
     }
-    while (and (== G_PC L_106) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_106) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:127
         (cmd_ui 0 0)
-        set G_PC L_107
+        (S.pc_set L_107)
     }
-    while (and (== G_PC L_107) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_107) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:128
 # SYMBOL-RESOLVED GP3.G10053@10053 FROM-LST 128
-        set G_PC L_94
+        (S.pc_set L_94)
     }
     return 0
 }
 shadow f_G10054 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_96
+    (S.pc_set L_96)
     (f_G10054)
     # ASSUMED-Until-Boot: data-dependent exit; CFG invariant below
     let mut ok_disp70: int = 0
-    if (== G_PC L_94) { set ok_disp70 1 }
-    if (== G_PC L_96) { set ok_disp70 1 }
-    if (== G_PC L_97) { set ok_disp70 1 }
-    if (== G_PC L_98) { set ok_disp70 1 }
-    if (== G_PC L_99) { set ok_disp70 1 }
-    if (== G_PC L_100) { set ok_disp70 1 }
-    if (== G_PC L_101) { set ok_disp70 1 }
-    if (== G_PC L_102) { set ok_disp70 1 }
-    if (== G_PC L_103) { set ok_disp70 1 }
-    if (== G_PC L_104) { set ok_disp70 1 }
-    if (== G_PC L_105) { set ok_disp70 1 }
-    if (== G_PC L_106) { set ok_disp70 1 }
-    if (== G_PC L_107) { set ok_disp70 1 }
-    if (== G_PC L_108) { set ok_disp70 1 }
+    if (== (S.pc_get) L_94) { set ok_disp70 1 }
+    if (== (S.pc_get) L_96) { set ok_disp70 1 }
+    if (== (S.pc_get) L_97) { set ok_disp70 1 }
+    if (== (S.pc_get) L_98) { set ok_disp70 1 }
+    if (== (S.pc_get) L_99) { set ok_disp70 1 }
+    if (== (S.pc_get) L_100) { set ok_disp70 1 }
+    if (== (S.pc_get) L_101) { set ok_disp70 1 }
+    if (== (S.pc_get) L_102) { set ok_disp70 1 }
+    if (== (S.pc_get) L_103) { set ok_disp70 1 }
+    if (== (S.pc_get) L_104) { set ok_disp70 1 }
+    if (== (S.pc_get) L_105) { set ok_disp70 1 }
+    if (== (S.pc_get) L_106) { set ok_disp70 1 }
+    if (== (S.pc_get) L_107) { set ok_disp70 1 }
+    if (== (S.pc_get) L_108) { set ok_disp70 1 }
     assert (== ok_disp70 1)
 }
 
 fn f_G10062() -> int {
-    while (and (== G_PC L_108) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_108) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:129
         (cmd_uia 15 1)
-        set G_PC L_109
+        (S.pc_set L_109)
     }
-    while (and (== G_PC L_109) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_109) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:130
         (cmd_uia 14 6)
-        set G_PC L_110
+        (S.pc_set L_110)
     }
     return 0
 }
 shadow f_G10062 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_108
+    (S.pc_set L_108)
     (f_G10062)
     # ASSUMED-Until-Boot: data-dependent exit; CFG invariant below
     let mut ok_disp70: int = 0
-    if (== G_PC L_108) { set ok_disp70 1 }
-    if (== G_PC L_109) { set ok_disp70 1 }
-    if (== G_PC L_110) { set ok_disp70 1 }
+    if (== (S.pc_get) L_108) { set ok_disp70 1 }
+    if (== (S.pc_get) L_109) { set ok_disp70 1 }
+    if (== (S.pc_get) L_110) { set ok_disp70 1 }
     assert (== ok_disp70 1)
 }
 
 fn f_G10063() -> int {
-    while (and (== G_PC L_110) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_110) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:131
         (cmd_uvv 0 2072)
-        set G_PC L_111
+        (S.pc_set L_111)
     }
-    while (and (== G_PC L_111) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_111) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:132
 # SYMBOL-RESOLVED ДИСП70.Е15@00144 FROM-LST 132
         (cmd_i 0 100)
-        set G_PC L_112
+        (S.pc_set L_112)
     }
-    while (and (== G_PC L_112) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_112) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:133
 # SYMBOL-RESOLVED DUDKA.G10072@10072 FROM-LST 133
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_124
+            (S.pc_set L_124)
         } else {
-            set G_PC L_113
+            (S.pc_set L_113)
         }
     }
-    while (and (== G_PC L_113) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_113) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:134
 # SYMBOL-RESOLVED GP3.G10063@10063 FROM-LST 134
         (cmd_moda (ea 0 4147))
-        set G_PC L_114
+        (S.pc_set L_114)
     }
-    while (and (== G_PC L_114) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_114) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:135
-        if (!= (reg_get 15) 0) {
-            (reg_set 15 (% (+ (reg_get 15) 1) (pow2 ADDR_BITS)))
-            set G_PC -1
+        if (!= (S.reg_get 15) 0) {
+            (S.reg_set 15 (% (+ (S.reg_get 15) 1) (pow2 ADDR_BITS)))
+            (S.pc_set -1)
         } else {
-            set G_PC L_115
+            (S.pc_set L_115)
         }
     }
-    while (and (== G_PC L_115) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_115) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:136
         (cmd_uia 16 (ea 16 -1))
-        set G_PC L_116
+        (S.pc_set L_116)
     }
-    while (and (== G_PC L_116) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_116) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:137
         (cmd_schi 0 16)
-        set G_PC L_117
+        (S.pc_set L_117)
     }
-    while (and (== G_PC L_117) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_117) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:138
         (cmd_zp 2 0)
-        set G_PC L_118
+        (S.pc_set L_118)
     }
     return 0
 }
 shadow f_G10063 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_110
+    (S.pc_set L_110)
     (f_G10063)
     # ASSUMED-Until-Boot: data-dependent exit; CFG invariant below
     let mut ok_disp70: int = 0
-    if (== G_PC -1) { set ok_disp70 1 }
-    if (== G_PC L_110) { set ok_disp70 1 }
-    if (== G_PC L_111) { set ok_disp70 1 }
-    if (== G_PC L_112) { set ok_disp70 1 }
-    if (== G_PC L_113) { set ok_disp70 1 }
-    if (== G_PC L_114) { set ok_disp70 1 }
-    if (== G_PC L_115) { set ok_disp70 1 }
-    if (== G_PC L_116) { set ok_disp70 1 }
-    if (== G_PC L_117) { set ok_disp70 1 }
-    if (== G_PC L_118) { set ok_disp70 1 }
-    if (== G_PC L_124) { set ok_disp70 1 }
+    if (== (S.pc_get) PC_END) { set ok_disp70 1 }
+    if (== (S.pc_get) L_110) { set ok_disp70 1 }
+    if (== (S.pc_get) L_111) { set ok_disp70 1 }
+    if (== (S.pc_get) L_112) { set ok_disp70 1 }
+    if (== (S.pc_get) L_113) { set ok_disp70 1 }
+    if (== (S.pc_get) L_114) { set ok_disp70 1 }
+    if (== (S.pc_get) L_115) { set ok_disp70 1 }
+    if (== (S.pc_get) L_116) { set ok_disp70 1 }
+    if (== (S.pc_get) L_117) { set ok_disp70 1 }
+    if (== (S.pc_get) L_118) { set ok_disp70 1 }
+    if (== (S.pc_get) L_124) { set ok_disp70 1 }
     assert (== ok_disp70 1)
 }
 
 fn f_G10067() -> int {
-    while (and (== G_PC L_118) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_118) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:139
         (cmd_uia 0 1027)
-        set G_PC L_119
+        (S.pc_set L_119)
     }
-    while (and (== G_PC L_119) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_119) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:140
 # SYMBOL-RESOLVED ДИСП70.ВСЕЕД@00163 FROM-LST 140
         (cmd_sch 0 115)
-        set G_PC L_120
+        (S.pc_set L_120)
     }
-    while (and (== G_PC L_120) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_120) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:141
 # SYMBOL-RESOLVED ДИСП70.Е15@00144 FROM-LST 141
         (cmd_ntzh 0 100)
-        set G_PC L_121
+        (S.pc_set L_121)
     }
-    while (and (== G_PC L_121) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_121) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:142
         (cmd_uvv 0 24)
-        set G_PC L_122
+        (S.pc_set L_122)
     }
-    while (and (== G_PC L_122) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_122) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:143
         (cmd_ui 0 0)
-        set G_PC L_123
+        (S.pc_set L_123)
     }
-    while (and (== G_PC L_123) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_123) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:146
 # SYMBOL-RESOLVED GP3.G10111@10111 FROM-LST 146
 # BOUNDARY-FROM-LST 146: external transfer ASSUMED
-        set G_PC -1
+        (S.pc_set -1)
     }
     return 0
 }
 shadow f_G10067 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_118
+    (S.pc_set L_118)
     (f_G10067)
     # ASSUMED-Until-Boot: data-dependent exit; CFG invariant below
     let mut ok_disp70: int = 0
-    if (== G_PC -1) { set ok_disp70 1 }
-    if (== G_PC L_118) { set ok_disp70 1 }
-    if (== G_PC L_119) { set ok_disp70 1 }
-    if (== G_PC L_120) { set ok_disp70 1 }
-    if (== G_PC L_121) { set ok_disp70 1 }
-    if (== G_PC L_122) { set ok_disp70 1 }
-    if (== G_PC L_123) { set ok_disp70 1 }
-    if (== G_PC L_124) { set ok_disp70 1 }
+    if (== (S.pc_get) PC_END) { set ok_disp70 1 }
+    if (== (S.pc_get) L_118) { set ok_disp70 1 }
+    if (== (S.pc_get) L_119) { set ok_disp70 1 }
+    if (== (S.pc_get) L_120) { set ok_disp70 1 }
+    if (== (S.pc_get) L_121) { set ok_disp70 1 }
+    if (== (S.pc_get) L_122) { set ok_disp70 1 }
+    if (== (S.pc_get) L_123) { set ok_disp70 1 }
+    if (== (S.pc_get) L_124) { set ok_disp70 1 }
     assert (== ok_disp70 1)
 }
 
 fn f_G10072() -> int {
-    while (and (== G_PC L_124) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_124) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:147
         (cmd_uia 6 -1)
-        set G_PC L_125
+        (S.pc_set L_125)
     }
     return 0
 }
 shadow f_G10072 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_124
+    (S.pc_set L_124)
     (f_G10072)
     # ASSUMED-Until-Boot: data-dependent exit; CFG invariant below
     let mut ok_disp70: int = 0
-    if (== G_PC L_124) { set ok_disp70 1 }
-    if (== G_PC L_125) { set ok_disp70 1 }
+    if (== (S.pc_get) L_124) { set ok_disp70 1 }
+    if (== (S.pc_get) L_125) { set ok_disp70 1 }
     assert (== ok_disp70 1)
 }
 
 fn f_G10073() -> int {
-    while (and (== G_PC L_125) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_125) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:149
         (cmd_uia 0 1024)
-        set G_PC L_126
+        (S.pc_set L_126)
     }
-    while (and (== G_PC L_126) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_126) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:150
         (cmd_moda (ea 16 0))
-        set G_PC L_127
+        (S.pc_set L_127)
     }
-    while (and (== G_PC L_127) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_127) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:151
         (cmd_sch 13 1023)
-        set G_PC L_128
+        (S.pc_set L_128)
     }
-    while (and (== G_PC L_128) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_128) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:152
         (cmd_uia 0 1027)
-        set G_PC L_129
+        (S.pc_set L_129)
     }
     return 0
 }
 shadow f_G10073 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_125
+    (S.pc_set L_125)
     (f_G10073)
     # ASSUMED-Until-Boot: data-dependent exit; CFG invariant below
     let mut ok_disp70: int = 0
-    if (== G_PC L_125) { set ok_disp70 1 }
-    if (== G_PC L_126) { set ok_disp70 1 }
-    if (== G_PC L_127) { set ok_disp70 1 }
-    if (== G_PC L_128) { set ok_disp70 1 }
-    if (== G_PC L_129) { set ok_disp70 1 }
+    if (== (S.pc_get) L_125) { set ok_disp70 1 }
+    if (== (S.pc_get) L_126) { set ok_disp70 1 }
+    if (== (S.pc_get) L_127) { set ok_disp70 1 }
+    if (== (S.pc_get) L_128) { set ok_disp70 1 }
+    if (== (S.pc_get) L_129) { set ok_disp70 1 }
     assert (== ok_disp70 1)
 }
 
 fn f_G10075() -> int {
-    while (and (== G_PC L_129) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_129) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:153
 # SYMBOL-RESOLVED ТРУБКА.КУС7Н@10043; ДИСП70.Т@02341 FROM-LST 153
         (cmd_zp 7 2882)
-        set G_PC L_130
+        (S.pc_set L_130)
     }
-    while (and (== G_PC L_130) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_130) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:154
         (cmd_sd 0 104)
-        set G_PC L_131
+        (S.pc_set L_131)
     }
-    while (and (== G_PC L_131) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_131) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:155
 # SYMBOL-RESOLVED ДИСП70.Е9@00152 FROM-LST 155
         (cmd_or 0 106)
-        set G_PC L_132
+        (S.pc_set L_132)
     }
-    while (and (== G_PC L_132) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_132) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:156
         (cmd_uvv 0 121)
-        set G_PC L_133
+        (S.pc_set L_133)
     }
-    while (and (== G_PC L_133) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_133) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:157
         (cmd_ui 0 0)
-        set G_PC L_134
+        (S.pc_set L_134)
     }
-    while (and (== G_PC L_134) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_134) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:158
 # SYMBOL-RESOLVED ДИСП70.Е10@00151 FROM-LST 158
         (cmd_sch 0 105)
-        set G_PC L_135
+        (S.pc_set L_135)
     }
-    while (and (== G_PC L_135) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_135) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:159
         (cmd_uvv 0 121)
-        set G_PC L_136
+        (S.pc_set L_136)
     }
-    while (and (== G_PC L_136) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_136) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:160
         (cmd_ui 0 0)
-        set G_PC L_137
+        (S.pc_set L_137)
     }
-    while (and (== G_PC L_137) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_137) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:161
 # SYMBOL-RESOLVED ТРУБКА.КУС7Н@10043; ДИСП70.Т@02341 FROM-LST 161
         (cmd_sch 7 2882)
-        set G_PC L_138
+        (S.pc_set L_138)
     }
-    while (and (== G_PC L_138) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_138) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:162
         (cmd_sd 0 56)
-        set G_PC L_139
+        (S.pc_set L_139)
     }
-    while (and (== G_PC L_139) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_139) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:163
         (cmd_uia 14 (ea 14 -1))
-        set G_PC L_140
+        (S.pc_set L_140)
     }
-    while (and (== G_PC L_140) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_140) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:164
         (cmd_uia 0 1027)
-        set G_PC L_141
+        (S.pc_set L_141)
     }
-    while (and (== G_PC L_141) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_141) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:165
 # SYMBOL-RESOLVED GP3.G10075@10075 FROM-LST 165
         (cmd_moda (ea 0 4157))
-        set G_PC L_142
+        (S.pc_set L_142)
     }
-    while (and (== G_PC L_142) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_142) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:166
-        if (!= (reg_get 14) 0) {
-            set G_PC -1
+        if (!= (S.reg_get 14) 0) {
+            (S.pc_set -1)
         } else {
-            set G_PC L_143
+            (S.pc_set L_143)
         }
     }
-    while (and (== G_PC L_143) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_143) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:167
         (cmd_uia 14 6)
-        set G_PC L_144
+        (S.pc_set L_144)
     }
-    while (and (== G_PC L_144) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_144) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:168
 # SYMBOL-RESOLVED GP3.G10073@10073 FROM-LST 168
         (cmd_moda (ea 0 4155))
-        set G_PC L_145
+        (S.pc_set L_145)
     }
-    while (and (== G_PC L_145) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_145) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:169
-        if (!= (reg_get 13) 0) {
-            (reg_set 13 (% (+ (reg_get 13) 1) (pow2 ADDR_BITS)))
-            set G_PC -1
+        if (!= (S.reg_get 13) 0) {
+            (S.reg_set 13 (% (+ (S.reg_get 13) 1) (pow2 ADDR_BITS)))
+            (S.pc_set -1)
         } else {
-            set G_PC L_146
+            (S.pc_set L_146)
         }
     }
-    while (and (== G_PC L_146) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_146) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:170
 # SYMBOL-RESOLVED GP3.G10075@10075 FROM-LST 170
         (cmd_moda (ea 0 4157))
-        set G_PC L_147
+        (S.pc_set L_147)
     }
-    while (and (== G_PC L_147) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_147) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:171
-        if (!= (reg_get 6) 0) {
-            (reg_set 6 (% (+ (reg_get 6) 1) (pow2 ADDR_BITS)))
-            set G_PC -1
+        if (!= (S.reg_get 6) 0) {
+            (S.reg_set 6 (% (+ (S.reg_get 6) 1) (pow2 ADDR_BITS)))
+            (S.pc_set -1)
         } else {
-            set G_PC L_148
+            (S.pc_set L_148)
         }
     }
-    while (and (== G_PC L_148) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_148) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:172
         (cmd_sch 0 0)
-        set G_PC L_149
+        (S.pc_set L_149)
     }
-    while (and (== G_PC L_149) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_149) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:173
         (cmd_uvv 0 0)
-        set G_PC L_150
+        (S.pc_set L_150)
     }
-    while (and (== G_PC L_150) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_150) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:174
         (cmd_ui 0 0)
-        set G_PC L_151
+        (S.pc_set L_151)
     }
-    while (and (== G_PC L_151) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_151) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:175
         (cmd_zp 2 0)
-        set G_PC L_152
+        (S.pc_set L_152)
     }
-    while (and (== G_PC L_152) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_152) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:176
 # SYMBOL-RESOLVED ESPI80.G10067@10067 FROM-LST 176
-        set G_PC L_118
+        (S.pc_set L_118)
     }
     return 0
 }
 shadow f_G10075 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_129
+    (S.pc_set L_129)
     (f_G10075)
     # ASSUMED-Until-Boot: data-dependent exit; CFG invariant below
     let mut ok_disp70: int = 0
-    if (== G_PC -1) { set ok_disp70 1 }
-    if (== G_PC L_118) { set ok_disp70 1 }
-    if (== G_PC L_129) { set ok_disp70 1 }
-    if (== G_PC L_130) { set ok_disp70 1 }
-    if (== G_PC L_131) { set ok_disp70 1 }
-    if (== G_PC L_132) { set ok_disp70 1 }
-    if (== G_PC L_133) { set ok_disp70 1 }
-    if (== G_PC L_134) { set ok_disp70 1 }
-    if (== G_PC L_135) { set ok_disp70 1 }
-    if (== G_PC L_136) { set ok_disp70 1 }
-    if (== G_PC L_137) { set ok_disp70 1 }
-    if (== G_PC L_138) { set ok_disp70 1 }
-    if (== G_PC L_139) { set ok_disp70 1 }
-    if (== G_PC L_140) { set ok_disp70 1 }
-    if (== G_PC L_141) { set ok_disp70 1 }
-    if (== G_PC L_142) { set ok_disp70 1 }
-    if (== G_PC L_143) { set ok_disp70 1 }
-    if (== G_PC L_144) { set ok_disp70 1 }
-    if (== G_PC L_145) { set ok_disp70 1 }
-    if (== G_PC L_146) { set ok_disp70 1 }
-    if (== G_PC L_147) { set ok_disp70 1 }
-    if (== G_PC L_148) { set ok_disp70 1 }
-    if (== G_PC L_149) { set ok_disp70 1 }
-    if (== G_PC L_150) { set ok_disp70 1 }
-    if (== G_PC L_151) { set ok_disp70 1 }
-    if (== G_PC L_152) { set ok_disp70 1 }
-    if (== G_PC L_153) { set ok_disp70 1 }
+    if (== (S.pc_get) PC_END) { set ok_disp70 1 }
+    if (== (S.pc_get) L_118) { set ok_disp70 1 }
+    if (== (S.pc_get) L_129) { set ok_disp70 1 }
+    if (== (S.pc_get) L_130) { set ok_disp70 1 }
+    if (== (S.pc_get) L_131) { set ok_disp70 1 }
+    if (== (S.pc_get) L_132) { set ok_disp70 1 }
+    if (== (S.pc_get) L_133) { set ok_disp70 1 }
+    if (== (S.pc_get) L_134) { set ok_disp70 1 }
+    if (== (S.pc_get) L_135) { set ok_disp70 1 }
+    if (== (S.pc_get) L_136) { set ok_disp70 1 }
+    if (== (S.pc_get) L_137) { set ok_disp70 1 }
+    if (== (S.pc_get) L_138) { set ok_disp70 1 }
+    if (== (S.pc_get) L_139) { set ok_disp70 1 }
+    if (== (S.pc_get) L_140) { set ok_disp70 1 }
+    if (== (S.pc_get) L_141) { set ok_disp70 1 }
+    if (== (S.pc_get) L_142) { set ok_disp70 1 }
+    if (== (S.pc_get) L_143) { set ok_disp70 1 }
+    if (== (S.pc_get) L_144) { set ok_disp70 1 }
+    if (== (S.pc_get) L_145) { set ok_disp70 1 }
+    if (== (S.pc_get) L_146) { set ok_disp70 1 }
+    if (== (S.pc_get) L_147) { set ok_disp70 1 }
+    if (== (S.pc_get) L_148) { set ok_disp70 1 }
+    if (== (S.pc_get) L_149) { set ok_disp70 1 }
+    if (== (S.pc_get) L_150) { set ok_disp70 1 }
+    if (== (S.pc_get) L_151) { set ok_disp70 1 }
+    if (== (S.pc_get) L_152) { set ok_disp70 1 }
+    if (== (S.pc_get) L_153) { set ok_disp70 1 }
     assert (== ok_disp70 1)
 }
 
 fn f_G10111() -> int {
-    while (and (== G_PC L_153) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_153) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:177
 # SYMBOL-RESOLVED ТРУБКА.ПОЛЬЗ@10251; ДИСП70.Т@02341 FROM-LST 177
         (cmd_moda (ea 7 3016))
-        set G_PC L_154
+        (S.pc_set L_154)
     }
-    while (and (== G_PC L_154) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_154) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:178
         (cmd_uia 15 0)
-        set G_PC L_155
+        (S.pc_set L_155)
     }
     return 0
 }
 shadow f_G10111 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_153
+    (S.pc_set L_153)
     (f_G10111)
     # ASSUMED-Until-Boot: data-dependent exit; CFG invariant below
     let mut ok_disp70: int = 0
-    if (== G_PC L_153) { set ok_disp70 1 }
-    if (== G_PC L_154) { set ok_disp70 1 }
-    if (== G_PC L_155) { set ok_disp70 1 }
+    if (== (S.pc_get) L_153) { set ok_disp70 1 }
+    if (== (S.pc_get) L_154) { set ok_disp70 1 }
+    if (== (S.pc_get) L_155) { set ok_disp70 1 }
     assert (== ok_disp70 1)
 }
 
 fn f_G10112() -> int {
-    while (and (== G_PC L_155) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_155) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:179
         (cmd_schi 0 10)
-        set G_PC L_156
+        (S.pc_set L_156)
     }
-    while (and (== G_PC L_156) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_156) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:180
         (cmd_sd 0 62)
-        set G_PC L_157
+        (S.pc_set L_157)
     }
-    while (and (== G_PC L_157) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_157) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:181
 # SYMBOL-RESOLVED ДИСП70.ТБУФ@04516 FROM-LST 181
         (ext_DISP70_TBUF)
-        set G_PC -1
+        (S.pc_set -1)
     }
     return 0
 }
 shadow f_G10112 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_155
+    (S.pc_set L_155)
     (f_G10112)
     # ASSUMED-Until-Boot: data-dependent exit; CFG invariant below
     let mut ok_disp70: int = 0
-    if (== G_PC -1) { set ok_disp70 1 }
-    if (== G_PC L_155) { set ok_disp70 1 }
-    if (== G_PC L_156) { set ok_disp70 1 }
-    if (== G_PC L_157) { set ok_disp70 1 }
-    if (== G_PC L_158) { set ok_disp70 1 }
+    if (== (S.pc_get) PC_END) { set ok_disp70 1 }
+    if (== (S.pc_get) L_155) { set ok_disp70 1 }
+    if (== (S.pc_get) L_156) { set ok_disp70 1 }
+    if (== (S.pc_get) L_157) { set ok_disp70 1 }
+    if (== (S.pc_get) L_158) { set ok_disp70 1 }
     assert (== ok_disp70 1)
 }
 
 fn f_G10114() -> int {
-    while (and (== G_PC L_158) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_158) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:183
 # SYMBOL-RESOLVED ТРУБКА.ЛИСТЧ@10256; ДИСП70.Т@02341 FROM-LST 183
         (cmd_moda (ea 7 3021))
-        set G_PC L_159
+        (S.pc_set L_159)
     }
-    while (and (== G_PC L_159) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_159) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:184
         (cmd_uia 15 0)
-        set G_PC L_160
+        (S.pc_set L_160)
     }
-    while (and (== G_PC L_160) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_160) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST gp3.lst:185
 # SYMBOL-RESOLVED GP3.G10112@10112 FROM-LST 185
-        set G_PC L_155
+        (S.pc_set L_155)
     }
     return 0
 }
 shadow f_G10114 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_158
+    (S.pc_set L_158)
     (f_G10114)
     # ASSUMED-Until-Boot: data-dependent exit; CFG invariant below
     let mut ok_disp70: int = 0
-    if (== G_PC -1) { set ok_disp70 1 }
-    if (== G_PC L_155) { set ok_disp70 1 }
-    if (== G_PC L_158) { set ok_disp70 1 }
-    if (== G_PC L_159) { set ok_disp70 1 }
-    if (== G_PC L_160) { set ok_disp70 1 }
+    if (== (S.pc_get) PC_END) { set ok_disp70 1 }
+    if (== (S.pc_get) L_155) { set ok_disp70 1 }
+    if (== (S.pc_get) L_158) { set ok_disp70 1 }
+    if (== (S.pc_get) L_159) { set ok_disp70 1 }
+    if (== (S.pc_get) L_160) { set ok_disp70 1 }
     assert (== ok_disp70 1)
 }
 
 fn step_one() -> int {
     set G_STEPS 0
-    if (== G_PC L_11) {
+    if (== (S.pc_get) L_11) {
         (f_start)
         return 0
     }
-    if (== G_PC L_12) {
+    if (== (S.pc_get) L_12) {
         (f_start)
         return 0
     }
-    if (== G_PC L_13) {
+    if (== (S.pc_get) L_13) {
         (f_start)
         return 0
     }
-    if (== G_PC L_14) {
+    if (== (S.pc_get) L_14) {
         (f_start)
         return 0
     }
-    if (== G_PC L_15) {
+    if (== (S.pc_get) L_15) {
         (f_start)
         return 0
     }
-    if (== G_PC L_16) {
+    if (== (S.pc_get) L_16) {
         (f_start)
         return 0
     }
-    if (== G_PC L_17) {
+    if (== (S.pc_get) L_17) {
         (f_start)
         return 0
     }
-    if (== G_PC L_18) {
+    if (== (S.pc_get) L_18) {
         (f_start)
         return 0
     }
-    if (== G_PC L_19) {
+    if (== (S.pc_get) L_19) {
         (f_start)
         return 0
     }
-    if (== G_PC L_20) {
+    if (== (S.pc_get) L_20) {
         (f_start)
         return 0
     }
-    if (== G_PC L_21) {
+    if (== (S.pc_get) L_21) {
         (f_start)
         return 0
     }
-    if (== G_PC L_22) {
+    if (== (S.pc_get) L_22) {
         (f_start)
         return 0
     }
-    if (== G_PC L_23) {
+    if (== (S.pc_get) L_23) {
         (f_start)
         return 0
     }
-    if (== G_PC L_24) {
+    if (== (S.pc_get) L_24) {
         (f_start)
         return 0
     }
-    if (== G_PC L_25) {
+    if (== (S.pc_get) L_25) {
         (f_start)
         return 0
     }
-    if (== G_PC L_26) {
+    if (== (S.pc_get) L_26) {
         (f_G10010)
         return 0
     }
-    if (== G_PC L_27) {
+    if (== (S.pc_get) L_27) {
         (f_G10010)
         return 0
     }
-    if (== G_PC L_28) {
+    if (== (S.pc_get) L_28) {
         (f_G10010)
         return 0
     }
-    if (== G_PC L_29) {
+    if (== (S.pc_get) L_29) {
         (f_G10010)
         return 0
     }
-    if (== G_PC L_30) {
+    if (== (S.pc_get) L_30) {
         (f_G10010)
         return 0
     }
-    if (== G_PC L_31) {
+    if (== (S.pc_get) L_31) {
         (f_G10010)
         return 0
     }
-    if (== G_PC L_32) {
+    if (== (S.pc_get) L_32) {
         (f_G10010)
         return 0
     }
-    if (== G_PC L_33) {
+    if (== (S.pc_get) L_33) {
         (f_G10010)
         return 0
     }
-    if (== G_PC L_34) {
+    if (== (S.pc_get) L_34) {
         (f_G10010)
         return 0
     }
-    if (== G_PC L_35) {
+    if (== (S.pc_get) L_35) {
         (f_G10010)
         return 0
     }
-    if (== G_PC L_36) {
+    if (== (S.pc_get) L_36) {
         (f_G10010)
         return 0
     }
-    if (== G_PC L_37) {
+    if (== (S.pc_get) L_37) {
         (f_G10010)
         return 0
     }
-    if (== G_PC L_38) {
+    if (== (S.pc_get) L_38) {
         (f_G10010)
         return 0
     }
-    if (== G_PC L_39) {
+    if (== (S.pc_get) L_39) {
         (f_G10010)
         return 0
     }
-    if (== G_PC L_40) {
+    if (== (S.pc_get) L_40) {
         (f_G10010)
         return 0
     }
-    if (== G_PC L_41) {
+    if (== (S.pc_get) L_41) {
         (f_G10010)
         return 0
     }
-    if (== G_PC L_42) {
+    if (== (S.pc_get) L_42) {
         (f_G10010)
         return 0
     }
-    if (== G_PC L_43) {
+    if (== (S.pc_get) L_43) {
         (f_G10010)
         return 0
     }
-    if (== G_PC L_44) {
+    if (== (S.pc_get) L_44) {
         (f_G10010)
         return 0
     }
-    if (== G_PC L_46) {
+    if (== (S.pc_get) L_46) {
         (f_G10010)
         return 0
     }
-    if (== G_PC L_47) {
+    if (== (S.pc_get) L_47) {
         (f_G10023)
         return 0
     }
-    if (== G_PC L_48) {
+    if (== (S.pc_get) L_48) {
         (f_G10023)
         return 0
     }
-    if (== G_PC L_49) {
+    if (== (S.pc_get) L_49) {
         (f_G10023)
         return 0
     }
-    if (== G_PC L_50) {
+    if (== (S.pc_get) L_50) {
         (f_G10023)
         return 0
     }
-    if (== G_PC L_51) {
+    if (== (S.pc_get) L_51) {
         (f_G10023)
         return 0
     }
-    if (== G_PC L_52) {
+    if (== (S.pc_get) L_52) {
         (f_G10023)
         return 0
     }
-    if (== G_PC L_53) {
+    if (== (S.pc_get) L_53) {
         (f_G10023)
         return 0
     }
-    if (== G_PC L_54) {
+    if (== (S.pc_get) L_54) {
         (f_G10023)
         return 0
     }
-    if (== G_PC L_55) {
+    if (== (S.pc_get) L_55) {
         (f_G10023)
         return 0
     }
-    if (== G_PC L_56) {
+    if (== (S.pc_get) L_56) {
         (f_G10023)
         return 0
     }
-    if (== G_PC L_57) {
+    if (== (S.pc_get) L_57) {
         (f_G10023)
         return 0
     }
-    if (== G_PC L_58) {
+    if (== (S.pc_get) L_58) {
         (f_G10031)
         return 0
     }
-    if (== G_PC L_59) {
+    if (== (S.pc_get) L_59) {
         (f_G10031)
         return 0
     }
-    if (== G_PC L_60) {
+    if (== (S.pc_get) L_60) {
         (f_G10031)
         return 0
     }
-    if (== G_PC L_61) {
+    if (== (S.pc_get) L_61) {
         (f_G10031)
         return 0
     }
-    if (== G_PC L_62) {
+    if (== (S.pc_get) L_62) {
         (f_G10031)
         return 0
     }
-    if (== G_PC L_63) {
+    if (== (S.pc_get) L_63) {
         (f_G10031)
         return 0
     }
-    if (== G_PC L_64) {
+    if (== (S.pc_get) L_64) {
         (f_G10031)
         return 0
     }
-    if (== G_PC L_65) {
+    if (== (S.pc_get) L_65) {
         (f_G10031)
         return 0
     }
-    if (== G_PC L_66) {
+    if (== (S.pc_get) L_66) {
         (f_G10031)
         return 0
     }
-    if (== G_PC L_67) {
+    if (== (S.pc_get) L_67) {
         (f_G10031)
         return 0
     }
-    if (== G_PC L_68) {
+    if (== (S.pc_get) L_68) {
         (f_G10031)
         return 0
     }
-    if (== G_PC L_69) {
+    if (== (S.pc_get) L_69) {
         (f_G10031)
         return 0
     }
-    if (== G_PC L_70) {
+    if (== (S.pc_get) L_70) {
         (f_G10031)
         return 0
     }
-    if (== G_PC L_71) {
+    if (== (S.pc_get) L_71) {
         (f_G10031)
         return 0
     }
-    if (== G_PC L_72) {
+    if (== (S.pc_get) L_72) {
         (f_G10031)
         return 0
     }
-    if (== G_PC L_73) {
+    if (== (S.pc_get) L_73) {
         (f_G10031)
         return 0
     }
-    if (== G_PC L_74) {
+    if (== (S.pc_get) L_74) {
         (f_G10041)
         return 0
     }
-    if (== G_PC L_75) {
+    if (== (S.pc_get) L_75) {
         (f_G10041)
         return 0
     }
-    if (== G_PC L_76) {
+    if (== (S.pc_get) L_76) {
         (f_G10041)
         return 0
     }
-    if (== G_PC L_77) {
+    if (== (S.pc_get) L_77) {
         (f_G10041)
         return 0
     }
-    if (== G_PC L_78) {
+    if (== (S.pc_get) L_78) {
         (f_G10041)
         return 0
     }
-    if (== G_PC L_79) {
+    if (== (S.pc_get) L_79) {
         (f_G10041)
         return 0
     }
-    if (== G_PC L_80) {
+    if (== (S.pc_get) L_80) {
         (f_G10041)
         return 0
     }
-    if (== G_PC L_81) {
+    if (== (S.pc_get) L_81) {
         (f_G10041)
         return 0
     }
-    if (== G_PC L_82) {
+    if (== (S.pc_get) L_82) {
         (f_G10041)
         return 0
     }
-    if (== G_PC L_83) {
+    if (== (S.pc_get) L_83) {
         (f_G10041)
         return 0
     }
-    if (== G_PC L_84) {
+    if (== (S.pc_get) L_84) {
         (f_G10046)
         return 0
     }
-    if (== G_PC L_85) {
+    if (== (S.pc_get) L_85) {
         (f_G10046)
         return 0
     }
-    if (== G_PC L_86) {
+    if (== (S.pc_get) L_86) {
         (f_G10046)
         return 0
     }
-    if (== G_PC L_87) {
+    if (== (S.pc_get) L_87) {
         (f_G10046)
         return 0
     }
-    if (== G_PC L_88) {
+    if (== (S.pc_get) L_88) {
         (f_G10046)
         return 0
     }
-    if (== G_PC L_89) {
+    if (== (S.pc_get) L_89) {
         (f_G10046)
         return 0
     }
-    if (== G_PC L_90) {
+    if (== (S.pc_get) L_90) {
         (f_G10051)
         return 0
     }
-    if (== G_PC L_91) {
+    if (== (S.pc_get) L_91) {
         (f_G10051)
         return 0
     }
-    if (== G_PC L_92) {
+    if (== (S.pc_get) L_92) {
         (f_G10051)
         return 0
     }
-    if (== G_PC L_93) {
+    if (== (S.pc_get) L_93) {
         (f_G10051)
         return 0
     }
-    if (== G_PC L_94) {
+    if (== (S.pc_get) L_94) {
         (f_G10053)
         return 0
     }
-    if (== G_PC L_95) {
+    if (== (S.pc_get) L_95) {
         (f_G10053)
         return 0
     }
-    if (== G_PC L_96) {
+    if (== (S.pc_get) L_96) {
         (f_G10054)
         return 0
     }
-    if (== G_PC L_97) {
+    if (== (S.pc_get) L_97) {
         (f_G10054)
         return 0
     }
-    if (== G_PC L_98) {
+    if (== (S.pc_get) L_98) {
         (f_G10054)
         return 0
     }
-    if (== G_PC L_99) {
+    if (== (S.pc_get) L_99) {
         (f_G10054)
         return 0
     }
-    if (== G_PC L_100) {
+    if (== (S.pc_get) L_100) {
         (f_G10054)
         return 0
     }
-    if (== G_PC L_101) {
+    if (== (S.pc_get) L_101) {
         (f_G10054)
         return 0
     }
-    if (== G_PC L_102) {
+    if (== (S.pc_get) L_102) {
         (f_G10054)
         return 0
     }
-    if (== G_PC L_103) {
+    if (== (S.pc_get) L_103) {
         (f_G10054)
         return 0
     }
-    if (== G_PC L_104) {
+    if (== (S.pc_get) L_104) {
         (f_G10054)
         return 0
     }
-    if (== G_PC L_105) {
+    if (== (S.pc_get) L_105) {
         (f_G10054)
         return 0
     }
-    if (== G_PC L_106) {
+    if (== (S.pc_get) L_106) {
         (f_G10054)
         return 0
     }
-    if (== G_PC L_107) {
+    if (== (S.pc_get) L_107) {
         (f_G10054)
         return 0
     }
-    if (== G_PC L_108) {
+    if (== (S.pc_get) L_108) {
         (f_G10062)
         return 0
     }
-    if (== G_PC L_109) {
+    if (== (S.pc_get) L_109) {
         (f_G10062)
         return 0
     }
-    if (== G_PC L_110) {
+    if (== (S.pc_get) L_110) {
         (f_G10063)
         return 0
     }
-    if (== G_PC L_111) {
+    if (== (S.pc_get) L_111) {
         (f_G10063)
         return 0
     }
-    if (== G_PC L_112) {
+    if (== (S.pc_get) L_112) {
         (f_G10063)
         return 0
     }
-    if (== G_PC L_113) {
+    if (== (S.pc_get) L_113) {
         (f_G10063)
         return 0
     }
-    if (== G_PC L_114) {
+    if (== (S.pc_get) L_114) {
         (f_G10063)
         return 0
     }
-    if (== G_PC L_115) {
+    if (== (S.pc_get) L_115) {
         (f_G10063)
         return 0
     }
-    if (== G_PC L_116) {
+    if (== (S.pc_get) L_116) {
         (f_G10063)
         return 0
     }
-    if (== G_PC L_117) {
+    if (== (S.pc_get) L_117) {
         (f_G10063)
         return 0
     }
-    if (== G_PC L_118) {
+    if (== (S.pc_get) L_118) {
         (f_G10067)
         return 0
     }
-    if (== G_PC L_119) {
+    if (== (S.pc_get) L_119) {
         (f_G10067)
         return 0
     }
-    if (== G_PC L_120) {
+    if (== (S.pc_get) L_120) {
         (f_G10067)
         return 0
     }
-    if (== G_PC L_121) {
+    if (== (S.pc_get) L_121) {
         (f_G10067)
         return 0
     }
-    if (== G_PC L_122) {
+    if (== (S.pc_get) L_122) {
         (f_G10067)
         return 0
     }
-    if (== G_PC L_123) {
+    if (== (S.pc_get) L_123) {
         (f_G10067)
         return 0
     }
-    if (== G_PC L_124) {
+    if (== (S.pc_get) L_124) {
         (f_G10072)
         return 0
     }
-    if (== G_PC L_125) {
+    if (== (S.pc_get) L_125) {
         (f_G10073)
         return 0
     }
-    if (== G_PC L_126) {
+    if (== (S.pc_get) L_126) {
         (f_G10073)
         return 0
     }
-    if (== G_PC L_127) {
+    if (== (S.pc_get) L_127) {
         (f_G10073)
         return 0
     }
-    if (== G_PC L_128) {
+    if (== (S.pc_get) L_128) {
         (f_G10073)
         return 0
     }
-    if (== G_PC L_129) {
+    if (== (S.pc_get) L_129) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_130) {
+    if (== (S.pc_get) L_130) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_131) {
+    if (== (S.pc_get) L_131) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_132) {
+    if (== (S.pc_get) L_132) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_133) {
+    if (== (S.pc_get) L_133) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_134) {
+    if (== (S.pc_get) L_134) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_135) {
+    if (== (S.pc_get) L_135) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_136) {
+    if (== (S.pc_get) L_136) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_137) {
+    if (== (S.pc_get) L_137) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_138) {
+    if (== (S.pc_get) L_138) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_139) {
+    if (== (S.pc_get) L_139) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_140) {
+    if (== (S.pc_get) L_140) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_141) {
+    if (== (S.pc_get) L_141) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_142) {
+    if (== (S.pc_get) L_142) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_143) {
+    if (== (S.pc_get) L_143) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_144) {
+    if (== (S.pc_get) L_144) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_145) {
+    if (== (S.pc_get) L_145) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_146) {
+    if (== (S.pc_get) L_146) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_147) {
+    if (== (S.pc_get) L_147) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_148) {
+    if (== (S.pc_get) L_148) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_149) {
+    if (== (S.pc_get) L_149) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_150) {
+    if (== (S.pc_get) L_150) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_151) {
+    if (== (S.pc_get) L_151) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_152) {
+    if (== (S.pc_get) L_152) {
         (f_G10075)
         return 0
     }
-    if (== G_PC L_153) {
+    if (== (S.pc_get) L_153) {
         (f_G10111)
         return 0
     }
-    if (== G_PC L_154) {
+    if (== (S.pc_get) L_154) {
         (f_G10111)
         return 0
     }
-    if (== G_PC L_155) {
+    if (== (S.pc_get) L_155) {
         (f_G10112)
         return 0
     }
-    if (== G_PC L_156) {
+    if (== (S.pc_get) L_156) {
         (f_G10112)
         return 0
     }
-    if (== G_PC L_157) {
+    if (== (S.pc_get) L_157) {
         (f_G10112)
         return 0
     }
-    if (== G_PC L_158) {
+    if (== (S.pc_get) L_158) {
         (f_G10114)
         return 0
     }
-    if (== G_PC L_159) {
+    if (== (S.pc_get) L_159) {
         (f_G10114)
         return 0
     }
-    if (== G_PC L_160) {
+    if (== (S.pc_get) L_160) {
         (f_G10114)
         return 0
     }
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow step_one {
     (reset_state)
-    set G_PC -1
+    (S.pc_set -1)
     (step_one)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn dispatch_addr(a: int) -> int {
     let pc: int = (addr_to_pc a)
-    set G_PC pc
+    (S.pc_set pc)
     return pc
 }
 shadow dispatch_addr {
@@ -3621,9 +3578,9 @@ shadow dispatch_addr {
 }
 fn main() -> int {
     (reset_state)
-    set G_PC L_11
+    (S.pc_set L_11)
     let mut guard: int = 0
-    while (and (!= G_PC -1) (< guard 20000)) {
+    while (and (!= (S.pc_get) PC_END) (< guard 20000)) {
         (step_one)
         set guard (+ guard 1)
     }

@@ -27,6 +27,17 @@
 # (other group); its functions are private, so the exact arithmetic
 # is carried here with source attribution in the comments.
 
+# === BLOCK: SHARED RUNTIME (besm_sim) ===
+# REUSE semantic/runtime/besm_sim.nano: proven 48-bit word primitives,
+# register file, PC accessors and owner-qualified symbolic call contract.
+# Only pub fn is reachable across modules (nanoc_c forbids global writes);
+# module-specific raw state stays local with unchanged geometry.
+module "../runtime/besm_sim.nano" as S
+# Boundary sentinels: normalize48(-1/-2) keeps the local control-flow
+# meaning while the PC itself lives in the shared runtime.
+let PC_END: int = (S.normalize48 -1)
+let PC_BLOCKED: int = (S.normalize48 -2)
+# === END BLOCK: SHARED RUNTIME (besm_sim) ===
 let WORD_BITS: int = 48
 let ADDR_BITS: int = 15
 let REG_COUNT: int = 48
@@ -83,13 +94,6 @@ shadow low_mask {
     assert (== (low_mask 8) 255)
 }
 # REUSE semantic/runtime/besm.nano:95 norm48
-fn norm48(x: int) -> int {
-    let b: int = (pow2 WORD_BITS)
-    return (% (+ (% x b) b) b)
-}
-shadow norm48 {
-    assert (== (norm48 (- 1)) 281474976710655)
-}
 # REUSE semantic/runtime/besm.nano:109 shl_mod
 fn shl_mod(v: int, n: int, bits: int) -> int {
     return (% (* (% v (pow2 (- bits n))) (pow2 n)) (pow2 bits))
@@ -98,45 +102,12 @@ shadow shl_mod {
     assert (== (shl_mod 1 3 8) 8)
 }
 # REUSE semantic/runtime/besm.nano:107 bit48
-fn bit48(x: int, i: int) -> int {
-    return (% (/ (norm48 x) (pow2 i)) 2)
-}
-shadow bit48 {
-    assert (== (bit48 1 0) 1)
-    assert (== (bit48 281474976710655 47) 1)
-}
 # REUSE semantic/runtime/besm.nano:119 and48
-fn and48(a: int, b: int) -> int {
-    let mut out: int = 0
-    let mut i: int = 0
-    while (< i WORD_BITS) {
-        if (== (* (bit48 a i) (bit48 b i)) 1) {
-            set out (+ out (pow2 i))
-        }
-        set i (+ i 1)
-    }
-    return out
-}
-shadow and48 {
-    assert (== (and48 255 15) 15)
-}
 # REUSE semantic/runtime/besm.nano:137 or48
-fn or48(a: int, b: int) -> int {
-    return (- (+ (norm48 a) (norm48 b)) (and48 a b))
-}
-shadow or48 {
-    assert (== (or48 240 15) 255)
-}
 # REUSE semantic/runtime/besm.nano:145 xor48
-fn xor48(a: int, b: int) -> int {
-    return (- (+ (norm48 a) (norm48 b)) (* 2 (and48 a b)))
-}
-shadow xor48 {
-    assert (== (xor48 255 15) 240)
-}
 # REUSE semantic/runtime/besm.nano:157 ones_complement
 fn ones_complement(x: int, n: int) -> int {
-    return (- (low_mask n) (% (norm48 x) (pow2 n)))
+    return (- (low_mask n) (% (S.normalize48 x) (pow2 n)))
 }
 shadow ones_complement {
     assert (== (ones_complement 240 8) 15)
@@ -157,12 +128,12 @@ shadow highest_bit {
 }
 # besm6_arith.c:512 count_ones, exact by division.
 fn count_ones(v0: int) -> int {
-    let mut v: int = (norm48 v0)
+    let mut v: int = (S.normalize48 v0)
     let mut c: int = 0
     let mut i: int = 0
     while (< i WORD_BITS) {
-        if (== (bit48 v 0) 1) { set c (+ c 1) }
-        set v (- v (* (bit48 v 0) 1))
+        if (== (S.bit48 v 0) 1) { set c (+ c 1) }
+        set v (- v (* (S.bit48 v 0) 1))
         set v (/ v 2)
         set i (+ i 1)
     }
@@ -174,7 +145,7 @@ shadow count_ones {
 }
 # besm6_arith.c:525 besm6_shift, exact right/left shift with RMR.
 fn shift48(acc0: int, n: int) -> array<int> {
-    let mut acc: int = (norm48 acc0)
+    let mut acc: int = (S.normalize48 acc0)
     let mut rmr: int = 0
     if (> n 0) {
         if (< n 48) {
@@ -210,8 +181,8 @@ shadow shift48 {
 }
 # besm6_arith.c:474 pack, exact by division (loop over 48 bits).
 fn pack48(val0: int, mask0: int) -> int {
-    let mut val: int = (norm48 val0)
-    let mut mask: int = (norm48 mask0)
+    let mut val: int = (S.normalize48 val0)
+    let mut mask: int = (S.normalize48 mask0)
     let mut result: int = 0
     let mut i: int = 0
     while (< i WORD_BITS) {
@@ -232,8 +203,8 @@ shadow pack48 {
 }
 # besm6_arith.c:491 unpack, exact by multiplication.
 fn unpack48(val0: int, mask0: int) -> int {
-    let mut val: int = (norm48 val0)
-    let mut mask: int = (norm48 mask0)
+    let mut val: int = (S.normalize48 val0)
+    let mut mask: int = (S.normalize48 mask0)
     let mut result: int = 0
     let mut i: int = 0
     while (< i WORD_BITS) {
@@ -254,8 +225,8 @@ shadow unpack48 {
 # REUSE semantic/runtime/besm.nano:209 alu_mant / alu_exp / alu_negate /
 # alu_normalize / alu_add. Ported here because those functions are private.
 fn alu_mant(word: int) -> int {
-    let m: int = (% (norm48 word) (pow2 41))
-    if (== (bit48 m 40) 1) { return (+ m (pow2 41)) }
+    let m: int = (% (S.normalize48 word) (pow2 41))
+    if (== (S.bit48 m 40) 1) { return (+ m (pow2 41)) }
     return m
 }
 shadow alu_mant {
@@ -263,14 +234,14 @@ shadow alu_mant {
     assert (== (alu_mant 141287244169216) 549755813888)
 }
 fn alu_exp(word: int) -> int {
-    return (% (/ (norm48 word) (pow2 41)) 128)
+    return (% (/ (S.normalize48 word) (pow2 41)) 128)
 }
 shadow alu_exp {
     assert (== (alu_exp 0) 0)
     assert (== (alu_exp 141287244169216) 64)
 }
 fn alu_is_neg(m: int) -> int {
-    return (bit48 m 40)
+    return (S.bit48 m 40)
 }
 shadow alu_is_neg {
     assert (== (alu_is_neg 1099511627776) 1)
@@ -279,15 +250,15 @@ fn alu_negate(m0: int, e0: int) -> array<int> {
     let mut nm: int = m0
     let mut ne: int = e0
     if (== (alu_is_neg nm) 1) {
-        if (== (bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
+        if (== (S.bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
     }
     set nm (% (- (pow2 42) nm) (pow2 42))
-    if (== (xor48 (bit48 nm 41) (bit48 nm 40)) 1) {
+    if (== (S.xor48 (S.bit48 nm 41) (S.bit48 nm 40)) 1) {
         set nm (/ nm 2)
         set ne (+ ne 1)
     }
     if (== (alu_is_neg nm) 1) {
-        if (== (bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
+        if (== (S.bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
     }
     let mut out: array<int> = []
     set out (array_push out nm)
@@ -307,7 +278,7 @@ fn alu_normalize(m0: int, e0: int, mr0: int, rnd0: int,
     let mut rnd: int = rnd0
     let mut rr: int = 0
     let mut phase: int = 0
-    if (== (bit48 rau 0) 0) {
+    if (== (S.bit48 rau 0) 0) {
         set phase 1
         let i: int = (% (/ m (pow2 39)) 4)
         if (== i 0) {
@@ -370,14 +341,14 @@ fn alu_normalize(m0: int, e0: int, mr0: int, rnd0: int,
         if (!= rr 0) { set rnd 0 }
     }
     let e16: int = (% (+ (% e (pow2 16)) (pow2 16)) (pow2 16))
-    if (== (bit48 e16 15) 1) {
+    if (== (S.bit48 e16 15) 1) {
         let zz: array<int> = [0, 0, 0]
         return zz
     }
-    if (and (== (bit48 rau 1) 0) (!= rnd 0)) {
-        if (== (bit48 m 0) 0) { set m (+ m 1) }
+    if (and (== (S.bit48 rau 1) 0) (!= rnd 0)) {
+        if (== (S.bit48 m 0) 0) { set m (+ m 1) }
     }
-    if (and (== m 0) (== (bit48 rau 0) 0)) {
+    if (and (== m 0) (== (S.bit48 rau 0) 0)) {
         let zz: array<int> = [0, 0, 0]
         return zz
     }
@@ -385,7 +356,7 @@ fn alu_normalize(m0: int, e0: int, mr0: int, rnd0: int,
     let keep: int = (- rmr0 (% rmr0 (pow2 40)))
     let rmr_out: int = (+ keep (% mr (pow2 40)))
     let mut ovf: int = 0
-    if (and (== (bit48 e16 7) 1) (== (bit48 rau 5) 0)) {
+    if (and (== (S.bit48 e16 7) 1) (== (S.bit48 rau 5) 0)) {
         set ovf 1
     }
     let mut out: array<int> = []
@@ -402,13 +373,11 @@ shadow alu_normalize {
 
 # Machine state. Registers hold 15-bit BESM addresses; G_PC holds the
 # authoritative .be source line of the next instruction (unique per command).
-let mut G_REG: array<int> = (zeros REG_COUNT)
 let mut G_MEM: array<int> = (zeros MEM_WORDS)
 let mut G_ACC: int = 0
 let mut G_RMR: int = 0
 let mut G_RAU: int = 0
 let mut G_RUU: int = 0
-let mut G_PC: int = -1
 let mut G_MOD_VALUE: int = 0
 let mut G_HALTED: int = 0
 let mut G_STEPS: int = 0
@@ -426,12 +395,12 @@ let mut G_EXT_IO: int = 0
 # Lightweight reset for per-function shadows: memory is already zeroed at
 # program start and the shadow only proves listing-derived PC transitions.
 fn reset_core() -> int {
-    set G_REG (zeros REG_COUNT)
+    (S.reset)
     set G_ACC 0
     set G_RMR 0
     set G_RAU 0
     set G_RUU 0
-    set G_PC -1
+    (S.pc_set -1)
     set G_MOD_VALUE 0
     set G_HALTED 0
     set G_STEPS 0
@@ -447,16 +416,16 @@ fn reset_core() -> int {
 }
 shadow reset_core {
     assert (== (reset_core) 0)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn reset_state() -> int {
-    set G_REG (zeros REG_COUNT)
+    (S.reset)
     set G_MEM (zeros MEM_WORDS)
     set G_ACC 0
     set G_RMR 0
     set G_RAU 0
     set G_RUU 0
-    set G_PC -1
+    (S.pc_set -1)
     set G_MOD_VALUE 0
     set G_HALTED 0
     set G_STEPS 0
@@ -473,35 +442,20 @@ fn reset_state() -> int {
 shadow reset_state {
     assert (== (reset_state) 0)
     assert (== (at G_MEM 0) 0)
-    assert (== G_PC -1)
-}
-fn reg_get(i: int) -> int {
-    return (at G_REG (% i REG_COUNT))
-}
-shadow reg_get {
-    assert (== (reg_get 0) 0)
-}
-fn reg_set(i: int, v: int) -> int {
-    (array_set G_REG (% i REG_COUNT) v)
-    return v
-}
-shadow reg_set {
-    (reset_state)
-    assert (== (reg_set 5 17) 17)
-    assert (== (reg_get 5) 17)
+    assert (== (S.pc_get) PC_END)
 }
 fn ea(reg: int, addr: int) -> int {
-    let mut a: int = (addr15 (+ addr (reg_get reg)))
-    if (== (bit48 G_RUU 4) 1) {
-        set a (addr15 (+ a (reg_get MOD_REG)))
-        (array_set G_REG MOD_REG G_MOD_VALUE)
+    let mut a: int = (addr15 (+ addr (S.reg_get reg)))
+    if (== (S.bit48 G_RUU 4) 1) {
+        set a (addr15 (+ a (S.reg_get MOD_REG)))
+        (S.reg_set MOD_REG G_MOD_VALUE)
         set G_RUU (- G_RUU RUU_MOD_RK)
     }
     return a
 }
 shadow ea {
     (reset_state)
-    (reg_set 3 5)
+    (S.reg_set 3 5)
     assert (== (ea 3 2) 7)
 }
 fn rd(a: int) -> int {
@@ -586,7 +540,7 @@ fn alu_add(x: int, y: int, nx: int, ny: int) -> array<int> {
             if (== nflag 1) {
                 set fill (- (low_mask 42) (low_mask (- 40 diff)))
             }
-            set a1m (% (or48 (/ a1m (pow2 diff)) fill) (pow2 42))
+            set a1m (% (S.or48 (/ a1m (pow2 diff)) fill) (pow2 42))
         } else {
             if (<= diff 80) {
                 set diff (- diff 40)
@@ -595,7 +549,7 @@ fn alu_add(x: int, y: int, nx: int, ny: int) -> array<int> {
                 if (== nflag 1) {
                     set fill (- (low_mask 42) (low_mask (- 40 diff)))
                 }
-                set mr (% (or48 (/ a1m (pow2 diff)) fill) (pow2 40))
+                set mr (% (S.or48 (/ a1m (pow2 diff)) fill) (pow2 40))
                 if (== nflag 1) {
                     set a1m (low_mask 42)
                 } else {
@@ -705,7 +659,7 @@ fn cmd_zp(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     (wr a G_ACC)
     if (and (== addr 0) (== reg 17)) {
-        (reg_set 17 (% (+ (reg_get 17) 1) (pow2 ADDR_BITS)))
+        (S.reg_set 17 (% (+ (S.reg_get 17) 1) (pow2 ADDR_BITS)))
     }
     return 0
 }
@@ -718,8 +672,8 @@ shadow cmd_zp {
 fn cmd_zpm(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     (wr a G_ACC)
-    (reg_set 17 (addr15 (- (reg_get 17) 1)))
-    set G_ACC (rd (reg_get 17))
+    (S.reg_set 17 (addr15 (- (S.reg_get 17) 1)))
+    set G_ACC (rd (S.reg_get 17))
     (rau_set RAU_LOG)
     return 0
 }
@@ -739,7 +693,7 @@ fn cmd_reg(addr: int) -> int {
         return 0
     }
     if (== addr 31) {
-        set G_GRP (and48 G_GRP G_ACC)
+        set G_GRP (S.and48 G_GRP G_ACC)
         return 0
     }
     if (== addr 28) {
@@ -764,13 +718,13 @@ shadow cmd_reg {
     assert (== G_ACC 5)
 }
 fn cmd_stk_push() -> int {
-    (wr (reg_get 17) G_ACC)
-    (reg_set 17 (% (+ (reg_get 17) 1) (pow2 ADDR_BITS)))
+    (wr (S.reg_get 17) G_ACC)
+    (S.reg_set 17 (% (+ (S.reg_get 17) 1) (pow2 ADDR_BITS)))
     return 0
 }
 shadow cmd_stk_push {
     (reset_state)
-    (reg_set 17 40)
+    (S.reg_set 17 40)
     set G_ACC 3
     (cmd_stk_push)
     assert (== (rd 40) 3)
@@ -784,7 +738,7 @@ fn cmd_schm(reg: int, addr: int) -> int {
 }
 shadow cmd_schm {
     (reset_state)
-    (reg_set 17 40)
+    (S.reg_set 17 40)
     (wr 9 11)
     (cmd_schm 0 9)
     assert (== G_ACC 11)
@@ -792,7 +746,7 @@ shadow cmd_schm {
 fn cmd_add(reg: int, addr: int, nx: int, ny: int, log: int) -> int {
     let a: int = (ea reg addr)
     if (and (== addr 0) (== reg 17)) {
-        (reg_set 17 (addr15 (- (reg_get 17) 1)))
+        (S.reg_set 17 (addr15 (- (S.reg_get 17) 1)))
     }
     let r: array<int> = (alu_add G_ACC (rd a) nx ny)
     set G_ACC (at r 0)
@@ -821,7 +775,7 @@ shadow cmd_sch {
 }
 fn cmd_i(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
-    set G_ACC (and48 G_ACC (rd a))
+    set G_ACC (S.and48 G_ACC (rd a))
     set G_RMR 0
     (rau_set RAU_LOG)
     return 0
@@ -836,7 +790,7 @@ shadow cmd_i {
 fn cmd_ntzh(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     set G_RMR G_ACC
-    set G_ACC (xor48 G_ACC (rd a))
+    set G_ACC (S.xor48 G_ACC (rd a))
     (rau_set RAU_LOG)
     return 0
 }
@@ -850,7 +804,7 @@ shadow cmd_ntzh {
 fn cmd_slts(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     set G_ACC (% (+ G_ACC (rd a)) (pow2 49))
-    if (== (bit48 G_ACC 48) 1) {
+    if (== (S.bit48 G_ACC 48) 1) {
         set G_ACC (% (+ G_ACC 1) (pow2 48))
     }
     set G_RMR 0
@@ -886,7 +840,7 @@ shadow cmd_znak {
 }
 fn cmd_or(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
-    set G_ACC (or48 G_ACC (rd a))
+    set G_ACC (S.or48 G_ACC (rd a))
     set G_RMR 0
     (rau_set RAU_LOG)
     return 0
@@ -955,7 +909,7 @@ fn cmd_ch(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     let c: int = (count_ones G_ACC)
     set G_ACC (% (+ c (rd a)) (pow2 49))
-    if (== (bit48 G_ACC 48) 1) {
+    if (== (S.bit48 G_ACC 48) 1) {
         set G_ACC (% (+ G_ACC 1) (pow2 48))
     }
     (rau_set RAU_LOG)
@@ -975,7 +929,7 @@ fn cmd_ned(reg: int, addr: int) -> int {
         set G_ACC (at s 0)
         set G_RMR (at s 1)
         set G_ACC (% (+ n (rd a)) (pow2 49))
-        if (== (bit48 G_ACC 48) 1) {
+        if (== (S.bit48 G_ACC 48) 1) {
             set G_ACC (% (+ G_ACC 1) (pow2 48))
         }
     } else {
@@ -1042,7 +996,7 @@ shadow cmd_rzh {
 }
 fn cmd_schrzh(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
-    set G_ACC (* (% (and48 G_RAU a) 127) (pow2 41))
+    set G_ACC (* (% (S.and48 G_RAU a) 127) (pow2 41))
     (rau_set RAU_LOG)
     return 0
 }
@@ -1076,46 +1030,46 @@ shadow cmd_schmr {
 }
 fn cmd_ui(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
-    (reg_set (% a 31) (% G_ACC (pow2 ADDR_BITS)))
-    (reg_set 0 0)
+    (S.reg_set (% a 31) (% G_ACC (pow2 ADDR_BITS)))
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_ui {
     (reset_state)
     set G_ACC 15
     (cmd_ui 0 5)
-    assert (== (reg_get 5) 15)
+    assert (== (S.reg_get 5) 15)
 }
 fn cmd_uia(reg: int, addr: int) -> int {
-    (reg_set reg (% addr (pow2 ADDR_BITS)))
-    (reg_set 0 0)
+    (S.reg_set reg (% addr (pow2 ADDR_BITS)))
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_uia {
     (reset_state)
     (cmd_uia 16 41)
-    assert (== (reg_get 16) 41)
+    assert (== (S.reg_get 16) 41)
 }
 fn cmd_uia_pc(reg: int, pc: int) -> int {
-    (reg_set reg pc)
-    (reg_set 0 0)
+    (S.reg_set reg pc)
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_uia_pc {
     (reset_state)
     (cmd_uia_pc 16 77)
-    assert (== (reg_get 16) 77)
+    assert (== (S.reg_get 16) 77)
 }
 fn cmd_uim(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     let rg: int = (% a 31)
     let ad: int = (% G_ACC (pow2 ADDR_BITS))
     if (!= rg 17) {
-        (reg_set 17 (addr15 (- (reg_get 17) 1)))
-        set G_ACC (rd (reg_get 17))
+        (S.reg_set 17 (addr15 (- (S.reg_get 17) 1)))
+        set G_ACC (rd (S.reg_get 17))
     }
-    (reg_set rg ad)
-    (reg_set 0 0)
+    (S.reg_set rg ad)
+    (S.reg_set 0 0)
     (rau_set RAU_LOG)
     return 0
 }
@@ -1123,55 +1077,55 @@ shadow cmd_uim {
     (reset_state)
     set G_ACC 22
     (cmd_uim 0 5)
-    assert (== (reg_get 5) 22)
+    assert (== (S.reg_get 5) 22)
 }
 fn cmd_schi(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
-    set G_ACC (% (reg_get (% a 31)) (pow2 ADDR_BITS))
+    set G_ACC (% (S.reg_get (% a 31)) (pow2 ADDR_BITS))
     (rau_set RAU_LOG)
     return 0
 }
 shadow cmd_schi {
     (reset_state)
-    (reg_set 5 99)
+    (S.reg_set 5 99)
     (cmd_schi 0 5)
     assert (== G_ACC 99)
 }
 fn cmd_schim(reg: int, addr: int) -> int {
     (cmd_stk_push)
     let a: int = (ea reg addr)
-    set G_ACC (% (reg_get (% a 31)) (pow2 ADDR_BITS))
+    set G_ACC (% (S.reg_get (% a 31)) (pow2 ADDR_BITS))
     (rau_set RAU_LOG)
     return 0
 }
 shadow cmd_schim {
     (reset_state)
-    (reg_set 5 99)
+    (S.reg_set 5 99)
     (cmd_schim 0 5)
     assert (== G_ACC 99)
 }
 fn cmd_uii(dst: int, src: int) -> int {
-    (reg_set dst (reg_get src))
-    (reg_set 0 0)
+    (S.reg_set dst (S.reg_get src))
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_uii {
     (reset_state)
-    (reg_set 5 61)
+    (S.reg_set 5 61)
     (cmd_uii 6 5)
-    assert (== (reg_get 6) 61)
+    assert (== (S.reg_get 6) 61)
 }
 fn cmd_sli(dst: int, src: int) -> int {
-    (reg_set dst (% (+ (reg_get dst) (reg_get src)) (pow2 ADDR_BITS)))
-    (reg_set 0 0)
+    (S.reg_set dst (% (+ (S.reg_get dst) (S.reg_get src)) (pow2 ADDR_BITS)))
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_sli {
     (reset_state)
-    (reg_set 5 7)
-    (reg_set 6 3)
+    (S.reg_set 5 7)
+    (S.reg_set 6 3)
     (cmd_sli 6 5)
-    assert (== (reg_get 6) 10)
+    assert (== (S.reg_get 6) 10)
 }
 fn cmd_rau_a(addr: int) -> int {
     set G_RAU (% addr 64)
@@ -1184,14 +1138,14 @@ shadow cmd_rau_a {
 }
 fn cmd_moda(a: int) -> int {
     set G_MOD_VALUE a
-    (reg_set MOD_REG a)
+    (S.reg_set MOD_REG a)
     set G_RUU (+ G_RUU RUU_MOD_RK)
     return 0
 }
 shadow cmd_moda {
     (reset_state)
     (cmd_moda 17)
-    assert (== (reg_get MOD_REG) 17)
+    assert (== (S.reg_get MOD_REG) 17)
 }
 fn cmd_mod(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
@@ -1202,7 +1156,7 @@ shadow cmd_mod {
     (reset_state)
     (wr 30 321)
     (cmd_mod 0 30)
-    assert (== (reg_get MOD_REG) 321)
+    assert (== (S.reg_get MOD_REG) 321)
 }
 # Exact branch predicates, simh besm6_cpu.c:1625-1663.
 fn take_po() -> int {
@@ -1211,10 +1165,10 @@ fn take_po() -> int {
         if (!= G_ACC 0) { return 1 }
     } else {
         if (== mode RAU_ADD) {
-            if (== (bit48 G_ACC 40) 0) { return 1 }
+            if (== (S.bit48 G_ACC 40) 0) { return 1 }
         } else {
             if (== mode RAU_MULT) {
-                if (== (bit48 G_ACC 47) 0) { return 1 }
+                if (== (S.bit48 G_ACC 47) 0) { return 1 }
             }
         }
     }
@@ -1233,10 +1187,10 @@ fn take_pe() -> int {
         if (== G_ACC 0) { return 1 }
     } else {
         if (== mode RAU_ADD) {
-            if (== (bit48 G_ACC 40) 1) { return 1 }
+            if (== (S.bit48 G_ACC 40) 1) { return 1 }
         } else {
             if (== mode RAU_MULT) {
-                if (== (bit48 G_ACC 47) 1) { return 1 }
+                if (== (S.bit48 G_ACC 47) 1) { return 1 }
             }
         }
     }
@@ -1826,14 +1780,14 @@ shadow addr_to_pc {
 }
 
 fn cmd_link(reg: int, pc: int) -> int {
-    (reg_set reg pc)
-    (reg_set 0 0)
+    (S.reg_set reg pc)
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_link {
     (reset_state)
     (cmd_link 16 77)
-    assert (== (reg_get 16) 77)
+    assert (== (S.reg_get 16) 77)
 }
 fn cmd_stop() -> int {
     set G_HALTED 1
@@ -1846,13 +1800,13 @@ shadow cmd_stop {
 }
 fn cmd_iret(reg: int) -> int {
     let a: int = (% (+ reg 3) 4)
-    set G_PC (addr_to_pc (reg_get a))
+    (S.pc_set (addr_to_pc (S.reg_get a)))
     return 0
 }
 shadow cmd_iret {
     (reset_state)
     (cmd_iret 0)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn cmd_uvv(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
@@ -1867,15 +1821,15 @@ shadow cmd_uvv {
     assert (== G_EXT_IO 24)
 }
 fn vozvrat(reg: int) -> int {
-    set G_PC (reg_get reg)
-    (reg_set 0 0)
+    (S.pc_set (S.reg_get reg))
+    (S.reg_set 0 0)
     return 0
 }
 shadow vozvrat {
     (reset_state)
-    (reg_set 3 55)
+    (S.reg_set 3 55)
     (vozvrat 3)
-    assert (== G_PC 55)
+    assert (== (S.pc_get) 55)
 }
 
 # External transfers. The target address is owner-qualified from
@@ -1884,4344 +1838,4344 @@ shadow vozvrat {
 # COMMENT-SOURCE komar.be:1084: ВНЕШ АВОСТ.
 fn ext_RA_AVOST() -> int {
     (array_set G_EXT_CALL 0 S_RA_AVOST)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_RA_AVOST {
     (reset_state)
     (ext_RA_AVOST)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 # COMMENT-SOURCE komar.be:1083: ВНЕШ ВХАР.
 fn ext_ARFA_VHAR() -> int {
     (array_set G_EXT_CALL 0 S_ARFA_VHAR)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_ARFA_VHAR {
     (reset_state)
     (ext_ARFA_VHAR)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 # COMMENT-SOURCE komar.be:882: ВНЕШ Х.
 fn ext_RA_H() -> int {
     (array_set G_EXT_CALL 0 S_RA_H)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_RA_H {
     (reset_state)
     (ext_RA_H)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 
 fn f_start() -> int {
     let mut fst: int = 0
     let fmax: int = 2
-    while (and (== G_PC L_9) (< fst fmax)) {
+    while (and (== (S.pc_get) L_9) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:24
         (cmd_rau_a (ea 0 7))
-        set G_PC L_10
+        (S.pc_set L_10)
     }
-    while (and (== G_PC L_10) (< fst fmax)) {
+    while (and (== (S.pc_get) L_10) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:25
 # SYMBOL-RESOLVED KOMAR.G00052@00052 FROM-LST 25
-        set G_PC L_82
+        (S.pc_set L_82)
     }
     return 0
 }
 shadow f_start {
     (reset_core)
-    set G_PC L_9
+    (S.pc_set L_9)
     (f_start)
     let mut ok_komar: int = 0
-    if (== G_PC L_82) { set ok_komar 1 }
+    if (== (S.pc_get) L_82) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_VMARS() -> int {
     let mut fst: int = 0
     let fmax: int = 2
-    while (and (== G_PC L_11) (< fst fmax)) {
+    while (and (== (S.pc_get) L_11) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:26
         (cmd_rau_a (ea 0 7))
-        set G_PC L_12
+        (S.pc_set L_12)
     }
-    while (and (== G_PC L_12) (< fst fmax)) {
+    while (and (== (S.pc_get) L_12) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:27
 # SYMBOL-RESOLVED KOMAR.G00154@00154 FROM-LST 27
-        set G_PC L_213
+        (S.pc_set L_213)
     }
     return 0
 }
 shadow f_VMARS {
     (reset_core)
-    set G_PC L_11
+    (S.pc_set L_11)
     (f_VMARS)
     let mut ok_komar: int = 0
-    if (== G_PC L_213) { set ok_komar 1 }
+    if (== (S.pc_get) L_213) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00005() -> int {
     let mut fst: int = 0
     let fmax: int = 8
-    while (and (== G_PC L_13) (< fst fmax)) {
+    while (and (== (S.pc_get) L_13) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:28
         (cmd_ui 0 15)
-        set G_PC L_14
+        (S.pc_set L_14)
     }
-    while (and (== G_PC L_14) (< fst fmax)) {
+    while (and (== (S.pc_get) L_14) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:29
         (cmd_schi 0 16)
-        set G_PC L_15
+        (S.pc_set L_15)
     }
-    while (and (== G_PC L_15) (< fst fmax)) {
+    while (and (== (S.pc_get) L_15) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:30
         (cmd_sd 0 22)
-        set G_PC L_16
+        (S.pc_set L_16)
     }
-    while (and (== G_PC L_16) (< fst fmax)) {
+    while (and (== (S.pc_get) L_16) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:31
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 31
         (cmd_ntzh 15 511)
-        set G_PC L_17
+        (S.pc_set L_17)
     }
-    while (and (== G_PC L_17) (< fst fmax)) {
+    while (and (== (S.pc_get) L_17) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:32
 # SYMBOL-RESOLVED KOMAR.Е48П43@00406 FROM-LST 32
         (cmd_i 0 262)
-        set G_PC L_18
+        (S.pc_set L_18)
     }
-    while (and (== G_PC L_18) (< fst fmax)) {
+    while (and (== (S.pc_get) L_18) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:33
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 33
         (cmd_ntzh 15 511)
-        set G_PC L_19
+        (S.pc_set L_19)
     }
-    while (and (== G_PC L_19) (< fst fmax)) {
+    while (and (== (S.pc_get) L_19) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:34
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 34
         (cmd_zp 15 511)
-        set G_PC L_20
+        (S.pc_set L_20)
     }
-    while (and (== G_PC L_20) (< fst fmax)) {
+    while (and (== (S.pc_get) L_20) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:35
-        set G_PC (addr_to_pc (reg_get 17))
+        (S.pc_set (addr_to_pc (S.reg_get 17)))
     }
     return 0
 }
 shadow f_G00005 {
     (reset_core)
-    set G_PC L_13
+    (S.pc_set L_13)
     (f_G00005)
     let mut ok_komar: int = 0
-    if (== G_PC -1) { set ok_komar 1 }
-    if (== G_PC (addr_to_pc (reg_get 17))) { set ok_komar 1 }
+    if (== (S.pc_get) PC_END) { set ok_komar 1 }
+    if (== (S.pc_get) (addr_to_pc (S.reg_get 17))) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00011() -> int {
     let mut fst: int = 0
     let fmax: int = 2
-    while (and (== G_PC L_21) (< fst fmax)) {
+    while (and (== (S.pc_get) L_21) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:36
 # SYMBOL-RESOLVED KOMAR.D01024@01024 FROM-LST 36
         (cmd_uia 15 532)
-        set G_PC L_22
+        (S.pc_set L_22)
     }
-    while (and (== G_PC L_22) (< fst fmax)) {
+    while (and (== (S.pc_get) L_22) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:37
 # SYMBOL-RESOLVED KOMAR.G00044@00044 FROM-LST 37
         (cmd_link 17 L_23)
         (f_G00044)
-        set G_PC L_23
+        (S.pc_set L_23)
     }
     return 0
 }
 shadow f_G00011 {
     (reset_core)
-    set G_PC L_21
+    (S.pc_set L_21)
     (f_G00011)
     let mut ok_komar: int = 0
-    if (== G_PC L_23) { set ok_komar 1 }
+    if (== (S.pc_get) L_23) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00012() -> int {
     let mut fst: int = 0
     let fmax: int = 5
-    while (and (== G_PC L_23) (< fst fmax)) {
+    while (and (== (S.pc_get) L_23) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:38
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 38
         (cmd_mod 16 511)
-        set G_PC L_24
+        (S.pc_set L_24)
     }
-    while (and (== G_PC L_24) (< fst fmax)) {
+    while (and (== (S.pc_get) L_24) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:39
         (cmd_uia 7 0)
-        set G_PC L_25
+        (S.pc_set L_25)
     }
-    while (and (== G_PC L_25) (< fst fmax)) {
+    while (and (== (S.pc_get) L_25) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:40
 # SYMBOL-RESOLVED KOMAR.М16@00016 FROM-LST 40
         (cmd_uii 14 7)
-        set G_PC L_26
+        (S.pc_set L_26)
     }
-    while (and (== G_PC L_26) (< fst fmax)) {
+    while (and (== (S.pc_get) L_26) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:41
 # SYMBOL-RESOLVED KOMAR.D00773@00773 FROM-LST 41
         (cmd_uia 15 507)
-        set G_PC L_27
+        (S.pc_set L_27)
     }
-    while (and (== G_PC L_27) (< fst fmax)) {
+    while (and (== (S.pc_get) L_27) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:43
 # SYMBOL-RESOLVED KOMAR.G00036@00036 FROM-LST 43
         (cmd_link 17 L_28)
         (f_G00036)
-        set G_PC L_28
+        (S.pc_set L_28)
     }
     return 0
 }
 shadow f_G00012 {
     (reset_core)
-    set G_PC L_23
+    (S.pc_set L_23)
     (f_G00012)
     let mut ok_komar: int = 0
-    if (== G_PC L_28) { set ok_komar 1 }
+    if (== (S.pc_get) L_28) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00015() -> int {
     let mut fst: int = 0
     let fmax: int = 3
-    while (and (== G_PC L_28) (< fst fmax)) {
+    while (and (== (S.pc_get) L_28) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:44
 # SYMBOL-RESOLVED KOMAR.М15@00015 FROM-LST 44
         (cmd_uii 13 11)
-        set G_PC L_29
+        (S.pc_set L_29)
     }
-    while (and (== G_PC L_29) (< fst fmax)) {
+    while (and (== (S.pc_get) L_29) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:45
 # SYMBOL-RESOLVED KOMAR.D01034@01034 FROM-LST 45
         (cmd_sch 0 540)
-        set G_PC L_30
+        (S.pc_set L_30)
     }
-    while (and (== G_PC L_30) (< fst fmax)) {
+    while (and (== (S.pc_get) L_30) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:46
-        set G_PC (addr_to_pc (reg_get 14))
+        (S.pc_set (addr_to_pc (S.reg_get 14)))
     }
     return 0
 }
 shadow f_G00015 {
     (reset_core)
-    set G_PC L_28
+    (S.pc_set L_28)
     (f_G00015)
     let mut ok_komar: int = 0
-    if (== G_PC -1) { set ok_komar 1 }
-    if (== G_PC (addr_to_pc (reg_get 14))) { set ok_komar 1 }
+    if (== (S.pc_get) PC_END) { set ok_komar 1 }
+    if (== (S.pc_get) (addr_to_pc (S.reg_get 14))) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00017() -> int {
     let mut fst: int = 0
     let fmax: int = 20
-    while (and (== G_PC L_31) (< fst fmax)) {
+    while (and (== (S.pc_get) L_31) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:48
 # SYMBOL-RESOLVED KOMAR.D01024@01024 FROM-LST 48
         (cmd_sch 0 532)
-        set G_PC L_32
+        (S.pc_set L_32)
     }
-    while (and (== G_PC L_32) (< fst fmax)) {
+    while (and (== (S.pc_get) L_32) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:49
 # SYMBOL-RESOLVED KOMAR.Е48@00315 FROM-LST 49
         (cmd_ntzh 15 204)
-        set G_PC L_33
+        (S.pc_set L_33)
     }
-    while (and (== G_PC L_33) (< fst fmax)) {
+    while (and (== (S.pc_get) L_33) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:50
 # SYMBOL-RESOLVED KOMAR.D01024@01024 FROM-LST 50
         (cmd_zp 0 532)
-        set G_PC L_34
+        (S.pc_set L_34)
     }
-    while (and (== G_PC L_34) (< fst fmax)) {
+    while (and (== (S.pc_get) L_34) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:51
         (cmd_schi 0 17)
-        set G_PC L_35
+        (S.pc_set L_35)
     }
-    while (and (== G_PC L_35) (< fst fmax)) {
+    while (and (== (S.pc_get) L_35) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:52
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 52
         (cmd_zp 15 511)
-        set G_PC L_36
+        (S.pc_set L_36)
     }
-    while (and (== G_PC L_36) (< fst fmax)) {
+    while (and (== (S.pc_get) L_36) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:53
 # SYMBOL-RESOLVED KOMAR.Е48@00315 FROM-LST 53
         (cmd_sch 17 204)
-        set G_PC L_37
+        (S.pc_set L_37)
     }
-    while (and (== G_PC L_37) (< fst fmax)) {
+    while (and (== (S.pc_get) L_37) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:54
 # SYMBOL-RESOLVED KOMAR.D01032@01032 FROM-LST 54
         (cmd_zp 0 538)
-        set G_PC L_38
+        (S.pc_set L_38)
     }
-    while (and (== G_PC L_38) (< fst fmax)) {
+    while (and (== (S.pc_get) L_38) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:55
 # SYMBOL-RESOLVED KOMAR.D00763@00763 FROM-LST 55
         (cmd_i 0 499)
-        set G_PC L_39
+        (S.pc_set L_39)
     }
-    while (and (== G_PC L_39) (< fst fmax)) {
+    while (and (== (S.pc_get) L_39) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:56
         (cmd_uia 17 0)
-        set G_PC L_40
+        (S.pc_set L_40)
     }
-    while (and (== G_PC L_40) (< fst fmax)) {
+    while (and (== (S.pc_get) L_40) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:57
 # SYMBOL-RESOLVED KOMAR.G00032@00032 FROM-LST 57
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_53
+            (S.pc_set L_53)
         } else {
-            set G_PC L_41
+            (S.pc_set L_41)
         }
     }
-    while (and (== G_PC L_41) (< fst fmax)) {
+    while (and (== (S.pc_get) L_41) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:58
 # SYMBOL-RESOLVED KOMAR.D01032@01032 FROM-LST 58
         (cmd_sch 0 538)
-        set G_PC L_42
+        (S.pc_set L_42)
     }
-    while (and (== G_PC L_42) (< fst fmax)) {
+    while (and (== (S.pc_get) L_42) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:59
 # SYMBOL-RESOLVED KOMAR.D00766@00766 FROM-LST 59
         (cmd_i 0 502)
-        set G_PC L_43
+        (S.pc_set L_43)
     }
-    while (and (== G_PC L_43) (< fst fmax)) {
+    while (and (== (S.pc_get) L_43) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:60
         (cmd_uia 17 7)
-        set G_PC L_44
+        (S.pc_set L_44)
     }
-    while (and (== G_PC L_44) (< fst fmax)) {
+    while (and (== (S.pc_get) L_44) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:61
 # SYMBOL-RESOLVED KOMAR.G00032@00032 FROM-LST 61
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_53
+            (S.pc_set L_53)
         } else {
-            set G_PC L_45
+            (S.pc_set L_45)
         }
     }
-    while (and (== G_PC L_45) (< fst fmax)) {
+    while (and (== (S.pc_get) L_45) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:62
 # SYMBOL-RESOLVED KOMAR.D01032@01032 FROM-LST 62
         (cmd_sch 0 538)
-        set G_PC L_46
+        (S.pc_set L_46)
     }
-    while (and (== G_PC L_46) (< fst fmax)) {
+    while (and (== (S.pc_get) L_46) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:63
 # SYMBOL-RESOLVED KOMAR.D00765@00765 FROM-LST 63
         (cmd_i 0 501)
-        set G_PC L_47
+        (S.pc_set L_47)
     }
-    while (and (== G_PC L_47) (< fst fmax)) {
+    while (and (== (S.pc_get) L_47) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:64
         (cmd_uia 17 8)
-        set G_PC L_48
+        (S.pc_set L_48)
     }
-    while (and (== G_PC L_48) (< fst fmax)) {
+    while (and (== (S.pc_get) L_48) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:65
 # SYMBOL-RESOLVED KOMAR.G00032@00032 FROM-LST 65
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_53
+            (S.pc_set L_53)
         } else {
-            set G_PC L_49
+            (S.pc_set L_49)
         }
     }
-    while (and (== G_PC L_49) (< fst fmax)) {
+    while (and (== (S.pc_get) L_49) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:66
 # SYMBOL-RESOLVED РА.Х@75752 FROM-LST 66
         (cmd_zp 0 31722)
-        set G_PC L_50
+        (S.pc_set L_50)
     }
-    while (and (== G_PC L_50) (< fst fmax)) {
+    while (and (== (S.pc_get) L_50) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:67
         (cmd_schi 0 16)
-        set G_PC L_53
+        (S.pc_set L_53)
     }
     return 0
 }
 shadow f_G00017 {
     (reset_core)
-    set G_PC L_31
+    (S.pc_set L_31)
     (f_G00017)
     let mut ok_komar: int = 0
-    if (== G_PC L_53) { set ok_komar 1 }
+    if (== (S.pc_get) L_53) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00032() -> int {
     let mut fst: int = 0
     let fmax: int = 8
-    while (and (== G_PC L_53) (< fst fmax)) {
+    while (and (== (S.pc_get) L_53) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:70
         (cmd_schi 0 17)
-        set G_PC L_54
+        (S.pc_set L_54)
     }
-    while (and (== G_PC L_54) (< fst fmax)) {
+    while (and (== (S.pc_get) L_54) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:71
         (cmd_sd 0 22)
-        set G_PC L_55
+        (S.pc_set L_55)
     }
-    while (and (== G_PC L_55) (< fst fmax)) {
+    while (and (== (S.pc_get) L_55) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:72
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 72
         (cmd_or 15 511)
-        set G_PC L_56
+        (S.pc_set L_56)
     }
-    while (and (== G_PC L_56) (< fst fmax)) {
+    while (and (== (S.pc_get) L_56) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:73
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 73
         (cmd_zp 15 511)
-        set G_PC L_57
+        (S.pc_set L_57)
     }
-    while (and (== G_PC L_57) (< fst fmax)) {
+    while (and (== (S.pc_get) L_57) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:74
 # SYMBOL-RESOLVED KOMAR.Е48@00315 FROM-LST 74
         (cmd_sch 15 204)
-        set G_PC L_58
+        (S.pc_set L_58)
     }
-    while (and (== G_PC L_58) (< fst fmax)) {
+    while (and (== (S.pc_get) L_58) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:75
 # SYMBOL-RESOLVED KOMAR.D01025@01025 FROM-LST 75
         (cmd_or 0 533)
-        set G_PC L_59
+        (S.pc_set L_59)
     }
-    while (and (== G_PC L_59) (< fst fmax)) {
+    while (and (== (S.pc_get) L_59) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:76
 # SYMBOL-RESOLVED KOMAR.D01025@01025 FROM-LST 76
         (cmd_zp 0 533)
-        set G_PC L_60
+        (S.pc_set L_60)
     }
-    while (and (== G_PC L_60) (< fst fmax)) {
+    while (and (== (S.pc_get) L_60) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:77
-        set G_PC (addr_to_pc (reg_get 16))
+        (S.pc_set (addr_to_pc (S.reg_get 16)))
     }
     return 0
 }
 shadow f_G00032 {
     (reset_core)
-    set G_PC L_53
+    (S.pc_set L_53)
     (f_G00032)
     let mut ok_komar: int = 0
-    if (== G_PC -1) { set ok_komar 1 }
-    if (== G_PC (addr_to_pc (reg_get 16))) { set ok_komar 1 }
+    if (== (S.pc_get) PC_END) { set ok_komar 1 }
+    if (== (S.pc_get) (addr_to_pc (S.reg_get 16))) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00036() -> int {
     let mut fst: int = 0
     let fmax: int = 3
-    while (and (== G_PC L_61) (< fst fmax)) {
+    while (and (== (S.pc_get) L_61) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:78
 # SYMBOL-RESOLVED KOMAR.Е48@00315 FROM-LST 78
         (cmd_sch 16 204)
-        set G_PC L_62
+        (S.pc_set L_62)
     }
-    while (and (== G_PC L_62) (< fst fmax)) {
+    while (and (== (S.pc_get) L_62) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:81
         (cmd_i 15 0)
-        set G_PC L_63
+        (S.pc_set L_63)
     }
-    while (and (== G_PC L_63) (< fst fmax)) {
+    while (and (== (S.pc_get) L_63) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:82
 # SYMBOL-RESOLVED KOMAR.G00042@00042 FROM-LST 82
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_68
+            (S.pc_set L_68)
         } else {
-            set G_PC L_64
+            (S.pc_set L_64)
         }
     }
     return 0
 }
 shadow f_G00036 {
     (reset_core)
-    set G_PC L_61
+    (S.pc_set L_61)
     (f_G00036)
     let mut ok_komar: int = 0
-    if (== G_PC L_64) { set ok_komar 1 }
-    if (== G_PC L_68) { set ok_komar 1 }
-    if (== G_PC (addr_to_pc (reg_get 15))) { set ok_komar 1 }
+    if (== (S.pc_get) L_64) { set ok_komar 1 }
+    if (== (S.pc_get) L_68) { set ok_komar 1 }
+    if (== (S.pc_get) (addr_to_pc (S.reg_get 15))) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00040() -> int {
     let mut fst: int = 0
     let fmax: int = 2
-    while (and (== G_PC L_64) (< fst fmax)) {
+    while (and (== (S.pc_get) L_64) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:84
 # SYMBOL-RESOLVED РА.Х@75752 FROM-LST 84
         (cmd_zp 0 31722)
-        set G_PC L_65
+        (S.pc_set L_65)
     }
-    while (and (== G_PC L_65) (< fst fmax)) {
+    while (and (== (S.pc_get) L_65) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:85
         (cmd_schi 0 16)
-        set G_PC L_68
+        (S.pc_set L_68)
     }
     return 0
 }
 shadow f_G00040 {
     (reset_core)
-    set G_PC L_64
+    (S.pc_set L_64)
     (f_G00040)
     let mut ok_komar: int = 0
-    if (== G_PC L_68) { set ok_komar 1 }
+    if (== (S.pc_get) L_68) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00042() -> int {
     let mut fst: int = 0
     let fmax: int = 3
-    while (and (== G_PC L_68) (< fst fmax)) {
+    while (and (== (S.pc_get) L_68) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:88
         (cmd_ntzh 15 0)
-        set G_PC L_69
+        (S.pc_set L_69)
     }
-    while (and (== G_PC L_69) (< fst fmax)) {
+    while (and (== (S.pc_get) L_69) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:89
         (cmd_zp 15 0)
-        set G_PC L_70
+        (S.pc_set L_70)
     }
-    while (and (== G_PC L_70) (< fst fmax)) {
+    while (and (== (S.pc_get) L_70) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:90
-        set G_PC (addr_to_pc (reg_get 17))
+        (S.pc_set (addr_to_pc (S.reg_get 17)))
     }
     return 0
 }
 shadow f_G00042 {
     (reset_core)
-    set G_PC L_68
+    (S.pc_set L_68)
     (f_G00042)
     let mut ok_komar: int = 0
-    if (== G_PC -1) { set ok_komar 1 }
-    if (== G_PC (addr_to_pc (reg_get 15))) { set ok_komar 1 }
-    if (== G_PC (addr_to_pc (reg_get 17))) { set ok_komar 1 }
+    if (== (S.pc_get) PC_END) { set ok_komar 1 }
+    if (== (S.pc_get) (addr_to_pc (S.reg_get 15))) { set ok_komar 1 }
+    if (== (S.pc_get) (addr_to_pc (S.reg_get 17))) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00044() -> int {
     let mut fst: int = 0
     let fmax: int = 3
-    while (and (== G_PC L_71) (< fst fmax)) {
+    while (and (== (S.pc_get) L_71) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:92
 # SYMBOL-RESOLVED KOMAR.Е48@00315 FROM-LST 92
         (cmd_sch 16 204)
-        set G_PC L_72
+        (S.pc_set L_72)
     }
-    while (and (== G_PC L_72) (< fst fmax)) {
+    while (and (== (S.pc_get) L_72) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:93
         (cmd_i 15 0)
-        set G_PC L_73
+        (S.pc_set L_73)
     }
-    while (and (== G_PC L_73) (< fst fmax)) {
+    while (and (== (S.pc_get) L_73) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:94
 # SYMBOL-RESOLVED KOMAR.G00050@00050 FROM-LST 94
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_78
+            (S.pc_set L_78)
         } else {
-            set G_PC L_74
+            (S.pc_set L_74)
         }
     }
     return 0
 }
 shadow f_G00044 {
     (reset_core)
-    set G_PC L_71
+    (S.pc_set L_71)
     (f_G00044)
     let mut ok_komar: int = 0
-    if (== G_PC L_74) { set ok_komar 1 }
-    if (== G_PC L_78) { set ok_komar 1 }
-    if (== G_PC (addr_to_pc (reg_get 15))) { set ok_komar 1 }
+    if (== (S.pc_get) L_74) { set ok_komar 1 }
+    if (== (S.pc_get) L_78) { set ok_komar 1 }
+    if (== (S.pc_get) (addr_to_pc (S.reg_get 15))) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00046() -> int {
     let mut fst: int = 0
     let fmax: int = 2
-    while (and (== G_PC L_74) (< fst fmax)) {
+    while (and (== (S.pc_get) L_74) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:96
 # SYMBOL-RESOLVED РА.Х@75752 FROM-LST 96
         (cmd_zp 0 31722)
-        set G_PC L_75
+        (S.pc_set L_75)
     }
-    while (and (== G_PC L_75) (< fst fmax)) {
+    while (and (== (S.pc_get) L_75) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:97
         (cmd_schi 0 16)
-        set G_PC L_78
+        (S.pc_set L_78)
     }
     return 0
 }
 shadow f_G00046 {
     (reset_core)
-    set G_PC L_74
+    (S.pc_set L_74)
     (f_G00046)
     let mut ok_komar: int = 0
-    if (== G_PC L_78) { set ok_komar 1 }
+    if (== (S.pc_get) L_78) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00050() -> int {
     let mut fst: int = 0
     let fmax: int = 4
-    while (and (== G_PC L_78) (< fst fmax)) {
+    while (and (== (S.pc_get) L_78) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:100
 # SYMBOL-RESOLVED KOMAR.Е48@00315 FROM-LST 100
         (cmd_sch 16 204)
-        set G_PC L_79
+        (S.pc_set L_79)
     }
-    while (and (== G_PC L_79) (< fst fmax)) {
+    while (and (== (S.pc_get) L_79) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:101
         (cmd_or 15 0)
-        set G_PC L_80
+        (S.pc_set L_80)
     }
-    while (and (== G_PC L_80) (< fst fmax)) {
+    while (and (== (S.pc_get) L_80) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:102
         (cmd_zp 15 0)
-        set G_PC L_81
+        (S.pc_set L_81)
     }
-    while (and (== G_PC L_81) (< fst fmax)) {
+    while (and (== (S.pc_get) L_81) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:103
-        set G_PC (addr_to_pc (reg_get 17))
+        (S.pc_set (addr_to_pc (S.reg_get 17)))
     }
     return 0
 }
 shadow f_G00050 {
     (reset_core)
-    set G_PC L_78
+    (S.pc_set L_78)
     (f_G00050)
     let mut ok_komar: int = 0
-    if (== G_PC -1) { set ok_komar 1 }
-    if (== G_PC (addr_to_pc (reg_get 15))) { set ok_komar 1 }
-    if (== G_PC (addr_to_pc (reg_get 17))) { set ok_komar 1 }
+    if (== (S.pc_get) PC_END) { set ok_komar 1 }
+    if (== (S.pc_get) (addr_to_pc (S.reg_get 15))) { set ok_komar 1 }
+    if (== (S.pc_get) (addr_to_pc (S.reg_get 17))) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00052() -> int {
     let mut fst: int = 0
     let fmax: int = 5
-    while (and (== G_PC L_82) (< fst fmax)) {
+    while (and (== (S.pc_get) L_82) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:104
 # SYMBOL-RESOLVED KOMAR.D00700@00700 FROM-LST 104
         (cmd_sch 0 448)
-        set G_PC L_84
+        (S.pc_set L_84)
     }
-    while (and (== G_PC L_84) (< fst fmax)) {
+    while (and (== (S.pc_get) L_84) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:106
 # SYMBOL-RESOLVED KOMAR.D00677@00677 FROM-LST 106
         (cmd_sch 0 447)
-        set G_PC L_87
+        (S.pc_set L_87)
     }
-    while (and (== G_PC L_87) (< fst fmax)) {
+    while (and (== (S.pc_get) L_87) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:110
 # SYMBOL-RESOLVED KOMAR.ГУС@01041 FROM-LST 110
         (cmd_zp 0 545)
-        set G_PC L_88
+        (S.pc_set L_88)
     }
-    while (and (== G_PC L_88) (< fst fmax)) {
+    while (and (== (S.pc_get) L_88) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:111
 # SYMBOL-RESOLVED KOMAR.Е16Е1@00455 FROM-LST 111
         (cmd_sch 0 301)
-        set G_PC L_93
+        (S.pc_set L_93)
     }
-    while (and (== G_PC L_93) (< fst fmax)) {
+    while (and (== (S.pc_get) L_93) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:119
 # SYMBOL-RESOLVED KOMAR.G00060@00060 FROM-LST 119
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC -1
+            (S.pc_set -1)
         } else {
-            set G_PC L_94
+            (S.pc_set L_94)
         }
     }
     return 0
 }
 shadow f_G00052 {
     (reset_core)
-    set G_PC L_82
+    (S.pc_set L_82)
     (f_G00052)
     let mut ok_komar: int = 0
-    if (== G_PC -1) { set ok_komar 1 }
-    if (== G_PC L_94) { set ok_komar 1 }
+    if (== (S.pc_get) PC_END) { set ok_komar 1 }
+    if (== (S.pc_get) L_94) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00062() -> int {
     let mut fst: int = 0
     let fmax: int = 6
-    while (and (== G_PC L_94) (< fst fmax)) {
+    while (and (== (S.pc_get) L_94) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:121
 # SYMBOL-RESOLVED РА.Х@75752 FROM-LST 121
         (cmd_zp 0 31722)
-        set G_PC L_95
+        (S.pc_set L_95)
     }
-    while (and (== G_PC L_95) (< fst fmax)) {
+    while (and (== (S.pc_get) L_95) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:122
         (cmd_schi 0 16)
-        set G_PC L_98
+        (S.pc_set L_98)
     }
-    while (and (== G_PC L_98) (< fst fmax)) {
+    while (and (== (S.pc_get) L_98) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:125
 # SYMBOL-RESOLVED KOMAR.D00700@00700 FROM-LST 125
         (cmd_pack 0 448)
-        set G_PC L_99
+        (S.pc_set L_99)
     }
-    while (and (== G_PC L_99) (< fst fmax)) {
+    while (and (== (S.pc_get) L_99) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:126
 # SYMBOL-RESOLVED KOMAR.D01037@01037 FROM-LST 126
         (cmd_zp 0 543)
-        set G_PC L_100
+        (S.pc_set L_100)
     }
-    while (and (== G_PC L_100) (< fst fmax)) {
+    while (and (== (S.pc_get) L_100) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:127
 # SYMBOL-RESOLVED KOMAR.Е1@00374 FROM-LST 127
         (cmd_sch 0 252)
-        set G_PC L_101
+        (S.pc_set L_101)
     }
-    while (and (== G_PC L_101) (< fst fmax)) {
+    while (and (== (S.pc_get) L_101) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:128
 # SYMBOL-RESOLVED KOMAR.ФЛАГПЛ@01042 FROM-LST 128
         (cmd_zp 0 546)
-        set G_PC L_102
+        (S.pc_set L_102)
     }
     return 0
 }
 shadow f_G00062 {
     (reset_core)
-    set G_PC L_94
+    (S.pc_set L_94)
     (f_G00062)
     let mut ok_komar: int = 0
-    if (== G_PC L_102) { set ok_komar 1 }
+    if (== (S.pc_get) L_102) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00066() -> int {
     let mut fst: int = 0
     let fmax: int = 8
-    while (and (== G_PC L_102) (< fst fmax)) {
+    while (and (== (S.pc_get) L_102) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:129
 # SYMBOL-RESOLVED KOMAR.D01037@01037 FROM-LST 129
         (cmd_sch 0 543)
-        set G_PC L_103
+        (S.pc_set L_103)
     }
-    while (and (== G_PC L_103) (< fst fmax)) {
+    while (and (== (S.pc_get) L_103) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:130
 # SYMBOL-RESOLVED KOMAR.G00072@00072 FROM-LST 130
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_110
+            (S.pc_set L_110)
         } else {
-            set G_PC L_104
+            (S.pc_set L_104)
         }
     }
-    while (and (== G_PC L_104) (< fst fmax)) {
+    while (and (== (S.pc_get) L_104) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:131
         (cmd_ned 0 0)
-        set G_PC L_105
+        (S.pc_set L_105)
     }
-    while (and (== G_PC L_105) (< fst fmax)) {
+    while (and (== (S.pc_get) L_105) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:132
         (cmd_ui 0 16)
-        set G_PC L_106
+        (S.pc_set L_106)
     }
-    while (and (== G_PC L_106) (< fst fmax)) {
+    while (and (== (S.pc_get) L_106) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:133
 # SYMBOL-RESOLVED KOMAR.D01037@01037 FROM-LST 133
         (cmd_sch 0 543)
-        set G_PC L_107
+        (S.pc_set L_107)
     }
-    while (and (== G_PC L_107) (< fst fmax)) {
+    while (and (== (S.pc_get) L_107) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:134
 # SYMBOL-RESOLVED KOMAR.Е48@00315 FROM-LST 134
         (cmd_ntzh 16 204)
-        set G_PC L_108
+        (S.pc_set L_108)
     }
-    while (and (== G_PC L_108) (< fst fmax)) {
+    while (and (== (S.pc_get) L_108) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:135
 # SYMBOL-RESOLVED KOMAR.D01037@01037 FROM-LST 135
         (cmd_zp 0 543)
-        set G_PC L_109
+        (S.pc_set L_109)
     }
-    while (and (== G_PC L_109) (< fst fmax)) {
+    while (and (== (S.pc_get) L_109) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:136
 # SYMBOL-RESOLVED KOMAR.G00075@00075 FROM-LST 136
 # BOUNDARY-FROM-LST 136: external transfer ASSUMED
-        set G_PC -1
+        (S.pc_set -1)
     }
     return 0
 }
 shadow f_G00066 {
     (reset_core)
-    set G_PC L_102
+    (S.pc_set L_102)
     (f_G00066)
     let mut ok_komar: int = 0
-    if (== G_PC -1) { set ok_komar 1 }
-    if (== G_PC L_110) { set ok_komar 1 }
+    if (== (S.pc_get) PC_END) { set ok_komar 1 }
+    if (== (S.pc_get) L_110) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00072() -> int {
     let mut fst: int = 0
     let fmax: int = 8
-    while (and (== G_PC L_110) (< fst fmax)) {
+    while (and (== (S.pc_get) L_110) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:137
 # SYMBOL-RESOLVED KOMAR.D01040@01040 FROM-LST 137
         (cmd_sch 0 544)
-        set G_PC L_111
+        (S.pc_set L_111)
     }
-    while (and (== G_PC L_111) (< fst fmax)) {
+    while (and (== (S.pc_get) L_111) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:138
 # SYMBOL-RESOLVED KOMAR.G00246@00246 FROM-LST 138
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_324
+            (S.pc_set L_324)
         } else {
-            set G_PC L_112
+            (S.pc_set L_112)
         }
     }
-    while (and (== G_PC L_112) (< fst fmax)) {
+    while (and (== (S.pc_get) L_112) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:139
         (cmd_sch 0 0)
-        set G_PC L_114
+        (S.pc_set L_114)
     }
-    while (and (== G_PC L_114) (< fst fmax)) {
+    while (and (== (S.pc_get) L_114) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:141
 # SYMBOL-RESOLVED РА.Х@75752 FROM-LST 141
         (cmd_zp 0 31722)
-        set G_PC L_115
+        (S.pc_set L_115)
     }
-    while (and (== G_PC L_115) (< fst fmax)) {
+    while (and (== (S.pc_get) L_115) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:142
         (cmd_schi 0 16)
-        set G_PC L_118
+        (S.pc_set L_118)
     }
-    while (and (== G_PC L_118) (< fst fmax)) {
+    while (and (== (S.pc_get) L_118) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:148
 # SYMBOL-RESOLVED KOMAR.G00150@00150 FROM-LST 148
         (cmd_link 0 L_119)
         (f_G00150)
-        set G_PC L_119
+        (S.pc_set L_119)
     }
-    while (and (== G_PC L_119) (< fst fmax)) {
+    while (and (== (S.pc_get) L_119) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:150
 # SYMBOL-RESOLVED KOMAR.G00104@00104 FROM-LST 150
         (cmd_link 0 L_120)
-        set G_PC L_134
+        (S.pc_set L_134)
     }
-    while (and (== G_PC L_120) (< fst fmax)) {
+    while (and (== (S.pc_get) L_120) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:152
 # SYMBOL-RESOLVED KOMAR.G00101@00101 FROM-LST 152
         (cmd_link 0 L_121)
         (f_G00101)
-        set G_PC L_121
+        (S.pc_set L_121)
     }
     return 0
 }
 shadow f_G00072 {
     (reset_core)
-    set G_PC L_110
+    (S.pc_set L_110)
     (f_G00072)
     let mut ok_komar: int = 0
-    if (== G_PC L_121) { set ok_komar 1 }
-    if (== G_PC L_134) { set ok_komar 1 }
-    if (== G_PC L_324) { set ok_komar 1 }
+    if (== (S.pc_get) L_121) { set ok_komar 1 }
+    if (== (S.pc_get) L_134) { set ok_komar 1 }
+    if (== (S.pc_get) L_324) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00101() -> int {
     let mut fst: int = 0
     let fmax: int = 24
-    while (and (== G_PC L_121) (< fst fmax)) {
+    while (and (== (S.pc_get) L_121) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:153
 # SYMBOL-RESOLVED KOMAR.D01047@01047 FROM-LST 153
         (cmd_sch 0 551)
-        set G_PC L_123
+        (S.pc_set L_123)
     }
-    while (and (== G_PC L_123) (< fst fmax)) {
+    while (and (== (S.pc_get) L_123) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:155
 # SYMBOL-RESOLVED KOMAR.Е1@00374 FROM-LST 155
         (cmd_sch 0 252)
-        set G_PC L_124
+        (S.pc_set L_124)
     }
-    while (and (== G_PC L_124) (< fst fmax)) {
+    while (and (== (S.pc_get) L_124) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:156
 # SYMBOL-RESOLVED KOMAR.D00764@00764 FROM-LST 156
         (cmd_zp 0 500)
-        set G_PC L_125
+        (S.pc_set L_125)
     }
-    while (and (== G_PC L_125) (< fst fmax)) {
+    while (and (== (S.pc_get) L_125) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:157
 # SYMBOL-RESOLVED KOMAR.G00132@00132 FROM-LST 157
-        set G_PC L_180
+        (S.pc_set L_180)
     }
-    while (and (== G_PC L_134) (< fst fmax)) {
+    while (and (== (S.pc_get) L_134) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:162
 # SYMBOL-RESOLVED KOMAR.М15@00015 FROM-LST 162
         (cmd_uii 13 7)
-        set G_PC L_135
+        (S.pc_set L_135)
     }
-    while (and (== G_PC L_135) (< fst fmax)) {
+    while (and (== (S.pc_get) L_135) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:163
 # SYMBOL-RESOLVED KOMAR.D00700@00700 FROM-LST 163
         (cmd_uia 7 451)
-        set G_PC L_136
+        (S.pc_set L_136)
     }
-    while (and (== G_PC L_136) (< fst fmax)) {
+    while (and (== (S.pc_get) L_136) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:164
 # SYMBOL-RESOLVED KOMAR.D00564@00564 FROM-LST 164
         (cmd_sch 0 372)
-        set G_PC L_138
+        (S.pc_set L_138)
     }
-    while (and (== G_PC L_138) (< fst fmax)) {
+    while (and (== (S.pc_get) L_138) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:166
 # SYMBOL-RESOLVED KOMAR.D00764@00764 FROM-LST 166
         (cmd_sch 0 500)
-        set G_PC L_139
+        (S.pc_set L_139)
     }
-    while (and (== G_PC L_139) (< fst fmax)) {
+    while (and (== (S.pc_get) L_139) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:167
         (cmd_ntzh 0 0)
-        set G_PC L_140
+        (S.pc_set L_140)
     }
-    while (and (== G_PC L_140) (< fst fmax)) {
+    while (and (== (S.pc_get) L_140) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:168
 # SYMBOL-RESOLVED KOMAR.D00564@00564 FROM-LST 168
         (cmd_sch 0 375)
-        set G_PC L_142
+        (S.pc_set L_142)
     }
-    while (and (== G_PC L_142) (< fst fmax)) {
+    while (and (== (S.pc_get) L_142) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:170
 # SYMBOL-RESOLVED KOMAR.D00767@00767 FROM-LST 170
         (cmd_sch 0 503)
-        set G_PC L_143
+        (S.pc_set L_143)
     }
-    while (and (== G_PC L_143) (< fst fmax)) {
+    while (and (== (S.pc_get) L_143) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:171
 # SYMBOL-RESOLVED KOMAR.D00764@00764 FROM-LST 171
         (cmd_or 0 500)
-        set G_PC L_144
+        (S.pc_set L_144)
     }
-    while (and (== G_PC L_144) (< fst fmax)) {
+    while (and (== (S.pc_get) L_144) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:172
 # SYMBOL-RESOLVED KOMAR.D00764@00764 FROM-LST 172
         (cmd_zp 0 500)
-        set G_PC L_145
+        (S.pc_set L_145)
     }
-    while (and (== G_PC L_145) (< fst fmax)) {
+    while (and (== (S.pc_get) L_145) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:173
         (cmd_sch 0 0)
-        set G_PC L_146
+        (S.pc_set L_146)
     }
-    while (and (== G_PC L_146) (< fst fmax)) {
+    while (and (== (S.pc_get) L_146) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:174
 # SYMBOL-RESOLVED KOMAR.D00767@00767 FROM-LST 174
         (cmd_zp 0 503)
-        set G_PC L_147
+        (S.pc_set L_147)
     }
-    while (and (== G_PC L_147) (< fst fmax)) {
+    while (and (== (S.pc_get) L_147) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:175
 # SYMBOL-RESOLVED KOMAR.М7@00007 FROM-LST 175
         (cmd_uii 7 15)
-        set G_PC L_148
+        (S.pc_set L_148)
     }
-    while (and (== G_PC L_148) (< fst fmax)) {
+    while (and (== (S.pc_get) L_148) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:176
 # SYMBOL-RESOLVED KOMAR.D00763@00763 FROM-LST 176
         (cmd_sch 0 499)
-        set G_PC L_149
+        (S.pc_set L_149)
     }
-    while (and (== G_PC L_149) (< fst fmax)) {
+    while (and (== (S.pc_get) L_149) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:177
 # SYMBOL-RESOLVED KOMAR.D00766@00766 FROM-LST 177
         (cmd_or 0 502)
-        set G_PC L_150
+        (S.pc_set L_150)
     }
-    while (and (== G_PC L_150) (< fst fmax)) {
+    while (and (== (S.pc_get) L_150) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:178
 # SYMBOL-RESOLVED KOMAR.D00765@00765 FROM-LST 178
         (cmd_or 0 501)
-        set G_PC L_151
+        (S.pc_set L_151)
     }
-    while (and (== G_PC L_151) (< fst fmax)) {
+    while (and (== (S.pc_get) L_151) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:179
 # SYMBOL-RESOLVED KOMAR.D00773@00773 FROM-LST 179
         (cmd_or 0 507)
-        set G_PC L_152
+        (S.pc_set L_152)
     }
-    while (and (== G_PC L_152) (< fst fmax)) {
+    while (and (== (S.pc_get) L_152) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:180
 # SYMBOL-RESOLVED KOMAR.D00773@00773 FROM-LST 180
         (cmd_ntzh 0 507)
-        set G_PC L_156
+        (S.pc_set L_156)
     }
-    while (and (== G_PC L_156) (< fst fmax)) {
+    while (and (== (S.pc_get) L_156) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:183
 # SYMBOL-RESOLVED KOMAR.D01033@01033 FROM-LST 183
         (cmd_zp 0 539)
-        set G_PC L_157
+        (S.pc_set L_157)
     }
-    while (and (== G_PC L_157) (< fst fmax)) {
+    while (and (== (S.pc_get) L_157) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:184
 # SYMBOL-RESOLVED KOMAR.D00773@00773 FROM-LST 184
         (cmd_or 0 507)
-        set G_PC L_158
+        (S.pc_set L_158)
     }
-    while (and (== G_PC L_158) (< fst fmax)) {
+    while (and (== (S.pc_get) L_158) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:185
 # SYMBOL-RESOLVED KOMAR.D00773@00773 FROM-LST 185
         (cmd_zp 0 507)
-        set G_PC L_159
+        (S.pc_set L_159)
     }
     return 0
 }
 shadow f_G00101 {
     (reset_core)
-    set G_PC L_121
+    (S.pc_set L_121)
     (f_G00101)
     let mut ok_komar: int = 0
-    if (== G_PC L_180) { set ok_komar 1 }
+    if (== (S.pc_get) L_180) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00117() -> int {
     let mut fst: int = 0
     let fmax: int = 17
-    while (and (== G_PC L_159) (< fst fmax)) {
+    while (and (== (S.pc_get) L_159) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:186
 # SYMBOL-RESOLVED KOMAR.D01033@01033 FROM-LST 186
         (cmd_sch 0 539)
-        set G_PC L_160
+        (S.pc_set L_160)
     }
-    while (and (== G_PC L_160) (< fst fmax)) {
+    while (and (== (S.pc_get) L_160) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:187
 # SYMBOL-RESOLVED KOMAR.G00132@00132 FROM-LST 187
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_180
+            (S.pc_set L_180)
         } else {
-            set G_PC L_161
+            (S.pc_set L_161)
         }
     }
-    while (and (== G_PC L_161) (< fst fmax)) {
+    while (and (== (S.pc_get) L_161) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:188
         (cmd_ned 0 0)
-        set G_PC L_162
+        (S.pc_set L_162)
     }
-    while (and (== G_PC L_162) (< fst fmax)) {
+    while (and (== (S.pc_get) L_162) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:189
         (cmd_ui 0 17)
-        set G_PC L_163
+        (S.pc_set L_163)
     }
-    while (and (== G_PC L_163) (< fst fmax)) {
+    while (and (== (S.pc_get) L_163) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:190
 # SYMBOL-RESOLVED KOMAR.D01033@01033 FROM-LST 190
         (cmd_sch 0 539)
-        set G_PC L_164
+        (S.pc_set L_164)
     }
-    while (and (== G_PC L_164) (< fst fmax)) {
+    while (and (== (S.pc_get) L_164) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:191
 # SYMBOL-RESOLVED KOMAR.Е48@00315 FROM-LST 191
         (cmd_ntzh 17 204)
-        set G_PC L_165
+        (S.pc_set L_165)
     }
-    while (and (== G_PC L_165) (< fst fmax)) {
+    while (and (== (S.pc_get) L_165) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:192
 # SYMBOL-RESOLVED KOMAR.D01033@01033 FROM-LST 192
         (cmd_zp 0 539)
-        set G_PC L_166
+        (S.pc_set L_166)
     }
-    while (and (== G_PC L_166) (< fst fmax)) {
+    while (and (== (S.pc_get) L_166) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:193
 # SYMBOL-RESOLVED KOMAR.D01024@01024 FROM-LST 193
         (cmd_sch 0 532)
-        set G_PC L_167
+        (S.pc_set L_167)
     }
-    while (and (== G_PC L_167) (< fst fmax)) {
+    while (and (== (S.pc_get) L_167) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:194
         (cmd_ned 0 0)
-        set G_PC L_168
+        (S.pc_set L_168)
     }
-    while (and (== G_PC L_168) (< fst fmax)) {
+    while (and (== (S.pc_get) L_168) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:195
 # SYMBOL-RESOLVED KOMAR.G00130@00130 FROM-LST 195
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_177
+            (S.pc_set L_177)
         } else {
-            set G_PC L_169
+            (S.pc_set L_169)
         }
     }
-    while (and (== G_PC L_169) (< fst fmax)) {
+    while (and (== (S.pc_get) L_169) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:196
 # SYMBOL-RESOLVED KOMAR.Е48@00315 FROM-LST 196
         (cmd_sch 17 204)
-        set G_PC L_170
+        (S.pc_set L_170)
     }
-    while (and (== G_PC L_170) (< fst fmax)) {
+    while (and (== (S.pc_get) L_170) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:197
 # SYMBOL-RESOLVED KOMAR.D00775@00775 FROM-LST 197
         (cmd_or 0 509)
-        set G_PC L_171
+        (S.pc_set L_171)
     }
-    while (and (== G_PC L_171) (< fst fmax)) {
+    while (and (== (S.pc_get) L_171) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:198
 # SYMBOL-RESOLVED KOMAR.D00775@00775 FROM-LST 198
         (cmd_zp 0 509)
-        set G_PC L_172
+        (S.pc_set L_172)
     }
-    while (and (== G_PC L_172) (< fst fmax)) {
+    while (and (== (S.pc_get) L_172) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:199
 # SYMBOL-RESOLVED KOMAR.М15@00015 FROM-LST 199
         (cmd_uii 13 1)
-        set G_PC L_173
+        (S.pc_set L_173)
     }
-    while (and (== G_PC L_173) (< fst fmax)) {
+    while (and (== (S.pc_get) L_173) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:200
 # SYMBOL-RESOLVED KOMAR.ТГОРЛО@00651 FROM-LST 200
         (cmd_uia 1 425)
-        set G_PC L_175
+        (S.pc_set L_175)
     }
-    while (and (== G_PC L_175) (< fst fmax)) {
+    while (and (== (S.pc_get) L_175) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:202
 # SYMBOL-RESOLVED KOMAR.М1@00001 FROM-LST 202
         (cmd_uii 1 15)
-        set G_PC L_176
+        (S.pc_set L_176)
     }
-    while (and (== G_PC L_176) (< fst fmax)) {
+    while (and (== (S.pc_get) L_176) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:203
 # SYMBOL-RESOLVED KOMAR.G00117@00117 FROM-LST 203
-        set G_PC L_159
+        (S.pc_set L_159)
     }
     return 0
 }
 shadow f_G00117 {
     (reset_core)
-    set G_PC L_159
+    (S.pc_set L_159)
     (f_G00117)
     let mut ok_komar: int = 0
-    if (== G_PC L_159) { set ok_komar 1 }
-    if (== G_PC L_177) { set ok_komar 1 }
-    if (== G_PC L_180) { set ok_komar 1 }
+    if (== (S.pc_get) L_159) { set ok_komar 1 }
+    if (== (S.pc_get) L_177) { set ok_komar 1 }
+    if (== (S.pc_get) L_180) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00130() -> int {
     let mut fst: int = 0
     let fmax: int = 3
-    while (and (== G_PC L_177) (< fst fmax)) {
+    while (and (== (S.pc_get) L_177) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:204
         (cmd_ui 0 15)
-        set G_PC L_178
+        (S.pc_set L_178)
     }
-    while (and (== G_PC L_178) (< fst fmax)) {
+    while (and (== (S.pc_get) L_178) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:205
 # SYMBOL-RESOLVED KOMAR.G00017@00017 FROM-LST 205
         (cmd_link 16 L_179)
         (f_G00017)
-        set G_PC L_179
+        (S.pc_set L_179)
     }
-    while (and (== G_PC L_179) (< fst fmax)) {
+    while (and (== (S.pc_get) L_179) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:206
 # SYMBOL-RESOLVED KOMAR.G00117@00117 FROM-LST 206
-        set G_PC L_159
+        (S.pc_set L_159)
     }
     return 0
 }
 shadow f_G00130 {
     (reset_core)
-    set G_PC L_177
+    (S.pc_set L_177)
     (f_G00130)
     let mut ok_komar: int = 0
-    if (== G_PC L_159) { set ok_komar 1 }
+    if (== (S.pc_get) L_159) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00132() -> int {
     let mut fst: int = 0
     let fmax: int = 3
-    while (and (== G_PC L_180) (< fst fmax)) {
+    while (and (== (S.pc_get) L_180) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:208
 # SYMBOL-RESOLVED KOMAR.D00764@00764 FROM-LST 208
         (cmd_sch 0 500)
-        set G_PC L_181
+        (S.pc_set L_181)
     }
-    while (and (== G_PC L_181) (< fst fmax)) {
+    while (and (== (S.pc_get) L_181) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:211
 # SYMBOL-RESOLVED KOMAR.D00770@00770 FROM-LST 211
         (cmd_pack 0 504)
-        set G_PC L_182
+        (S.pc_set L_182)
     }
-    while (and (== G_PC L_182) (< fst fmax)) {
+    while (and (== (S.pc_get) L_182) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:212
 # SYMBOL-RESOLVED KOMAR.D01033@01033 FROM-LST 212
         (cmd_zp 0 539)
-        set G_PC L_183
+        (S.pc_set L_183)
     }
     return 0
 }
 shadow f_G00132 {
     (reset_core)
-    set G_PC L_180
+    (S.pc_set L_180)
     (f_G00132)
     let mut ok_komar: int = 0
-    if (== G_PC L_183) { set ok_komar 1 }
+    if (== (S.pc_get) L_183) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00134() -> int {
     let mut fst: int = 0
     let fmax: int = 23
-    while (and (== G_PC L_183) (< fst fmax)) {
+    while (and (== (S.pc_get) L_183) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:214
 # SYMBOL-RESOLVED KOMAR.D01033@01033 FROM-LST 214
         (cmd_sch 0 539)
-        set G_PC L_184
+        (S.pc_set L_184)
     }
-    while (and (== G_PC L_184) (< fst fmax)) {
+    while (and (== (S.pc_get) L_184) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:215
 # SYMBOL-RESOLVED KOMAR.G00066@00066 FROM-LST 215
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_102
+            (S.pc_set L_102)
         } else {
-            set G_PC L_185
+            (S.pc_set L_185)
         }
     }
-    while (and (== G_PC L_185) (< fst fmax)) {
+    while (and (== (S.pc_get) L_185) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:216
         (cmd_ned 0 0)
-        set G_PC L_186
+        (S.pc_set L_186)
     }
-    while (and (== G_PC L_186) (< fst fmax)) {
+    while (and (== (S.pc_get) L_186) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:217
         (cmd_ui 0 16)
-        set G_PC L_187
+        (S.pc_set L_187)
     }
-    while (and (== G_PC L_187) (< fst fmax)) {
+    while (and (== (S.pc_get) L_187) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:218
 # SYMBOL-RESOLVED KOMAR.D01033@01033 FROM-LST 218
         (cmd_uia 15 539)
-        set G_PC L_188
+        (S.pc_set L_188)
     }
-    while (and (== G_PC L_188) (< fst fmax)) {
+    while (and (== (S.pc_get) L_188) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:219
 # SYMBOL-RESOLVED KOMAR.G00036@00036 FROM-LST 219
         (cmd_link 17 L_189)
         (f_G00036)
-        set G_PC L_189
+        (S.pc_set L_189)
     }
-    while (and (== G_PC L_189) (< fst fmax)) {
+    while (and (== (S.pc_get) L_189) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:220
 # SYMBOL-RESOLVED KOMAR.Е48@00315 FROM-LST 220
         (cmd_sch 16 204)
-        set G_PC L_190
+        (S.pc_set L_190)
     }
-    while (and (== G_PC L_190) (< fst fmax)) {
+    while (and (== (S.pc_get) L_190) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:221
 # SYMBOL-RESOLVED KOMAR.D01036@01036 FROM-LST 221
         (cmd_or 0 542)
-        set G_PC L_191
+        (S.pc_set L_191)
     }
-    while (and (== G_PC L_191) (< fst fmax)) {
+    while (and (== (S.pc_get) L_191) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:222
 # SYMBOL-RESOLVED KOMAR.D01036@01036 FROM-LST 222
         (cmd_zp 0 542)
-        set G_PC L_192
+        (S.pc_set L_192)
     }
-    while (and (== G_PC L_192) (< fst fmax)) {
+    while (and (== (S.pc_get) L_192) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:223
 # SYMBOL-RESOLVED KOMAR.D00774@00774 FROM-LST 223
         (cmd_sch 0 508)
-        set G_PC L_193
+        (S.pc_set L_193)
     }
-    while (and (== G_PC L_193) (< fst fmax)) {
+    while (and (== (S.pc_get) L_193) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:224
 # SYMBOL-RESOLVED KOMAR.Е48@00315 FROM-LST 224
         (cmd_i 16 204)
-        set G_PC L_194
+        (S.pc_set L_194)
     }
-    while (and (== G_PC L_194) (< fst fmax)) {
+    while (and (== (S.pc_get) L_194) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:225
 # SYMBOL-RESOLVED KOMAR.G00134@00134 FROM-LST 225
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_183
+            (S.pc_set L_183)
         } else {
-            set G_PC L_195
+            (S.pc_set L_195)
         }
     }
-    while (and (== G_PC L_195) (< fst fmax)) {
+    while (and (== (S.pc_get) L_195) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:226
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 226
         (cmd_sch 16 511)
-        set G_PC L_196
+        (S.pc_set L_196)
     }
-    while (and (== G_PC L_196) (< fst fmax)) {
+    while (and (== (S.pc_get) L_196) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:227
         (cmd_sd 0 58)
-        set G_PC L_197
+        (S.pc_set L_197)
     }
-    while (and (== G_PC L_197) (< fst fmax)) {
+    while (and (== (S.pc_get) L_197) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:228
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 228
         (cmd_ntzh 16 511)
-        set G_PC L_198
+        (S.pc_set L_198)
     }
-    while (and (== G_PC L_198) (< fst fmax)) {
+    while (and (== (S.pc_get) L_198) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:229
 # SYMBOL-RESOLVED KOMAR.Е48П43@00406 FROM-LST 229
         (cmd_i 0 262)
-        set G_PC L_199
+        (S.pc_set L_199)
     }
-    while (and (== G_PC L_199) (< fst fmax)) {
+    while (and (== (S.pc_get) L_199) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:230
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 230
         (cmd_ntzh 16 511)
-        set G_PC L_200
+        (S.pc_set L_200)
     }
-    while (and (== G_PC L_200) (< fst fmax)) {
+    while (and (== (S.pc_get) L_200) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:231
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 231
         (cmd_zp 16 511)
-        set G_PC L_201
+        (S.pc_set L_201)
     }
-    while (and (== G_PC L_201) (< fst fmax)) {
+    while (and (== (S.pc_get) L_201) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:232
 # SYMBOL-RESOLVED KOMAR.D00774@00774 FROM-LST 232
         (cmd_uia 15 508)
-        set G_PC L_202
+        (S.pc_set L_202)
     }
-    while (and (== G_PC L_202) (< fst fmax)) {
+    while (and (== (S.pc_get) L_202) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:233
 # SYMBOL-RESOLVED KOMAR.G00044@00044 FROM-LST 233
         (cmd_link 17 L_203)
         (f_G00044)
-        set G_PC L_203
+        (S.pc_set L_203)
     }
-    while (and (== G_PC L_203) (< fst fmax)) {
+    while (and (== (S.pc_get) L_203) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:234
 # SYMBOL-RESOLVED KOMAR.D01025@01025 FROM-LST 234
         (cmd_uia 15 533)
-        set G_PC L_204
+        (S.pc_set L_204)
     }
-    while (and (== G_PC L_204) (< fst fmax)) {
+    while (and (== (S.pc_get) L_204) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:235
 # SYMBOL-RESOLVED KOMAR.G00044@00044 FROM-LST 235
         (cmd_link 17 L_205)
         (f_G00044)
-        set G_PC L_205
+        (S.pc_set L_205)
     }
-    while (and (== G_PC L_205) (< fst fmax)) {
+    while (and (== (S.pc_get) L_205) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:236
 # SYMBOL-RESOLVED KOMAR.G00134@00134 FROM-LST 236
-        set G_PC L_183
+        (S.pc_set L_183)
     }
     return 0
 }
 shadow f_G00134 {
     (reset_core)
-    set G_PC L_183
+    (S.pc_set L_183)
     (f_G00134)
     let mut ok_komar: int = 0
-    if (== G_PC L_102) { set ok_komar 1 }
-    if (== G_PC L_183) { set ok_komar 1 }
+    if (== (S.pc_get) L_102) { set ok_komar 1 }
+    if (== (S.pc_get) L_183) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00150() -> int {
     let mut fst: int = 0
     let fmax: int = 6
-    while (and (== G_PC L_206) (< fst fmax)) {
+    while (and (== (S.pc_get) L_206) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:238
 # SYMBOL-RESOLVED KOMAR.ГУС@01041 FROM-LST 238
         (cmd_mod 0 545)
-        set G_PC L_208
+        (S.pc_set L_208)
     }
-    while (and (== G_PC L_208) (< fst fmax)) {
+    while (and (== (S.pc_get) L_208) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:240
         (cmd_sd 0 105)
-        set G_PC L_209
+        (S.pc_set L_209)
     }
-    while (and (== G_PC L_209) (< fst fmax)) {
+    while (and (== (S.pc_get) L_209) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:241
 # SYMBOL-RESOLVED РА.АВОСТ@75731 FROM-LST 241
         set G_RMR G_ACC
         if (== (take_pe) 1) {
             (ext_RA_AVOST)
-            set G_PC -1
+            (S.pc_set -1)
         } else {
-            set G_PC L_210
+            (S.pc_set L_210)
         }
     }
-    while (and (== G_PC L_210) (< fst fmax)) {
+    while (and (== (S.pc_get) L_210) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:242
 # SYMBOL-RESOLVED KOMAR.Е1@00374 FROM-LST 242
         (cmd_sch 0 252)
-        set G_PC L_211
+        (S.pc_set L_211)
     }
-    while (and (== G_PC L_211) (< fst fmax)) {
+    while (and (== (S.pc_get) L_211) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:243
 # SYMBOL-RESOLVED KOMAR.ФЛАГАВ@01043 FROM-LST 243
         (cmd_zp 0 547)
-        set G_PC L_212
+        (S.pc_set L_212)
     }
-    while (and (== G_PC L_212) (< fst fmax)) {
+    while (and (== (S.pc_get) L_212) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:244
 # SYMBOL-RESOLVED KOMAR.G00066@00066 FROM-LST 244
-        set G_PC L_102
+        (S.pc_set L_102)
     }
     return 0
 }
 shadow f_G00150 {
     (reset_core)
-    set G_PC L_206
+    (S.pc_set L_206)
     (f_G00150)
     let mut ok_komar: int = 0
-    if (== G_PC -1) { set ok_komar 1 }
-    if (== G_PC L_102) { set ok_komar 1 }
+    if (== (S.pc_get) PC_END) { set ok_komar 1 }
+    if (== (S.pc_get) L_102) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00154() -> int {
     let mut fst: int = 0
     let fmax: int = 11
-    while (and (== G_PC L_213) (< fst fmax)) {
+    while (and (== (S.pc_get) L_213) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:246
 # SYMBOL-RESOLVED KOMAR.D01034@01034 FROM-LST 246
         (cmd_zp 0 540)
-        set G_PC L_214
+        (S.pc_set L_214)
     }
-    while (and (== G_PC L_214) (< fst fmax)) {
+    while (and (== (S.pc_get) L_214) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:247
         (cmd_schmr 0 0)
-        set G_PC L_215
+        (S.pc_set L_215)
     }
-    while (and (== G_PC L_215) (< fst fmax)) {
+    while (and (== (S.pc_get) L_215) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:248
 # SYMBOL-RESOLVED KOMAR.D01035@01035 FROM-LST 248
         (cmd_zp 0 541)
-        set G_PC L_216
+        (S.pc_set L_216)
     }
-    while (and (== G_PC L_216) (< fst fmax)) {
+    while (and (== (S.pc_get) L_216) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:249
 # SYMBOL-RESOLVED KOMAR.М12@00012 FROM-LST 249
         (cmd_uii 10 16)
-        set G_PC L_218
+        (S.pc_set L_218)
     }
-    while (and (== G_PC L_218) (< fst fmax)) {
+    while (and (== (S.pc_get) L_218) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:252
 # SYMBOL-RESOLVED KOMAR.М11@00011 FROM-LST 252
         (cmd_uii 9 15)
-        set G_PC L_219
+        (S.pc_set L_219)
     }
-    while (and (== G_PC L_219) (< fst fmax)) {
+    while (and (== (S.pc_get) L_219) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:253
 # SYMBOL-RESOLVED KOMAR.D01040@01040 FROM-LST 253
         (cmd_mod 0 544)
-        set G_PC L_220
+        (S.pc_set L_220)
     }
-    while (and (== G_PC L_220) (< fst fmax)) {
+    while (and (== (S.pc_get) L_220) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:254
         (cmd_uia 13 0)
-        set G_PC L_221
+        (S.pc_set L_221)
     }
-    while (and (== G_PC L_221) (< fst fmax)) {
+    while (and (== (S.pc_get) L_221) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:255
         (cmd_schi 0 12)
-        set G_PC L_222
+        (S.pc_set L_222)
     }
-    while (and (== G_PC L_222) (< fst fmax)) {
+    while (and (== (S.pc_get) L_222) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:256
 # SYMBOL-RESOLVED KOMAR.Е15@00356 FROM-LST 256
         (cmd_i 0 238)
-        set G_PC L_223
+        (S.pc_set L_223)
     }
-    while (and (== G_PC L_223) (< fst fmax)) {
+    while (and (== (S.pc_get) L_223) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:257
 # SYMBOL-RESOLVED KOMAR.G00174@00174 FROM-LST 257
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_240
+            (S.pc_set L_240)
         } else {
-            set G_PC L_224
+            (S.pc_set L_224)
         }
     }
-    while (and (== G_PC L_224) (< fst fmax)) {
+    while (and (== (S.pc_get) L_224) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:258
         (cmd_uia 0 (ea 0 16384))
-        set G_PC L_225
+        (S.pc_set L_225)
     }
     return 0
 }
 shadow f_G00154 {
     (reset_core)
-    set G_PC L_213
+    (S.pc_set L_213)
     (f_G00154)
     let mut ok_komar: int = 0
-    if (== G_PC L_225) { set ok_komar 1 }
-    if (== G_PC L_240) { set ok_komar 1 }
+    if (== (S.pc_get) L_225) { set ok_komar 1 }
+    if (== (S.pc_get) L_240) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00163() -> int {
     let mut fst: int = 0
     let fmax: int = 15
-    while (and (== G_PC L_225) (< fst fmax)) {
+    while (and (== (S.pc_get) L_225) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:260
 # SYMBOL-RESOLVED KOMAR.D01035@01035 FROM-LST 260
         (cmd_sch 0 541)
-        set G_PC L_226
+        (S.pc_set L_226)
     }
-    while (and (== G_PC L_226) (< fst fmax)) {
+    while (and (== (S.pc_get) L_226) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:261
 # SYMBOL-RESOLVED KOMAR.G00174@00174 FROM-LST 261
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_240
+            (S.pc_set L_240)
         } else {
-            set G_PC L_227
+            (S.pc_set L_227)
         }
     }
-    while (and (== G_PC L_227) (< fst fmax)) {
+    while (and (== (S.pc_get) L_227) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:262
         (cmd_ned 0 0)
-        set G_PC L_228
+        (S.pc_set L_228)
     }
-    while (and (== G_PC L_228) (< fst fmax)) {
+    while (and (== (S.pc_get) L_228) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:263
         (cmd_ui 0 16)
-        set G_PC L_229
+        (S.pc_set L_229)
     }
-    while (and (== G_PC L_229) (< fst fmax)) {
+    while (and (== (S.pc_get) L_229) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:264
 # SYMBOL-RESOLVED KOMAR.D01033@01033 FROM-LST 264
         (cmd_zp 0 539)
-        set G_PC L_230
+        (S.pc_set L_230)
     }
-    while (and (== G_PC L_230) (< fst fmax)) {
+    while (and (== (S.pc_get) L_230) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:265
 # SYMBOL-RESOLVED KOMAR.D01035@01035 FROM-LST 265
         (cmd_uia 15 541)
-        set G_PC L_231
+        (S.pc_set L_231)
     }
-    while (and (== G_PC L_231) (< fst fmax)) {
+    while (and (== (S.pc_get) L_231) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:267
 # SYMBOL-RESOLVED KOMAR.G00036@00036 FROM-LST 267
         (cmd_link 17 L_232)
         (f_G00036)
-        set G_PC L_232
+        (S.pc_set L_232)
     }
-    while (and (== G_PC L_232) (< fst fmax)) {
+    while (and (== (S.pc_get) L_232) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:268
 # SYMBOL-RESOLVED KOMAR.D01025@01025 FROM-LST 268
         (cmd_uia 15 534)
-        set G_PC L_233
+        (S.pc_set L_233)
     }
-    while (and (== G_PC L_233) (< fst fmax)) {
+    while (and (== (S.pc_get) L_233) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:269
 # SYMBOL-RESOLVED KOMAR.G00036@00036 FROM-LST 269
         (cmd_link 17 L_234)
         (f_G00036)
-        set G_PC L_234
+        (S.pc_set L_234)
     }
-    while (and (== G_PC L_234) (< fst fmax)) {
+    while (and (== (S.pc_get) L_234) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:270
 # SYMBOL-RESOLVED KOMAR.D01025@01025 FROM-LST 270
         (cmd_uia 15 533)
-        set G_PC L_235
+        (S.pc_set L_235)
     }
-    while (and (== G_PC L_235) (< fst fmax)) {
+    while (and (== (S.pc_get) L_235) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:271
 # SYMBOL-RESOLVED KOMAR.G00044@00044 FROM-LST 271
         (cmd_link 17 L_236)
         (f_G00044)
-        set G_PC L_236
+        (S.pc_set L_236)
     }
-    while (and (== G_PC L_236) (< fst fmax)) {
+    while (and (== (S.pc_get) L_236) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:272
         (cmd_uia 16 2)
-        set G_PC L_237
+        (S.pc_set L_237)
     }
-    while (and (== G_PC L_237) (< fst fmax)) {
+    while (and (== (S.pc_get) L_237) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:273
 # SYMBOL-RESOLVED KOMAR.D01033@01033 FROM-LST 273
         (cmd_sch 0 539)
-        set G_PC L_238
+        (S.pc_set L_238)
     }
-    while (and (== G_PC L_238) (< fst fmax)) {
+    while (and (== (S.pc_get) L_238) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:277
 # SYMBOL-RESOLVED KOMAR.G00005@00005 FROM-LST 277
         (cmd_link 17 L_239)
         (f_G00005)
-        set G_PC L_239
+        (S.pc_set L_239)
     }
-    while (and (== G_PC L_239) (< fst fmax)) {
+    while (and (== (S.pc_get) L_239) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:278
 # SYMBOL-RESOLVED KOMAR.G00163@00163 FROM-LST 278
-        set G_PC L_225
+        (S.pc_set L_225)
     }
     return 0
 }
 shadow f_G00163 {
     (reset_core)
-    set G_PC L_225
+    (S.pc_set L_225)
     (f_G00163)
     let mut ok_komar: int = 0
-    if (== G_PC L_225) { set ok_komar 1 }
-    if (== G_PC L_240) { set ok_komar 1 }
+    if (== (S.pc_get) L_225) { set ok_komar 1 }
+    if (== (S.pc_get) L_240) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00174() -> int {
     let mut fst: int = 0
     let fmax: int = 5
-    while (and (== G_PC L_240) (< fst fmax)) {
+    while (and (== (S.pc_get) L_240) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:280
 # SYMBOL-RESOLVED KOMAR.М16@00016 FROM-LST 280
         (cmd_uii 14 13)
-        set G_PC L_241
+        (S.pc_set L_241)
     }
-    while (and (== G_PC L_241) (< fst fmax)) {
+    while (and (== (S.pc_get) L_241) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:281
 # SYMBOL-RESOLVED KOMAR.D01025@01025 FROM-LST 281
         (cmd_uia 15 533)
-        set G_PC L_242
+        (S.pc_set L_242)
     }
-    while (and (== G_PC L_242) (< fst fmax)) {
+    while (and (== (S.pc_get) L_242) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:283
 # SYMBOL-RESOLVED KOMAR.G00036@00036 FROM-LST 283
         (cmd_link 17 L_243)
         (f_G00036)
-        set G_PC L_243
+        (S.pc_set L_243)
     }
-    while (and (== G_PC L_243) (< fst fmax)) {
+    while (and (== (S.pc_get) L_243) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:284
 # SYMBOL-RESOLVED KOMAR.D01040@01040 FROM-LST 284
         (cmd_sch 0 544)
-        set G_PC L_244
+        (S.pc_set L_244)
     }
-    while (and (== G_PC L_244) (< fst fmax)) {
+    while (and (== (S.pc_get) L_244) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:285
 # SYMBOL-RESOLVED KOMAR.G00177@00177 FROM-LST 285
-        set G_PC L_245
+        (S.pc_set L_245)
     }
     return 0
 }
 shadow f_G00174 {
     (reset_core)
-    set G_PC L_240
+    (S.pc_set L_240)
     (f_G00174)
     let mut ok_komar: int = 0
-    if (== G_PC L_245) { set ok_komar 1 }
+    if (== (S.pc_get) L_245) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00177() -> int {
     let mut fst: int = 0
     let fmax: int = 1
-    while (and (== G_PC L_245) (< fst fmax)) {
+    while (and (== (S.pc_get) L_245) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:286
 # SYMBOL-RESOLVED KOMAR.G00207@00207 FROM-LST 286
-        set G_PC L_257
+        (S.pc_set L_257)
     }
     return 0
 }
 shadow f_G00177 {
     (reset_core)
-    set G_PC L_245
+    (S.pc_set L_245)
     (f_G00177)
     let mut ok_komar: int = 0
-    if (== G_PC L_257) { set ok_komar 1 }
+    if (== (S.pc_get) L_257) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00200() -> int {
     let mut fst: int = 0
     let fmax: int = 1
-    while (and (== G_PC L_246) (< fst fmax)) {
+    while (and (== (S.pc_get) L_246) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:288
 # SYMBOL-RESOLVED KOMAR.G00225@00225 FROM-LST 288
-        set G_PC L_283
+        (S.pc_set L_283)
     }
     return 0
 }
 shadow f_G00200 {
     (reset_core)
-    set G_PC L_246
+    (S.pc_set L_246)
     (f_G00200)
     let mut ok_komar: int = 0
-    if (== G_PC L_283) { set ok_komar 1 }
+    if (== (S.pc_get) L_283) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00201() -> int {
     let mut fst: int = 0
     let fmax: int = 2
-    while (and (== G_PC L_247) (< fst fmax)) {
+    while (and (== (S.pc_get) L_247) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:290
 # SYMBOL-RESOLVED KOMAR.G00231@00231 FROM-LST 290
         (cmd_uia 14 153)
-        set G_PC L_248
+        (S.pc_set L_248)
     }
-    while (and (== G_PC L_248) (< fst fmax)) {
+    while (and (== (S.pc_get) L_248) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:291
 # SYMBOL-RESOLVED KOMAR.G00011@00011 FROM-LST 291
-        set G_PC L_21
+        (S.pc_set L_21)
     }
     return 0
 }
 shadow f_G00201 {
     (reset_core)
-    set G_PC L_247
+    (S.pc_set L_247)
     (f_G00201)
     let mut ok_komar: int = 0
-    if (== G_PC L_21) { set ok_komar 1 }
+    if (== (S.pc_get) L_21) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00202() -> int {
     let mut fst: int = 0
     let fmax: int = 1
-    while (and (== G_PC L_249) (< fst fmax)) {
+    while (and (== (S.pc_get) L_249) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:292
         (cmd_uia 11 0)
-        set G_PC L_250
+        (S.pc_set L_250)
     }
     return 0
 }
 shadow f_G00202 {
     (reset_core)
-    set G_PC L_249
+    (S.pc_set L_249)
     (f_G00202)
     let mut ok_komar: int = 0
-    if (== G_PC L_250) { set ok_komar 1 }
+    if (== (S.pc_get) L_250) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00203() -> int {
     let mut fst: int = 0
     let fmax: int = 2
-    while (and (== G_PC L_250) (< fst fmax)) {
+    while (and (== (S.pc_get) L_250) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:294
 # SYMBOL-RESOLVED KOMAR.G00234@00234 FROM-LST 294
         (cmd_uia 14 156)
-        set G_PC L_251
+        (S.pc_set L_251)
     }
-    while (and (== G_PC L_251) (< fst fmax)) {
+    while (and (== (S.pc_get) L_251) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:295
 # SYMBOL-RESOLVED KOMAR.G00011@00011 FROM-LST 295
-        set G_PC L_21
+        (S.pc_set L_21)
     }
     return 0
 }
 shadow f_G00203 {
     (reset_core)
-    set G_PC L_250
+    (S.pc_set L_250)
     (f_G00203)
     let mut ok_komar: int = 0
-    if (== G_PC L_21) { set ok_komar 1 }
+    if (== (S.pc_get) L_21) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00204() -> int {
     let mut fst: int = 0
     let fmax: int = 1
-    while (and (== G_PC L_252) (< fst fmax)) {
+    while (and (== (S.pc_get) L_252) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:296
 # SYMBOL-RESOLVED KOMAR.G00236@00236 FROM-LST 296
-        set G_PC L_311
+        (S.pc_set L_311)
     }
     return 0
 }
 shadow f_G00204 {
     (reset_core)
-    set G_PC L_252
+    (S.pc_set L_252)
     (f_G00204)
     let mut ok_komar: int = 0
-    if (== G_PC L_311) { set ok_komar 1 }
+    if (== (S.pc_get) L_311) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00205() -> int {
     let mut fst: int = 0
     let fmax: int = 2
-    while (and (== G_PC L_253) (< fst fmax)) {
+    while (and (== (S.pc_get) L_253) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:298
 # SYMBOL-RESOLVED KOMAR.G00201@00201 FROM-LST 298
-        if (== (reg_get 11) 0) {
-            set G_PC L_247
+        if (== (S.reg_get 11) 0) {
+            (S.pc_set L_247)
         } else {
-            set G_PC L_254
+            (S.pc_set L_254)
         }
     }
-    while (and (== G_PC L_254) (< fst fmax)) {
+    while (and (== (S.pc_get) L_254) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:299
 # SYMBOL-RESOLVED KOMAR.G00203@00203 FROM-LST 299
-        set G_PC L_250
+        (S.pc_set L_250)
     }
     return 0
 }
 shadow f_G00205 {
     (reset_core)
-    set G_PC L_253
+    (S.pc_set L_253)
     (f_G00205)
     let mut ok_komar: int = 0
-    if (== G_PC L_247) { set ok_komar 1 }
-    if (== G_PC L_250) { set ok_komar 1 }
+    if (== (S.pc_get) L_247) { set ok_komar 1 }
+    if (== (S.pc_get) L_250) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00206() -> int {
     let mut fst: int = 0
     let fmax: int = 2
-    while (and (== G_PC L_255) (< fst fmax)) {
+    while (and (== (S.pc_get) L_255) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:300
 # SYMBOL-RESOLVED KOMAR.G00240@00240 FROM-LST 300
         (cmd_uia 14 160)
-        set G_PC L_256
+        (S.pc_set L_256)
     }
-    while (and (== G_PC L_256) (< fst fmax)) {
+    while (and (== (S.pc_get) L_256) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:301
 # SYMBOL-RESOLVED KOMAR.G00011@00011 FROM-LST 301
-        set G_PC L_21
+        (S.pc_set L_21)
     }
     return 0
 }
 shadow f_G00206 {
     (reset_core)
-    set G_PC L_255
+    (S.pc_set L_255)
     (f_G00206)
     let mut ok_komar: int = 0
-    if (== G_PC L_21) { set ok_komar 1 }
+    if (== (S.pc_get) L_21) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00207() -> int {
     let mut fst: int = 0
     let fmax: int = 6
-    while (and (== G_PC L_257) (< fst fmax)) {
+    while (and (== (S.pc_get) L_257) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:302
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 302
         (cmd_sch 13 511)
-        set G_PC L_258
+        (S.pc_set L_258)
     }
-    while (and (== G_PC L_258) (< fst fmax)) {
+    while (and (== (S.pc_get) L_258) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:303
 # SYMBOL-RESOLVED KOMAR.В60@00505 FROM-LST 303
         (cmd_i 0 325)
-        set G_PC L_259
+        (S.pc_set L_259)
     }
-    while (and (== G_PC L_259) (< fst fmax)) {
+    while (and (== (S.pc_get) L_259) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:304
 # SYMBOL-RESOLVED KOMAR.В60@00505 FROM-LST 304
         (cmd_ntzh 0 325)
-        set G_PC L_260
+        (S.pc_set L_260)
     }
-    while (and (== G_PC L_260) (< fst fmax)) {
+    while (and (== (S.pc_get) L_260) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:305
 # SYMBOL-RESOLVED KOMAR.G00213@00213 FROM-LST 305
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_265
+            (S.pc_set L_265)
         } else {
-            set G_PC L_261
+            (S.pc_set L_261)
         }
     }
-    while (and (== G_PC L_261) (< fst fmax)) {
+    while (and (== (S.pc_get) L_261) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:306
 # SYMBOL-RESOLVED РА.Х@75752 FROM-LST 306
         (cmd_zp 0 31722)
-        set G_PC L_262
+        (S.pc_set L_262)
     }
-    while (and (== G_PC L_262) (< fst fmax)) {
+    while (and (== (S.pc_get) L_262) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:307
         (cmd_schi 0 16)
-        set G_PC L_265
+        (S.pc_set L_265)
     }
     return 0
 }
 shadow f_G00207 {
     (reset_core)
-    set G_PC L_257
+    (S.pc_set L_257)
     (f_G00207)
     let mut ok_komar: int = 0
-    if (== G_PC L_265) { set ok_komar 1 }
+    if (== (S.pc_get) L_265) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00213() -> int {
     let mut fst: int = 0
     let fmax: int = 7
-    while (and (== G_PC L_265) (< fst fmax)) {
+    while (and (== (S.pc_get) L_265) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:310
 # SYMBOL-RESOLVED KOMAR.D01036@01036 FROM-LST 310
         (cmd_sch 0 542)
-        set G_PC L_266
+        (S.pc_set L_266)
     }
-    while (and (== G_PC L_266) (< fst fmax)) {
+    while (and (== (S.pc_get) L_266) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:311
 # SYMBOL-RESOLVED KOMAR.Е48@00315 FROM-LST 311
         (cmd_i 13 204)
-        set G_PC L_267
+        (S.pc_set L_267)
     }
-    while (and (== G_PC L_267) (< fst fmax)) {
+    while (and (== (S.pc_get) L_267) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:312
 # SYMBOL-RESOLVED KOMAR.G00217@00217 FROM-LST 312
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_272
+            (S.pc_set L_272)
         } else {
-            set G_PC L_268
+            (S.pc_set L_268)
         }
     }
-    while (and (== G_PC L_268) (< fst fmax)) {
+    while (and (== (S.pc_get) L_268) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:313
 # SYMBOL-RESOLVED KOMAR.Е48@00315 FROM-LST 313
         (cmd_sch 13 204)
-        set G_PC L_269
+        (S.pc_set L_269)
     }
-    while (and (== G_PC L_269) (< fst fmax)) {
+    while (and (== (S.pc_get) L_269) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:314
 # SYMBOL-RESOLVED KOMAR.D00774@00774 FROM-LST 314
         (cmd_ntzh 0 508)
-        set G_PC L_270
+        (S.pc_set L_270)
     }
-    while (and (== G_PC L_270) (< fst fmax)) {
+    while (and (== (S.pc_get) L_270) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:315
 # SYMBOL-RESOLVED KOMAR.D00774@00774 FROM-LST 315
         (cmd_zp 0 508)
-        set G_PC L_271
+        (S.pc_set L_271)
     }
-    while (and (== G_PC L_271) (< fst fmax)) {
+    while (and (== (S.pc_get) L_271) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:316
 # SYMBOL-RESOLVED KOMAR.G00246@00246 FROM-LST 316
-        set G_PC L_324
+        (S.pc_set L_324)
     }
     return 0
 }
 shadow f_G00213 {
     (reset_core)
-    set G_PC L_265
+    (S.pc_set L_265)
     (f_G00213)
     let mut ok_komar: int = 0
-    if (== G_PC L_272) { set ok_komar 1 }
-    if (== G_PC L_324) { set ok_komar 1 }
+    if (== (S.pc_get) L_272) { set ok_komar 1 }
+    if (== (S.pc_get) L_324) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00217() -> int {
     let mut fst: int = 0
     let fmax: int = 11
-    while (and (== G_PC L_272) (< fst fmax)) {
+    while (and (== (S.pc_get) L_272) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:318
 # SYMBOL-RESOLVED KOMAR.D01036@01036 FROM-LST 318
         (cmd_ntzh 0 542)
-        set G_PC L_273
+        (S.pc_set L_273)
     }
-    while (and (== G_PC L_273) (< fst fmax)) {
+    while (and (== (S.pc_get) L_273) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:319
 # SYMBOL-RESOLVED KOMAR.D01036@01036 FROM-LST 319
         (cmd_zp 0 542)
-        set G_PC L_274
+        (S.pc_set L_274)
     }
-    while (and (== G_PC L_274) (< fst fmax)) {
+    while (and (== (S.pc_get) L_274) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:320
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 320
         (cmd_sch 13 511)
-        set G_PC L_275
+        (S.pc_set L_275)
     }
-    while (and (== G_PC L_275) (< fst fmax)) {
+    while (and (== (S.pc_get) L_275) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:321
         (cmd_sd 0 58)
-        set G_PC L_276
+        (S.pc_set L_276)
     }
-    while (and (== G_PC L_276) (< fst fmax)) {
+    while (and (== (S.pc_get) L_276) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:322
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 322
         (cmd_ntzh 13 511)
-        set G_PC L_277
+        (S.pc_set L_277)
     }
-    while (and (== G_PC L_277) (< fst fmax)) {
+    while (and (== (S.pc_get) L_277) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:323
 # SYMBOL-RESOLVED KOMAR.Е48П43@00406 FROM-LST 323
         (cmd_i 0 262)
-        set G_PC L_278
+        (S.pc_set L_278)
     }
-    while (and (== G_PC L_278) (< fst fmax)) {
+    while (and (== (S.pc_get) L_278) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:324
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 324
         (cmd_ntzh 13 511)
-        set G_PC L_279
+        (S.pc_set L_279)
     }
-    while (and (== G_PC L_279) (< fst fmax)) {
+    while (and (== (S.pc_get) L_279) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:325
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 325
         (cmd_zp 13 511)
-        set G_PC L_280
+        (S.pc_set L_280)
     }
-    while (and (== G_PC L_280) (< fst fmax)) {
+    while (and (== (S.pc_get) L_280) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:326
 # SYMBOL-RESOLVED KOMAR.D01025@01025 FROM-LST 326
         (cmd_uia 15 533)
-        set G_PC L_281
+        (S.pc_set L_281)
     }
-    while (and (== G_PC L_281) (< fst fmax)) {
+    while (and (== (S.pc_get) L_281) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:327
 # SYMBOL-RESOLVED KOMAR.G00044@00044 FROM-LST 327
         (cmd_link 17 L_282)
         (f_G00044)
-        set G_PC L_282
+        (S.pc_set L_282)
     }
-    while (and (== G_PC L_282) (< fst fmax)) {
+    while (and (== (S.pc_get) L_282) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:328
 # SYMBOL-RESOLVED KOMAR.G00246@00246 FROM-LST 328
-        set G_PC L_324
+        (S.pc_set L_324)
     }
     return 0
 }
 shadow f_G00217 {
     (reset_core)
-    set G_PC L_272
+    (S.pc_set L_272)
     (f_G00217)
     let mut ok_komar: int = 0
-    if (== G_PC L_324) { set ok_komar 1 }
+    if (== (S.pc_get) L_324) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00225() -> int {
     let mut fst: int = 0
     let fmax: int = 5
-    while (and (== G_PC L_283) (< fst fmax)) {
+    while (and (== (S.pc_get) L_283) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:330
 # SYMBOL-RESOLVED KOMAR.D01025@01025 FROM-LST 330
         (cmd_uia 15 533)
-        set G_PC L_284
+        (S.pc_set L_284)
     }
-    while (and (== G_PC L_284) (< fst fmax)) {
+    while (and (== (S.pc_get) L_284) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:331
 # SYMBOL-RESOLVED KOMAR.G00044@00044 FROM-LST 331
         (cmd_link 17 L_285)
         (f_G00044)
-        set G_PC L_285
+        (S.pc_set L_285)
     }
-    while (and (== G_PC L_285) (< fst fmax)) {
+    while (and (== (S.pc_get) L_285) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:332
         (cmd_uia 16 1)
-        set G_PC L_286
+        (S.pc_set L_286)
     }
-    while (and (== G_PC L_286) (< fst fmax)) {
+    while (and (== (S.pc_get) L_286) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:333
 # SYMBOL-RESOLVED KOMAR.D01040@01040 FROM-LST 333
         (cmd_sch 0 544)
-        set G_PC L_287
+        (S.pc_set L_287)
     }
-    while (and (== G_PC L_287) (< fst fmax)) {
+    while (and (== (S.pc_get) L_287) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:335
 # SYMBOL-RESOLVED KOMAR.G00005@00005 FROM-LST 335
         (cmd_link 17 L_288)
         (f_G00005)
-        set G_PC L_288
+        (S.pc_set L_288)
     }
     return 0
 }
 shadow f_G00225 {
     (reset_core)
-    set G_PC L_283
+    (S.pc_set L_283)
     (f_G00225)
     let mut ok_komar: int = 0
-    if (== G_PC L_288) { set ok_komar 1 }
+    if (== (S.pc_get) L_288) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00230() -> int {
     let mut fst: int = 0
     let fmax: int = 5
-    while (and (== G_PC L_288) (< fst fmax)) {
+    while (and (== (S.pc_get) L_288) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:336
 # SYMBOL-RESOLVED KOMAR.G00246@00246 FROM-LST 336
-        set G_PC L_324
+        (S.pc_set L_324)
     }
-    while (and (== G_PC L_304) (< fst fmax)) {
+    while (and (== (S.pc_get) L_304) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:344
         (cmd_ntzh 0 0)
-        set G_PC L_305
+        (S.pc_set L_305)
     }
-    while (and (== G_PC L_305) (< fst fmax)) {
+    while (and (== (S.pc_get) L_305) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:345
 # SYMBOL-RESOLVED KOMAR.D00564@00564 FROM-LST 345
         (cmd_sch 0 373)
-        set G_PC L_307
+        (S.pc_set L_307)
     }
-    while (and (== G_PC L_307) (< fst fmax)) {
+    while (and (== (S.pc_get) L_307) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:348
 # SYMBOL-RESOLVED KOMAR.G00243@00243 FROM-LST 348
-        set G_PC L_318
+        (S.pc_set L_318)
     }
-    while (and (== G_PC L_310) (< fst fmax)) {
+    while (and (== (S.pc_get) L_310) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:353
 # SYMBOL-RESOLVED KOMAR.G00243@00243 FROM-LST 353
-        set G_PC L_318
+        (S.pc_set L_318)
     }
     return 0
 }
 shadow f_G00230 {
     (reset_core)
-    set G_PC L_288
+    (S.pc_set L_288)
     (f_G00230)
     let mut ok_komar: int = 0
-    if (== G_PC L_324) { set ok_komar 1 }
+    if (== (S.pc_get) L_324) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00236() -> int {
     let mut fst: int = 0
     let fmax: int = 3
-    while (and (== G_PC L_311) (< fst fmax)) {
+    while (and (== (S.pc_get) L_311) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:355
 # SYMBOL-RESOLVED KOMAR.D01025@01025 FROM-LST 355
         (cmd_uia 15 534)
-        set G_PC L_312
+        (S.pc_set L_312)
     }
-    while (and (== G_PC L_312) (< fst fmax)) {
+    while (and (== (S.pc_get) L_312) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:356
 # SYMBOL-RESOLVED KOMAR.G00044@00044 FROM-LST 356
         (cmd_link 17 L_313)
         (f_G00044)
-        set G_PC L_313
+        (S.pc_set L_313)
     }
-    while (and (== G_PC L_313) (< fst fmax)) {
+    while (and (== (S.pc_get) L_313) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:357
 # SYMBOL-RESOLVED KOMAR.G00246@00246 FROM-LST 357
-        set G_PC L_324
+        (S.pc_set L_324)
     }
     return 0
 }
 shadow f_G00236 {
     (reset_core)
-    set G_PC L_311
+    (S.pc_set L_311)
     (f_G00236)
     let mut ok_komar: int = 0
-    if (== G_PC L_324) { set ok_komar 1 }
+    if (== (S.pc_get) L_324) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00240() -> int {
     let mut fst: int = 0
     let fmax: int = 3
-    while (and (== G_PC L_314) (< fst fmax)) {
+    while (and (== (S.pc_get) L_314) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:359
         (cmd_ntzh 0 0)
-        set G_PC L_315
+        (S.pc_set L_315)
     }
-    while (and (== G_PC L_315) (< fst fmax)) {
+    while (and (== (S.pc_get) L_315) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:360
 # SYMBOL-RESOLVED KOMAR.D00564@00564 FROM-LST 360
         (cmd_sch 0 374)
-        set G_PC L_317
+        (S.pc_set L_317)
     }
-    while (and (== G_PC L_317) (< fst fmax)) {
+    while (and (== (S.pc_get) L_317) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:363
 # SYMBOL-RESOLVED KOMAR.G00243@00243 FROM-LST 363
-        set G_PC L_318
+        (S.pc_set L_318)
     }
     return 0
 }
 shadow f_G00240 {
     (reset_core)
-    set G_PC L_314
+    (S.pc_set L_314)
     (f_G00240)
     let mut ok_komar: int = 0
-    if (== G_PC L_318) { set ok_komar 1 }
+    if (== (S.pc_get) L_318) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00243() -> int {
     let mut fst: int = 0
     let fmax: int = 6
-    while (and (== G_PC L_318) (< fst fmax)) {
+    while (and (== (S.pc_get) L_318) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:365
 # SYMBOL-RESOLVED KOMAR.D00775@00775 FROM-LST 365
         (cmd_sch 0 509)
-        set G_PC L_319
+        (S.pc_set L_319)
     }
-    while (and (== G_PC L_319) (< fst fmax)) {
+    while (and (== (S.pc_get) L_319) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:366
 # SYMBOL-RESOLVED KOMAR.G00246@00246 FROM-LST 366
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_324
+            (S.pc_set L_324)
         } else {
-            set G_PC L_320
+            (S.pc_set L_320)
         }
     }
-    while (and (== G_PC L_320) (< fst fmax)) {
+    while (and (== (S.pc_get) L_320) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:367
         (cmd_ned 0 0)
-        set G_PC L_321
+        (S.pc_set L_321)
     }
-    while (and (== G_PC L_321) (< fst fmax)) {
+    while (and (== (S.pc_get) L_321) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:368
         (cmd_ui 0 17)
-        set G_PC L_322
+        (S.pc_set L_322)
     }
-    while (and (== G_PC L_322) (< fst fmax)) {
+    while (and (== (S.pc_get) L_322) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:369
 # SYMBOL-RESOLVED KOMAR.М15@00015 FROM-LST 369
         (cmd_uii 13 13)
-        set G_PC L_323
+        (S.pc_set L_323)
     }
-    while (and (== G_PC L_323) (< fst fmax)) {
+    while (and (== (S.pc_get) L_323) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:370
 # SYMBOL-RESOLVED KOMAR.G00017@00017 FROM-LST 370
         (cmd_link 16 L_324)
         (f_G00017)
-        set G_PC L_324
+        (S.pc_set L_324)
     }
     return 0
 }
 shadow f_G00243 {
     (reset_core)
-    set G_PC L_318
+    (S.pc_set L_318)
     (f_G00243)
     let mut ok_komar: int = 0
-    if (== G_PC L_324) { set ok_komar 1 }
+    if (== (S.pc_get) L_324) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00246() -> int {
     let mut fst: int = 0
     let fmax: int = 8
-    while (and (== G_PC L_324) (< fst fmax)) {
+    while (and (== (S.pc_get) L_324) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:371
 # SYMBOL-RESOLVED KOMAR.D01025@01025 FROM-LST 371
         (cmd_sch 0 533)
-        set G_PC L_325
+        (S.pc_set L_325)
     }
-    while (and (== G_PC L_325) (< fst fmax)) {
+    while (and (== (S.pc_get) L_325) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:372
 # SYMBOL-RESOLVED KOMAR.G00253@00253 FROM-LST 372
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_334
+            (S.pc_set L_334)
         } else {
-            set G_PC L_326
+            (S.pc_set L_326)
         }
     }
-    while (and (== G_PC L_326) (< fst fmax)) {
+    while (and (== (S.pc_get) L_326) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:373
 # SYMBOL-RESOLVED KOMAR.D01040@01040 FROM-LST 373
         (cmd_zp 0 544)
-        set G_PC L_327
+        (S.pc_set L_327)
     }
-    while (and (== G_PC L_327) (< fst fmax)) {
+    while (and (== (S.pc_get) L_327) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:374
 # SYMBOL-RESOLVED KOMAR.ФЛАГОШ@01100 FROM-LST 374
         (cmd_zp 0 576)
-        set G_PC L_328
+        (S.pc_set L_328)
     }
-    while (and (== G_PC L_328) (< fst fmax)) {
+    while (and (== (S.pc_get) L_328) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:375
 # SYMBOL-RESOLVED KOMAR.КЛИНЧ@01716 FROM-LST 375
         (cmd_sch 0 974)
-        set G_PC L_329
+        (S.pc_set L_329)
     }
-    while (and (== G_PC L_329) (< fst fmax)) {
+    while (and (== (S.pc_get) L_329) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:376
 # SYMBOL-RESOLVED KOMAR.G00060@00060 FROM-LST 376
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC -1
+            (S.pc_set -1)
         } else {
-            set G_PC L_330
+            (S.pc_set L_330)
         }
     }
-    while (and (== G_PC L_330) (< fst fmax)) {
+    while (and (== (S.pc_get) L_330) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:377
 # SYMBOL-RESOLVED РА.Х@75752 FROM-LST 377
         (cmd_zp 0 31722)
-        set G_PC L_331
+        (S.pc_set L_331)
     }
-    while (and (== G_PC L_331) (< fst fmax)) {
+    while (and (== (S.pc_get) L_331) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:378
         (cmd_schi 0 16)
-        set G_PC L_334
+        (S.pc_set L_334)
     }
     return 0
 }
 shadow f_G00246 {
     (reset_core)
-    set G_PC L_324
+    (S.pc_set L_324)
     (f_G00246)
     let mut ok_komar: int = 0
-    if (== G_PC -1) { set ok_komar 1 }
-    if (== G_PC L_334) { set ok_komar 1 }
+    if (== (S.pc_get) PC_END) { set ok_komar 1 }
+    if (== (S.pc_get) L_334) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00253() -> int {
     let mut fst: int = 0
     let fmax: int = 13
-    while (and (== G_PC L_334) (< fst fmax)) {
+    while (and (== (S.pc_get) L_334) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:381
         (cmd_sch 0 0)
-        set G_PC L_335
+        (S.pc_set L_335)
     }
-    while (and (== G_PC L_335) (< fst fmax)) {
+    while (and (== (S.pc_get) L_335) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:382
 # SYMBOL-RESOLVED KOMAR.ФЛАГПЛ@01042 FROM-LST 382
         (cmd_zp 0 546)
-        set G_PC L_336
+        (S.pc_set L_336)
     }
-    while (and (== G_PC L_336) (< fst fmax)) {
+    while (and (== (S.pc_get) L_336) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:383
 # SYMBOL-RESOLVED KOMAR.D01025@01025 FROM-LST 383
         (cmd_sch 0 533)
-        set G_PC L_337
+        (S.pc_set L_337)
     }
-    while (and (== G_PC L_337) (< fst fmax)) {
+    while (and (== (S.pc_get) L_337) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:384
 # SYMBOL-RESOLVED KOMAR.Е48П46@00407 FROM-LST 384
         (cmd_i 0 263)
-        set G_PC L_338
+        (S.pc_set L_338)
     }
-    while (and (== G_PC L_338) (< fst fmax)) {
+    while (and (== (S.pc_get) L_338) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:385
 # SYMBOL-RESOLVED KOMAR.G00262@00262 FROM-LST 385
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_347
+            (S.pc_set L_347)
         } else {
-            set G_PC L_339
+            (S.pc_set L_339)
         }
     }
-    while (and (== G_PC L_339) (< fst fmax)) {
+    while (and (== (S.pc_get) L_339) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:386
 # SYMBOL-RESOLVED KOMAR.D01027@01027 FROM-LST 386
         (cmd_sch 0 535)
-        set G_PC L_340
+        (S.pc_set L_340)
     }
-    while (and (== G_PC L_340) (< fst fmax)) {
+    while (and (== (S.pc_get) L_340) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:387
         (cmd_sd 0 65)
-        set G_PC L_341
+        (S.pc_set L_341)
     }
-    while (and (== G_PC L_341) (< fst fmax)) {
+    while (and (== (S.pc_get) L_341) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:388
 # SYMBOL-RESOLVED KOMAR.D01027@01027 FROM-LST 388
         (cmd_zp 0 535)
-        set G_PC L_342
+        (S.pc_set L_342)
     }
-    while (and (== G_PC L_342) (< fst fmax)) {
+    while (and (== (S.pc_get) L_342) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:389
 # SYMBOL-RESOLVED KOMAR.D01025@01025 FROM-LST 389
         (cmd_unpack 0 533)
-        set G_PC L_343
+        (S.pc_set L_343)
     }
-    while (and (== G_PC L_343) (< fst fmax)) {
+    while (and (== (S.pc_get) L_343) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:390
 # SYMBOL-RESOLVED KOMAR.G00262@00262 FROM-LST 390
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_347
+            (S.pc_set L_347)
         } else {
-            set G_PC L_344
+            (S.pc_set L_344)
         }
     }
-    while (and (== G_PC L_344) (< fst fmax)) {
+    while (and (== (S.pc_get) L_344) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:391
 # SYMBOL-RESOLVED KOMAR.Е48@00315 FROM-LST 391
         (cmd_sch 0 205)
-        set G_PC L_345
+        (S.pc_set L_345)
     }
-    while (and (== G_PC L_345) (< fst fmax)) {
+    while (and (== (S.pc_get) L_345) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:392
 # SYMBOL-RESOLVED KOMAR.D01027@01027 FROM-LST 392
         (cmd_zp 0 535)
-        set G_PC L_346
+        (S.pc_set L_346)
     }
-    while (and (== G_PC L_346) (< fst fmax)) {
+    while (and (== (S.pc_get) L_346) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:393
 # SYMBOL-RESOLVED KOMAR.D01025@01025 FROM-LST 393
         (cmd_sch 0 533)
-        set G_PC L_347
+        (S.pc_set L_347)
     }
     return 0
 }
 shadow f_G00253 {
     (reset_core)
-    set G_PC L_334
+    (S.pc_set L_334)
     (f_G00253)
     let mut ok_komar: int = 0
-    if (== G_PC L_347) { set ok_komar 1 }
+    if (== (S.pc_get) L_347) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00262() -> int {
     let mut fst: int = 0
     let fmax: int = 16
-    while (and (== G_PC L_347) (< fst fmax)) {
+    while (and (== (S.pc_get) L_347) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:395
         (cmd_ned 0 0)
-        set G_PC L_348
+        (S.pc_set L_348)
     }
-    while (and (== G_PC L_348) (< fst fmax)) {
+    while (and (== (S.pc_get) L_348) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:396
         (cmd_ui 0 15)
-        set G_PC L_349
+        (S.pc_set L_349)
     }
-    while (and (== G_PC L_349) (< fst fmax)) {
+    while (and (== (S.pc_get) L_349) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:397
 # SYMBOL-RESOLVED KOMAR.D01040@01040 FROM-LST 397
         (cmd_zp 0 544)
-        set G_PC L_350
+        (S.pc_set L_350)
     }
-    while (and (== G_PC L_350) (< fst fmax)) {
+    while (and (== (S.pc_get) L_350) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:398
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 398
         (cmd_sch 15 511)
-        set G_PC L_351
+        (S.pc_set L_351)
     }
-    while (and (== G_PC L_351) (< fst fmax)) {
+    while (and (== (S.pc_get) L_351) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:399
 # SYMBOL-RESOLVED KOMAR.В60@00505 FROM-LST 399
         (cmd_i 0 325)
-        set G_PC L_352
+        (S.pc_set L_352)
     }
-    while (and (== G_PC L_352) (< fst fmax)) {
+    while (and (== (S.pc_get) L_352) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:400
 # SYMBOL-RESOLVED KOMAR.В60@00505 FROM-LST 400
         (cmd_ntzh 0 325)
-        set G_PC L_353
+        (S.pc_set L_353)
     }
-    while (and (== G_PC L_353) (< fst fmax)) {
+    while (and (== (S.pc_get) L_353) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:401
 # SYMBOL-RESOLVED KOMAR.G00277@00277 FROM-LST 401
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_392
+            (S.pc_set L_392)
         } else {
-            set G_PC L_354
+            (S.pc_set L_354)
         }
     }
-    while (and (== G_PC L_354) (< fst fmax)) {
+    while (and (== (S.pc_get) L_354) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:402
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 402
         (cmd_sch 15 511)
-        set G_PC L_355
+        (S.pc_set L_355)
     }
-    while (and (== G_PC L_355) (< fst fmax)) {
+    while (and (== (S.pc_get) L_355) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:403
         (cmd_sd 0 58)
-        set G_PC L_356
+        (S.pc_set L_356)
     }
-    while (and (== G_PC L_356) (< fst fmax)) {
+    while (and (== (S.pc_get) L_356) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:406
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 406
         (cmd_ntzh 15 511)
-        set G_PC L_357
+        (S.pc_set L_357)
     }
-    while (and (== G_PC L_357) (< fst fmax)) {
+    while (and (== (S.pc_get) L_357) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:407
 # SYMBOL-RESOLVED KOMAR.Е48П43@00406 FROM-LST 407
         (cmd_i 0 262)
-        set G_PC L_358
+        (S.pc_set L_358)
     }
-    while (and (== G_PC L_358) (< fst fmax)) {
+    while (and (== (S.pc_get) L_358) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:408
 # SYMBOL-RESOLVED KOMAR.G00272@00272 FROM-LST 408
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_363
+            (S.pc_set L_363)
         } else {
-            set G_PC L_359
+            (S.pc_set L_359)
         }
     }
-    while (and (== G_PC L_359) (< fst fmax)) {
+    while (and (== (S.pc_get) L_359) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:409
 # SYMBOL-RESOLVED KOMAR.Е48@00315 FROM-LST 409
         (cmd_sch 15 204)
-        set G_PC L_360
+        (S.pc_set L_360)
     }
-    while (and (== G_PC L_360) (< fst fmax)) {
+    while (and (== (S.pc_get) L_360) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:410
 # SYMBOL-RESOLVED KOMAR.D01036@01036 FROM-LST 410
         (cmd_i 0 542)
-        set G_PC L_361
+        (S.pc_set L_361)
     }
-    while (and (== G_PC L_361) (< fst fmax)) {
+    while (and (== (S.pc_get) L_361) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:411
 # SYMBOL-RESOLVED KOMAR.D01036@01036 FROM-LST 411
         (cmd_ntzh 0 542)
-        set G_PC L_362
+        (S.pc_set L_362)
     }
-    while (and (== G_PC L_362) (< fst fmax)) {
+    while (and (== (S.pc_get) L_362) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:412
 # SYMBOL-RESOLVED KOMAR.D01036@01036 FROM-LST 412
         (cmd_zp 0 542)
-        set G_PC L_363
+        (S.pc_set L_363)
     }
     return 0
 }
 shadow f_G00262 {
     (reset_core)
-    set G_PC L_347
+    (S.pc_set L_347)
     (f_G00262)
     let mut ok_komar: int = 0
-    if (== G_PC L_363) { set ok_komar 1 }
-    if (== G_PC L_392) { set ok_komar 1 }
+    if (== (S.pc_get) L_363) { set ok_komar 1 }
+    if (== (S.pc_get) L_392) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00272() -> int {
     let mut fst: int = 0
     let fmax: int = 2
-    while (and (== G_PC L_363) (< fst fmax)) {
+    while (and (== (S.pc_get) L_363) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:413
         (cmd_sch 0 0)
-        set G_PC L_364
+        (S.pc_set L_364)
     }
-    while (and (== G_PC L_364) (< fst fmax)) {
+    while (and (== (S.pc_get) L_364) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:414
 # SYMBOL-RESOLVED KOMAR.D01034@01034 FROM-LST 414
         (cmd_zp 0 540)
-        set G_PC L_365
+        (S.pc_set L_365)
     }
     return 0
 }
 shadow f_G00272 {
     (reset_core)
-    set G_PC L_363
+    (S.pc_set L_363)
     (f_G00272)
     let mut ok_komar: int = 0
-    if (== G_PC L_365) { set ok_komar 1 }
+    if (== (S.pc_get) L_365) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00273() -> int {
     let mut fst: int = 0
     let fmax: int = 4
-    while (and (== G_PC L_365) (< fst fmax)) {
+    while (and (== (S.pc_get) L_365) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:415
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 415
         (cmd_sch 15 511)
-        set G_PC L_366
+        (S.pc_set L_366)
     }
-    while (and (== G_PC L_366) (< fst fmax)) {
+    while (and (== (S.pc_get) L_366) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:416
         (cmd_sd 0 106)
-        set G_PC L_367
+        (S.pc_set L_367)
     }
-    while (and (== G_PC L_367) (< fst fmax)) {
+    while (and (== (S.pc_get) L_367) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:417
         (cmd_ui 0 14)
-        set G_PC L_368
+        (S.pc_set L_368)
     }
-    while (and (== G_PC L_368) (< fst fmax)) {
+    while (and (== (S.pc_get) L_368) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:418
 # SYMBOL-RESOLVED KOMAR.G00301@00301 FROM-LST 418
-        if (== (reg_get 14) 0) {
-            set G_PC L_396
+        if (== (S.reg_get 14) 0) {
+            (S.pc_set L_396)
         } else {
-            set G_PC L_370
+            (S.pc_set L_370)
         }
     }
     return 0
 }
 shadow f_G00273 {
     (reset_core)
-    set G_PC L_365
+    (S.pc_set L_365)
     (f_G00273)
     let mut ok_komar: int = 0
-    if (== G_PC L_370) { set ok_komar 1 }
-    if (== G_PC L_396) { set ok_komar 1 }
+    if (== (S.pc_get) L_370) { set ok_komar 1 }
+    if (== (S.pc_get) L_396) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00276() -> int {
     let mut fst: int = 0
     let fmax: int = 6
-    while (and (== G_PC L_370) (< fst fmax)) {
+    while (and (== (S.pc_get) L_370) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:421
 # SYMBOL-RESOLVED KOMAR.D01034@01034 FROM-LST 421
         (cmd_sch 0 540)
-        set G_PC L_371
+        (S.pc_set L_371)
     }
-    while (and (== G_PC L_371) (< fst fmax)) {
+    while (and (== (S.pc_get) L_371) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:422
 # SYMBOL-RESOLVED АРФА.ВХАР@70000 FROM-LST 422
         (ext_ARFA_VHAR)
-        set G_PC -1
+        (S.pc_set -1)
     }
-    while (and (== G_PC L_392) (< fst fmax)) {
+    while (and (== (S.pc_get) L_392) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:426
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 426
         (cmd_mod 15 511)
-        set G_PC L_393
+        (S.pc_set L_393)
     }
-    while (and (== G_PC L_393) (< fst fmax)) {
+    while (and (== (S.pc_get) L_393) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:427
 # SYMBOL-RESOLVED KOMAR.D00700@00700 FROM-LST 427
         (cmd_sch 0 450)
-        set G_PC L_394
+        (S.pc_set L_394)
     }
-    while (and (== G_PC L_394) (< fst fmax)) {
+    while (and (== (S.pc_get) L_394) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:428
 # SYMBOL-RESOLVED KOMAR.D01034@01034 FROM-LST 428
         (cmd_zp 0 540)
-        set G_PC L_395
+        (S.pc_set L_395)
     }
-    while (and (== G_PC L_395) (< fst fmax)) {
+    while (and (== (S.pc_get) L_395) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:429
 # SYMBOL-RESOLVED KOMAR.G00273@00273 FROM-LST 429
-        set G_PC L_365
+        (S.pc_set L_365)
     }
     return 0
 }
 shadow f_G00276 {
     (reset_core)
-    set G_PC L_370
+    (S.pc_set L_370)
     (f_G00276)
     let mut ok_komar: int = 0
-    if (== G_PC -1) { set ok_komar 1 }
+    if (== (S.pc_get) PC_END) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00301() -> int {
     let mut fst: int = 0
     let fmax: int = 10
-    while (and (== G_PC L_396) (< fst fmax)) {
+    while (and (== (S.pc_get) L_396) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:430
 # SYMBOL-RESOLVED KOMAR.ЗАДАЧИ@01000 FROM-LST 430
         (cmd_mod 15 511)
-        set G_PC L_397
+        (S.pc_set L_397)
     }
-    while (and (== G_PC L_397) (< fst fmax)) {
+    while (and (== (S.pc_get) L_397) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:431
         (cmd_uia 14 0)
-        set G_PC L_399
+        (S.pc_set L_399)
     }
-    while (and (== G_PC L_399) (< fst fmax)) {
+    while (and (== (S.pc_get) L_399) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:434
         (cmd_ui 0 14)
-        set G_PC L_401
+        (S.pc_set L_401)
     }
-    while (and (== G_PC L_401) (< fst fmax)) {
+    while (and (== (S.pc_get) L_401) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:436
 # SYMBOL-RESOLVED KOMAR.В37@00473 FROM-LST 436
         (cmd_i 0 315)
-        set G_PC L_402
+        (S.pc_set L_402)
     }
-    while (and (== G_PC L_402) (< fst fmax)) {
+    while (and (== (S.pc_get) L_402) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:437
 # SYMBOL-RESOLVED KOMAR.Е6@00367 FROM-LST 437
         (cmd_or 0 247)
-        set G_PC L_403
+        (S.pc_set L_403)
     }
-    while (and (== G_PC L_403) (< fst fmax)) {
+    while (and (== (S.pc_get) L_403) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:438
         (cmd_sd 0 49)
-        set G_PC L_404
+        (S.pc_set L_404)
     }
-    while (and (== G_PC L_404) (< fst fmax)) {
+    while (and (== (S.pc_get) L_404) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:439
 # SYMBOL-RESOLVED KOMAR.D01035@01035 FROM-LST 439
         (cmd_zp 0 541)
-        set G_PC L_406
+        (S.pc_set L_406)
     }
-    while (and (== G_PC L_406) (< fst fmax)) {
+    while (and (== (S.pc_get) L_406) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:442
 # SYMBOL-RESOLVED KOMAR.Е15П1@00456 FROM-LST 442
         (cmd_i 0 302)
-        set G_PC L_407
+        (S.pc_set L_407)
     }
-    while (and (== G_PC L_407) (< fst fmax)) {
+    while (and (== (S.pc_get) L_407) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:443
 # SYMBOL-RESOLVED KOMAR.D01035@01035 FROM-LST 443
         (cmd_or 0 541)
-        set G_PC L_408
+        (S.pc_set L_408)
     }
-    while (and (== G_PC L_408) (< fst fmax)) {
+    while (and (== (S.pc_get) L_408) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:444
 # SYMBOL-RESOLVED KOMAR.D01035@01035 FROM-LST 444
         (cmd_zp 0 541)
-        set G_PC L_410
+        (S.pc_set L_410)
     }
     return 0
 }
 shadow f_G00301 {
     (reset_core)
-    set G_PC L_396
+    (S.pc_set L_396)
     (f_G00301)
     let mut ok_komar: int = 0
-    if (== G_PC L_410) { set ok_komar 1 }
+    if (== (S.pc_get) L_410) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn f_G00331() -> int {
     let mut fst: int = 0
     let fmax: int = 3
-    while (and (== G_PC L_410) (< fst fmax)) {
+    while (and (== (S.pc_get) L_410) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:446
 # SYMBOL-RESOLVED KOMAR.D01035@01035 FROM-LST 446
         (cmd_uia 16 541)
-        set G_PC L_411
+        (S.pc_set L_411)
     }
-    while (and (== G_PC L_411) (< fst fmax)) {
+    while (and (== (S.pc_get) L_411) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:447
         (cmd_uia 14 0)
-        set G_PC L_412
+        (S.pc_set L_412)
     }
-    while (and (== G_PC L_412) (< fst fmax)) {
+    while (and (== (S.pc_get) L_412) (< fst fmax)) {
         set fst (+ fst 1)
 # GENERATED/FROM-LST komar.lst:448
 # SYMBOL-RESOLVED KOMAR.G00276@00276 FROM-LST 448
-        set G_PC L_370
+        (S.pc_set L_370)
     }
     return 0
 }
 shadow f_G00331 {
     (reset_core)
-    set G_PC L_410
+    (S.pc_set L_410)
     (f_G00331)
     let mut ok_komar: int = 0
-    if (== G_PC L_370) { set ok_komar 1 }
+    if (== (S.pc_get) L_370) { set ok_komar 1 }
     assert (== ok_komar 1)
 }
 
 fn step_one() -> int {
     set G_STEPS 0
-    if (== G_PC L_9) {
+    if (== (S.pc_get) L_9) {
         (f_start)
         return 0
     }
-    if (== G_PC L_10) {
+    if (== (S.pc_get) L_10) {
         (f_start)
         return 0
     }
-    if (== G_PC L_11) {
+    if (== (S.pc_get) L_11) {
         (f_VMARS)
         return 0
     }
-    if (== G_PC L_12) {
+    if (== (S.pc_get) L_12) {
         (f_VMARS)
         return 0
     }
-    if (== G_PC L_13) {
+    if (== (S.pc_get) L_13) {
         (f_G00005)
         return 0
     }
-    if (== G_PC L_14) {
+    if (== (S.pc_get) L_14) {
         (f_G00005)
         return 0
     }
-    if (== G_PC L_15) {
+    if (== (S.pc_get) L_15) {
         (f_G00005)
         return 0
     }
-    if (== G_PC L_16) {
+    if (== (S.pc_get) L_16) {
         (f_G00005)
         return 0
     }
-    if (== G_PC L_17) {
+    if (== (S.pc_get) L_17) {
         (f_G00005)
         return 0
     }
-    if (== G_PC L_18) {
+    if (== (S.pc_get) L_18) {
         (f_G00005)
         return 0
     }
-    if (== G_PC L_19) {
+    if (== (S.pc_get) L_19) {
         (f_G00005)
         return 0
     }
-    if (== G_PC L_20) {
+    if (== (S.pc_get) L_20) {
         (f_G00005)
         return 0
     }
-    if (== G_PC L_21) {
+    if (== (S.pc_get) L_21) {
         (f_G00011)
         return 0
     }
-    if (== G_PC L_22) {
+    if (== (S.pc_get) L_22) {
         (f_G00011)
         return 0
     }
-    if (== G_PC L_23) {
+    if (== (S.pc_get) L_23) {
         (f_G00012)
         return 0
     }
-    if (== G_PC L_24) {
+    if (== (S.pc_get) L_24) {
         (f_G00012)
         return 0
     }
-    if (== G_PC L_25) {
+    if (== (S.pc_get) L_25) {
         (f_G00012)
         return 0
     }
-    if (== G_PC L_26) {
+    if (== (S.pc_get) L_26) {
         (f_G00012)
         return 0
     }
-    if (== G_PC L_27) {
+    if (== (S.pc_get) L_27) {
         (f_G00012)
         return 0
     }
-    if (== G_PC L_28) {
+    if (== (S.pc_get) L_28) {
         (f_G00015)
         return 0
     }
-    if (== G_PC L_29) {
+    if (== (S.pc_get) L_29) {
         (f_G00015)
         return 0
     }
-    if (== G_PC L_30) {
+    if (== (S.pc_get) L_30) {
         (f_G00015)
         return 0
     }
-    if (== G_PC L_31) {
+    if (== (S.pc_get) L_31) {
         (f_G00017)
         return 0
     }
-    if (== G_PC L_32) {
+    if (== (S.pc_get) L_32) {
         (f_G00017)
         return 0
     }
-    if (== G_PC L_33) {
+    if (== (S.pc_get) L_33) {
         (f_G00017)
         return 0
     }
-    if (== G_PC L_34) {
+    if (== (S.pc_get) L_34) {
         (f_G00017)
         return 0
     }
-    if (== G_PC L_35) {
+    if (== (S.pc_get) L_35) {
         (f_G00017)
         return 0
     }
-    if (== G_PC L_36) {
+    if (== (S.pc_get) L_36) {
         (f_G00017)
         return 0
     }
-    if (== G_PC L_37) {
+    if (== (S.pc_get) L_37) {
         (f_G00017)
         return 0
     }
-    if (== G_PC L_38) {
+    if (== (S.pc_get) L_38) {
         (f_G00017)
         return 0
     }
-    if (== G_PC L_39) {
+    if (== (S.pc_get) L_39) {
         (f_G00017)
         return 0
     }
-    if (== G_PC L_40) {
+    if (== (S.pc_get) L_40) {
         (f_G00017)
         return 0
     }
-    if (== G_PC L_41) {
+    if (== (S.pc_get) L_41) {
         (f_G00017)
         return 0
     }
-    if (== G_PC L_42) {
+    if (== (S.pc_get) L_42) {
         (f_G00017)
         return 0
     }
-    if (== G_PC L_43) {
+    if (== (S.pc_get) L_43) {
         (f_G00017)
         return 0
     }
-    if (== G_PC L_44) {
+    if (== (S.pc_get) L_44) {
         (f_G00017)
         return 0
     }
-    if (== G_PC L_45) {
+    if (== (S.pc_get) L_45) {
         (f_G00017)
         return 0
     }
-    if (== G_PC L_46) {
+    if (== (S.pc_get) L_46) {
         (f_G00017)
         return 0
     }
-    if (== G_PC L_47) {
+    if (== (S.pc_get) L_47) {
         (f_G00017)
         return 0
     }
-    if (== G_PC L_48) {
+    if (== (S.pc_get) L_48) {
         (f_G00017)
         return 0
     }
-    if (== G_PC L_49) {
+    if (== (S.pc_get) L_49) {
         (f_G00017)
         return 0
     }
-    if (== G_PC L_50) {
+    if (== (S.pc_get) L_50) {
         (f_G00017)
         return 0
     }
-    if (== G_PC L_53) {
+    if (== (S.pc_get) L_53) {
         (f_G00032)
         return 0
     }
-    if (== G_PC L_54) {
+    if (== (S.pc_get) L_54) {
         (f_G00032)
         return 0
     }
-    if (== G_PC L_55) {
+    if (== (S.pc_get) L_55) {
         (f_G00032)
         return 0
     }
-    if (== G_PC L_56) {
+    if (== (S.pc_get) L_56) {
         (f_G00032)
         return 0
     }
-    if (== G_PC L_57) {
+    if (== (S.pc_get) L_57) {
         (f_G00032)
         return 0
     }
-    if (== G_PC L_58) {
+    if (== (S.pc_get) L_58) {
         (f_G00032)
         return 0
     }
-    if (== G_PC L_59) {
+    if (== (S.pc_get) L_59) {
         (f_G00032)
         return 0
     }
-    if (== G_PC L_60) {
+    if (== (S.pc_get) L_60) {
         (f_G00032)
         return 0
     }
-    if (== G_PC L_61) {
+    if (== (S.pc_get) L_61) {
         (f_G00036)
         return 0
     }
-    if (== G_PC L_62) {
+    if (== (S.pc_get) L_62) {
         (f_G00036)
         return 0
     }
-    if (== G_PC L_63) {
+    if (== (S.pc_get) L_63) {
         (f_G00036)
         return 0
     }
-    if (== G_PC L_64) {
+    if (== (S.pc_get) L_64) {
         (f_G00040)
         return 0
     }
-    if (== G_PC L_65) {
+    if (== (S.pc_get) L_65) {
         (f_G00040)
         return 0
     }
-    if (== G_PC L_68) {
+    if (== (S.pc_get) L_68) {
         (f_G00042)
         return 0
     }
-    if (== G_PC L_69) {
+    if (== (S.pc_get) L_69) {
         (f_G00042)
         return 0
     }
-    if (== G_PC L_70) {
+    if (== (S.pc_get) L_70) {
         (f_G00042)
         return 0
     }
-    if (== G_PC L_71) {
+    if (== (S.pc_get) L_71) {
         (f_G00044)
         return 0
     }
-    if (== G_PC L_72) {
+    if (== (S.pc_get) L_72) {
         (f_G00044)
         return 0
     }
-    if (== G_PC L_73) {
+    if (== (S.pc_get) L_73) {
         (f_G00044)
         return 0
     }
-    if (== G_PC L_74) {
+    if (== (S.pc_get) L_74) {
         (f_G00046)
         return 0
     }
-    if (== G_PC L_75) {
+    if (== (S.pc_get) L_75) {
         (f_G00046)
         return 0
     }
-    if (== G_PC L_78) {
+    if (== (S.pc_get) L_78) {
         (f_G00050)
         return 0
     }
-    if (== G_PC L_79) {
+    if (== (S.pc_get) L_79) {
         (f_G00050)
         return 0
     }
-    if (== G_PC L_80) {
+    if (== (S.pc_get) L_80) {
         (f_G00050)
         return 0
     }
-    if (== G_PC L_81) {
+    if (== (S.pc_get) L_81) {
         (f_G00050)
         return 0
     }
-    if (== G_PC L_82) {
+    if (== (S.pc_get) L_82) {
         (f_G00052)
         return 0
     }
-    if (== G_PC L_84) {
+    if (== (S.pc_get) L_84) {
         (f_G00052)
         return 0
     }
-    if (== G_PC L_87) {
+    if (== (S.pc_get) L_87) {
         (f_G00052)
         return 0
     }
-    if (== G_PC L_88) {
+    if (== (S.pc_get) L_88) {
         (f_G00052)
         return 0
     }
-    if (== G_PC L_93) {
+    if (== (S.pc_get) L_93) {
         (f_G00052)
         return 0
     }
-    if (== G_PC L_94) {
+    if (== (S.pc_get) L_94) {
         (f_G00062)
         return 0
     }
-    if (== G_PC L_95) {
+    if (== (S.pc_get) L_95) {
         (f_G00062)
         return 0
     }
-    if (== G_PC L_98) {
+    if (== (S.pc_get) L_98) {
         (f_G00062)
         return 0
     }
-    if (== G_PC L_99) {
+    if (== (S.pc_get) L_99) {
         (f_G00062)
         return 0
     }
-    if (== G_PC L_100) {
+    if (== (S.pc_get) L_100) {
         (f_G00062)
         return 0
     }
-    if (== G_PC L_101) {
+    if (== (S.pc_get) L_101) {
         (f_G00062)
         return 0
     }
-    if (== G_PC L_102) {
+    if (== (S.pc_get) L_102) {
         (f_G00066)
         return 0
     }
-    if (== G_PC L_103) {
+    if (== (S.pc_get) L_103) {
         (f_G00066)
         return 0
     }
-    if (== G_PC L_104) {
+    if (== (S.pc_get) L_104) {
         (f_G00066)
         return 0
     }
-    if (== G_PC L_105) {
+    if (== (S.pc_get) L_105) {
         (f_G00066)
         return 0
     }
-    if (== G_PC L_106) {
+    if (== (S.pc_get) L_106) {
         (f_G00066)
         return 0
     }
-    if (== G_PC L_107) {
+    if (== (S.pc_get) L_107) {
         (f_G00066)
         return 0
     }
-    if (== G_PC L_108) {
+    if (== (S.pc_get) L_108) {
         (f_G00066)
         return 0
     }
-    if (== G_PC L_109) {
+    if (== (S.pc_get) L_109) {
         (f_G00066)
         return 0
     }
-    if (== G_PC L_110) {
+    if (== (S.pc_get) L_110) {
         (f_G00072)
         return 0
     }
-    if (== G_PC L_111) {
+    if (== (S.pc_get) L_111) {
         (f_G00072)
         return 0
     }
-    if (== G_PC L_112) {
+    if (== (S.pc_get) L_112) {
         (f_G00072)
         return 0
     }
-    if (== G_PC L_114) {
+    if (== (S.pc_get) L_114) {
         (f_G00072)
         return 0
     }
-    if (== G_PC L_115) {
+    if (== (S.pc_get) L_115) {
         (f_G00072)
         return 0
     }
-    if (== G_PC L_118) {
+    if (== (S.pc_get) L_118) {
         (f_G00072)
         return 0
     }
-    if (== G_PC L_119) {
+    if (== (S.pc_get) L_119) {
         (f_G00072)
         return 0
     }
-    if (== G_PC L_120) {
+    if (== (S.pc_get) L_120) {
         (f_G00072)
         return 0
     }
-    if (== G_PC L_121) {
+    if (== (S.pc_get) L_121) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_123) {
+    if (== (S.pc_get) L_123) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_124) {
+    if (== (S.pc_get) L_124) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_125) {
+    if (== (S.pc_get) L_125) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_134) {
+    if (== (S.pc_get) L_134) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_135) {
+    if (== (S.pc_get) L_135) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_136) {
+    if (== (S.pc_get) L_136) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_138) {
+    if (== (S.pc_get) L_138) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_139) {
+    if (== (S.pc_get) L_139) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_140) {
+    if (== (S.pc_get) L_140) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_142) {
+    if (== (S.pc_get) L_142) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_143) {
+    if (== (S.pc_get) L_143) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_144) {
+    if (== (S.pc_get) L_144) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_145) {
+    if (== (S.pc_get) L_145) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_146) {
+    if (== (S.pc_get) L_146) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_147) {
+    if (== (S.pc_get) L_147) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_148) {
+    if (== (S.pc_get) L_148) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_149) {
+    if (== (S.pc_get) L_149) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_150) {
+    if (== (S.pc_get) L_150) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_151) {
+    if (== (S.pc_get) L_151) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_152) {
+    if (== (S.pc_get) L_152) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_156) {
+    if (== (S.pc_get) L_156) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_157) {
+    if (== (S.pc_get) L_157) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_158) {
+    if (== (S.pc_get) L_158) {
         (f_G00101)
         return 0
     }
-    if (== G_PC L_159) {
+    if (== (S.pc_get) L_159) {
         (f_G00117)
         return 0
     }
-    if (== G_PC L_160) {
+    if (== (S.pc_get) L_160) {
         (f_G00117)
         return 0
     }
-    if (== G_PC L_161) {
+    if (== (S.pc_get) L_161) {
         (f_G00117)
         return 0
     }
-    if (== G_PC L_162) {
+    if (== (S.pc_get) L_162) {
         (f_G00117)
         return 0
     }
-    if (== G_PC L_163) {
+    if (== (S.pc_get) L_163) {
         (f_G00117)
         return 0
     }
-    if (== G_PC L_164) {
+    if (== (S.pc_get) L_164) {
         (f_G00117)
         return 0
     }
-    if (== G_PC L_165) {
+    if (== (S.pc_get) L_165) {
         (f_G00117)
         return 0
     }
-    if (== G_PC L_166) {
+    if (== (S.pc_get) L_166) {
         (f_G00117)
         return 0
     }
-    if (== G_PC L_167) {
+    if (== (S.pc_get) L_167) {
         (f_G00117)
         return 0
     }
-    if (== G_PC L_168) {
+    if (== (S.pc_get) L_168) {
         (f_G00117)
         return 0
     }
-    if (== G_PC L_169) {
+    if (== (S.pc_get) L_169) {
         (f_G00117)
         return 0
     }
-    if (== G_PC L_170) {
+    if (== (S.pc_get) L_170) {
         (f_G00117)
         return 0
     }
-    if (== G_PC L_171) {
+    if (== (S.pc_get) L_171) {
         (f_G00117)
         return 0
     }
-    if (== G_PC L_172) {
+    if (== (S.pc_get) L_172) {
         (f_G00117)
         return 0
     }
-    if (== G_PC L_173) {
+    if (== (S.pc_get) L_173) {
         (f_G00117)
         return 0
     }
-    if (== G_PC L_175) {
+    if (== (S.pc_get) L_175) {
         (f_G00117)
         return 0
     }
-    if (== G_PC L_176) {
+    if (== (S.pc_get) L_176) {
         (f_G00117)
         return 0
     }
-    if (== G_PC L_177) {
+    if (== (S.pc_get) L_177) {
         (f_G00130)
         return 0
     }
-    if (== G_PC L_178) {
+    if (== (S.pc_get) L_178) {
         (f_G00130)
         return 0
     }
-    if (== G_PC L_179) {
+    if (== (S.pc_get) L_179) {
         (f_G00130)
         return 0
     }
-    if (== G_PC L_180) {
+    if (== (S.pc_get) L_180) {
         (f_G00132)
         return 0
     }
-    if (== G_PC L_181) {
+    if (== (S.pc_get) L_181) {
         (f_G00132)
         return 0
     }
-    if (== G_PC L_182) {
+    if (== (S.pc_get) L_182) {
         (f_G00132)
         return 0
     }
-    if (== G_PC L_183) {
+    if (== (S.pc_get) L_183) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_184) {
+    if (== (S.pc_get) L_184) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_185) {
+    if (== (S.pc_get) L_185) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_186) {
+    if (== (S.pc_get) L_186) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_187) {
+    if (== (S.pc_get) L_187) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_188) {
+    if (== (S.pc_get) L_188) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_189) {
+    if (== (S.pc_get) L_189) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_190) {
+    if (== (S.pc_get) L_190) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_191) {
+    if (== (S.pc_get) L_191) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_192) {
+    if (== (S.pc_get) L_192) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_193) {
+    if (== (S.pc_get) L_193) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_194) {
+    if (== (S.pc_get) L_194) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_195) {
+    if (== (S.pc_get) L_195) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_196) {
+    if (== (S.pc_get) L_196) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_197) {
+    if (== (S.pc_get) L_197) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_198) {
+    if (== (S.pc_get) L_198) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_199) {
+    if (== (S.pc_get) L_199) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_200) {
+    if (== (S.pc_get) L_200) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_201) {
+    if (== (S.pc_get) L_201) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_202) {
+    if (== (S.pc_get) L_202) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_203) {
+    if (== (S.pc_get) L_203) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_204) {
+    if (== (S.pc_get) L_204) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_205) {
+    if (== (S.pc_get) L_205) {
         (f_G00134)
         return 0
     }
-    if (== G_PC L_206) {
+    if (== (S.pc_get) L_206) {
         (f_G00150)
         return 0
     }
-    if (== G_PC L_208) {
+    if (== (S.pc_get) L_208) {
         (f_G00150)
         return 0
     }
-    if (== G_PC L_209) {
+    if (== (S.pc_get) L_209) {
         (f_G00150)
         return 0
     }
-    if (== G_PC L_210) {
+    if (== (S.pc_get) L_210) {
         (f_G00150)
         return 0
     }
-    if (== G_PC L_211) {
+    if (== (S.pc_get) L_211) {
         (f_G00150)
         return 0
     }
-    if (== G_PC L_212) {
+    if (== (S.pc_get) L_212) {
         (f_G00150)
         return 0
     }
-    if (== G_PC L_213) {
+    if (== (S.pc_get) L_213) {
         (f_G00154)
         return 0
     }
-    if (== G_PC L_214) {
+    if (== (S.pc_get) L_214) {
         (f_G00154)
         return 0
     }
-    if (== G_PC L_215) {
+    if (== (S.pc_get) L_215) {
         (f_G00154)
         return 0
     }
-    if (== G_PC L_216) {
+    if (== (S.pc_get) L_216) {
         (f_G00154)
         return 0
     }
-    if (== G_PC L_218) {
+    if (== (S.pc_get) L_218) {
         (f_G00154)
         return 0
     }
-    if (== G_PC L_219) {
+    if (== (S.pc_get) L_219) {
         (f_G00154)
         return 0
     }
-    if (== G_PC L_220) {
+    if (== (S.pc_get) L_220) {
         (f_G00154)
         return 0
     }
-    if (== G_PC L_221) {
+    if (== (S.pc_get) L_221) {
         (f_G00154)
         return 0
     }
-    if (== G_PC L_222) {
+    if (== (S.pc_get) L_222) {
         (f_G00154)
         return 0
     }
-    if (== G_PC L_223) {
+    if (== (S.pc_get) L_223) {
         (f_G00154)
         return 0
     }
-    if (== G_PC L_224) {
+    if (== (S.pc_get) L_224) {
         (f_G00154)
         return 0
     }
-    if (== G_PC L_225) {
+    if (== (S.pc_get) L_225) {
         (f_G00163)
         return 0
     }
-    if (== G_PC L_226) {
+    if (== (S.pc_get) L_226) {
         (f_G00163)
         return 0
     }
-    if (== G_PC L_227) {
+    if (== (S.pc_get) L_227) {
         (f_G00163)
         return 0
     }
-    if (== G_PC L_228) {
+    if (== (S.pc_get) L_228) {
         (f_G00163)
         return 0
     }
-    if (== G_PC L_229) {
+    if (== (S.pc_get) L_229) {
         (f_G00163)
         return 0
     }
-    if (== G_PC L_230) {
+    if (== (S.pc_get) L_230) {
         (f_G00163)
         return 0
     }
-    if (== G_PC L_231) {
+    if (== (S.pc_get) L_231) {
         (f_G00163)
         return 0
     }
-    if (== G_PC L_232) {
+    if (== (S.pc_get) L_232) {
         (f_G00163)
         return 0
     }
-    if (== G_PC L_233) {
+    if (== (S.pc_get) L_233) {
         (f_G00163)
         return 0
     }
-    if (== G_PC L_234) {
+    if (== (S.pc_get) L_234) {
         (f_G00163)
         return 0
     }
-    if (== G_PC L_235) {
+    if (== (S.pc_get) L_235) {
         (f_G00163)
         return 0
     }
-    if (== G_PC L_236) {
+    if (== (S.pc_get) L_236) {
         (f_G00163)
         return 0
     }
-    if (== G_PC L_237) {
+    if (== (S.pc_get) L_237) {
         (f_G00163)
         return 0
     }
-    if (== G_PC L_238) {
+    if (== (S.pc_get) L_238) {
         (f_G00163)
         return 0
     }
-    if (== G_PC L_239) {
+    if (== (S.pc_get) L_239) {
         (f_G00163)
         return 0
     }
-    if (== G_PC L_240) {
+    if (== (S.pc_get) L_240) {
         (f_G00174)
         return 0
     }
-    if (== G_PC L_241) {
+    if (== (S.pc_get) L_241) {
         (f_G00174)
         return 0
     }
-    if (== G_PC L_242) {
+    if (== (S.pc_get) L_242) {
         (f_G00174)
         return 0
     }
-    if (== G_PC L_243) {
+    if (== (S.pc_get) L_243) {
         (f_G00174)
         return 0
     }
-    if (== G_PC L_244) {
+    if (== (S.pc_get) L_244) {
         (f_G00174)
         return 0
     }
-    if (== G_PC L_245) {
+    if (== (S.pc_get) L_245) {
         (f_G00177)
         return 0
     }
-    if (== G_PC L_246) {
+    if (== (S.pc_get) L_246) {
         (f_G00200)
         return 0
     }
-    if (== G_PC L_247) {
+    if (== (S.pc_get) L_247) {
         (f_G00201)
         return 0
     }
-    if (== G_PC L_248) {
+    if (== (S.pc_get) L_248) {
         (f_G00201)
         return 0
     }
-    if (== G_PC L_249) {
+    if (== (S.pc_get) L_249) {
         (f_G00202)
         return 0
     }
-    if (== G_PC L_250) {
+    if (== (S.pc_get) L_250) {
         (f_G00203)
         return 0
     }
-    if (== G_PC L_251) {
+    if (== (S.pc_get) L_251) {
         (f_G00203)
         return 0
     }
-    if (== G_PC L_252) {
+    if (== (S.pc_get) L_252) {
         (f_G00204)
         return 0
     }
-    if (== G_PC L_253) {
+    if (== (S.pc_get) L_253) {
         (f_G00205)
         return 0
     }
-    if (== G_PC L_254) {
+    if (== (S.pc_get) L_254) {
         (f_G00205)
         return 0
     }
-    if (== G_PC L_255) {
+    if (== (S.pc_get) L_255) {
         (f_G00206)
         return 0
     }
-    if (== G_PC L_256) {
+    if (== (S.pc_get) L_256) {
         (f_G00206)
         return 0
     }
-    if (== G_PC L_257) {
+    if (== (S.pc_get) L_257) {
         (f_G00207)
         return 0
     }
-    if (== G_PC L_258) {
+    if (== (S.pc_get) L_258) {
         (f_G00207)
         return 0
     }
-    if (== G_PC L_259) {
+    if (== (S.pc_get) L_259) {
         (f_G00207)
         return 0
     }
-    if (== G_PC L_260) {
+    if (== (S.pc_get) L_260) {
         (f_G00207)
         return 0
     }
-    if (== G_PC L_261) {
+    if (== (S.pc_get) L_261) {
         (f_G00207)
         return 0
     }
-    if (== G_PC L_262) {
+    if (== (S.pc_get) L_262) {
         (f_G00207)
         return 0
     }
-    if (== G_PC L_265) {
+    if (== (S.pc_get) L_265) {
         (f_G00213)
         return 0
     }
-    if (== G_PC L_266) {
+    if (== (S.pc_get) L_266) {
         (f_G00213)
         return 0
     }
-    if (== G_PC L_267) {
+    if (== (S.pc_get) L_267) {
         (f_G00213)
         return 0
     }
-    if (== G_PC L_268) {
+    if (== (S.pc_get) L_268) {
         (f_G00213)
         return 0
     }
-    if (== G_PC L_269) {
+    if (== (S.pc_get) L_269) {
         (f_G00213)
         return 0
     }
-    if (== G_PC L_270) {
+    if (== (S.pc_get) L_270) {
         (f_G00213)
         return 0
     }
-    if (== G_PC L_271) {
+    if (== (S.pc_get) L_271) {
         (f_G00213)
         return 0
     }
-    if (== G_PC L_272) {
+    if (== (S.pc_get) L_272) {
         (f_G00217)
         return 0
     }
-    if (== G_PC L_273) {
+    if (== (S.pc_get) L_273) {
         (f_G00217)
         return 0
     }
-    if (== G_PC L_274) {
+    if (== (S.pc_get) L_274) {
         (f_G00217)
         return 0
     }
-    if (== G_PC L_275) {
+    if (== (S.pc_get) L_275) {
         (f_G00217)
         return 0
     }
-    if (== G_PC L_276) {
+    if (== (S.pc_get) L_276) {
         (f_G00217)
         return 0
     }
-    if (== G_PC L_277) {
+    if (== (S.pc_get) L_277) {
         (f_G00217)
         return 0
     }
-    if (== G_PC L_278) {
+    if (== (S.pc_get) L_278) {
         (f_G00217)
         return 0
     }
-    if (== G_PC L_279) {
+    if (== (S.pc_get) L_279) {
         (f_G00217)
         return 0
     }
-    if (== G_PC L_280) {
+    if (== (S.pc_get) L_280) {
         (f_G00217)
         return 0
     }
-    if (== G_PC L_281) {
+    if (== (S.pc_get) L_281) {
         (f_G00217)
         return 0
     }
-    if (== G_PC L_282) {
+    if (== (S.pc_get) L_282) {
         (f_G00217)
         return 0
     }
-    if (== G_PC L_283) {
+    if (== (S.pc_get) L_283) {
         (f_G00225)
         return 0
     }
-    if (== G_PC L_284) {
+    if (== (S.pc_get) L_284) {
         (f_G00225)
         return 0
     }
-    if (== G_PC L_285) {
+    if (== (S.pc_get) L_285) {
         (f_G00225)
         return 0
     }
-    if (== G_PC L_286) {
+    if (== (S.pc_get) L_286) {
         (f_G00225)
         return 0
     }
-    if (== G_PC L_287) {
+    if (== (S.pc_get) L_287) {
         (f_G00225)
         return 0
     }
-    if (== G_PC L_288) {
+    if (== (S.pc_get) L_288) {
         (f_G00230)
         return 0
     }
-    if (== G_PC L_304) {
+    if (== (S.pc_get) L_304) {
         (f_G00230)
         return 0
     }
-    if (== G_PC L_305) {
+    if (== (S.pc_get) L_305) {
         (f_G00230)
         return 0
     }
-    if (== G_PC L_307) {
+    if (== (S.pc_get) L_307) {
         (f_G00230)
         return 0
     }
-    if (== G_PC L_310) {
+    if (== (S.pc_get) L_310) {
         (f_G00230)
         return 0
     }
-    if (== G_PC L_311) {
+    if (== (S.pc_get) L_311) {
         (f_G00236)
         return 0
     }
-    if (== G_PC L_312) {
+    if (== (S.pc_get) L_312) {
         (f_G00236)
         return 0
     }
-    if (== G_PC L_313) {
+    if (== (S.pc_get) L_313) {
         (f_G00236)
         return 0
     }
-    if (== G_PC L_314) {
+    if (== (S.pc_get) L_314) {
         (f_G00240)
         return 0
     }
-    if (== G_PC L_315) {
+    if (== (S.pc_get) L_315) {
         (f_G00240)
         return 0
     }
-    if (== G_PC L_317) {
+    if (== (S.pc_get) L_317) {
         (f_G00240)
         return 0
     }
-    if (== G_PC L_318) {
+    if (== (S.pc_get) L_318) {
         (f_G00243)
         return 0
     }
-    if (== G_PC L_319) {
+    if (== (S.pc_get) L_319) {
         (f_G00243)
         return 0
     }
-    if (== G_PC L_320) {
+    if (== (S.pc_get) L_320) {
         (f_G00243)
         return 0
     }
-    if (== G_PC L_321) {
+    if (== (S.pc_get) L_321) {
         (f_G00243)
         return 0
     }
-    if (== G_PC L_322) {
+    if (== (S.pc_get) L_322) {
         (f_G00243)
         return 0
     }
-    if (== G_PC L_323) {
+    if (== (S.pc_get) L_323) {
         (f_G00243)
         return 0
     }
-    if (== G_PC L_324) {
+    if (== (S.pc_get) L_324) {
         (f_G00246)
         return 0
     }
-    if (== G_PC L_325) {
+    if (== (S.pc_get) L_325) {
         (f_G00246)
         return 0
     }
-    if (== G_PC L_326) {
+    if (== (S.pc_get) L_326) {
         (f_G00246)
         return 0
     }
-    if (== G_PC L_327) {
+    if (== (S.pc_get) L_327) {
         (f_G00246)
         return 0
     }
-    if (== G_PC L_328) {
+    if (== (S.pc_get) L_328) {
         (f_G00246)
         return 0
     }
-    if (== G_PC L_329) {
+    if (== (S.pc_get) L_329) {
         (f_G00246)
         return 0
     }
-    if (== G_PC L_330) {
+    if (== (S.pc_get) L_330) {
         (f_G00246)
         return 0
     }
-    if (== G_PC L_331) {
+    if (== (S.pc_get) L_331) {
         (f_G00246)
         return 0
     }
-    if (== G_PC L_334) {
+    if (== (S.pc_get) L_334) {
         (f_G00253)
         return 0
     }
-    if (== G_PC L_335) {
+    if (== (S.pc_get) L_335) {
         (f_G00253)
         return 0
     }
-    if (== G_PC L_336) {
+    if (== (S.pc_get) L_336) {
         (f_G00253)
         return 0
     }
-    if (== G_PC L_337) {
+    if (== (S.pc_get) L_337) {
         (f_G00253)
         return 0
     }
-    if (== G_PC L_338) {
+    if (== (S.pc_get) L_338) {
         (f_G00253)
         return 0
     }
-    if (== G_PC L_339) {
+    if (== (S.pc_get) L_339) {
         (f_G00253)
         return 0
     }
-    if (== G_PC L_340) {
+    if (== (S.pc_get) L_340) {
         (f_G00253)
         return 0
     }
-    if (== G_PC L_341) {
+    if (== (S.pc_get) L_341) {
         (f_G00253)
         return 0
     }
-    if (== G_PC L_342) {
+    if (== (S.pc_get) L_342) {
         (f_G00253)
         return 0
     }
-    if (== G_PC L_343) {
+    if (== (S.pc_get) L_343) {
         (f_G00253)
         return 0
     }
-    if (== G_PC L_344) {
+    if (== (S.pc_get) L_344) {
         (f_G00253)
         return 0
     }
-    if (== G_PC L_345) {
+    if (== (S.pc_get) L_345) {
         (f_G00253)
         return 0
     }
-    if (== G_PC L_346) {
+    if (== (S.pc_get) L_346) {
         (f_G00253)
         return 0
     }
-    if (== G_PC L_347) {
+    if (== (S.pc_get) L_347) {
         (f_G00262)
         return 0
     }
-    if (== G_PC L_348) {
+    if (== (S.pc_get) L_348) {
         (f_G00262)
         return 0
     }
-    if (== G_PC L_349) {
+    if (== (S.pc_get) L_349) {
         (f_G00262)
         return 0
     }
-    if (== G_PC L_350) {
+    if (== (S.pc_get) L_350) {
         (f_G00262)
         return 0
     }
-    if (== G_PC L_351) {
+    if (== (S.pc_get) L_351) {
         (f_G00262)
         return 0
     }
-    if (== G_PC L_352) {
+    if (== (S.pc_get) L_352) {
         (f_G00262)
         return 0
     }
-    if (== G_PC L_353) {
+    if (== (S.pc_get) L_353) {
         (f_G00262)
         return 0
     }
-    if (== G_PC L_354) {
+    if (== (S.pc_get) L_354) {
         (f_G00262)
         return 0
     }
-    if (== G_PC L_355) {
+    if (== (S.pc_get) L_355) {
         (f_G00262)
         return 0
     }
-    if (== G_PC L_356) {
+    if (== (S.pc_get) L_356) {
         (f_G00262)
         return 0
     }
-    if (== G_PC L_357) {
+    if (== (S.pc_get) L_357) {
         (f_G00262)
         return 0
     }
-    if (== G_PC L_358) {
+    if (== (S.pc_get) L_358) {
         (f_G00262)
         return 0
     }
-    if (== G_PC L_359) {
+    if (== (S.pc_get) L_359) {
         (f_G00262)
         return 0
     }
-    if (== G_PC L_360) {
+    if (== (S.pc_get) L_360) {
         (f_G00262)
         return 0
     }
-    if (== G_PC L_361) {
+    if (== (S.pc_get) L_361) {
         (f_G00262)
         return 0
     }
-    if (== G_PC L_362) {
+    if (== (S.pc_get) L_362) {
         (f_G00262)
         return 0
     }
-    if (== G_PC L_363) {
+    if (== (S.pc_get) L_363) {
         (f_G00272)
         return 0
     }
-    if (== G_PC L_364) {
+    if (== (S.pc_get) L_364) {
         (f_G00272)
         return 0
     }
-    if (== G_PC L_365) {
+    if (== (S.pc_get) L_365) {
         (f_G00273)
         return 0
     }
-    if (== G_PC L_366) {
+    if (== (S.pc_get) L_366) {
         (f_G00273)
         return 0
     }
-    if (== G_PC L_367) {
+    if (== (S.pc_get) L_367) {
         (f_G00273)
         return 0
     }
-    if (== G_PC L_368) {
+    if (== (S.pc_get) L_368) {
         (f_G00273)
         return 0
     }
-    if (== G_PC L_370) {
+    if (== (S.pc_get) L_370) {
         (f_G00276)
         return 0
     }
-    if (== G_PC L_371) {
+    if (== (S.pc_get) L_371) {
         (f_G00276)
         return 0
     }
-    if (== G_PC L_392) {
+    if (== (S.pc_get) L_392) {
         (f_G00276)
         return 0
     }
-    if (== G_PC L_393) {
+    if (== (S.pc_get) L_393) {
         (f_G00276)
         return 0
     }
-    if (== G_PC L_394) {
+    if (== (S.pc_get) L_394) {
         (f_G00276)
         return 0
     }
-    if (== G_PC L_395) {
+    if (== (S.pc_get) L_395) {
         (f_G00276)
         return 0
     }
-    if (== G_PC L_396) {
+    if (== (S.pc_get) L_396) {
         (f_G00301)
         return 0
     }
-    if (== G_PC L_397) {
+    if (== (S.pc_get) L_397) {
         (f_G00301)
         return 0
     }
-    if (== G_PC L_399) {
+    if (== (S.pc_get) L_399) {
         (f_G00301)
         return 0
     }
-    if (== G_PC L_401) {
+    if (== (S.pc_get) L_401) {
         (f_G00301)
         return 0
     }
-    if (== G_PC L_402) {
+    if (== (S.pc_get) L_402) {
         (f_G00301)
         return 0
     }
-    if (== G_PC L_403) {
+    if (== (S.pc_get) L_403) {
         (f_G00301)
         return 0
     }
-    if (== G_PC L_404) {
+    if (== (S.pc_get) L_404) {
         (f_G00301)
         return 0
     }
-    if (== G_PC L_406) {
+    if (== (S.pc_get) L_406) {
         (f_G00301)
         return 0
     }
-    if (== G_PC L_407) {
+    if (== (S.pc_get) L_407) {
         (f_G00301)
         return 0
     }
-    if (== G_PC L_408) {
+    if (== (S.pc_get) L_408) {
         (f_G00301)
         return 0
     }
-    if (== G_PC L_410) {
+    if (== (S.pc_get) L_410) {
         (f_G00331)
         return 0
     }
-    if (== G_PC L_411) {
+    if (== (S.pc_get) L_411) {
         (f_G00331)
         return 0
     }
-    if (== G_PC L_412) {
+    if (== (S.pc_get) L_412) {
         (f_G00331)
         return 0
     }
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow step_one {
     (reset_state)
-    set G_PC -1
+    (S.pc_set -1)
     (step_one)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn dispatch_addr(a: int) -> int {
     let pc: int = (addr_to_pc a)
-    set G_PC pc
+    (S.pc_set pc)
     return pc
 }
 shadow dispatch_addr {
@@ -6230,9 +6184,9 @@ shadow dispatch_addr {
 }
 fn main() -> int {
     (reset_state)
-    set G_PC L_49
+    (S.pc_set L_49)
     let mut guard: int = 0
-    while (and (!= G_PC -1) (< guard 20000)) {
+    while (and (!= (S.pc_get) PC_END) (< guard 20000)) {
         (step_one)
         set guard (+ guard 1)
     }

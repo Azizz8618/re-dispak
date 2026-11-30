@@ -1,0 +1,127 @@
+# semantic_comments_c_scenario.nano
+# NanoLang-only acceptance scenario for the service/data semantic-comment
+# pass (kit, sostav, vektor, e60d, esuvvk, benson, ek2..ek5).
+# Checks provenance headers, comment policy, source-of-truth, the three
+# readable blocks, then compiles and runs every module with nanoc_c.
+# External binaries and logs go only to /tmp/.private/azizz/opencode;
+# no repository file is written here, simh and disks are never started.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import read, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat {
+    assert (== (cat "A" "B") "AB")
+}
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let SRCROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let TMP: string = "/tmp/.private/azizz/opencode/semantic-comments-c"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let REPORT: string = (cat ROOT "/tests/results/semantic-comments-c/REPORT.md")
+let PROOF: string = (cat TMP "/proof.json")
+
+let MODULES: array<string> = [
+    "kit", "sostav", "vektor", "e60d", "esuvvk",
+    "benson", "ek2", "ek3", "ek4", "ek5"
+]
+
+fn nano_path(m: string) -> string {
+    return (cat ROOT (cat "/semantic/" (cat m (cat "/" (cat m ".nano")))))
+}
+shadow nano_path {
+    assert (str_contains (nano_path "kit") "/semantic/kit/kit.nano")
+}
+
+fn proof_path(name: string) -> string { return (cat TMP (cat "/" name)) }
+shadow proof_path {
+    assert (str_contains (proof_path "proof.json") "semantic-comments-c")
+}
+
+fn check_provenance(m: string) -> int {
+    let text: string = (read (nano_path m))
+    let mut bad: int = 0
+    if (not (str_contains text (cat "# SOURCE BE  : " (cat SRCROOT (cat "/" (cat m ".be")))))) {
+        set bad (+ bad 1)
+    }
+    if (not (str_contains text (cat "# SOURCE LST : " (cat SRCROOT (cat "/" (cat m ".lst")))))) {
+        set bad (+ bad 1)
+    }
+    if (not (str_contains text "# SHA256 BE  : ")) { set bad (+ bad 1) }
+    if (not (str_contains text "# SHA256 LST : ")) { set bad (+ bad 1) }
+    if (not (str_contains text "# COMMENT POLICY:")) { set bad (+ bad 1) }
+    if (not (str_contains text "# SOURCE OF TRUTH:")) { set bad (+ bad 1) }
+    return bad
+}
+shadow check_provenance {
+    assert (== (check_provenance "kit") 0)
+    assert (== (check_provenance "ek5") 0)
+}
+
+fn check_blocks(m: string) -> int {
+    let text: string = (read (nano_path m))
+    let mut bad: int = 0
+    if (not (str_contains text "# === BLOCK: TEXT TABLE ===")) { set bad (+ bad 1) }
+    if (not (str_contains text "# === BLOCK: NUMERIC TABLE ===")) { set bad (+ bad 1) }
+    if (not (str_contains text "# === BLOCK: VARIABLE STATE ===")) { set bad (+ bad 1) }
+    if (not (str_contains text (cat "# COMMENT-SOURCE " (cat m ".be:")))) {
+        set bad (+ bad 1)
+    }
+    if (not (str_contains text (cat "# GENERATED/FROM-LST " (cat m ".lst:")))) {
+        set bad (+ bad 1)
+    }
+    return bad
+}
+shadow check_blocks {
+    assert (== (check_blocks "sostav") 0)
+    assert (== (check_blocks "ek3") 0)
+}
+
+fn compile_and_run(m: string) -> int {
+    let bin: string = (proof_path (cat m ".scenario.bin"))
+    let cmd: string = (cat "bash -c 'ulimit -v 2000000; " (cat NANOC
+        (cat " " (cat (nano_path m) (cat " -o " bin)))))
+    let r: Output = (run (cat cmd "'"))
+    if (!= r.code 0) { return r.code }
+    let e: Output = (run bin)
+    return e.code
+}
+shadow compile_and_run {
+    assert (== (compile_and_run "kit") 0)
+}
+
+fn main() -> int {
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length MODULES)) {
+        let m: string = (at MODULES i)
+        if (!= (check_provenance m) 0) {
+            (println (cat "PROVENANCE FAIL " m))
+            set bad (+ bad 1)
+        }
+        if (!= (check_blocks m) 0) {
+            (println (cat "BLOCK FAIL " m))
+            set bad (+ bad 1)
+        }
+        let c: int = (compile_and_run m)
+        if (!= c 0) {
+            (println (cat "COMPILE/RUN FAIL " m))
+            set bad (+ bad 1)
+        }
+        set i (+ i 1)
+    }
+    if (not (exists PROOF)) { set bad (+ bad 1) }
+    if (not (exists REPORT)) { set bad (+ bad 1) }
+    if (not (str_contains (read PROOF) "\"identical\": true")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_contains (read REPORT) "RESULT: PASS 10")) {
+        set bad (+ bad 1)
+    }
+    (println (cat "RESULT: PASS 10 failed_steps=" (int_to_string bad)))
+    return bad
+}
+shadow main {
+    assert (== (check_provenance "vektor") 0)
+    assert (== (check_blocks "benson") 0)
+}

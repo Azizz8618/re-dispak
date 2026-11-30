@@ -1,0 +1,188 @@
+# nanodisp/tests/runtime_migrate_a_scenario.nano
+# Wave A proof driver: six boot generators now import the shared BESM-6
+# simulation runtime.  It checks source policy, compiles and runs every
+# module under ulimit -v 2000000, proves that output words and the final
+# machine state hash are unchanged against HEAD, and runs the dispak
+# functional gate in a scratch dir.  simh, disks and .be are never written.
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as F
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let REPO: string = "/home/azizz/Yandex.Disk/re-dispak"
+let SEM: string = (cat ROOT "/semantic")
+let TMP: string = "/tmp/.private/azizz/opencode/runtime-migrate-a-scenario"
+let PROBE: string = (cat SEM "/gens/runtime_migrate_a_probe.py")
+let RUNTIME: string = (cat SEM "/runtime/besm_sim.nano")
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let MODS: array<string> = [
+    "gens", "gens1", "gens2", "gen", "vyzovd", "vydins"
+]
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat { assert (== (cat "a" "b") "ab") }
+
+fn join(a: string, b: string) -> string { return (cat (cat a " ") b) }
+shadow join { assert (== (join "a" "b") "a b") }
+
+fn src(m: string) -> string {
+    return (cat (cat (cat SEM "/") (cat m "/")) (cat m ".nano"))
+}
+shadow src {
+    assert (== (src "gens") (cat SEM "/gens/gens.nano"))
+}
+
+fn sd(m: string) -> string { return (cat (cat TMP "/tree/semantic/") m) }
+shadow sd { assert (== (sd "gens") (cat TMP "/tree/semantic/gens")) }
+
+fn probe(cmd: string, name: string) -> string {
+    let r: P.Output = (P.run cmd)
+    (F.write (cat (cat TMP "/") (cat name ".probe.log"))
+        (cat (int_to_string r.code) (cat "\n" r.stderr)))
+    if (!= r.code 0) { return "ERROR" }
+    return r.stdout
+}
+shadow probe { assert (== (cat "x" "y") "xy") }
+
+fn step(cmd: string, name: string) -> int {
+    let r: P.Output = (P.run cmd)
+    let text: string = (cat (cat "EXIT " (int_to_string r.code))
+        (cat "\nSTDOUT:\n" (cat r.stdout (cat "\nSTDERR:\n" r.stderr))))
+    (F.write (cat (cat TMP "/") (cat name ".log")) text)
+    (println (join name (int_to_string r.code)))
+    return r.code
+}
+shadow step { assert (== (cat "a" "b") "ab") }
+
+fn compile(srcpath: string, exe: string, name: string) -> int {
+    let cmd: string = (cat "bash -c 'ulimit -v 2000000; "
+        (cat NANOC (cat " " (cat srcpath (cat " -o " (cat exe "'"))))))
+    return (step cmd name)
+}
+shadow compile { assert (== (cat "a" "b") "ab") }
+
+fn source_check(m: string) -> int {
+    let out: string = (probe (cat "python3 " (cat PROBE
+        (cat " check " (src m)))) (cat m "_check"))
+    if (not (str_contains out "OK")) { return 1 }
+    return 0
+}
+shadow source_check { assert (== (cat "a" "b") "ab") }
+
+fn word_hash(path: string, name: string) -> string {
+    return (probe (cat "python3 " (cat PROBE
+        (cat " words " (cat path (cat " # " (cat TMP (cat "/" name)))))))
+        name)
+}
+shadow word_hash { assert (== (cat "a" "b") "ab") }
+
+fn state_hash(bin: string, log: string, name: string) -> string {
+    let r: int = (step (cat "bash -c '" (cat bin
+        (cat " > " (cat log "'")))) name)
+    if (!= r 0) { return "ERROR" }
+    return (probe (cat "python3 " (cat PROBE
+        (cat " statehash " (cat log (cat " # " (cat TMP
+        (cat "/" (cat name "_hash")))))))) (cat name "_sha"))
+}
+shadow state_hash { assert (== (cat "a" "b") "ab") }
+
+fn state_proof(m: string) -> int {
+    let base: string = (cat TMP (cat "/" (cat m ".base.nano")))
+    let bh: string = (cat TMP (cat "/" (cat m ".base.harness.nano")))
+    let bhcmd: string = (cat "python3 " (cat PROBE
+        (cat " baseline " (cat m (cat " " base)))))
+    if (!= (step bhcmd (cat m "_head")) 0) { return 1 }
+    let mk: string = (cat "python3 " (cat PROBE " harness "))
+    let mkb: string = (cat mk (cat base (cat " " (cat bh " G_PC"))))
+    if (!= (step mkb (cat m "_hbase")) 0) { return 1 }
+    let mhm: string = (cat (src m) (cat " "
+        (cat (sd m) "/harness.nano")))
+    let mhcmd: string = (cat mk (cat mhm " '(pc_local_get)'"))
+    if (!= (step mhcmd (cat m "_hmigrated")) 0) { return 1 }
+    let bexe: string = (cat TMP (cat "/" (cat m ".base.exe")))
+    let mexe: string = (cat TMP (cat "/" (cat m ".migrated.exe")))
+    let hpath: string = (cat (sd m) "/harness.nano")
+    if (!= (compile bh bexe (cat m "_base_compile")) 0) { return 1 }
+    if (!= (compile hpath mexe (cat m "_migrated_compile")) 0) {
+        return 1
+    }
+    let btxt: string = (cat TMP (cat "/" (cat m ".base.state.txt")))
+    let mtxt: string = (cat TMP (cat "/" (cat m ".migrated.state.txt")))
+    let bhash: string = (state_hash bexe btxt (cat m "_base_run"))
+    let mhash: string = (state_hash mexe mtxt (cat m "_migrated_run"))
+    if (== bhash "ERROR") { return 1 }
+    if (!= bhash mhash) { return 1 }
+    (println (join (cat "STATE " m) (cat "sha256=" (cat bhash " MATCH"))))
+    return 0
+}
+shadow state_proof { assert (== (cat "a" "b") "ab") }
+
+fn word_proof(m: string) -> int {
+    let base: string = (cat TMP (cat "/" (cat m ".base.nano")))
+    let a: string = (word_hash base (cat m "_words_base"))
+    let b: string = (word_hash (src m) (cat m "_words_now"))
+    if (== a "ERROR") { return 1 }
+    if (!= a b) { return 1 }
+    (println (join (cat "WORDS " m) (cat "sha256=" (cat a " MATCH"))))
+    return 0
+}
+shadow word_proof { assert (== (cat "a" "b") "ab") }
+
+fn module_run(m: string) -> int {
+    let exe: string = (cat TMP (cat "/" (cat m ".exe")))
+    if (!= (compile (src m) exe (cat m "_compile")) 0) { return 1 }
+    return (step exe (cat m "_run"))
+}
+shadow module_run { assert (== (cat "a" "b") "ab") }
+
+fn dispak_gate(m: string) -> int {
+    let b6: string = (cat REPO (cat "/" (cat m ".be.b6")))
+    let dir: string = (cat TMP "/dispak")
+    if (!= (step (cat "cp " (cat b6 (cat " " dir))) (cat m "_b6cp")) 0) {
+        return 1
+    }
+    let log: string = (cat TMP (cat "/" (cat m "_dispak.out")))
+    let cmd: string = (cat "bash -c 'cd " (cat dir
+        (cat " && timeout 120 dispak -p " (cat (cat m ".be.b6")
+        (cat " > " (cat log " 2>&1'"))))))
+    if (!= (step cmd (cat m "_dispak")) 0) { return 1 }
+    if (not (str_contains (F.read log) "ЧИСЛО ОШИБОК=0000")) {
+        return 1
+    }
+    return 0
+}
+shadow dispak_gate { assert (== (cat "a" "b") "ab") }
+
+fn prepare() -> int {
+    (F.mkdir_p TMP)
+    (F.mkdir_p (cat TMP "/dispak"))
+    (F.mkdir_p (cat TMP "/tree/semantic/runtime"))
+    let c: int = (F.copy_file RUNTIME
+        (cat TMP "/tree/semantic/runtime/besm_sim.nano"))
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        (F.mkdir_p (sd (at MODS i)))
+        set i (+ i 1)
+    }
+    return c
+}
+shadow prepare { assert (== (cat "a" "b") "ab") }
+
+fn main() -> int {
+    (prepare)
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        let m: string = (at MODS i)
+        set bad (+ bad (source_check m))
+        set bad (+ bad (word_proof m))
+        set bad (+ bad (state_proof m))
+        set bad (+ bad (module_run m))
+        set bad (+ bad (dispak_gate m))
+        set i (+ i 1)
+    }
+    (F.write (cat TMP "/SCENARIO.log")
+        (cat "RUNTIME-MIGRATE-A BAD=" (int_to_string bad)))
+    (println (join "RUNTIME-MIGRATE-A BAD" (int_to_string bad)))
+    return bad
+}
+shadow main { assert (== (array_length MODS) 6) }

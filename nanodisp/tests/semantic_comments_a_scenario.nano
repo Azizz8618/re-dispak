@@ -1,0 +1,125 @@
+# semantic_comments_a_scenario.nano - NanoLang-only proof of the honest
+# comment layer on the boot/resident semantic ports (group A).
+# std/fs persists every observation under tests/results/semantic-comments-a/;
+# std/process runs only light file/hash/compiler checks. No simh, no disks,
+# no .be, no rvs.src, no generator and no runtime file is modified here.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import append
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import mkdir_p, read
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import Output
+
+let SEM: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results"
+let OUT: string = (cat RES "/semantic-comments-a")
+let LOG: string = (cat OUT "/SCENARIO.log")
+let SUMS: string = (cat OUT "/SHA256SUMS.txt")
+let REPORT: string = (cat OUT "/REPORT.md")
+let MODS: array<string> = ["gens", "gens1", "gens2", "gen", "vyzovd",
+                           "vydins", "disp70", "boek1", "termas", "bonbot"]
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn srcpath(m: string) -> string {
+    return (cat (cat SEM (cat "/" m)) (cat "/" (cat m ".nano")))
+}
+shadow srcpath {
+    assert (str_contains (srcpath "gens") "/semantic/gens/gens.nano")
+}
+
+fn rpath(name: string) -> string { return (cat OUT (cat "/" name)) }
+shadow rpath {
+    assert (str_contains (rpath "x") "/semantic-comments-a/x")
+}
+
+fn has(s: string, needle: string) -> bool {
+    return (str_contains s needle)
+}
+shadow has {
+    assert (has "abc" "b")
+    assert (not (has "abc" "z"))
+}
+
+# 0 = ok; 1..9 identifies the failed structural check for that module.
+fn check_source(m: string) -> int {
+    let s: string = (read (srcpath m))
+    if (< (str_length s) 1000) { return 1 }
+    if (not (has s "SOURCE OF TRUTH")) { return 2 }
+    if (not (has s "COMMENT POLICY")) { return 3 }
+    if (not (has s (cat "SHA256 " (cat m ".be")))) { return 4 }
+    if (not (has s (cat "SHA256 " (cat m ".lst")))) { return 5 }
+    if (not (has s "TEXT TABLE")) { return 6 }
+    if (not (has s "NUMERIC TABLE")) { return 7 }
+    if (not (has s "VARIABLE STATE")) { return 8 }
+    if (not (has s "COMMENT-SOURCE")) { return 9 }
+    if (not (has s "GENERATED/FROM-LST")) { return 10 }
+    return 0
+}
+shadow check_source {
+    assert (== (check_source "gens") 0)
+    assert (== (check_source "bonbot") 0)
+}
+
+# str_length counts UTF-8 bytes here, so the 80-character rule is checked
+# with a python3 one-liner that reads the file as UTF-8 and counts codepoints.
+fn width_cmd(m: string) -> string {
+    let mut c: string = "python3 -c 'import sys;p=sys.argv[1];"
+    set c (cat c "s=open(p,encoding=\"utf-8\").read().splitlines();")
+    set c (cat c "sys.exit(1 if max(map(len,s))>80 else 0)' ")
+    return (cat c (srcpath m))
+}
+shadow width_cmd {
+    assert (str_contains (width_cmd "gens") "max(map(len,s))>80")
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p OUT)
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ (+ "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (+ (+ "\nSTDOUT:\n" o.stdout)
+        (+ "\nSTDERR:\n" o.stderr)))
+    (append (rpath name) (+ text "\n"))
+    (append LOG (+ (+ label (+ " exit=" (int_to_string o.code))) "\n"))
+    return o.code
+}
+shadow step {
+    (mkdir_p OUT)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn main() -> int {
+    (mkdir_p OUT)
+    (write LOG "semantic comments A scenario\n")
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        let m: string = (at MODS i)
+        let p: string = (srcpath m)
+        if (!= (step m (cat "test -s " p) (cat m "_source.txt")) 0) {
+            set bad (+ bad 1)
+        }
+        let c: int = (check_source m)
+        (append LOG (+ (+ m " structure=") (+ (int_to_string c) "\n")))
+        if (!= c 0) { set bad (+ bad 1) }
+        if (!= (step (cat m "-width") (width_cmd m)
+                (cat m "_width.txt")) 0) { set bad (+ bad 1) }
+        set i (+ i 1)
+    }
+    let sums_cmd: string = (cat "sha256sum " SUMS)
+    if (!= (step "sums" sums_cmd "sha.txt") 0) { set bad (+ bad 1) }
+    if (!= (step "report" (cat "test -s " REPORT)
+            "report.txt") 0) { set bad (+ bad 1) }
+    let nanoc: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+    if (!= (step "nanoc" (cat nanoc " --version")
+            "nanoc.txt") 0) { set bad (+ bad 1) }
+    (append LOG (cat "BAD=" (cat (int_to_string bad) "\n")))
+    assert (== bad 0)
+    return 0
+}
+shadow main {
+    assert (== (check_source "gens") 0)
+}

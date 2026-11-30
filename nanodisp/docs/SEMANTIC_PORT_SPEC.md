@@ -184,3 +184,15 @@ NanoLang и общую семантическую среду, на котору�
 Запрещено трогать `build/**`, `readable/**`, `tools/**`, `.be`, `rvs.src`,
 диски, `simh`, `tmux`. Поэтому oracle `dispak -t` не запускается, а лишь
 описан как критерий для последующих групп.
+
+## 11. Source of truth вместо permanent regeneration
+
+По решению пользователя постоянная перегенерация не является критерием:
+source of truth - закоммиченный `semantic/<mod>/<mod>.nano` с зафиксированным
+SHA в `MANIFEST.tsv`. Генераторы (`gen_semantic.py`, `gen_cfg_semantic.py`) и
+patch-файлы сохраняются как provenance, но не обязаны воспроизводить каждый
+файл по требованию. `bootstrap_generators.py --check` проверяет только
+целостность 138/138 SHA; значения `SOURCE-REGENERATED` и `PAYLOAD-ONLY`
+информационные. Ручные bootzone-правки в `robot`, `puskach`, `nombob`,
+`termas` и других являются частью авторского текста и не должны
+перезаписываться генерацией.

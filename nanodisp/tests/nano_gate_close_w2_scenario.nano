@@ -1,0 +1,89 @@
+# nano_gate_close_w2_scenario.nano -- orchestration of wave W2 proof.
+# Source-only fields -> NanoLang emitter -> full windows -> gate oracle.
+# simh and tmux are never started; no gate/etalon word is copied.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import
+    write, append, mkdir_p, read, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import
+    run, Output
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let HERE: string = (ND + "/semantic/zone_data_gate_close_w2")
+let LOG: string = (HERE + "/verify_logs")
+let TMP: string = (HERE + "/tmp")
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat { assert (== (cat "a" "b") "ab") }
+
+fn step(name: string, cmd: string) -> int {
+    let o: Output = (run cmd)
+    let msg: string = (cat (cat (cat "CMD: " cmd) "\nEXIT: ")
+        (cat (int_to_string o.code) (cat "\nOUT:\n" o.stdout)))
+    (append (cat LOG "/SCENARIO_STEPS.log") (cat msg "\n"))
+    (append (cat LOG "/SCENARIO.log")
+        (cat (cat name " exit=") (cat (int_to_string o.code) "\n")))
+    return o.code
+}
+shadow step {
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn has(path: string, needle: string) -> int {
+    if (not (exists path)) { return 1 }
+    if (not (str_contains (read path) needle)) { return 1 }
+    return 0
+}
+shadow has {
+    assert (== (has (ND + "/tests/results/bootzone-fix/REPORT.md")
+                    "NANO-PROVED") 0)
+}
+
+fn main() -> int {
+    (mkdir_p HERE)
+    (mkdir_p LOG)
+    (mkdir_p TMP)
+    (write (cat LOG "/SCENARIO.log") "gate-close-w2 scenario\n")
+    (write (cat LOG "/SCENARIO_STEPS.log") "")
+    let mut bad: int = 0
+    let derive: string = "python3 " + HERE + "/derive.py"
+    if (!= (step "derive" derive) 0) { set bad (+ bad 1) }
+    let slots: string = "python3 " + HERE + "/make_data_slots.py"
+    if (!= (step "data_slots" slots) 0) { set bad (+ bad 1) }
+    if (!= (has (HERE + "/DATA_SLOTS_CHECK.tsv") "BLOCKED-FOR-IMAGE") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (has (HERE + "/DATA_SLOTS.tsv") "rukava.be:1173-1182") 0) {
+        set bad (+ bad 1)
+    }
+    let compile: string = "bash -c 'ulimit -v 2000000; TMPDIR=" + TMP +
+        "; export TMPDIR; cd " + ND + " && " + NANOC + " " +
+        "semantic/zone_data_gate_close_w2/zone_data_gate_close_w2.nano" +
+        " -o semantic/zone_data_gate_close_w2/tmp/w2_bin'"
+    if (!= (step "compile_emitter" compile) 0) { set bad (+ bad 1) }
+    let run: string = "bash -c 'ulimit -v 2000000; cd " + ND + " && " +
+        HERE + "/tmp/w2_bin'"
+    if (!= (step "run_emitter" run) 0) { set bad (+ bad 1) }
+    let verify: string = "python3 " + HERE + "/verify.py"
+    if (!= (step "verify_oracle" verify) 0) { set bad (+ bad 1) }
+    if (!= (has (HERE + "/verify/VERIFY.txt") "BAD=0") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (has (HERE + "/zone_plan.tsv") "PROVED-NANO") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (has (ND + "/tests/results/nano-gate-close-w2/REPORT.md")
+               "PROVED-NANO") 0) { set bad (+ bad 1) }
+    let sha_cmd: string = "sha256sum " + HERE + "/derive.py " + HERE +
+        "/zone_data_gate_close_w2.nano " + HERE + "/verify.py " +
+        ND + "/tests/nano_gate_close_w2_scenario.nano " +
+        ND + "/tests/results/nano-gate-close-w2/REPORT.md"
+    if (!= (step "sha" sha_cmd) 0) { set bad (+ bad 1) }
+    (append (cat LOG "/SCENARIO.log")
+        (cat "SCENARIO exit=" (cat (int_to_string bad)
+            (cat " failed_steps=" (cat (int_to_string bad) "\n")))))
+    return bad
+}
+shadow main {
+    assert (== (array_length ["0034", "0073"]) 2)
+}

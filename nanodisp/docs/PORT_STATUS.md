@@ -166,3 +166,67 @@ available 13Gi. Агентам выдан лимит `ulimit -v 2000000` и по
   идентичных зон, семантические NanoLang-исходники на отдельном диске), либо
   разработать новый эмиттер, превращающий семантическую C-программу в модуль
   БЭСМ-6 нужной зоны. Без решения оператора PASS не заявляется.
+
+## 11. Общий runtime, символические ссылки и мост S1 (после §10)
+
+- `semantic/runtime/besm_sim.nano`: 70 pub-функций с shadow.сценарий `BESM-SIM PASS`,
+  `SHADOW=PASS`, символические ссылки дают `ABSTRACT`, числовых адресов нет.
+- `semantic/runtime/contracts.nano`: owner-qualified `(owner, symbol) -> resolver`,
+  `resolve/call_ext/is_abstract/symbol_source`; пилот `e64`/`disp70` PASS.
+- Миграция A-I: 119 модулей импортируют общий runtime. Проверка всего дерева
+  `semantic/*/*.nano`: `G_PC`-циклов 0 (было 112 файлов, 101 720 циклов).
+  Word/state proof, dispak gate, ≤80 и `COMMENT-SOURCE` сохранены; полная замена
+  machine state и внешних вызовов честно BLOCKED. Отчёты
+  `tests/results/runtime-migrate-{a..i}/REPORT.md`.
+- Изучение re-bemsh (behavior-only): `docs/REBESH_STUDY/{STRUCTURE,AUTOCODE,LISTING_WORDS}.md`,
+  сводка `docs/REBESH_FINDINGS.md`. Упаковка 48-битного слова и колонки `.lst`
+  совпадают с нашим эмиттером; исходника транслятора в re-bemsh нет.
+- Изучение загрузки: `docs/MONITOR80_ARAP_STUDY/{MONITOR80,ARAP,PATHS,FINDINGS}.md`.
+  Канонический путь к модулю зоны: `ЛИСТЗ → ЗОНМОД` / `asm.pl ЗОНМОД43<зона> 00<len>`.
+- S1 мост: `tools/zone_pack.py` из листинга dispak `-assembler` пишет `S0520-L1`,
+  сохраняя sysdata/trailer; `cmp` полной зоны и 894-байтного среза exit 0,
+  `besm_words` 149/149 и 1024/1024. C-пилот: 149/149 слов, `DIFF_WORDS=0`, `cmp`
+  exit 0. Ранее утверждение "cmp не проходит" исправлено. placement в зону 0520
+  остаётся BLOCKED только из-за PERSO-формата. Отчёты `tests/results/{s1-zone-pack,s1-cwords}/REPORT.md`.
+
+## 12. Покрытие зон и попытка полного образа из NanoLang
+
+- Волны GATE-ONLY → PROVED-NANO: low 9/256, mid 31/89, high 0/97, vast 8/503;
+  `nano-remaining`: 7 PROVED / 27 BLOCKED. Дополнительно `nano-rem2`: staging
+  5/6 (`0311` BLOCKED без word source), archive 5/5, resident 16/16 (9 window).
+- Агрегат `build/nano_all_disk`: 112 выбранных window, покрытие 122/1011 logical
+  и 122/1015 raw зон; CODE 101/978, DATA-NOT-CODE 21/37.
+- `build/nano_all_final`: 128 window, 144 логические зоны (91 CODE, 53 DATA),
+  871 GATE-ONLY с поименными причинами; sysdata/trailer/non-data diff=0,
+  decoded words == window, SHA `58e0f607...73bb5`. Первый один simh `--final`:
+  fast PASS, `os_dks_local PASS=5 FAIL=4`, `DKS GATE PASS` не достигнут.
+  Причина: приоритет wave вытеснил 4 boot-safe patch window terminal/DKS.
+  VERDICT FAIL. Приоритет boot-safe исправлен (5 окон, SHA перепроверены по
+  `manifest.json`), вытеснены 4 wave-окна; образ `49ff7d6c...c6b21` (
+  sysdata/trailer/non-data diff=0, decoded words == window). Один authorized
+  повторный `--final`: exit 0, `All BESM-6 tests passed.`, `PASS=9 FAIL=0`,
+  `DKS GATE PASS`, harness `ALL SELECTED TESTS PASSED`. Обёртка сначала записала
+  FAIL из-за гонки flush stdout; финализатор восстановил четвёртый маркер из
+  сброшенного лога без запуска simh. VERDICT **PASS**.
+  Отчёт: `tests/results/nano-all-final/REPORT.md`.
+
+## 13. Максимальная provenance образа 2653 (финальная интеграция)
+
+`build/nano_all_complete/2653` SHA `49ff7d6c786f82424a3e085ea87a49c07f955b8ed70614dac7bc434ec03c6b21`.
+349 окон (128 базовых + W2 24 с DATA-слотами из base, W3 67, W4 5, W5 125),
+365 логических зон (115 CODE, 250 DATA), 650 gate-only с поименными причинами,
+конфликтов 0. W1 (57) доказаны только для 2348 и в образ не включены;
+targets 0/74; W2 0070-0073 BLOCKED-FOR-IMAGE.
+
+`PROOF.json`: sysdata/trailer/non-data diff=0, `decoded_words_match_to_effective_window=true`,
+`unselected_zones_byte_identical_to_base=true`, `new_zones_gate_identical=true`, `bad=[]`.
+Один sequential simh `--final --tier fast --tier os`: harness exit 0,
+`All BESM-6 tests passed.`, `PASS=9 FAIL=0`, `DKS GATE PASS`,
+`ALL SELECTED TESTS PASSED`; канонические simh-файлы неизменны. VERDICT **PASS**.
+Отчёт `tests/results/nano-all-complete/REPORT.md`, сценарий
+`tests/nano_all_complete_scenario.nano` compile/run exit 0.
+
+Ограничение источника: 650 gate-only зон по `docs/gate_only_reclass.tsv`
+(FOREIGN-LIBRARY 479, PASSPORT-JOURNAL 131, RUNTIME-DATA 126, PERSO 21,
+DOC-ZERO 6) не имеют word source в re-dispak; для них нужны исходные тома/архивы,
+которых в разрешённом источнике нет. Это не оправдание, а непокрытый источник.

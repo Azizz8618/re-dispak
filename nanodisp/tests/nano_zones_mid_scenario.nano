@@ -1,0 +1,120 @@
+# nano_zones_mid_scenario.nano -- NanoLang orchestration of the mid proof.
+#
+# Source-only path:
+#   rukava.be / rvs.src / modloc.txt / gens2 КРАЗ / bootzone word logic
+#     -> zone_data_mid.nano -> zones/S<raw>-L1
+#     -> verify.py (gate image as oracle only) -> REPORT.md.
+# simh and tmux are never started; no gate word is copied into a window.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import read, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import Output
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let ZD: string = (ND + "/semantic/zone_data_mid")
+let TMP: string = (ZD + "/tmp")
+let REPORT: string = (ND + "/tests/results/nano-zones-mid/REPORT.md")
+let LOG: string = (ZD + "/verify/SCENARIO.log")
+let STEPS: string = (ZD + "/verify/STEPS.log")
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn step(label: string, cmd: string) -> int {
+    (mkdir_p (ZD + "/verify"))
+    let o: Output = (run cmd)
+    let text: string = (cat (cat (cat (cat "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (cat (cat "\nSTDOUT:\n" o.stdout)
+        (cat "\nSTDERR:\n" o.stderr)))
+    (append STEPS (cat text "\n"))
+    (append LOG (cat (cat (cat label " exit=")
+        (int_to_string o.code)) "\n"))
+    return o.code
+}
+shadow step {
+    (mkdir_p (ZD + "/verify"))
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn has(path: string, needle: string) -> int {
+    if (not (exists path)) { return 1 }
+    let s: string = (read path)
+    if (not (str_contains s needle)) { return 1 }
+    return 0
+}
+shadow has {
+    assert (== (has (cat ND "/tests/results/nano-zones-low/REPORT.md")
+        "PROVED-NANO") 0)
+}
+
+fn main() -> int {
+    (mkdir_p (ZD + "/verify"))
+    (mkdir_p (ZD + "/fields"))
+    (mkdir_p (ZD + "/zones"))
+    (mkdir_p TMP)
+    (mkdir_p (ND + "/tests/results/nano-zones-mid"))
+    (write LOG "nano-zones-mid scenario\n")
+    (write STEPS "")
+    let mut bad: int = 0
+
+    let classify: string = (cat (cat "python3 " ZD) "/classify.py")
+    if (!= (step "classify" classify) 0) { set bad (+ bad 1) }
+
+    let fields: string = (cat (cat "python3 " ZD) "/gen_fields.py")
+    if (!= (step "gen_fields" fields) 0) { set bad (+ bad 1) }
+
+    let c1: string = (cat "bash -c 'ulimit -v 2000000; TMPDIR=" TMP)
+    let c2: string = (cat c1 "; export TMPDIR; cd ")
+    let c3: string = (cat c2 ND)
+    let c4: string = (cat c3 " && ")
+    let c5: string = (cat NANOC
+        " semantic/zone_data_mid/zone_data_mid.nano -o ")
+    let c6: string = (cat c4 c5)
+    let c7: string = (cat TMP "/zone_data_mid_bin'")
+    let compile_cmd: string = (cat c6 c7)
+    if (!= (step "compile_emitter" compile_cmd) 0) { set bad (+ bad 1) }
+
+    let r1: string = (cat "bash -c 'ulimit -v 2000000; cd " ND)
+    let r2: string = (cat r1 " && ")
+    let r3: string = (cat TMP "/zone_data_mid_bin'")
+    let run_cmd: string = (cat r2 r3)
+    if (!= (step "run_emitter" run_cmd) 0) { set bad (+ bad 1) }
+
+    let verify: string = (cat (cat "python3 " ZD) "/verify.py")
+    if (!= (step "verify_windows" verify) 0) { set bad (+ bad 1) }
+    if (!= (has (ZD + "/verify/VERIFY.txt") "BAD=0") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (has (ZD + "/verify/VERIFY.txt") "WINDOWS=31") 0) {
+        set bad (+ bad 1)
+    }
+
+    let report: string = (cat (cat "python3 " ZD) "/report.py")
+    if (!= (step "report" report) 0) { set bad (+ bad 1) }
+    if (!= (has REPORT "PROVED-NANO=31, BLOCKED=58") 0) {
+        set bad (+ bad 1)
+    }
+
+    let mut sha_cmd: string = "sha256sum "
+    set sha_cmd (sha_cmd + ZD + "/zone_data_mid.nano ")
+    set sha_cmd (sha_cmd + ZD + "/classify.py ")
+    set sha_cmd (sha_cmd + ZD + "/gen_fields.py ")
+    set sha_cmd (sha_cmd + ZD + "/verify.py ")
+    set sha_cmd (sha_cmd + ZD + "/zones/S0404-L1 ")
+    set sha_cmd (sha_cmd + ZD + "/zones/S0465-L1 ")
+    set sha_cmd (sha_cmd + ZD + "/zones/S0532-L1 ")
+    set sha_cmd (sha_cmd + REPORT)
+    if (!= (step "sha" sha_cmd) 0) { set bad (+ bad 1) }
+
+    (append LOG (cat (cat "SCENARIO exit=" (int_to_string bad))
+        " failed_steps=" + (int_to_string bad) + "\n"))
+    return bad
+}
+shadow main {
+    assert (== (cat ND "/tests") (cat ND "/tests"))
+}

@@ -10,6 +10,18 @@
 #   68a3b21874dbfb969a289d45d63c9f074a6ad917d066cfa39279bbf8c3416113
 # Primitives reused verbatim from semantic/disp70/disp70.nano
 # (proven compiler/run/shadow path); exact / and % arithmetic.
+# === BLOCK: SHARED RUNTIME (besm_sim) ===
+# REUSE semantic/runtime/besm_sim.nano: proven 48-bit word primitives,
+# register file, PC accessors and owner-qualified symbolic call contract.
+# Only pub fn is reachable across modules (nanoc_c forbids global writes);
+# module-specific raw state stays local with unchanged geometry.
+module "../runtime/besm_sim.nano" as S
+# Boundary sentinels: normalize48(-1/-2) keeps the local control-flow
+# meaning while the PC itself lives in the shared runtime.
+let PC_END: int = (S.normalize48 -1)
+let PC_BLOCKED: int = (S.normalize48 -2)
+# === END BLOCK: SHARED RUNTIME (besm_sim) ===
+
 let WORD_BITS: int = 48
 let ADDR_BITS: int = 15
 let REG_COUNT: int = 48
@@ -65,13 +77,6 @@ shadow low_mask {
     assert (== (low_mask 8) 255)
 }
 # REUSE semantic/runtime/besm.nano:95 norm48
-fn norm48(x: int) -> int {
-    let b: int = (pow2 WORD_BITS)
-    return (% (+ (% x b) b) b)
-}
-shadow norm48 {
-    assert (== (norm48 (- 1)) 281474976710655)
-}
 # REUSE semantic/runtime/besm.nano:109 shl_mod
 fn shl_mod(v: int, n: int, bits: int) -> int {
     return (% (* (% v (pow2 (- bits n))) (pow2 n)) (pow2 bits))
@@ -80,45 +85,12 @@ shadow shl_mod {
     assert (== (shl_mod 1 3 8) 8)
 }
 # REUSE semantic/runtime/besm.nano:107 bit48
-fn bit48(x: int, i: int) -> int {
-    return (% (/ (norm48 x) (pow2 i)) 2)
-}
-shadow bit48 {
-    assert (== (bit48 1 0) 1)
-    assert (== (bit48 281474976710655 47) 1)
-}
 # REUSE semantic/runtime/besm.nano:119 and48
-fn and48(a: int, b: int) -> int {
-    let mut out: int = 0
-    let mut i: int = 0
-    while (< i WORD_BITS) {
-        if (== (* (bit48 a i) (bit48 b i)) 1) {
-            set out (+ out (pow2 i))
-        }
-        set i (+ i 1)
-    }
-    return out
-}
-shadow and48 {
-    assert (== (and48 255 15) 15)
-}
 # REUSE semantic/runtime/besm.nano:137 or48
-fn or48(a: int, b: int) -> int {
-    return (- (+ (norm48 a) (norm48 b)) (and48 a b))
-}
-shadow or48 {
-    assert (== (or48 240 15) 255)
-}
 # REUSE semantic/runtime/besm.nano:145 xor48
-fn xor48(a: int, b: int) -> int {
-    return (- (+ (norm48 a) (norm48 b)) (* 2 (and48 a b)))
-}
-shadow xor48 {
-    assert (== (xor48 255 15) 240)
-}
 # REUSE semantic/runtime/besm.nano:157 ones_complement
 fn ones_complement(x: int, n: int) -> int {
-    return (- (low_mask n) (% (norm48 x) (pow2 n)))
+    return (- (low_mask n) (% (S.normalize48 x) (pow2 n)))
 }
 shadow ones_complement {
     assert (== (ones_complement 240 8) 15)
@@ -139,12 +111,12 @@ shadow highest_bit {
 }
 # besm6_arith.c:512 count_ones, exact by division.
 fn count_ones(v0: int) -> int {
-    let mut v: int = (norm48 v0)
+    let mut v: int = (S.normalize48 v0)
     let mut c: int = 0
     let mut i: int = 0
     while (< i WORD_BITS) {
-        if (== (bit48 v 0) 1) { set c (+ c 1) }
-        set v (- v (* (bit48 v 0) 1))
+        if (== (S.bit48 v 0) 1) { set c (+ c 1) }
+        set v (- v (* (S.bit48 v 0) 1))
         set v (/ v 2)
         set i (+ i 1)
     }
@@ -156,7 +128,7 @@ shadow count_ones {
 }
 # besm6_arith.c:525 besm6_shift, exact right/left shift with RMR.
 fn shift48(acc0: int, n: int) -> array<int> {
-    let mut acc: int = (norm48 acc0)
+    let mut acc: int = (S.normalize48 acc0)
     let mut rmr: int = 0
     if (> n 0) {
         if (< n 48) {
@@ -192,8 +164,8 @@ shadow shift48 {
 }
 # besm6_arith.c:474 pack, exact by division (loop over 48 bits).
 fn pack48(val0: int, mask0: int) -> int {
-    let mut val: int = (norm48 val0)
-    let mut mask: int = (norm48 mask0)
+    let mut val: int = (S.normalize48 val0)
+    let mut mask: int = (S.normalize48 mask0)
     let mut result: int = 0
     let mut i: int = 0
     while (< i WORD_BITS) {
@@ -214,8 +186,8 @@ shadow pack48 {
 }
 # besm6_arith.c:491 unpack, exact by multiplication.
 fn unpack48(val0: int, mask0: int) -> int {
-    let mut val: int = (norm48 val0)
-    let mut mask: int = (norm48 mask0)
+    let mut val: int = (S.normalize48 val0)
+    let mut mask: int = (S.normalize48 mask0)
     let mut result: int = 0
     let mut i: int = 0
     while (< i WORD_BITS) {
@@ -236,8 +208,8 @@ shadow unpack48 {
 # REUSE semantic/runtime/besm.nano:209 alu_mant / alu_exp / alu_negate /
 # alu_normalize / alu_add. Ported here because those functions are private.
 fn alu_mant(word: int) -> int {
-    let m: int = (% (norm48 word) (pow2 41))
-    if (== (bit48 m 40) 1) { return (+ m (pow2 41)) }
+    let m: int = (% (S.normalize48 word) (pow2 41))
+    if (== (S.bit48 m 40) 1) { return (+ m (pow2 41)) }
     return m
 }
 shadow alu_mant {
@@ -245,14 +217,14 @@ shadow alu_mant {
     assert (== (alu_mant 141287244169216) 549755813888)
 }
 fn alu_exp(word: int) -> int {
-    return (% (/ (norm48 word) (pow2 41)) 128)
+    return (% (/ (S.normalize48 word) (pow2 41)) 128)
 }
 shadow alu_exp {
     assert (== (alu_exp 0) 0)
     assert (== (alu_exp 141287244169216) 64)
 }
 fn alu_is_neg(m: int) -> int {
-    return (bit48 m 40)
+    return (S.bit48 m 40)
 }
 shadow alu_is_neg {
     assert (== (alu_is_neg 1099511627776) 1)
@@ -261,15 +233,15 @@ fn alu_negate(m0: int, e0: int) -> array<int> {
     let mut nm: int = m0
     let mut ne: int = e0
     if (== (alu_is_neg nm) 1) {
-        if (== (bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
+        if (== (S.bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
     }
     set nm (% (- (pow2 42) nm) (pow2 42))
-    if (== (xor48 (bit48 nm 41) (bit48 nm 40)) 1) {
+    if (== (S.xor48 (S.bit48 nm 41) (S.bit48 nm 40)) 1) {
         set nm (/ nm 2)
         set ne (+ ne 1)
     }
     if (== (alu_is_neg nm) 1) {
-        if (== (bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
+        if (== (S.bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
     }
     let mut out: array<int> = []
     set out (array_push out nm)
@@ -289,7 +261,7 @@ fn alu_normalize(m0: int, e0: int, mr0: int, rnd0: int,
     let mut rnd: int = rnd0
     let mut rr: int = 0
     let mut phase: int = 0
-    if (== (bit48 rau 0) 0) {
+    if (== (S.bit48 rau 0) 0) {
         set phase 1
         let i: int = (% (/ m (pow2 39)) 4)
         if (== i 0) {
@@ -352,14 +324,14 @@ fn alu_normalize(m0: int, e0: int, mr0: int, rnd0: int,
         if (!= rr 0) { set rnd 0 }
     }
     let e16: int = (% (+ (% e (pow2 16)) (pow2 16)) (pow2 16))
-    if (== (bit48 e16 15) 1) {
+    if (== (S.bit48 e16 15) 1) {
         let zz: array<int> = [0, 0, 0]
         return zz
     }
-    if (and (== (bit48 rau 1) 0) (!= rnd 0)) {
-        if (== (bit48 m 0) 0) { set m (+ m 1) }
+    if (and (== (S.bit48 rau 1) 0) (!= rnd 0)) {
+        if (== (S.bit48 m 0) 0) { set m (+ m 1) }
     }
-    if (and (== m 0) (== (bit48 rau 0) 0)) {
+    if (and (== m 0) (== (S.bit48 rau 0) 0)) {
         let zz: array<int> = [0, 0, 0]
         return zz
     }
@@ -367,7 +339,7 @@ fn alu_normalize(m0: int, e0: int, mr0: int, rnd0: int,
     let keep: int = (- rmr0 (% rmr0 (pow2 40)))
     let rmr_out: int = (+ keep (% mr (pow2 40)))
     let mut ovf: int = 0
-    if (and (== (bit48 e16 7) 1) (== (bit48 rau 5) 0)) {
+    if (and (== (S.bit48 e16 7) 1) (== (S.bit48 rau 5) 0)) {
         set ovf 1
     }
     let mut out: array<int> = []
@@ -384,13 +356,13 @@ shadow alu_normalize {
 
 # Machine state. Registers hold 15-bit BESM addresses; G_PC holds the
 # authoritative .be source line of the next instruction (unique per command).
-let mut G_REG: array<int> = (zeros REG_COUNT)
+
 let mut G_MEM: array<int> = (zeros MEM_WORDS)
 let mut G_ACC: int = 0
 let mut G_RMR: int = 0
 let mut G_RAU: int = 0
 let mut G_RUU: int = 0
-let mut G_PC: int = -1
+
 let mut G_MOD_VALUE: int = 0
 let mut G_HALTED: int = 0
 let mut G_STEPS: int = 0
@@ -406,13 +378,13 @@ let mut G_EXT_IO: int = 0
 
 
 fn reset_state() -> int {
-    set G_REG (array_new REG_COUNT 0)
+    (S.reset)
     set G_MEM (array_new MEM_WORDS 0)
     set G_ACC 0
     set G_RMR 0
     set G_RAU 0
     set G_RUU 0
-    set G_PC -1
+    (S.pc_set -1)
     set G_MOD_VALUE 0
     set G_HALTED 0
     set G_STEPS 0
@@ -429,35 +401,20 @@ fn reset_state() -> int {
 shadow reset_state {
     assert (== (reset_state) 0)
     assert (== (at G_MEM 0) 0)
-    assert (== G_PC -1)
-}
-fn reg_get(i: int) -> int {
-    return (at G_REG (% i REG_COUNT))
-}
-shadow reg_get {
-    assert (== (reg_get 0) 0)
-}
-fn reg_set(i: int, v: int) -> int {
-    (array_set G_REG (% i REG_COUNT) v)
-    return v
-}
-shadow reg_set {
-    (reset_state)
-    assert (== (reg_set 5 17) 17)
-    assert (== (reg_get 5) 17)
+    assert (== (S.pc_get) PC_END)
 }
 fn ea(reg: int, addr: int) -> int {
-    let mut a: int = (% (+ addr (reg_get reg)) (pow2 ADDR_BITS))
-    if (== (bit48 G_RUU 4) 1) {
-        set a (% (+ a (reg_get MOD_REG)) (pow2 ADDR_BITS))
-        (array_set G_REG MOD_REG G_MOD_VALUE)
+    let mut a: int = (% (+ addr (S.reg_get reg)) (pow2 ADDR_BITS))
+    if (== (S.bit48 G_RUU 4) 1) {
+        set a (% (+ a (S.reg_get MOD_REG)) (pow2 ADDR_BITS))
+        (S.reg_set MOD_REG G_MOD_VALUE)
         set G_RUU (- G_RUU RUU_MOD_RK)
     }
     return a
 }
 shadow ea {
     (reset_state)
-    (reg_set 3 5)
+    (S.reg_set 3 5)
     assert (== (ea 3 2) 7)
 }
 fn rd(a: int) -> int {
@@ -542,7 +499,7 @@ fn alu_add(x: int, y: int, nx: int, ny: int) -> array<int> {
             if (== nflag 1) {
                 set fill (- (low_mask 42) (low_mask (- 40 diff)))
             }
-            set a1m (% (or48 (/ a1m (pow2 diff)) fill) (pow2 42))
+            set a1m (% (S.or48 (/ a1m (pow2 diff)) fill) (pow2 42))
         } else {
             if (<= diff 80) {
                 set diff (- diff 40)
@@ -551,7 +508,7 @@ fn alu_add(x: int, y: int, nx: int, ny: int) -> array<int> {
                 if (== nflag 1) {
                     set fill (- (low_mask 42) (low_mask (- 40 diff)))
                 }
-                set mr (% (or48 (/ a1m (pow2 diff)) fill) (pow2 40))
+                set mr (% (S.or48 (/ a1m (pow2 diff)) fill) (pow2 40))
                 if (== nflag 1) {
                     set a1m (low_mask 42)
                 } else {
@@ -661,7 +618,7 @@ fn cmd_zp(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     (wr a G_ACC)
     if (and (== addr 0) (== reg 17)) {
-        (reg_set 17 (% (+ (reg_get 17) 1) (pow2 ADDR_BITS)))
+        (S.reg_set 17 (% (+ (S.reg_get 17) 1) (pow2 ADDR_BITS)))
     }
     return 0
 }
@@ -674,8 +631,8 @@ shadow cmd_zp {
 fn cmd_zpm(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     (wr a G_ACC)
-    (reg_set 17 (addr15 (- (reg_get 17) 1)))
-    set G_ACC (rd (reg_get 17))
+    (S.reg_set 17 (addr15 (- (S.reg_get 17) 1)))
+    set G_ACC (rd (S.reg_get 17))
     (rau_set RAU_LOG)
     return 0
 }
@@ -695,7 +652,7 @@ fn cmd_reg(addr: int) -> int {
         return 0
     }
     if (== addr 31) {
-        set G_GRP (and48 G_GRP G_ACC)
+        set G_GRP (S.and48 G_GRP G_ACC)
         return 0
     }
     if (== addr 28) {
@@ -720,13 +677,13 @@ shadow cmd_reg {
     assert (== G_ACC 5)
 }
 fn cmd_stk_push() -> int {
-    (wr (reg_get 17) G_ACC)
-    (reg_set 17 (% (+ (reg_get 17) 1) (pow2 ADDR_BITS)))
+    (wr (S.reg_get 17) G_ACC)
+    (S.reg_set 17 (% (+ (S.reg_get 17) 1) (pow2 ADDR_BITS)))
     return 0
 }
 shadow cmd_stk_push {
     (reset_state)
-    (reg_set 17 40)
+    (S.reg_set 17 40)
     set G_ACC 3
     (cmd_stk_push)
     assert (== (rd 40) 3)
@@ -740,7 +697,7 @@ fn cmd_schm(reg: int, addr: int) -> int {
 }
 shadow cmd_schm {
     (reset_state)
-    (reg_set 17 40)
+    (S.reg_set 17 40)
     (wr 9 11)
     (cmd_schm 0 9)
     assert (== G_ACC 11)
@@ -748,7 +705,7 @@ shadow cmd_schm {
 fn cmd_add(reg: int, addr: int, nx: int, ny: int, log: int) -> int {
     let a: int = (ea reg addr)
     if (and (== addr 0) (== reg 17)) {
-        (reg_set 17 (addr15 (- (reg_get 17) 1)))
+        (S.reg_set 17 (addr15 (- (S.reg_get 17) 1)))
     }
     let r: array<int> = (alu_add G_ACC (rd a) nx ny)
     set G_ACC (at r 0)
@@ -777,7 +734,7 @@ shadow cmd_sch {
 }
 fn cmd_i(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
-    set G_ACC (and48 G_ACC (rd a))
+    set G_ACC (S.and48 G_ACC (rd a))
     set G_RMR 0
     (rau_set RAU_LOG)
     return 0
@@ -792,7 +749,7 @@ shadow cmd_i {
 fn cmd_ntzh(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     set G_RMR G_ACC
-    set G_ACC (xor48 G_ACC (rd a))
+    set G_ACC (S.xor48 G_ACC (rd a))
     (rau_set RAU_LOG)
     return 0
 }
@@ -806,7 +763,7 @@ shadow cmd_ntzh {
 fn cmd_slts(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     set G_ACC (% (+ G_ACC (rd a)) (pow2 49))
-    if (== (bit48 G_ACC 48) 1) {
+    if (== (S.bit48 G_ACC 48) 1) {
         set G_ACC (% (+ G_ACC 1) (pow2 48))
     }
     set G_RMR 0
@@ -842,7 +799,7 @@ shadow cmd_znak {
 }
 fn cmd_or(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
-    set G_ACC (or48 G_ACC (rd a))
+    set G_ACC (S.or48 G_ACC (rd a))
     set G_RMR 0
     (rau_set RAU_LOG)
     return 0
@@ -911,7 +868,7 @@ fn cmd_ch(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     let c: int = (count_ones G_ACC)
     set G_ACC (% (+ c (rd a)) (pow2 49))
-    if (== (bit48 G_ACC 48) 1) {
+    if (== (S.bit48 G_ACC 48) 1) {
         set G_ACC (% (+ G_ACC 1) (pow2 48))
     }
     (rau_set RAU_LOG)
@@ -931,7 +888,7 @@ fn cmd_ned(reg: int, addr: int) -> int {
         set G_ACC (at s 0)
         set G_RMR (at s 1)
         set G_ACC (% (+ n (rd a)) (pow2 49))
-        if (== (bit48 G_ACC 48) 1) {
+        if (== (S.bit48 G_ACC 48) 1) {
             set G_ACC (% (+ G_ACC 1) (pow2 48))
         }
     } else {
@@ -998,7 +955,7 @@ shadow cmd_rzh {
 }
 fn cmd_schrzh(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
-    set G_ACC (* (% (and48 G_RAU a) 127) (pow2 41))
+    set G_ACC (* (% (S.and48 G_RAU a) 127) (pow2 41))
     (rau_set RAU_LOG)
     return 0
 }
@@ -1032,46 +989,46 @@ shadow cmd_schmr {
 }
 fn cmd_ui(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
-    (reg_set (% a 31) (% G_ACC (pow2 ADDR_BITS)))
-    (reg_set 0 0)
+    (S.reg_set (% a 31) (% G_ACC (pow2 ADDR_BITS)))
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_ui {
     (reset_state)
     set G_ACC 15
     (cmd_ui 0 5)
-    assert (== (reg_get 5) 15)
+    assert (== (S.reg_get 5) 15)
 }
 fn cmd_uia(reg: int, addr: int) -> int {
-    (reg_set reg (% addr (pow2 ADDR_BITS)))
-    (reg_set 0 0)
+    (S.reg_set reg (% addr (pow2 ADDR_BITS)))
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_uia {
     (reset_state)
     (cmd_uia 16 41)
-    assert (== (reg_get 16) 41)
+    assert (== (S.reg_get 16) 41)
 }
 fn cmd_uia_pc(reg: int, pc: int) -> int {
-    (reg_set reg pc)
-    (reg_set 0 0)
+    (S.reg_set reg pc)
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_uia_pc {
     (reset_state)
     (cmd_uia_pc 16 77)
-    assert (== (reg_get 16) 77)
+    assert (== (S.reg_get 16) 77)
 }
 fn cmd_uim(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     let rg: int = (% a 31)
     let ad: int = (% G_ACC (pow2 ADDR_BITS))
     if (!= rg 17) {
-        (reg_set 17 (addr15 (- (reg_get 17) 1)))
-        set G_ACC (rd (reg_get 17))
+        (S.reg_set 17 (addr15 (- (S.reg_get 17) 1)))
+        set G_ACC (rd (S.reg_get 17))
     }
-    (reg_set rg ad)
-    (reg_set 0 0)
+    (S.reg_set rg ad)
+    (S.reg_set 0 0)
     (rau_set RAU_LOG)
     return 0
 }
@@ -1079,55 +1036,55 @@ shadow cmd_uim {
     (reset_state)
     set G_ACC 22
     (cmd_uim 0 5)
-    assert (== (reg_get 5) 22)
+    assert (== (S.reg_get 5) 22)
 }
 fn cmd_schi(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
-    set G_ACC (% (reg_get (% a 31)) (pow2 ADDR_BITS))
+    set G_ACC (% (S.reg_get (% a 31)) (pow2 ADDR_BITS))
     (rau_set RAU_LOG)
     return 0
 }
 shadow cmd_schi {
     (reset_state)
-    (reg_set 5 99)
+    (S.reg_set 5 99)
     (cmd_schi 0 5)
     assert (== G_ACC 99)
 }
 fn cmd_schim(reg: int, addr: int) -> int {
     (cmd_stk_push)
     let a: int = (ea reg addr)
-    set G_ACC (% (reg_get (% a 31)) (pow2 ADDR_BITS))
+    set G_ACC (% (S.reg_get (% a 31)) (pow2 ADDR_BITS))
     (rau_set RAU_LOG)
     return 0
 }
 shadow cmd_schim {
     (reset_state)
-    (reg_set 5 99)
+    (S.reg_set 5 99)
     (cmd_schim 0 5)
     assert (== G_ACC 99)
 }
 fn cmd_uii(dst: int, src: int) -> int {
-    (reg_set dst (reg_get src))
-    (reg_set 0 0)
+    (S.reg_set dst (S.reg_get src))
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_uii {
     (reset_state)
-    (reg_set 5 61)
+    (S.reg_set 5 61)
     (cmd_uii 6 5)
-    assert (== (reg_get 6) 61)
+    assert (== (S.reg_get 6) 61)
 }
 fn cmd_sli(dst: int, src: int) -> int {
-    (reg_set dst (% (+ (reg_get dst) (reg_get src)) (pow2 ADDR_BITS)))
-    (reg_set 0 0)
+    (S.reg_set dst (% (+ (S.reg_get dst) (S.reg_get src)) (pow2 ADDR_BITS)))
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_sli {
     (reset_state)
-    (reg_set 5 7)
-    (reg_set 6 3)
+    (S.reg_set 5 7)
+    (S.reg_set 6 3)
     (cmd_sli 6 5)
-    assert (== (reg_get 6) 10)
+    assert (== (S.reg_get 6) 10)
 }
 fn cmd_rau_a(addr: int) -> int {
     set G_RAU (% addr 64)
@@ -1140,14 +1097,14 @@ shadow cmd_rau_a {
 }
 fn cmd_moda(a: int) -> int {
     set G_MOD_VALUE a
-    (reg_set MOD_REG a)
+    (S.reg_set MOD_REG a)
     set G_RUU (+ G_RUU RUU_MOD_RK)
     return 0
 }
 shadow cmd_moda {
     (reset_state)
     (cmd_moda 17)
-    assert (== (reg_get MOD_REG) 17)
+    assert (== (S.reg_get MOD_REG) 17)
 }
 fn cmd_mod(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
@@ -1158,7 +1115,7 @@ shadow cmd_mod {
     (reset_state)
     (wr 30 321)
     (cmd_mod 0 30)
-    assert (== (reg_get MOD_REG) 321)
+    assert (== (S.reg_get MOD_REG) 321)
 }
 # Exact branch predicates, simh besm6_cpu.c:1625-1663.
 fn take_po() -> int {
@@ -1167,10 +1124,10 @@ fn take_po() -> int {
         if (!= G_ACC 0) { return 1 }
     } else {
         if (== mode RAU_ADD) {
-            if (== (bit48 G_ACC 40) 0) { return 1 }
+            if (== (S.bit48 G_ACC 40) 0) { return 1 }
         } else {
             if (== mode RAU_MULT) {
-                if (== (bit48 G_ACC 47) 0) { return 1 }
+                if (== (S.bit48 G_ACC 47) 0) { return 1 }
             }
         }
     }
@@ -1189,10 +1146,10 @@ fn take_pe() -> int {
         if (== G_ACC 0) { return 1 }
     } else {
         if (== mode RAU_ADD) {
-            if (== (bit48 G_ACC 40) 1) { return 1 }
+            if (== (S.bit48 G_ACC 40) 1) { return 1 }
         } else {
             if (== mode RAU_MULT) {
-                if (== (bit48 G_ACC 47) 1) { return 1 }
+                if (== (S.bit48 G_ACC 47) 1) { return 1 }
             }
         }
     }
@@ -1508,14 +1465,14 @@ shadow addr_to_pc {
 }
 
 fn cmd_link(reg: int, pc: int) -> int {
-    (reg_set reg pc)
-    (reg_set 0 0)
+    (S.reg_set reg pc)
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_link {
     (reset_state)
     (cmd_link 16 77)
-    assert (== (reg_get 16) 77)
+    assert (== (S.reg_get 16) 77)
 }
 fn cmd_stop() -> int {
     set G_HALTED 1
@@ -1528,13 +1485,13 @@ shadow cmd_stop {
 }
 fn cmd_iret(reg: int) -> int {
     let a: int = (% (+ reg 3) 4)
-    set G_PC (addr_to_pc (reg_get a))
+    (S.pc_set (addr_to_pc (S.reg_get a)))
     return 0
 }
 shadow cmd_iret {
     (reset_state)
     (cmd_iret 0)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn cmd_uvv(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
@@ -1549,15 +1506,15 @@ shadow cmd_uvv {
     assert (== G_EXT_IO 24)
 }
 fn vozvrat(reg: int) -> int {
-    set G_PC (reg_get reg)
-    (reg_set 0 0)
+    (S.pc_set (S.reg_get reg))
+    (S.reg_set 0 0)
     return 0
 }
 shadow vozvrat {
     (reset_state)
-    (reg_set 3 55)
+    (S.reg_set 3 55)
     (vozvrat 3)
-    assert (== G_PC 55)
+    assert (== (S.pc_get) 55)
 }
 
 # External transfers: owner-qualified target from *.be.tab/rvs.src.
@@ -1565,509 +1522,509 @@ shadow vozvrat {
 # is modelled here (ASSUMED until 117/A boot).
 fn ext_NOMBOB_ARVE1() -> int {
     (array_set G_EXT_CALL 1 S_NOMBOB_ARVE1)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_NOMBOB_ARVE1 {
     (reset_state)
     (ext_NOMBOB_ARVE1)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_NOMBOB_B1() -> int {
     (array_set G_EXT_CALL 1 S_NOMBOB_B1)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_NOMBOB_B1 {
     (reset_state)
     (ext_NOMBOB_B1)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_NOMBOB_VZV1() -> int {
     (array_set G_EXT_CALL 1 S_NOMBOB_VZV1)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_NOMBOB_VZV1 {
     (reset_state)
     (ext_NOMBOB_VZV1)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_NOMBOB_VYZA() -> int {
     (array_set G_EXT_CALL 1 S_NOMBOB_VYZA)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_NOMBOB_VYZA {
     (reset_state)
     (ext_NOMBOB_VYZA)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_VYMG() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_VYMG)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_VYMG {
     (reset_state)
     (ext_DISP70_VYMG)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_NOMBOB_DT() -> int {
     (array_set G_EXT_CALL 1 S_NOMBOB_DT)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_NOMBOB_DT {
     (reset_state)
     (ext_NOMBOB_DT)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_NOMBOB_ZAKDRB() -> int {
     (array_set G_EXT_CALL 1 S_NOMBOB_ZAKDRB)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_NOMBOB_ZAKDRB {
     (reset_state)
     (ext_NOMBOB_ZAKDRB)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_NOMBOB_ZAME() -> int {
     (array_set G_EXT_CALL 1 S_NOMBOB_ZAME)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_NOMBOB_ZAME {
     (reset_state)
     (ext_NOMBOB_ZAME)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_NOMBOB_KROBSh() -> int {
     (array_set G_EXT_CALL 1 S_NOMBOB_KROBSH)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_NOMBOB_KROBSh {
     (reset_state)
     (ext_NOMBOB_KROBSh)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_NOMBOB_KS() -> int {
     (array_set G_EXT_CALL 1 S_NOMBOB_KS)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_NOMBOB_KS {
     (reset_state)
     (ext_NOMBOB_KS)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_NOMBOB_KTZNML() -> int {
     (array_set G_EXT_CALL 1 0)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_NOMBOB_KTZNML {
     (reset_state)
     (ext_NOMBOB_KTZNML)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_NOMBOB_N() -> int {
     (array_set G_EXT_CALL 1 S_NOMBOB_N)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_NOMBOB_N {
     (reset_state)
     (ext_NOMBOB_N)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_NAPRMG() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_NAPRMG)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_NAPRMG {
     (reset_state)
     (ext_DISP70_NAPRMG)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_NETNAP() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_NETNAP)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_NETNAP {
     (reset_state)
     (ext_DISP70_NETNAP)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_NOMBOB_NOVD() -> int {
     (array_set G_EXT_CALL 1 S_NOMBOB_NOVD)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_NOMBOB_NOVD {
     (reset_state)
     (ext_NOMBOB_NOVD)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_NOMBOB_OChKUS1() -> int {
     (array_set G_EXT_CALL 1 S_NOMBOB_OCHKUS1)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_NOMBOB_OChKUS1 {
     (reset_state)
     (ext_NOMBOB_OChKUS1)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_P77777() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_P77777)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_P77777 {
     (reset_state)
     (ext_DISP70_P77777)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_NOMBOB_PO4() -> int {
     (array_set G_EXT_CALL 1 S_NOMBOB_PO4)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_NOMBOB_PO4 {
     (reset_state)
     (ext_NOMBOB_PO4)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_NOMBOB_PRB() -> int {
     (array_set G_EXT_CALL 1 S_NOMBOB_PRB)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_NOMBOB_PRB {
     (reset_state)
     (ext_NOMBOB_PRB)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_NOMBOB_R() -> int {
     (array_set G_EXT_CALL 1 S_NOMBOB_R)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_NOMBOB_R {
     (reset_state)
     (ext_NOMBOB_R)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_NOMBOB_R4() -> int {
     (array_set G_EXT_CALL 1 S_NOMBOB_R4)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_NOMBOB_R4 {
     (reset_state)
     (ext_NOMBOB_R4)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_NOMBOB_R7() -> int {
     (array_set G_EXT_CALL 1 S_NOMBOB_R7)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_NOMBOB_R7 {
     (reset_state)
     (ext_NOMBOB_R7)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_NOMBOB_SML1() -> int {
     (array_set G_EXT_CALL 1 S_NOMBOB_SML1)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_NOMBOB_SML1 {
     (reset_state)
     (ext_NOMBOB_SML1)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_TZNML() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_TZNML)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_TZNML {
     (reset_state)
     (ext_DISP70_TZNML)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_ShOChMG() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_SHOCHMG)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_ShOChMG {
     (reset_state)
     (ext_DISP70_ShOChMG)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_smena2_EK50() -> int {
     (array_set G_EXT_CALL 1 0)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_smena2_EK50 {
     (reset_state)
     (ext_smena2_EK50)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_smena2_EK53() -> int {
     (array_set G_EXT_CALL 1 0)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_smena2_EK53 {
     (reset_state)
     (ext_smena2_EK53)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_smena2_EK57() -> int {
     (array_set G_EXT_CALL 1 0)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_smena2_EK57 {
     (reset_state)
     (ext_smena2_EK57)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_smena2_EK62() -> int {
     (array_set G_EXT_CALL 1 0)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_smena2_EK62 {
     (reset_state)
     (ext_smena2_EK62)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_smena2_EK63() -> int {
     (array_set G_EXT_CALL 1 0)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_smena2_EK63 {
     (reset_state)
     (ext_smena2_EK63)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_smena2_EK64() -> int {
     (array_set G_EXT_CALL 1 0)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_smena2_EK64 {
     (reset_state)
     (ext_smena2_EK64)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_smena2_EK65() -> int {
     (array_set G_EXT_CALL 1 0)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_smena2_EK65 {
     (reset_state)
     (ext_smena2_EK65)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_smena2_EK70() -> int {
     (array_set G_EXT_CALL 1 0)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_smena2_EK70 {
     (reset_state)
     (ext_smena2_EK70)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_smena2_EK71() -> int {
     (array_set G_EXT_CALL 1 0)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_smena2_EK71 {
     (reset_state)
     (ext_smena2_EK71)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_smena2_EK72() -> int {
     (array_set G_EXT_CALL 1 0)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_smena2_EK72 {
     (reset_state)
     (ext_smena2_EK72)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_smena2_EK75() -> int {
     (array_set G_EXT_CALL 1 0)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_smena2_EK75 {
     (reset_state)
     (ext_smena2_EK75)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_NOMBOB_YaChVOZ() -> int {
     (array_set G_EXT_CALL 1 S_NOMBOB_YACHVOZ)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_NOMBOB_YaChVOZ {
     (reset_state)
     (ext_NOMBOB_YaChVOZ)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 
 fn f_DRB1() -> int {
-    while (and (== G_PC L_96) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_96) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:96: ЗАГРУЗИТЬ ПРИЗНАК РАБОТЫ
 # SYMBOL-RESOLVED НОМБОБ.ПРБ@11320/nombob.be.tab:248; НО FROM-LST 113
         (cmd_sch 7 720)
-        set G_PC L_97
+        (S.pc_set L_97)
     }
-    while (and (== G_PC L_97) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_97) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:97: ЕСЛИ 0 – ЗАК5
 # SYMBOL-RESOLVED SMENA2.ЗАК5@11442/smena2.be.tab:57 FROM-LST 114
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_183
+            (S.pc_set L_183)
         } else {
-            set G_PC L_98
+            (S.pc_set L_98)
         }
     }
-    while (and (== G_PC L_98) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_98) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:98: РАЗРЕШИТЬ ПРЕРЫВАНИЯ
         (cmd_uia 0 3)
-        set G_PC L_99
+        (S.pc_set L_99)
     }
-    while (and (== G_PC L_99) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_99) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:99: ЗАГРУЗИТЬ ЯЧВОЗ
 # SYMBOL-RESOLVED НОМБОБ.ЯЧВОЗ@11232/nombob.be.tab:322;  FROM-LST 116
         (cmd_sch 7 666)
-        set G_PC L_100
+        (S.pc_set L_100)
     }
-    while (and (== G_PC L_100) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_100) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:100: ЕСЛИ 0 – ВЗВ
 # SYMBOL-RESOLVED SMENA2.ВЗВ@11445/smena2.be.tab:1 FROM-LST 117
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_193
+            (S.pc_set L_193)
         } else {
-            set G_PC L_101
+            (S.pc_set L_101)
         }
     }
-    while (and (== G_PC L_101) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_101) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:101: ОЧИСТИТЬ СМ
         (cmd_sch 0 0)
-        set G_PC L_102
+        (S.pc_set L_102)
     }
-    while (and (== G_PC L_102) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_102) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:102: СБРОСИТЬ Р7
 # SYMBOL-RESOLVED НОМБОБ.Р7@11366/nombob.be.tab:280; НОМ FROM-LST 119
         (cmd_zp 7 758)
-        set G_PC L_103
+        (S.pc_set L_103)
     }
-    while (and (== G_PC L_103) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_103) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:103: СЧЁТЧИК
 # SYMBOL-RESOLVED UNRESOLVED: FROM-LST 120
         (cmd_uia 2 32767)
-        set G_PC L_104
+        (S.pc_set L_104)
     }
-    while (and (== G_PC L_104) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_104) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:104: ЗАГРУЗИТЬ НОВД
 # SYMBOL-RESOLVED НОМБОБ.НОВД@11340/nombob.be.tab:205; Н FROM-LST 121
         (cmd_sch 7 736)
-        set G_PC L_105
+        (S.pc_set L_105)
     }
-    while (and (== G_PC L_105) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_105) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:105: СОХРАНИТЬ В М17
 # SYMBOL-RESOLVED SMENA2.М17@00017/smena2.be.tab:69 FROM-LST 122
         (cmd_ui 0 15)
-        set G_PC L_106
+        (S.pc_set L_106)
     }
-    while (and (== G_PC L_106) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_106) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:106: М17=М17+М3
 # SYMBOL-RESOLVED SMENA2.М17@00017/smena2.be.tab:69 FROM-LST 123
         (cmd_sli 15 3)
-        set G_PC L_108
+        (S.pc_set L_108)
     }
-    while (and (== G_PC L_108) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_108) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:108: СОХРАНИТЬ В М10
 # SYMBOL-RESOLVED SMENA2.М10@00010/smena2.be.tab:62 FROM-LST 125
         (cmd_ui 0 8)
-        set G_PC L_109
+        (S.pc_set L_109)
     }
-    while (and (== G_PC L_109) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_109) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:109: М10=М10+М3
 # SYMBOL-RESOLVED SMENA2.М10@00010/smena2.be.tab:62 FROM-LST 126
         (cmd_sli 8 3)
-        set G_PC L_110
+        (S.pc_set L_110)
     }
-    while (and (== G_PC L_110) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_110) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:110: УСТАНОВИТЬ М15=1
         (cmd_uia 15 1)
-        set G_PC L_111
+        (S.pc_set L_111)
     }
-    while (and (== G_PC L_111) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_111) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:111: М1=М17
 # SYMBOL-RESOLVED SMENA2.М1@00001/smena2.be.tab:70 FROM-LST 128
         (cmd_uii 1 17)
-        set G_PC L_112
+        (S.pc_set L_112)
     }
-    while (and (== G_PC L_112) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_112) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:112: ЗАГРУЗИТЬ КТЗНМЛ
 # SYMBOL-RESOLVED UNRESOLVED:КТЗНМЛ FROM-LST 129
         (cmd_sch 11 0)
-        set G_PC L_113
+        (S.pc_set L_113)
     }
-    while (and (== G_PC L_113) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_113) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:113: ПРОВЕРИТЬ БИТ 14
 # SYMBOL-RESOLVED SMENA2.Е14@00145/smena2.be.tab:9 FROM-LST 130
         (cmd_i 0 101)
-        set G_PC L_114
+        (S.pc_set L_114)
     }
-    while (and (== G_PC L_114) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_114) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:114: ЕСЛИ УСТАНОВЛЕН – ЗАК1
 # SYMBOL-RESOLVED SMENA2.ЗАК1@11455/smena2.be.tab:53 FROM-LST 131
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_213
+            (S.pc_set L_213)
         } else {
-            set G_PC L_119
+            (S.pc_set L_119)
         }
     }
     return 0
@@ -2075,387 +2032,387 @@ fn f_DRB1() -> int {
 shadow f_DRB1 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_96
+    (S.pc_set L_96)
     (f_DRB1)
     let mut ok: int = 0
-    if (== G_PC L_119) { set ok 1 }
-    if (== G_PC L_183) { set ok 1 }
-    if (== G_PC L_193) { set ok 1 }
-    if (== G_PC L_213) { set ok 1 }
+    if (== (S.pc_get) L_119) { set ok 1 }
+    if (== (S.pc_get) L_183) { set ok 1 }
+    if (== (S.pc_get) L_193) { set ok 1 }
+    if (== (S.pc_get) L_213) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_ZAKA() -> int {
-    while (and (== G_PC L_119) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_119) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:119: ЗАГРУЗИТЬ ЗАКАЗ
 # SYMBOL-RESOLVED НОМБОБ.ЗАКДРБ@00517/nombob.be.tab:118 FROM-LST 137
         (cmd_sch 1 334)
-        set G_PC L_120
+        (S.pc_set L_120)
     }
-    while (and (== G_PC L_120) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_120) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:120: ПЕРЕХОД К ЗАК
 # SYMBOL-RESOLVED SMENA2.ЗАК@11414/smena2.be.tab:59 FROM-LST 138
-        set G_PC L_127
+        (S.pc_set L_127)
     }
     return 0
 }
 shadow f_ZAKA {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_119
+    (S.pc_set L_119)
     (f_ZAKA)
     let mut ok: int = 0
-    if (== G_PC L_127) { set ok 1 }
+    if (== (S.pc_get) L_127) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_ZAK2() -> int {
-    while (and (== G_PC L_125) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_125) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:125: ЗАГРУЗИТЬ Б1
 # SYMBOL-RESOLVED НОМБОБ.Б1@11356/nombob.be.tab:5; НОМБО FROM-LST 143
         (cmd_sch 7 750)
-        set G_PC L_126
+        (S.pc_set L_126)
     }
-    while (and (== G_PC L_126) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_126) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:126: СБРОСИТЬ БИТ
 # SYMBOL-RESOLVED SMENA2.Е48@00103/smena2.be.tab:46 FROM-LST 146
         (cmd_ntzh 16 67)
-        set G_PC L_127
+        (S.pc_set L_127)
     }
     return 0
 }
 shadow f_ZAK2 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_125
+    (S.pc_set L_125)
     (f_ZAK2)
     let mut ok: int = 0
-    if (== G_PC L_127) { set ok 1 }
+    if (== (S.pc_get) L_127) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_ZAK() -> int {
-    while (and (== G_PC L_127) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_127) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:127: СОХРАНИТЬ В Б1
 # SYMBOL-RESOLVED НОМБОБ.Б1@11356/nombob.be.tab:5; НОМБО FROM-LST 147
         (cmd_zp 7 750)
-        set G_PC L_128
+        (S.pc_set L_128)
     }
-    while (and (== G_PC L_128) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_128) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:128: ЕСЛИ 0 – ЗАК4
 # SYMBOL-RESOLVED SMENA2.ЗАК4@11435/smena2.be.tab:56 FROM-LST 148
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_169
+            (S.pc_set L_169)
         } else {
-            set G_PC L_129
+            (S.pc_set L_129)
         }
     }
-    while (and (== G_PC L_129) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_129) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:129: НАЙТИ СТАРШИЙ БИТ
 # SYMBOL-RESOLVED ДИСП70.П77777@00166/disp70.be.tab:522 FROM-LST 149
         (cmd_ned 0 118)
-        set G_PC L_130
+        (S.pc_set L_130)
     }
-    while (and (== G_PC L_130) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_130) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:130: НОМЕР В М16
 # SYMBOL-RESOLVED SMENA2.М16@00016/smena2.be.tab:68 FROM-LST 150
         (cmd_ui 0 14)
-        set G_PC L_131
+        (S.pc_set L_131)
     }
-    while (and (== G_PC L_131) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_131) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:131: СОХРАНИТЬ В М12
 # SYMBOL-RESOLVED SMENA2.М12@00012/smena2.be.tab:64 FROM-LST 151
         (cmd_ui 0 10)
-        set G_PC L_132
+        (S.pc_set L_132)
     }
-    while (and (== G_PC L_132) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_132) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:132: М12=М12+М3
 # SYMBOL-RESOLVED SMENA2.М12@00012/smena2.be.tab:64 FROM-LST 152
         (cmd_sli 10 3)
-        set G_PC L_133
+        (S.pc_set L_133)
     }
-    while (and (== G_PC L_133) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_133) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:133: ЗАГРУЗИТЬ ОЧКУС1
 # SYMBOL-RESOLVED НОМБОБ.ОЧКУС1@00357/nombob.be.tab:227 FROM-LST 153
         (cmd_sch 12 239)
-        set G_PC L_134
+        (S.pc_set L_134)
     }
-    while (and (== G_PC L_134) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_134) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:134: возв3 , ПРОВЕРИТЬ НАПРАВЛЕНИЕ
 # SYMBOL-RESOLVED ДИСП70.НАПРМГ@00234/disp70.be.tab:430 FROM-LST 154
         (cmd_i 0 156)
-        set G_PC L_135
+        (S.pc_set L_135)
     }
-    while (and (== G_PC L_135) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_135) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:135: СРАВНИТЬ
 # SYMBOL-RESOLVED UNRESOLVED:КТЗНМЛ FROM-LST 155
         (cmd_moda (ea 15 0))
-        set G_PC L_136
+        (S.pc_set L_136)
     }
-    while (and (== G_PC L_136) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_136) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:136: С Р4
 # SYMBOL-RESOLVED НОМБОБ.Р4@11363/nombob.be.tab:277; НОМ FROM-LST 156
         (cmd_ntzh 7 755)
-        set G_PC L_137
+        (S.pc_set L_137)
     }
-    while (and (== G_PC L_137) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_137) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:137: НЕ СОВПАЛО – ЗАК2
 # SYMBOL-RESOLVED SMENA2.ЗАК2@11413/smena2.be.tab:54 FROM-LST 157
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_125
+            (S.pc_set L_125)
         } else {
-            set G_PC L_138
+            (S.pc_set L_138)
         }
     }
-    while (and (== G_PC L_138) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_138) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:138: ЗАГРУЗИТЬ НЕТНАП
 # SYMBOL-RESOLVED ДИСП70.НЕТНАП@05171/disp70.be.tab:438 FROM-LST 158
         (cmd_sch 0 2681)
-        set G_PC L_139
+        (S.pc_set L_139)
     }
-    while (and (== G_PC L_139) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_139) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:139: СБРОСИТЬ БИТ 23
 # SYMBOL-RESOLVED SMENA2.Е23@00134/smena2.be.tab:19 FROM-LST 159
         (cmd_ntzh 0 92)
-        set G_PC L_140
+        (S.pc_set L_140)
     }
-    while (and (== G_PC L_140) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_140) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:140: ПРОВЕРИТЬ
 # SYMBOL-RESOLVED НОМБОБ.ОЧКУС1@00357/nombob.be.tab:227 FROM-LST 160
         (cmd_i 12 239)
-        set G_PC L_141
+        (S.pc_set L_141)
     }
-    while (and (== G_PC L_141) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_141) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:141: ОБЪЕДИНИТЬ
         (cmd_moda (ea 2 1))
-        set G_PC L_142
+        (S.pc_set L_142)
     }
-    while (and (== G_PC L_142) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_142) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:142: С Р4
 # SYMBOL-RESOLVED НОМБОБ.Р4@11363/nombob.be.tab:277; НОМ FROM-LST 162
         (cmd_or 7 755)
-        set G_PC L_143
+        (S.pc_set L_143)
     }
-    while (and (== G_PC L_143) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_143) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:143: СОХРАНИТЬ
 # SYMBOL-RESOLVED НОМБОБ.ОЧКУС1@00357/nombob.be.tab:227 FROM-LST 163
         (cmd_zp 12 239)
-        set G_PC L_144
+        (S.pc_set L_144)
     }
-    while (and (== G_PC L_144) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_144) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:144: ЗАГРУЗИТЬ ВЫЗА
 # SYMBOL-RESOLVED НОМБОБ.ВЫЗА@00544/nombob.be.tab:43 FROM-LST 164
         (cmd_sch 1 355)
-        set G_PC L_145
+        (S.pc_set L_145)
     }
-    while (and (== G_PC L_145) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_145) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:145: УСТАНОВИТЬ БИТ
 # SYMBOL-RESOLVED SMENA2.Е48@00103/smena2.be.tab:46 FROM-LST 165
         (cmd_or 16 67)
-        set G_PC L_146
+        (S.pc_set L_146)
     }
-    while (and (== G_PC L_146) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_146) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:146: СБРОСИТЬ
 # SYMBOL-RESOLVED SMENA2.Е48@00103/smena2.be.tab:46 FROM-LST 166
         (cmd_ntzh 16 67)
-        set G_PC L_147
+        (S.pc_set L_147)
     }
-    while (and (== G_PC L_147) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_147) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:147: СОХРАНИТЬ
 # SYMBOL-RESOLVED НОМБОБ.ВЫЗА@00544/nombob.be.tab:43 FROM-LST 167
         (cmd_zp 1 355)
-        set G_PC L_148
+        (S.pc_set L_148)
     }
-    while (and (== G_PC L_148) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_148) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:148: ЗАГРУЗИТЬ ЗАКАЗ
 # SYMBOL-RESOLVED НОМБОБ.ЗАКДРБ@00517/nombob.be.tab:118 FROM-LST 168
         (cmd_sch 1 334)
-        set G_PC L_149
+        (S.pc_set L_149)
     }
-    while (and (== G_PC L_149) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_149) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:149: СБРОСИТЬ БИТ
 # SYMBOL-RESOLVED SMENA2.Е48@00103/smena2.be.tab:46 FROM-LST 169
         (cmd_ntzh 16 67)
-        set G_PC L_150
+        (S.pc_set L_150)
     }
-    while (and (== G_PC L_150) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_150) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:150: СОХРАНИТЬ
 # SYMBOL-RESOLVED НОМБОБ.ЗАКДРБ@00517/nombob.be.tab:118 FROM-LST 170
         (cmd_zp 1 334)
-        set G_PC L_151
+        (S.pc_set L_151)
     }
-    while (and (== G_PC L_151) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_151) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:151: ПРОВЕРИТЬ
 # SYMBOL-RESOLVED SMENA2.ЗАК3@11433/smena2.be.tab:55 FROM-LST 171
         (cmd_moda (ea 0 4891))
-        set G_PC L_152
+        (S.pc_set L_152)
     }
-    while (and (== G_PC L_152) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_152) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:152: ЕСЛИ М2>0 – ЗАК3
-        if (!= (reg_get 2) 0) {
-            set G_PC -1
+        if (!= (S.reg_get 2) 0) {
+            (S.pc_set -1)
         } else {
-            set G_PC L_153
+            (S.pc_set L_153)
         }
     }
-    while (and (== G_PC L_153) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_153) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:153: ЗАГРУЗИТЬ ЗАКАЗ ДР.
 # SYMBOL-RESOLVED НОМБОБ.ЗАКДРБ@00517/nombob.be.tab:118 FROM-LST 173
         (cmd_sch 17 334)
-        set G_PC L_154
+        (S.pc_set L_154)
     }
-    while (and (== G_PC L_154) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_154) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:154: УСТАНОВИТЬ БИТ
 # SYMBOL-RESOLVED SMENA2.Е48@00103/smena2.be.tab:46 FROM-LST 174
         (cmd_or 16 67)
-        set G_PC L_155
+        (S.pc_set L_155)
     }
-    while (and (== G_PC L_155) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_155) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:155: СОХРАНИТЬ
 # SYMBOL-RESOLVED НОМБОБ.ЗАКДРБ@00517/nombob.be.tab:118 FROM-LST 175
         (cmd_zp 17 334)
-        set G_PC L_156
+        (S.pc_set L_156)
     }
-    while (and (== G_PC L_156) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_156) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:156: ПЕРЕХОД К ЗАК2
 # SYMBOL-RESOLVED SMENA2.ЗАК2@11413/smena2.be.tab:54 FROM-LST 176
-        set G_PC L_125
+        (S.pc_set L_125)
     }
     return 0
 }
 shadow f_ZAK {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_127
+    (S.pc_set L_127)
     (f_ZAK)
     let mut ok: int = 0
-    if (== G_PC -1) { set ok 1 }
-    if (== G_PC L_125) { set ok 1 }
-    if (== G_PC L_169) { set ok 1 }
+    if (== (S.pc_get) PC_END) { set ok 1 }
+    if (== (S.pc_get) L_125) { set ok 1 }
+    if (== (S.pc_get) L_169) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_ZAK3() -> int {
-    while (and (== G_PC L_161) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_161) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:161: ЗАГРУЗИТЬ БИТ
 # SYMBOL-RESOLVED SMENA2.Е48@00103/smena2.be.tab:46 FROM-LST 181
         (cmd_sch 16 67)
-        set G_PC L_162
+        (S.pc_set L_162)
     }
-    while (and (== G_PC L_162) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_162) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:162: ОБЪЕДИНИТЬ С Р7
 # SYMBOL-RESOLVED НОМБОБ.Р7@11366/nombob.be.tab:280; НОМ FROM-LST 182
         (cmd_or 7 758)
-        set G_PC L_163
+        (S.pc_set L_163)
     }
-    while (and (== G_PC L_163) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_163) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:163: СОХРАНИТЬ
 # SYMBOL-RESOLVED НОМБОБ.Р7@11366/nombob.be.tab:280; НОМ FROM-LST 183
         (cmd_zp 7 758)
-        set G_PC L_164
+        (S.pc_set L_164)
     }
-    while (and (== G_PC L_164) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_164) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:164: ПЕРЕХОД К ЗАК2
 # SYMBOL-RESOLVED SMENA2.ЗАК2@11413/smena2.be.tab:54 FROM-LST 184
-        set G_PC L_125
+        (S.pc_set L_125)
     }
     return 0
 }
 shadow f_ZAK3 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_161
+    (S.pc_set L_161)
     (f_ZAK3)
     let mut ok: int = 0
-    if (== G_PC L_125) { set ok 1 }
+    if (== (S.pc_get) L_125) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_ZAK4() -> int {
-    while (and (== G_PC L_169) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_169) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:169: ПРОВЕРИТЬ
 # SYMBOL-RESOLVED SMENA2.ЗАК6@11440/smena2.be.tab:58 FROM-LST 189
         (cmd_moda (ea 0 4896))
-        set G_PC L_170
+        (S.pc_set L_170)
     }
-    while (and (== G_PC L_170) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_170) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:170: ЕСЛИ М13=0 – ЗАК6
-        if (== (reg_get 13) 0) {
-            set G_PC -1
+        if (== (S.reg_get 13) 0) {
+            (S.pc_set -1)
         } else {
-            set G_PC L_171
+            (S.pc_set L_171)
         }
     }
-    while (and (== G_PC L_171) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_171) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:171: М1=М10
 # SYMBOL-RESOLVED SMENA2.М1@00001/smena2.be.tab:70 FROM-LST 191
         (cmd_uii 1 10)
-        set G_PC L_172
+        (S.pc_set L_172)
     }
-    while (and (== G_PC L_172) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_172) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:172: СБРОС М15
         (cmd_uia 15 0)
-        set G_PC L_173
+        (S.pc_set L_173)
     }
-    while (and (== G_PC L_173) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_173) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:173: ПОВТОРИТЬ
 # SYMBOL-RESOLVED SMENA2.ЗАКА@11412/smena2.be.tab:60 FROM-LST 193
         (cmd_moda (ea 0 4874))
-        set G_PC L_174
+        (S.pc_set L_174)
     }
-    while (and (== G_PC L_174) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_174) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:174: ЦИКЛ
-        if (!= (reg_get 2) 0) {
-            (reg_set 2 (% (+ (reg_get 2) 1) (pow2 ADDR_BITS)))
-            set G_PC -1
+        if (!= (S.reg_get 2) 0) {
+            (S.reg_set 2 (% (+ (S.reg_get 2) 1) (pow2 ADDR_BITS)))
+            (S.pc_set -1)
         } else {
-            set G_PC L_175
+            (S.pc_set L_175)
         }
     }
     return 0
@@ -2463,332 +2420,332 @@ fn f_ZAK4() -> int {
 shadow f_ZAK4 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_169
+    (S.pc_set L_169)
     (f_ZAK4)
     let mut ok: int = 0
-    if (== G_PC -1) { set ok 1 }
-    if (== G_PC L_175) { set ok 1 }
+    if (== (S.pc_get) PC_END) { set ok 1 }
+    if (== (S.pc_get) L_175) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_ZAK6() -> int {
-    while (and (== G_PC L_175) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_175) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:175: ЗАГРУЗИТЬ Р7
 # SYMBOL-RESOLVED НОМБОБ.Р7@11366/nombob.be.tab:280; НОМ FROM-LST 195
         (cmd_sch 7 758)
-        set G_PC L_176
+        (S.pc_set L_176)
     }
-    while (and (== G_PC L_176) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_176) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:176: ОБЪЕДИНИТЬ
 # SYMBOL-RESOLVED НОМБОБ.ЗАКДРБ@00517/nombob.be.tab:118 FROM-LST 196
         (cmd_or 10 334)
-        set G_PC L_177
+        (S.pc_set L_177)
     }
-    while (and (== G_PC L_177) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_177) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:177: СОХРАНИТЬ
 # SYMBOL-RESOLVED НОМБОБ.ЗАКДРБ@00517/nombob.be.tab:118 FROM-LST 197
         (cmd_zp 10 334)
-        set G_PC L_178
+        (S.pc_set L_178)
     }
-    while (and (== G_PC L_178) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_178) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:178: ПЕРЕХОД К ЗАК1
 # SYMBOL-RESOLVED SMENA2.ЗАК1@11455/smena2.be.tab:53 FROM-LST 198
-        set G_PC L_213
+        (S.pc_set L_213)
     }
     return 0
 }
 shadow f_ZAK6 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_175
+    (S.pc_set L_175)
     (f_ZAK6)
     let mut ok: int = 0
-    if (== G_PC L_213) { set ok 1 }
+    if (== (S.pc_get) L_213) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_ZAK5() -> int {
-    while (and (== G_PC L_183) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_183) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:183: ПРОВЕРИТЬ
 # SYMBOL-RESOLVED SMENA2.ЗАК1@11455/smena2.be.tab:53 FROM-LST 203
         (cmd_moda (ea 0 4909))
-        set G_PC L_184
+        (S.pc_set L_184)
     }
-    while (and (== G_PC L_184) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_184) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:184: ЕСЛИ М13=0 – ЗАК1
-        if (== (reg_get 13) 0) {
-            set G_PC -1
+        if (== (S.reg_get 13) 0) {
+            (S.pc_set -1)
         } else {
-            set G_PC L_185
+            (S.pc_set L_185)
         }
     }
-    while (and (== G_PC L_185) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_185) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:185: РАЗРЕШИТЬ ПРЕРЫВАНИЯ
         (cmd_uia 0 3)
-        set G_PC L_186
+        (S.pc_set L_186)
     }
-    while (and (== G_PC L_186) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_186) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:186: ЗАГРУЗИТЬ ЯЧВОЗ
 # SYMBOL-RESOLVED НОМБОБ.ЯЧВОЗ@11232/nombob.be.tab:322;  FROM-LST 206
         (cmd_sch 7 666)
-        set G_PC L_187
+        (S.pc_set L_187)
     }
-    while (and (== G_PC L_187) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_187) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:187: ЕСЛИ НЕ 0 – ПМЛ2
 # SYMBOL-RESOLVED SMENA2.ПМЛ2@11465/smena2.be.tab:84 FROM-LST 207
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_233
+            (S.pc_set L_233)
         } else {
-            set G_PC L_188
+            (S.pc_set L_188)
         }
     }
-    while (and (== G_PC L_188) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_188) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:188: ОЧИСТИТЬ ШОЧМГ
 # SYMBOL-RESOLVED ДИСП70.ШОЧМГ@01264/disp70.be.tab:845 FROM-LST 208
         (cmd_zp 4 692)
-        set G_PC L_193
+        (S.pc_set L_193)
     }
     return 0
 }
 shadow f_ZAK5 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_183
+    (S.pc_set L_183)
     (f_ZAK5)
     let mut ok: int = 0
-    if (== G_PC -1) { set ok 1 }
-    if (== G_PC L_193) { set ok 1 }
-    if (== G_PC L_233) { set ok 1 }
+    if (== (S.pc_get) PC_END) { set ok 1 }
+    if (== (S.pc_get) L_193) { set ok 1 }
+    if (== (S.pc_get) L_233) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_VZV() -> int {
-    while (and (== G_PC L_193) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_193) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:193: БЛОКИРОВКА ПРЕРЫВАНИЙ
         (cmd_uia 0 1027)
-        set G_PC L_194
+        (S.pc_set L_194)
     }
-    while (and (== G_PC L_194) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_194) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:194: ЗАГРУЗИТЬ ШОЧМГ
 # SYMBOL-RESOLVED ДИСП70.ШОЧМГ@01264/disp70.be.tab:845 FROM-LST 216
         (cmd_sch 4 692)
-        set G_PC L_195
+        (S.pc_set L_195)
     }
-    while (and (== G_PC L_195) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_195) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:195: ОБЪЕДИНИТЬ С ВЫМГ
 # SYMBOL-RESOLVED ДИСП70.ВЫМГ@01332/disp70.be.tab:77 FROM-LST 217
         (cmd_or 0 730)
-        set G_PC L_196
+        (S.pc_set L_196)
     }
-    while (and (== G_PC L_196) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_196) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:196: СОХРАНИТЬ
 # SYMBOL-RESOLVED ДИСП70.ВЫМГ@01332/disp70.be.tab:77 FROM-LST 218
         (cmd_zp 0 730)
-        set G_PC L_197
+        (S.pc_set L_197)
     }
-    while (and (== G_PC L_197) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_197) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:197: ОЧИСТИТЬ
         (cmd_sch 0 0)
-        set G_PC L_198
+        (S.pc_set L_198)
     }
-    while (and (== G_PC L_198) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_198) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:198: СБРОСИТЬ ШОЧМГ
 # SYMBOL-RESOLVED ДИСП70.ШОЧМГ@01264/disp70.be.tab:845 FROM-LST 220
         (cmd_zp 4 692)
-        set G_PC L_199
+        (S.pc_set L_199)
     }
-    while (and (== G_PC L_199) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_199) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:199: РАЗРЕШИТЬ ПРЕРЫВАНИЯ
         (cmd_uia 0 3)
-        set G_PC L_201
+        (S.pc_set L_201)
     }
-    while (and (== G_PC L_201) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_201) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:201: ВЫЧЕСТЬ 1
 # SYMBOL-RESOLVED SMENA2.Е1@00162/smena2.be.tab:15 FROM-LST 223
         (cmd_add 0 114 0 1 0)
-        set G_PC L_202
+        (S.pc_set L_202)
     }
-    while (and (== G_PC L_202) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_202) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:202: СОХРАНИТЬ В М1
 # SYMBOL-RESOLVED SMENA2.М1@00001/smena2.be.tab:70 FROM-LST 224
         (cmd_ui 0 1)
-        set G_PC L_203
+        (S.pc_set L_203)
     }
-    while (and (== G_PC L_203) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_203) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:203: М1=М1+М3
 # SYMBOL-RESOLVED SMENA2.М1@00001/smena2.be.tab:70 FROM-LST 225
         (cmd_sli 1 3)
-        set G_PC L_204
+        (S.pc_set L_204)
     }
-    while (and (== G_PC L_204) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_204) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:204: УСТАНОВИТЬ М10=1
         (cmd_uia 10 1)
-        set G_PC L_205
+        (S.pc_set L_205)
     }
-    while (and (== G_PC L_205) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_205) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:205: М17=М4
 # SYMBOL-RESOLVED SMENA2.М17@00017/smena2.be.tab:69 FROM-LST 227
         (cmd_uii 15 4)
-        set G_PC L_206
+        (S.pc_set L_206)
     }
-    while (and (== G_PC L_206) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_206) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:206: М4=М12
 # SYMBOL-RESOLVED SMENA2.М4@00004/smena2.be.tab:80 FROM-LST 228
         (cmd_uii 4 12)
-        set G_PC L_207
+        (S.pc_set L_207)
     }
-    while (and (== G_PC L_207) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_207) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:207: М12=М17
 # SYMBOL-RESOLVED SMENA2.М12@00012/smena2.be.tab:64 FROM-LST 229
         (cmd_uii 10 17)
-        set G_PC L_208
+        (S.pc_set L_208)
     }
-    while (and (== G_PC L_208) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_208) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:208: ПЕРЕХОД К ВЗВ1
 # SYMBOL-RESOLVED НОМБОБ.ВЗВ1@10563/nombob.be.tab:15; НО FROM-LST 230
         (ext_NOMBOB_VZV1)
-        set G_PC -1
+        (S.pc_set -1)
     }
     return 0
 }
 shadow f_VZV {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_193
+    (S.pc_set L_193)
     (f_VZV)
     let mut ok: int = 0
-    if (== G_PC -1) { set ok 1 }
+    if (== (S.pc_get) PC_END) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_ZAK1() -> int {
-    while (and (== G_PC L_213) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_213) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:213: ПРОВЕРИТЬ
 # SYMBOL-RESOLVED SMENA2.ПМЛ2@11465/smena2.be.tab:84 FROM-LST 235
         (cmd_moda (ea 0 4917))
-        set G_PC L_214
+        (S.pc_set L_214)
     }
-    while (and (== G_PC L_214) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_214) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:214: ЕСЛИ М13>0 – ПМЛ2
-        if (!= (reg_get 13) 0) {
-            set G_PC -1
+        if (!= (S.reg_get 13) 0) {
+            (S.pc_set -1)
         } else {
-            set G_PC L_215
+            (S.pc_set L_215)
         }
     }
-    while (and (== G_PC L_215) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_215) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:215: ЗАГРУЗИТЬ
 # SYMBOL-RESOLVED НОМБОБ.ДТ@11316/nombob.be.tab:57; НОМБ FROM-LST 237
         (cmd_mod 7 718)
-        set G_PC L_216
+        (S.pc_set L_216)
     }
-    while (and (== G_PC L_216) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_216) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:216: КТЗНМЛ-32
 # SYMBOL-RESOLVED UNRESOLVED:КТЗНМЛ FROM-LST 238
         (cmd_sch 4 32736)
-        set G_PC L_217
+        (S.pc_set L_217)
     }
-    while (and (== G_PC L_217) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_217) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:217: ПРИМЕНИТЬ МАСКУ
 # SYMBOL-RESOLVED НОМБОБ.КС@11336/nombob.be.tab:146; НОМ FROM-LST 239
         (cmd_i 7 734)
-        set G_PC L_218
+        (S.pc_set L_218)
     }
-    while (and (== G_PC L_218) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_218) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:218: УСТАНОВИТЬ БИТ
 # SYMBOL-RESOLVED SMENA2.Е14@00145/smena2.be.tab:9 FROM-LST 240
         (cmd_or 0 101)
-        set G_PC L_219
+        (S.pc_set L_219)
     }
-    while (and (== G_PC L_219) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_219) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:219: УСТАНОВИТЬ БИТ 47
 # SYMBOL-RESOLVED SMENA2.Е47@00104/smena2.be.tab:45 FROM-LST 241
         (cmd_or 0 68)
-        set G_PC L_220
+        (S.pc_set L_220)
     }
-    while (and (== G_PC L_220) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_220) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:220: СОХРАНИТЬ
 # SYMBOL-RESOLVED UNRESOLVED:КТЗНМЛ FROM-LST 242
         (cmd_zp 11 0)
-        set G_PC L_221
+        (S.pc_set L_221)
     }
-    while (and (== G_PC L_221) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_221) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:221: ОЧИСТИТЬ
         (cmd_sch 0 0)
-        set G_PC L_222
+        (S.pc_set L_222)
     }
-    while (and (== G_PC L_222) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_222) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:222: ОЧИСТИТЬ
 # SYMBOL-RESOLVED НОМБОБ.ДТ@11316/nombob.be.tab:57; НОМБ FROM-LST 244
         (cmd_mod 7 718)
-        set G_PC L_223
+        (S.pc_set L_223)
     }
-    while (and (== G_PC L_223) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_223) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:223: КТЗНМЛ-32
 # SYMBOL-RESOLVED UNRESOLVED:КТЗНМЛ FROM-LST 245
         (cmd_zp 4 32736)
-        set G_PC L_224
+        (S.pc_set L_224)
     }
-    while (and (== G_PC L_224) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_224) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:224: ТЗНМЛ
 # SYMBOL-RESOLVED ДИСП70.ТЗНМЛ@00623/disp70.be.tab:705 FROM-LST 246
         (cmd_zp 4 403)
-        set G_PC L_225
+        (S.pc_set L_225)
     }
-    while (and (== G_PC L_225) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_225) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:225: ЗАГРУЗИТЬ ПРБ
 # SYMBOL-RESOLVED НОМБОБ.ПРБ@11320/nombob.be.tab:248; НО FROM-LST 247
         (cmd_sch 7 720)
-        set G_PC L_226
+        (S.pc_set L_226)
     }
-    while (and (== G_PC L_226) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_226) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:226: ЕСЛИ НЕ 0 – ДРБЭ
 # SYMBOL-RESOLVED SMENA2.ДРБЭ@11502/smena2.be.tab:4 FROM-LST 248
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_262
+            (S.pc_set L_262)
         } else {
-            set G_PC L_227
+            (S.pc_set L_227)
         }
     }
     return 0
@@ -2796,416 +2753,416 @@ fn f_ZAK1() -> int {
 shadow f_ZAK1 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_213
+    (S.pc_set L_213)
     (f_ZAK1)
     let mut ok: int = 0
-    if (== G_PC -1) { set ok 1 }
-    if (== G_PC L_227) { set ok 1 }
-    if (== G_PC L_262) { set ok 1 }
+    if (== (S.pc_get) PC_END) { set ok 1 }
+    if (== (S.pc_get) L_227) { set ok 1 }
+    if (== (S.pc_get) L_262) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_ZAKB() -> int {
-    while (and (== G_PC L_227) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_227) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:227: ОЧИСТИТЬ ШОЧМГ
 # SYMBOL-RESOLVED ДИСП70.ШОЧМГ@01264/disp70.be.tab:845 FROM-LST 249
         (cmd_zp 4 692)
-        set G_PC L_228
+        (S.pc_set L_228)
     }
-    while (and (== G_PC L_228) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_228) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:228: ПЕРЕХОД К СМЛ1
 # SYMBOL-RESOLVED НОМБОБ.СМЛ1@10712/nombob.be.tab:287; Н FROM-LST 250
         (ext_NOMBOB_SML1)
-        set G_PC -1
+        (S.pc_set -1)
     }
     return 0
 }
 shadow f_ZAKB {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_227
+    (S.pc_set L_227)
     (f_ZAKB)
     let mut ok: int = 0
-    if (== G_PC -1) { set ok 1 }
+    if (== (S.pc_get) PC_END) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_PML2() -> int {
-    while (and (== G_PC L_233) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_233) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:233: М15=М4
 # SYMBOL-RESOLVED SMENA2.М15@00015/smena2.be.tab:67 FROM-LST 255
         (cmd_uii 13 4)
-        set G_PC L_234
+        (S.pc_set L_234)
     }
-    while (and (== G_PC L_234) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_234) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:234: КОРРЕКЦИЯ
 # SYMBOL-RESOLVED НОМБОБ.ДТ@11316/nombob.be.tab:57; НОМБ FROM-LST 256
         (cmd_mod 7 718)
-        set G_PC L_235
+        (S.pc_set L_235)
     }
-    while (and (== G_PC L_235) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_235) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:235: М15=М15-32
 # SYMBOL-RESOLVED UNRESOLVED: FROM-LST 257
         (cmd_uia 15 (ea 15 32736))
-        set G_PC L_236
+        (S.pc_set L_236)
     }
-    while (and (== G_PC L_236) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_236) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:236: ЗАГРУЗИТЬ КТЗНМЛ
 # SYMBOL-RESOLVED UNRESOLVED:КТЗНМЛ FROM-LST 258
         (cmd_sch 11 0)
-        set G_PC L_237
+        (S.pc_set L_237)
     }
-    while (and (== G_PC L_237) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_237) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:237: ПРОВЕРИТЬ БИТ 14
 # SYMBOL-RESOLVED SMENA2.Е14@00145/smena2.be.tab:9 FROM-LST 259
         (cmd_i 0 101)
-        set G_PC L_238
+        (S.pc_set L_238)
     }
-    while (and (== G_PC L_238) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_238) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:238: ЕСЛИ УСТАНОВЛЕН – ПМЛ3
 # SYMBOL-RESOLVED SMENA2.ПМЛ3@11473/smena2.be.tab:85 FROM-LST 260
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_245
+            (S.pc_set L_245)
         } else {
-            set G_PC L_239
+            (S.pc_set L_239)
         }
     }
-    while (and (== G_PC L_239) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_239) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:239: УСТАНОВИТЬ БИТ 14
 # SYMBOL-RESOLVED UNRESOLVED:КТЗНМЛ FROM-LST 261
         (cmd_sch 11 0)
-        set G_PC L_240
+        (S.pc_set L_240)
     }
-    while (and (== G_PC L_240) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_240) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST smena2.lst:262
 # SYMBOL-RESOLVED SMENA2.Е14@00145/smena2.be.tab:9 FROM-LST 262
         (cmd_or 0 101)
-        set G_PC L_241
+        (S.pc_set L_241)
     }
-    while (and (== G_PC L_241) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_241) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:241: СОХРАНИТЬ
 # SYMBOL-RESOLVED UNRESOLVED:КТЗНМЛ FROM-LST 263
         (cmd_zp 11 0)
-        set G_PC L_242
+        (S.pc_set L_242)
     }
-    while (and (== G_PC L_242) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_242) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:242: ЗАГРУЗИТЬ
 # SYMBOL-RESOLVED UNRESOLVED:КТЗНМЛ FROM-LST 264
         (cmd_sch 15 0)
-        set G_PC L_243
+        (S.pc_set L_243)
     }
-    while (and (== G_PC L_243) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_243) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:243: УСТАНОВИТЬ БИТ
 # SYMBOL-RESOLVED SMENA2.Е14@00145/smena2.be.tab:9 FROM-LST 265
         (cmd_or 0 101)
-        set G_PC L_244
+        (S.pc_set L_244)
     }
-    while (and (== G_PC L_244) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_244) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:244: ПЕРЕХОД К ПМЛ6
 # SYMBOL-RESOLVED SMENA2.ПМЛ6@11500/smena2.be.tab:86 FROM-LST 266
-        set G_PC L_254
+        (S.pc_set L_254)
     }
     return 0
 }
 shadow f_PML2 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_233
+    (S.pc_set L_233)
     (f_PML2)
     let mut ok: int = 0
-    if (== G_PC L_245) { set ok 1 }
-    if (== G_PC L_254) { set ok 1 }
+    if (== (S.pc_get) L_245) { set ok 1 }
+    if (== (S.pc_get) L_254) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_PML3() -> int {
-    while (and (== G_PC L_245) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_245) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:245: ЗАГРУЗИТЬ КС
 # SYMBOL-RESOLVED НОМБОБ.КС@11336/nombob.be.tab:146; НОМ FROM-LST 267
         (cmd_sch 7 734)
-        set G_PC L_246
+        (S.pc_set L_246)
     }
-    while (and (== G_PC L_246) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_246) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:246: ПРИМЕНИТЬ
 # SYMBOL-RESOLVED UNRESOLVED:КТЗНМЛ FROM-LST 268
         (cmd_i 11 0)
-        set G_PC L_247
+        (S.pc_set L_247)
     }
-    while (and (== G_PC L_247) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_247) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:247: СОХРАНИТЬ В Б1
 # SYMBOL-RESOLVED НОМБОБ.Б1@11356/nombob.be.tab:5; НОМБО FROM-LST 269
         (cmd_zp 7 750)
-        set G_PC L_248
+        (S.pc_set L_248)
     }
-    while (and (== G_PC L_248) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_248) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:248: ЗАГРУЗИТЬ КС
 # SYMBOL-RESOLVED НОМБОБ.КС@11336/nombob.be.tab:146; НОМ FROM-LST 270
         (cmd_sch 7 734)
-        set G_PC L_249
+        (S.pc_set L_249)
     }
-    while (and (== G_PC L_249) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_249) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:249: ПРИМЕНИТЬ
 # SYMBOL-RESOLVED UNRESOLVED:КТЗНМЛ FROM-LST 271
         (cmd_i 15 0)
-        set G_PC L_250
+        (S.pc_set L_250)
     }
-    while (and (== G_PC L_250) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_250) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:250: УСТАНОВИТЬ БИТ 47
 # SYMBOL-RESOLVED SMENA2.Е47@00104/smena2.be.tab:45 FROM-LST 272
         (cmd_or 0 68)
-        set G_PC L_251
+        (S.pc_set L_251)
     }
-    while (and (== G_PC L_251) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_251) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:251: СОХРАНИТЬ
 # SYMBOL-RESOLVED UNRESOLVED:КТЗНМЛ FROM-LST 273
         (cmd_zp 11 0)
-        set G_PC L_252
+        (S.pc_set L_252)
     }
-    while (and (== G_PC L_252) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_252) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:252: ЗАГРУЗИТЬ Б1
 # SYMBOL-RESOLVED НОМБОБ.Б1@11356/nombob.be.tab:5; НОМБО FROM-LST 276
         (cmd_sch 7 750)
-        set G_PC L_253
+        (S.pc_set L_253)
     }
-    while (and (== G_PC L_253) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_253) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:253: УСТАНОВИТЬ БИТ
 # SYMBOL-RESOLVED SMENA2.Е47@00104/smena2.be.tab:45 FROM-LST 277
         (cmd_or 0 68)
-        set G_PC L_254
+        (S.pc_set L_254)
     }
     return 0
 }
 shadow f_PML3 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_245
+    (S.pc_set L_245)
     (f_PML3)
     let mut ok: int = 0
-    if (== G_PC L_254) { set ok 1 }
+    if (== (S.pc_get) L_254) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_PML6() -> int {
-    while (and (== G_PC L_254) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_254) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:254: СОХРАНИТЬ
 # SYMBOL-RESOLVED UNRESOLVED:КТЗНМЛ FROM-LST 279
         (cmd_zp 15 0)
-        set G_PC L_255
+        (S.pc_set L_255)
     }
-    while (and (== G_PC L_255) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_255) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:255: ЗАГРУЗИТЬ ПРБ
 # SYMBOL-RESOLVED НОМБОБ.ПРБ@11320/nombob.be.tab:248; НО FROM-LST 280
         (cmd_sch 7 720)
-        set G_PC L_256
+        (S.pc_set L_256)
     }
-    while (and (== G_PC L_256) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_256) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:256: ЕСЛИ 0 – ЗАКБ
 # SYMBOL-RESOLVED SMENA2.ЗАКБ@11464/smena2.be.tab:61 FROM-LST 281
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_227
+            (S.pc_set L_227)
         } else {
-            set G_PC L_257
+            (S.pc_set L_257)
         }
     }
-    while (and (== G_PC L_257) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_257) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:257: ПЕРЕХОД К ПО4
 # SYMBOL-RESOLVED НОМБОБ.ПО4@10741/nombob.be.tab:241; НО FROM-LST 282
         (ext_NOMBOB_PO4)
-        set G_PC -1
+        (S.pc_set -1)
     }
     return 0
 }
 shadow f_PML6 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_254
+    (S.pc_set L_254)
     (f_PML6)
     let mut ok: int = 0
-    if (== G_PC -1) { set ok 1 }
-    if (== G_PC L_227) { set ok 1 }
+    if (== (S.pc_get) PC_END) { set ok 1 }
+    if (== (S.pc_get) L_227) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_DRBE() -> int {
-    while (and (== G_PC L_262) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_262) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:262: АДРЕС ВОЗВРАТА
 # SYMBOL-RESOLVED НОМБОБ.АРВЭ1@10736/nombob.be.tab:3; НО FROM-LST 287
         (cmd_moda (ea 7 478))
-        set G_PC L_263
+        (S.pc_set L_263)
     }
-    while (and (== G_PC L_263) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_263) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:263: УСТАНОВИТЬ М16
         (cmd_uia 16 0)
-        set G_PC L_264
+        (S.pc_set L_264)
     }
-    while (and (== G_PC L_264) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_264) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:264: БЛОКИРОВКА ПРЕРЫВАНИЙ
         (cmd_uia 0 1027)
-        set G_PC L_265
+        (S.pc_set L_265)
     }
-    while (and (== G_PC L_265) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_265) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:265: ЗАГРУЗИТЬ ШОЧМГ
 # SYMBOL-RESOLVED ДИСП70.ШОЧМГ@01264/disp70.be.tab:845 FROM-LST 290
         (cmd_sch 4 692)
-        set G_PC L_266
+        (S.pc_set L_266)
     }
-    while (and (== G_PC L_266) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_266) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:266: ОБЪЕДИНИТЬ
 # SYMBOL-RESOLVED ДИСП70.ВЫМГ@01332/disp70.be.tab:77 FROM-LST 291
         (cmd_or 0 730)
-        set G_PC L_267
+        (S.pc_set L_267)
     }
-    while (and (== G_PC L_267) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_267) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:267: СОХРАНИТЬ
 # SYMBOL-RESOLVED ДИСП70.ВЫМГ@01332/disp70.be.tab:77 FROM-LST 292
         (cmd_zp 0 730)
-        set G_PC L_270
+        (S.pc_set L_270)
     }
-    while (and (== G_PC L_270) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_270) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:270: СДВИГ
         (cmd_sd 0 91)
-        set G_PC L_271
+        (S.pc_set L_271)
     }
-    while (and (== G_PC L_271) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_271) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:271: НОМЕР БОБИНЫ
 # SYMBOL-RESOLVED SMENA2.М1@00001/smena2.be.tab:70 FROM-LST 296
         (cmd_ui 0 1)
-        set G_PC L_272
+        (S.pc_set L_272)
     }
-    while (and (== G_PC L_272) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_272) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:272: ЗАГРУЗИТЬ ЗАМЕ
 # SYMBOL-RESOLVED НОМБОБ.ЗАМЕ@00573/nombob.be.tab:119 FROM-LST 297
         (cmd_sch 3 379)
-        set G_PC L_273
+        (S.pc_set L_273)
     }
-    while (and (== G_PC L_273) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_273) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:273: УСТАНОВИТЬ БИТ
 # SYMBOL-RESOLVED SMENA2.Е48@00103/smena2.be.tab:46 FROM-LST 298
         (cmd_or 1 66)
-        set G_PC L_274
+        (S.pc_set L_274)
     }
-    while (and (== G_PC L_274) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_274) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:274: СОХРАНИТЬ
 # SYMBOL-RESOLVED НОМБОБ.ЗАМЕ@00573/nombob.be.tab:119 FROM-LST 299
         (cmd_zp 3 379)
-        set G_PC L_275
+        (S.pc_set L_275)
     }
-    while (and (== G_PC L_275) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_275) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:275: ЗАГРУЗИТЬ НОВД
 # SYMBOL-RESOLVED НОМБОБ.НОВД@11340/nombob.be.tab:205; Н FROM-LST 300
         (cmd_sch 7 736)
-        set G_PC L_276
+        (S.pc_set L_276)
     }
-    while (and (== G_PC L_276) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_276) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:276: ВЫЧЕСТЬ 1
 # SYMBOL-RESOLVED SMENA2.Е1@00162/smena2.be.tab:15 FROM-LST 301
         (cmd_add 0 114 0 1 0)
-        set G_PC L_277
+        (S.pc_set L_277)
     }
-    while (and (== G_PC L_277) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_277) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:277: СДВИГ
         (cmd_sd 0 59)
-        set G_PC L_278
+        (S.pc_set L_278)
     }
-    while (and (== G_PC L_278) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_278) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:278: СОХРАНИТЬ В Р
 # SYMBOL-RESOLVED НОМБОБ.Р@11357/nombob.be.tab:281; НОМБ FROM-LST 303
         (cmd_zp 7 751)
-        set G_PC L_279
+        (S.pc_set L_279)
     }
-    while (and (== G_PC L_279) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_279) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:279: ЗАГРУЗИТЬ БИТ
 # SYMBOL-RESOLVED SMENA2.Е48@00103/smena2.be.tab:46 FROM-LST 304
         (cmd_sch 1 66)
-        set G_PC L_280
+        (S.pc_set L_280)
     }
-    while (and (== G_PC L_280) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_280) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:280: ОБЪЕДИНИТЬ
 # SYMBOL-RESOLVED НОМБОБ.КРОБШ@11337/nombob.be.tab:145;  FROM-LST 305
         (cmd_or 7 735)
-        set G_PC L_281
+        (S.pc_set L_281)
     }
-    while (and (== G_PC L_281) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_281) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:281: СОХРАНИТЬ
 # SYMBOL-RESOLVED НОМБОБ.КРОБШ@11337/nombob.be.tab:145;  FROM-LST 306
         (cmd_zp 7 735)
-        set G_PC L_282
+        (S.pc_set L_282)
     }
-    while (and (== G_PC L_282) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_282) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:282: ГДЕ СТОЯЛА МЛ , КОММЕНТАРИЙ
 # SYMBOL-RESOLVED SMENA2.М4@00004/smena2.be.tab:80 FROM-LST 307
         (cmd_schi 0 4)
-        set G_PC L_283
+        (S.pc_set L_283)
     }
-    while (and (== G_PC L_283) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_283) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:283: ОБЪЕДИНИТЬ
 # SYMBOL-RESOLVED НОМБОБ.Р@11357/nombob.be.tab:281; НОМБ FROM-LST 308
         (cmd_or 7 751)
-        set G_PC L_284
+        (S.pc_set L_284)
     }
-    while (and (== G_PC L_284) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_284) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:284: СДВИГ
         (cmd_sd 0 34)
-        set G_PC L_285
+        (S.pc_set L_285)
     }
-    while (and (== G_PC L_285) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_285) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:285: ПРИЗНАК
 # SYMBOL-RESOLVED SMENA2.Е39@00114/smena2.be.tab:36 FROM-LST 310
         (cmd_or 0 76)
-        set G_PC L_286
+        (S.pc_set L_286)
     }
-    while (and (== G_PC L_286) (< G_STEPS 1024)) {
+    while (and (== (S.pc_get) L_286) (< G_STEPS 1024)) {
         set G_STEPS (+ G_STEPS 1)
 # COMMENT-SOURCE smena2.be:286: ПЕРЕХОД ПО М16
         (vozvrat 16)
@@ -3215,15 +3172,15 @@ fn f_DRBE() -> int {
 shadow f_DRBE {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_262
+    (S.pc_set L_262)
     (f_DRBE)
     # ASSUMED-Until-117A-Boot: vozvrat Mn target is in Mn
-    assert (!= G_PC -2)
+    assert (!= (S.pc_get) -2)
 }
 
 fn dispatch_addr(a: int) -> int {
     let pc: int = (addr_to_pc a)
-    set G_PC pc
+    (S.pc_set pc)
     return pc
 }
 shadow dispatch_addr {
@@ -3232,624 +3189,624 @@ shadow dispatch_addr {
 }
 fn step_one() -> int {
     set G_STEPS 0
-    if (== G_PC L_96) {
+    if (== (S.pc_get) L_96) {
         (f_DRB1)
         return 0
     }
-    if (== G_PC L_97) {
+    if (== (S.pc_get) L_97) {
         (f_DRB1)
         return 0
     }
-    if (== G_PC L_98) {
+    if (== (S.pc_get) L_98) {
         (f_DRB1)
         return 0
     }
-    if (== G_PC L_99) {
+    if (== (S.pc_get) L_99) {
         (f_DRB1)
         return 0
     }
-    if (== G_PC L_100) {
+    if (== (S.pc_get) L_100) {
         (f_DRB1)
         return 0
     }
-    if (== G_PC L_101) {
+    if (== (S.pc_get) L_101) {
         (f_DRB1)
         return 0
     }
-    if (== G_PC L_102) {
+    if (== (S.pc_get) L_102) {
         (f_DRB1)
         return 0
     }
-    if (== G_PC L_103) {
+    if (== (S.pc_get) L_103) {
         (f_DRB1)
         return 0
     }
-    if (== G_PC L_104) {
+    if (== (S.pc_get) L_104) {
         (f_DRB1)
         return 0
     }
-    if (== G_PC L_105) {
+    if (== (S.pc_get) L_105) {
         (f_DRB1)
         return 0
     }
-    if (== G_PC L_106) {
+    if (== (S.pc_get) L_106) {
         (f_DRB1)
         return 0
     }
-    if (== G_PC L_108) {
+    if (== (S.pc_get) L_108) {
         (f_DRB1)
         return 0
     }
-    if (== G_PC L_109) {
+    if (== (S.pc_get) L_109) {
         (f_DRB1)
         return 0
     }
-    if (== G_PC L_110) {
+    if (== (S.pc_get) L_110) {
         (f_DRB1)
         return 0
     }
-    if (== G_PC L_111) {
+    if (== (S.pc_get) L_111) {
         (f_DRB1)
         return 0
     }
-    if (== G_PC L_112) {
+    if (== (S.pc_get) L_112) {
         (f_DRB1)
         return 0
     }
-    if (== G_PC L_113) {
+    if (== (S.pc_get) L_113) {
         (f_DRB1)
         return 0
     }
-    if (== G_PC L_114) {
+    if (== (S.pc_get) L_114) {
         (f_DRB1)
         return 0
     }
-    if (== G_PC L_119) {
+    if (== (S.pc_get) L_119) {
         (f_ZAKA)
         return 0
     }
-    if (== G_PC L_120) {
+    if (== (S.pc_get) L_120) {
         (f_ZAKA)
         return 0
     }
-    if (== G_PC L_125) {
+    if (== (S.pc_get) L_125) {
         (f_ZAK2)
         return 0
     }
-    if (== G_PC L_126) {
+    if (== (S.pc_get) L_126) {
         (f_ZAK2)
         return 0
     }
-    if (== G_PC L_127) {
+    if (== (S.pc_get) L_127) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_128) {
+    if (== (S.pc_get) L_128) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_129) {
+    if (== (S.pc_get) L_129) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_130) {
+    if (== (S.pc_get) L_130) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_131) {
+    if (== (S.pc_get) L_131) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_132) {
+    if (== (S.pc_get) L_132) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_133) {
+    if (== (S.pc_get) L_133) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_134) {
+    if (== (S.pc_get) L_134) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_135) {
+    if (== (S.pc_get) L_135) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_136) {
+    if (== (S.pc_get) L_136) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_137) {
+    if (== (S.pc_get) L_137) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_138) {
+    if (== (S.pc_get) L_138) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_139) {
+    if (== (S.pc_get) L_139) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_140) {
+    if (== (S.pc_get) L_140) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_141) {
+    if (== (S.pc_get) L_141) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_142) {
+    if (== (S.pc_get) L_142) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_143) {
+    if (== (S.pc_get) L_143) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_144) {
+    if (== (S.pc_get) L_144) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_145) {
+    if (== (S.pc_get) L_145) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_146) {
+    if (== (S.pc_get) L_146) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_147) {
+    if (== (S.pc_get) L_147) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_148) {
+    if (== (S.pc_get) L_148) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_149) {
+    if (== (S.pc_get) L_149) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_150) {
+    if (== (S.pc_get) L_150) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_151) {
+    if (== (S.pc_get) L_151) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_152) {
+    if (== (S.pc_get) L_152) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_153) {
+    if (== (S.pc_get) L_153) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_154) {
+    if (== (S.pc_get) L_154) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_155) {
+    if (== (S.pc_get) L_155) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_156) {
+    if (== (S.pc_get) L_156) {
         (f_ZAK)
         return 0
     }
-    if (== G_PC L_161) {
+    if (== (S.pc_get) L_161) {
         (f_ZAK3)
         return 0
     }
-    if (== G_PC L_162) {
+    if (== (S.pc_get) L_162) {
         (f_ZAK3)
         return 0
     }
-    if (== G_PC L_163) {
+    if (== (S.pc_get) L_163) {
         (f_ZAK3)
         return 0
     }
-    if (== G_PC L_164) {
+    if (== (S.pc_get) L_164) {
         (f_ZAK3)
         return 0
     }
-    if (== G_PC L_169) {
+    if (== (S.pc_get) L_169) {
         (f_ZAK4)
         return 0
     }
-    if (== G_PC L_170) {
+    if (== (S.pc_get) L_170) {
         (f_ZAK4)
         return 0
     }
-    if (== G_PC L_171) {
+    if (== (S.pc_get) L_171) {
         (f_ZAK4)
         return 0
     }
-    if (== G_PC L_172) {
+    if (== (S.pc_get) L_172) {
         (f_ZAK4)
         return 0
     }
-    if (== G_PC L_173) {
+    if (== (S.pc_get) L_173) {
         (f_ZAK4)
         return 0
     }
-    if (== G_PC L_174) {
+    if (== (S.pc_get) L_174) {
         (f_ZAK4)
         return 0
     }
-    if (== G_PC L_175) {
+    if (== (S.pc_get) L_175) {
         (f_ZAK6)
         return 0
     }
-    if (== G_PC L_176) {
+    if (== (S.pc_get) L_176) {
         (f_ZAK6)
         return 0
     }
-    if (== G_PC L_177) {
+    if (== (S.pc_get) L_177) {
         (f_ZAK6)
         return 0
     }
-    if (== G_PC L_178) {
+    if (== (S.pc_get) L_178) {
         (f_ZAK6)
         return 0
     }
-    if (== G_PC L_183) {
+    if (== (S.pc_get) L_183) {
         (f_ZAK5)
         return 0
     }
-    if (== G_PC L_184) {
+    if (== (S.pc_get) L_184) {
         (f_ZAK5)
         return 0
     }
-    if (== G_PC L_185) {
+    if (== (S.pc_get) L_185) {
         (f_ZAK5)
         return 0
     }
-    if (== G_PC L_186) {
+    if (== (S.pc_get) L_186) {
         (f_ZAK5)
         return 0
     }
-    if (== G_PC L_187) {
+    if (== (S.pc_get) L_187) {
         (f_ZAK5)
         return 0
     }
-    if (== G_PC L_188) {
+    if (== (S.pc_get) L_188) {
         (f_ZAK5)
         return 0
     }
-    if (== G_PC L_193) {
+    if (== (S.pc_get) L_193) {
         (f_VZV)
         return 0
     }
-    if (== G_PC L_194) {
+    if (== (S.pc_get) L_194) {
         (f_VZV)
         return 0
     }
-    if (== G_PC L_195) {
+    if (== (S.pc_get) L_195) {
         (f_VZV)
         return 0
     }
-    if (== G_PC L_196) {
+    if (== (S.pc_get) L_196) {
         (f_VZV)
         return 0
     }
-    if (== G_PC L_197) {
+    if (== (S.pc_get) L_197) {
         (f_VZV)
         return 0
     }
-    if (== G_PC L_198) {
+    if (== (S.pc_get) L_198) {
         (f_VZV)
         return 0
     }
-    if (== G_PC L_199) {
+    if (== (S.pc_get) L_199) {
         (f_VZV)
         return 0
     }
-    if (== G_PC L_201) {
+    if (== (S.pc_get) L_201) {
         (f_VZV)
         return 0
     }
-    if (== G_PC L_202) {
+    if (== (S.pc_get) L_202) {
         (f_VZV)
         return 0
     }
-    if (== G_PC L_203) {
+    if (== (S.pc_get) L_203) {
         (f_VZV)
         return 0
     }
-    if (== G_PC L_204) {
+    if (== (S.pc_get) L_204) {
         (f_VZV)
         return 0
     }
-    if (== G_PC L_205) {
+    if (== (S.pc_get) L_205) {
         (f_VZV)
         return 0
     }
-    if (== G_PC L_206) {
+    if (== (S.pc_get) L_206) {
         (f_VZV)
         return 0
     }
-    if (== G_PC L_207) {
+    if (== (S.pc_get) L_207) {
         (f_VZV)
         return 0
     }
-    if (== G_PC L_208) {
+    if (== (S.pc_get) L_208) {
         (f_VZV)
         return 0
     }
-    if (== G_PC L_213) {
+    if (== (S.pc_get) L_213) {
         (f_ZAK1)
         return 0
     }
-    if (== G_PC L_214) {
+    if (== (S.pc_get) L_214) {
         (f_ZAK1)
         return 0
     }
-    if (== G_PC L_215) {
+    if (== (S.pc_get) L_215) {
         (f_ZAK1)
         return 0
     }
-    if (== G_PC L_216) {
+    if (== (S.pc_get) L_216) {
         (f_ZAK1)
         return 0
     }
-    if (== G_PC L_217) {
+    if (== (S.pc_get) L_217) {
         (f_ZAK1)
         return 0
     }
-    if (== G_PC L_218) {
+    if (== (S.pc_get) L_218) {
         (f_ZAK1)
         return 0
     }
-    if (== G_PC L_219) {
+    if (== (S.pc_get) L_219) {
         (f_ZAK1)
         return 0
     }
-    if (== G_PC L_220) {
+    if (== (S.pc_get) L_220) {
         (f_ZAK1)
         return 0
     }
-    if (== G_PC L_221) {
+    if (== (S.pc_get) L_221) {
         (f_ZAK1)
         return 0
     }
-    if (== G_PC L_222) {
+    if (== (S.pc_get) L_222) {
         (f_ZAK1)
         return 0
     }
-    if (== G_PC L_223) {
+    if (== (S.pc_get) L_223) {
         (f_ZAK1)
         return 0
     }
-    if (== G_PC L_224) {
+    if (== (S.pc_get) L_224) {
         (f_ZAK1)
         return 0
     }
-    if (== G_PC L_225) {
+    if (== (S.pc_get) L_225) {
         (f_ZAK1)
         return 0
     }
-    if (== G_PC L_226) {
+    if (== (S.pc_get) L_226) {
         (f_ZAK1)
         return 0
     }
-    if (== G_PC L_227) {
+    if (== (S.pc_get) L_227) {
         (f_ZAKB)
         return 0
     }
-    if (== G_PC L_228) {
+    if (== (S.pc_get) L_228) {
         (f_ZAKB)
         return 0
     }
-    if (== G_PC L_233) {
+    if (== (S.pc_get) L_233) {
         (f_PML2)
         return 0
     }
-    if (== G_PC L_234) {
+    if (== (S.pc_get) L_234) {
         (f_PML2)
         return 0
     }
-    if (== G_PC L_235) {
+    if (== (S.pc_get) L_235) {
         (f_PML2)
         return 0
     }
-    if (== G_PC L_236) {
+    if (== (S.pc_get) L_236) {
         (f_PML2)
         return 0
     }
-    if (== G_PC L_237) {
+    if (== (S.pc_get) L_237) {
         (f_PML2)
         return 0
     }
-    if (== G_PC L_238) {
+    if (== (S.pc_get) L_238) {
         (f_PML2)
         return 0
     }
-    if (== G_PC L_239) {
+    if (== (S.pc_get) L_239) {
         (f_PML2)
         return 0
     }
-    if (== G_PC L_240) {
+    if (== (S.pc_get) L_240) {
         (f_PML2)
         return 0
     }
-    if (== G_PC L_241) {
+    if (== (S.pc_get) L_241) {
         (f_PML2)
         return 0
     }
-    if (== G_PC L_242) {
+    if (== (S.pc_get) L_242) {
         (f_PML2)
         return 0
     }
-    if (== G_PC L_243) {
+    if (== (S.pc_get) L_243) {
         (f_PML2)
         return 0
     }
-    if (== G_PC L_244) {
+    if (== (S.pc_get) L_244) {
         (f_PML2)
         return 0
     }
-    if (== G_PC L_245) {
+    if (== (S.pc_get) L_245) {
         (f_PML3)
         return 0
     }
-    if (== G_PC L_246) {
+    if (== (S.pc_get) L_246) {
         (f_PML3)
         return 0
     }
-    if (== G_PC L_247) {
+    if (== (S.pc_get) L_247) {
         (f_PML3)
         return 0
     }
-    if (== G_PC L_248) {
+    if (== (S.pc_get) L_248) {
         (f_PML3)
         return 0
     }
-    if (== G_PC L_249) {
+    if (== (S.pc_get) L_249) {
         (f_PML3)
         return 0
     }
-    if (== G_PC L_250) {
+    if (== (S.pc_get) L_250) {
         (f_PML3)
         return 0
     }
-    if (== G_PC L_251) {
+    if (== (S.pc_get) L_251) {
         (f_PML3)
         return 0
     }
-    if (== G_PC L_252) {
+    if (== (S.pc_get) L_252) {
         (f_PML3)
         return 0
     }
-    if (== G_PC L_253) {
+    if (== (S.pc_get) L_253) {
         (f_PML3)
         return 0
     }
-    if (== G_PC L_254) {
+    if (== (S.pc_get) L_254) {
         (f_PML6)
         return 0
     }
-    if (== G_PC L_255) {
+    if (== (S.pc_get) L_255) {
         (f_PML6)
         return 0
     }
-    if (== G_PC L_256) {
+    if (== (S.pc_get) L_256) {
         (f_PML6)
         return 0
     }
-    if (== G_PC L_257) {
+    if (== (S.pc_get) L_257) {
         (f_PML6)
         return 0
     }
-    if (== G_PC L_262) {
+    if (== (S.pc_get) L_262) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_263) {
+    if (== (S.pc_get) L_263) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_264) {
+    if (== (S.pc_get) L_264) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_265) {
+    if (== (S.pc_get) L_265) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_266) {
+    if (== (S.pc_get) L_266) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_267) {
+    if (== (S.pc_get) L_267) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_270) {
+    if (== (S.pc_get) L_270) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_271) {
+    if (== (S.pc_get) L_271) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_272) {
+    if (== (S.pc_get) L_272) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_273) {
+    if (== (S.pc_get) L_273) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_274) {
+    if (== (S.pc_get) L_274) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_275) {
+    if (== (S.pc_get) L_275) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_276) {
+    if (== (S.pc_get) L_276) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_277) {
+    if (== (S.pc_get) L_277) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_278) {
+    if (== (S.pc_get) L_278) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_279) {
+    if (== (S.pc_get) L_279) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_280) {
+    if (== (S.pc_get) L_280) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_281) {
+    if (== (S.pc_get) L_281) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_282) {
+    if (== (S.pc_get) L_282) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_283) {
+    if (== (S.pc_get) L_283) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_284) {
+    if (== (S.pc_get) L_284) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_285) {
+    if (== (S.pc_get) L_285) {
         (f_DRBE)
         return 0
     }
-    if (== G_PC L_286) {
+    if (== (S.pc_get) L_286) {
         (f_DRBE)
         return 0
     }
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow step_one {
     (reset_state)
-    set G_PC -1
+    (S.pc_set -1)
     (step_one)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn main() -> int {
     (reset_state)
-    set G_PC L_96
+    (S.pc_set L_96)
     let mut guard: int = 0
-    while (and (!= G_PC -1) (< guard 20000)) {
+    while (and (!= (S.pc_get) PC_END) (< guard 20000)) {
         (step_one)
         set guard (+ guard 1)
     }

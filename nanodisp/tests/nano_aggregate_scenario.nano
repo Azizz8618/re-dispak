@@ -1,0 +1,143 @@
+# nano_aggregate_scenario.nano -- recheck the aggregated PROVED-NANO windows.
+#
+# Only std/fs and std/process are imported.  The scenario re-derives the
+# manifest with the same read-only tool, checks every copied window and its
+# SHA, and records the result under build/nano_all_disk/logs/.  No gate image,
+# etalon, disk, .be, rvs.src, MANIFEST or final boot image is written; simh is
+# never started.
+
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as F
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let OUT: string = ND + "/build/nano_all_disk"
+let LOGS: string = OUT + "/logs"
+let TOOL: string = OUT + "/tools/build_aggregate.py"
+let LOG: string = LOGS + "/SCENARIO.log"
+
+fn step(label: string, command: string, name: string) -> int {
+    (F.mkdir_p LOGS)
+    let r: P.Output = (P.run command)
+    let code: int = r.code
+    let out: string = r.stdout
+    let err: string = r.stderr
+    let text: string = ((("CMD: " + command) + "\nEXIT: ") +
+                        ((int_to_string code) + ("\nSTDOUT:\n" +
+                         (out + ("\nSTDERR:\n" + err)))))
+    (F.write (LOGS + ("/" + name)) text)
+    (F.append LOG (label + (" exit=" + ((int_to_string code) + "\n"))))
+    println (label + (" exit=" + (int_to_string code)))
+    return code
+}
+shadow step {
+    (F.mkdir_p LOGS)
+    let r: P.Output = (P.run "true")
+    assert (== r.code 0)
+    assert (== (str_contains "EXIT=0" "EXIT=0") true)
+}
+
+fn marker(path: string, token: string) -> bool {
+    if (not (F.exists path)) { return false }
+    return (str_contains (F.read path) token)
+}
+shadow marker {
+    assert (== (str_contains "PROOF OK" "PROOF") true)
+    assert (== (str_contains "PROOF OK" "BAD") false)
+}
+
+fn expect(path: string, token: string) -> int {
+    if (marker path token) { return 0 }
+    (F.append LOG ("MARKER-FAIL " + (path + (" " + (token + "\n")))))
+    println ("MARKER-FAIL " + path)
+    return 1
+}
+shadow expect {
+    assert (== (array_length (str_split "a,b" ",")) 2)
+}
+
+fn forbid(path: string, token: string) -> int {
+    if (marker path token) {
+        (F.append LOG ("FORBIDDEN-TOKEN " + (path + (" " + (token + "\n")))))
+        println ("FORBIDDEN-TOKEN " + path)
+        return 1
+    }
+    return 0
+}
+shadow forbid {
+    (F.mkdir_p LOGS)
+    let p: string = LOGS + "/shadow_forbid.txt"
+    (F.write p "clean")
+    assert (== (forbid p "BAD") 0)
+    (F.delete p)
+}
+
+fn line_count(path: string) -> int {
+    if (not (F.exists path)) { return -1 }
+    return (- (array_length (str_split (F.read path) "\n")) 1)
+}
+shadow line_count {
+    assert (== (array_length (str_split "a\nb\n" "\n")) 3)
+}
+
+fn main() -> int {
+    (F.mkdir_p OUT)
+    (F.mkdir_p LOGS)
+    (F.write LOG "nano aggregate scenario\n")
+
+    let required: array<string> = [
+        OUT + "/AGGREGATE.tsv",
+        OUT + "/SELECTED.tsv",
+        OUT + "/CONFLICTS.tsv",
+        OUT + "/COVERAGE.tsv",
+        OUT + "/ZONE_COVERAGE.tsv",
+        OUT + "/SHA256SUMS.txt",
+        OUT + "/WINDOWS/S0535-L1.bin",
+        OUT + "/WINDOWS/S0020-L1.bin",
+        OUT + "/WINDOWS/S1460-L1.bin",
+        ND + "/tests/results/nano-aggregate/REPORT.md",
+    ]
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length required)) {
+        let p: string = (at required i)
+        if (not (F.exists p)) {
+            (F.append LOG ("INPUT MISSING " + (p + "\n")))
+            println ("INPUT MISSING " + p)
+            set bad (+ bad 1)
+        }
+        set i (+ i 1)
+    }
+    (println ("INPUTS OK " + (int_to_string (array_length required))))
+
+    # Exact row counts: 116 candidates + header, 112 selected + header,
+    # 4 conflicts + header, 13 coverage metrics + header, 1011 zones + header.
+    let REPORT_PATH: string = ND + "/tests/results/nano-aggregate/REPORT.md"
+    set bad (+ bad (expect REPORT_PATH "116 candidate windows"))
+    set bad (+ bad (expect (OUT + "/COVERAGE.tsv") "covered_logical\t122"))
+    set bad (+ bad (expect (OUT + "/CONFLICTS.tsv") "superseded-by:wave1"))
+    set bad (+ bad (expect REPORT_PATH "NANO-PROVED with 1021/1024"))
+
+    set bad (+ bad (step "verify:aggregate"
+        ("python3 " + TOOL + " --verify-only") "verify.log"))
+    set bad (+ bad (expect (LOGS + "/VERIFY.log") "VERIFY BAD=0"))
+
+    set bad (+ bad (step "verify:sha256sum"
+        ("cd " + OUT + " && sha256sum -c SHA256SUMS.txt")
+        "sha256sum.log"))
+    set bad (+ bad (forbid (LOGS + "/sha256sum.log") "FAILED"))
+    set bad (+ bad (expect (LOGS + "/sha256sum.log") "ЦЕЛ"))
+
+    # No final boot image and no sysdata/trailer payload in this deliverable.
+    if (F.exists (OUT + "/2653")) {
+        (F.append LOG "FORBIDDEN FINAL IMAGE\n")
+        println "FORBIDDEN FINAL IMAGE"
+        set bad (+ bad 1)
+    }
+    (F.append LOG ("ZONE_COVERAGE lines=" + (int_to_string (line_count (OUT + "/ZONE_COVERAGE.tsv"))) + "\n"))
+    (println ("SCENARIO BAD=" + (int_to_string bad)))
+    return bad
+}
+shadow main {
+    assert (== (array_length (str_split "a\nb\n" "\n")) 3)
+    assert (== (str_contains "VERIFY BAD=0" "BAD=0") true)
+}

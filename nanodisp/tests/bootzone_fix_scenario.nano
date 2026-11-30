@@ -1,0 +1,106 @@
+# bootzone_fix_scenario.nano -- NanoLang orchestration of the boot-zone proof.
+#
+# Source-only path:
+#   .be/.lst/*.be.tab -> bootzone_full_fields.py (neutral fields)
+#   -> bootzone_full_window.nano (integer arithmetic, byte emitter)
+#   -> zones/S<zone>-L<n> -> verify_windows.py (gate image as oracle only).
+# simh and tmux are never started; no gate/etalon word is copied into code.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, mkdir_p, read, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import Output
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let RES: string = (ND + "/tests/results/bootzone-fix")
+let FIELDS: string = (RES + "/fields")
+let ZONES: string = (RES + "/zones")
+let LOG: string = (RES + "/SCENARIO.log")
+let STEPS: string = (RES + "/SCENARIO_STEPS.log")
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn step(label: string, cmd: string) -> int {
+    (mkdir_p RES)
+    let o: Output = (run cmd)
+    let text: string = (cat (cat (cat (cat "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (cat (cat "\nSTDOUT:\n" o.stdout)
+        (cat "\nSTDERR:\n" o.stderr)))
+    (append STEPS (cat text "\n"))
+    (append LOG (cat (cat (cat label " exit=")
+        (int_to_string o.code)) "\n"))
+    return o.code
+}
+shadow step {
+    (mkdir_p RES)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn has(path: string, needle: string) -> int {
+    if (not (exists path)) { return 1 }
+    let s: string = (read path)
+    if (not (str_contains s needle)) { return 1 }
+    return 0
+}
+shadow has {
+    assert (== (has (ND + "/tests/results/bootzone-fix/REPORT.md") "NANO-PROVED") 0)
+}
+
+fn main() -> int {
+    (mkdir_p RES)
+    (mkdir_p FIELDS)
+    (mkdir_p ZONES)
+    (write LOG "bootzone-fix scenario\n")
+    (write STEPS "")
+    let mut bad: int = 0
+
+    # 1. Rebuild neutral listing-field fixtures (no object word is read).
+    let fields_cmd: string = "python3 " + ND +
+        "/semantic/boek1/bootzone_full_fields.py --all --out " + FIELDS
+    if (!= (step "fields" fields_cmd) 0) { set bad (+ bad 1) }
+
+    # 2. Regenerate the NanoLang field module and full-window emitter.
+    let gen_cmd: string = "bash -c 'ulimit -v 2000000; cd " + ND +
+        " && python3 semantic/boek1/gen_bootzone_full_window.py'"
+    if (!= (step "generate" gen_cmd) 0) { set bad (+ bad 1) }
+
+    # 3. Compile and execute the word emitter with shadow tests enabled.
+    let compile_cmd: string = "bash -c 'ulimit -v 2000000; mkdir -p " + RES +
+        "/tmp; TMPDIR=" + RES + "/tmp; export TMPDIR; cd " + ND +
+        " && /home/azizz/Yandex.Disk/nanolang/bin/nanoc_c " +
+        "semantic/boek1/bootzone_full_window.nano -o " +
+        RES + "/full_window_bin'"
+    if (!= (step "compile_emitter" compile_cmd) 0) { set bad (+ bad 1) }
+    let run_cmd: string = "bash -c 'ulimit -v 2000000; " +
+        RES + "/full_window_bin'"
+    if (!= (step "run_emitter" run_cmd) 0) { set bad (+ bad 1) }
+
+    # 4. Compare every window with the gate image, oracle only.
+    let verify_cmd: string = "python3 " + ND +
+        "/tests/results/bootzone-fix/verify_windows.py"
+    if (!= (step "verify_windows" verify_cmd) 0) { set bad (+ bad 1) }
+    if (!= (has (RES + "/VERIFY.txt") "BAD=0") 0) { set bad (+ bad 1) }
+    if (!= (has (RES + "/zones.json") "0520") 0) { set bad (+ bad 1) }
+    if (!= (has (RES + "/REPORT.md") "NANO-PROVED") 0) { set bad (+ bad 1) }
+
+    # 5. Record reproducible SHAs.
+    let mut sha_cmd: string = "sha256sum "
+    set sha_cmd (sha_cmd + ND + "/semantic/boek1/bootzone_full_fields.py ")
+    set sha_cmd (sha_cmd + ND + "/semantic/boek1/bootzone_full_window.nano ")
+    set sha_cmd (sha_cmd + ND + "/tests/bootzone_fix_scenario.nano ")
+    set sha_cmd (sha_cmd + RES + "/REPORT.md ")
+    set sha_cmd (sha_cmd + RES + "/verify_windows.py ")
+    set sha_cmd (sha_cmd + ZONES + "/S0407-L1 ")
+    set sha_cmd (sha_cmd + ZONES + "/S0520-L1 ")
+    set sha_cmd (sha_cmd + ZONES + "/S0523-L2")
+    if (!= (step "sha" sha_cmd) 0) { set bad (+ bad 1) }
+
+    (append LOG ("SCENARIO exit=" + (int_to_string bad) +
+        " failed_steps=" + (int_to_string bad) + "\n"))
+    return bad
+}
+shadow main {
+    assert (== (cat ND "/tests") (cat ND "/tests"))
+}

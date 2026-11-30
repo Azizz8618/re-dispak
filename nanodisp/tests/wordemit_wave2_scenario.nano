@@ -1,0 +1,128 @@
+# wordemit-wave2 scenario, NanoLang orchestration only.
+# Regenerates the source-derived field fixtures, compiles and runs each
+# generated word emitter under ulimit -v 2000000, checks every emitted word
+# against the read-only G<zone>-L1 oracle, and runs one dispak functional gate.
+# simh is never invoked.  No disk, .be, rvs.src, MANIFEST or foreign semantic
+# module is written; all logs stay in semantic/e60/verify_logs/wordproof/.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let LOGDIR: string = ND + "/semantic/e60/verify_logs/wordproof"
+let OBJ: string = LOGDIR + "/obj"
+let DSP: string = LOGDIR + "/dispak"
+let LOG: string = LOGDIR + "/SCENARIO.log"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let ULIMIT: string = "ulimit -v 2000000; "
+let MODS: array<string> = ["e60", "e60d", "ek5", "ek7", "ekgdr", "eko",
+                           "ekst", "ekvvod", "esml", "espi80", "gnus", "gp1"]
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat { assert (== (cat "a" "b") "ab") }
+
+fn join2(a: string, b: string) -> string { return (cat (cat a " ") b) }
+shadow join2 { assert (== (join2 "x" "y") "x y") }
+
+fn nm(i: int) -> string { return (at MODS i) }
+shadow nm { assert (== (nm 0) "e60") }
+
+fn source(m: string) -> string {
+    return (cat (cat (cat ND "/semantic/") (cat m "/")) (cat m "_words.nano"))
+}
+shadow source { assert (str_contains (source "ek7") "ek7_words.nano") }
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p OBJ)
+    let o: Output = (run cmd)
+    let text: string = (cat (cat (cat "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code))
+    (append (OBJ + (cat "/" name)) (cat (cat text (cat "\nSTDOUT:\n" o.stdout))
+        (cat "\nSTDERR:\n" o.stderr)))
+    (append LOG (cat (cat label (cat " exit=" (int_to_string o.code))) "\n"))
+    println (cat label (cat " exit=" (int_to_string o.code)))
+    if (== o.code 0) { return 0 }
+    return 1
+}
+shadow step {
+    (mkdir_p OBJ)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn marker(path: string, needle: string) -> bool {
+    if (not (exists path)) { return false }
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker "/home/azizz/Yandex.Disk/re-dispak/rvs.src" "зонгп 430570")
+}
+
+fn main() -> int {
+    (mkdir_p LOGDIR)
+    (mkdir_p OBJ)
+    (mkdir_p DSP)
+    (write LOG "wordemit-wave2: source-derived NanoLang word emitters\n")
+    let mut bad: int = 0
+
+    # 1. Source fields and generated NanoLang emitters.  Python is used only
+    #    for parsing .be/.lst/.be.tab and packing bytes; the word arithmetic
+    #    itself lives in the compiled NanoLang programs.
+    set bad (+ bad (step "fields:all"
+        (+ "python3 " (+ ND "/semantic/e60/wordgen.py --all"))
+        "fields_all.log"))
+
+    # 2. Compile and run every emitter sequentially under the memory cap.
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        let m: string = (nm i)
+        set bad (+ bad (step (cat "compile:" m)
+            (cat (cat (cat "bash -c '" ULIMIT) (cat NANOC (cat " " (cat (source m) (cat " -o " (cat OBJ (cat "/" (cat m "_words"))))))))
+                 "'") (cat "compile_" (cat m ".log"))))
+        set bad (+ bad (step (cat "run:" m)
+            (cat (cat "bash -c '" ULIMIT) (cat (cat OBJ (cat "/" (cat m "_words"))) "'"))
+            (cat "run_" (cat m ".log"))))
+        set i (+ i 1)
+    }
+
+    # 3. Oracle-only word proof for every module and its full zone window.
+    set i 0
+    while (< i (array_length MODS)) {
+        let m: string = (nm i)
+        set bad (+ bad (step (cat "verify:" m)
+            (cat "python3 " (cat ND (cat "/semantic/e60/verify_wave2.py --module " m)))
+            (cat "verify_" (cat m ".log"))))
+        let proof: string = (read (cat (cat (cat ND "/semantic/") m)
+            "/verify_logs/wordproof/word_proof.json"))
+        if (not (str_contains proof "\"word_emitter_status\": \"PROVED\"")) {
+            (append LOG (cat "WORD-EMITTER-FAIL " (cat m "\n")))
+            set bad (+ bad 1)
+        }
+        set i (+ i 1)
+    }
+
+    # 4. Functional dispak gate: every canonical <mod>.be.b6 deck is
+    #    translated by dispak -p in an isolated scratch copy of the disks.
+    #    Reuses the proven wave1 gate algorithm; simh is not invoked.
+    set bad (+ bad (step "dispak:modules"
+        (+ "python3 " (+ ND "/semantic/e60/dispak_gate_wave2.py"))
+        "dispak_modules.log"))
+    if (not (marker (cat DSP "/dispak_summary.json")
+                    "\"canonical_disks_unchanged\": true")) {
+        (append LOG "DISPAK-GATE-FAIL canonical\n")
+        set bad (+ bad 1)
+    }
+    let dsum: string = (read (cat DSP "/dispak_summary.json"))
+    if (not (str_contains dsum "\"verdict\": \"PASS\"")) {
+        (append LOG "DISPAK-GATE-FAIL verdict\n")
+        set bad (+ bad 1)
+    }
+
+    (append LOG (cat "RESULT BAD=" (cat (int_to_string bad) "\n")))
+    println (cat "SCENARIO exit=0 failed_steps" (int_to_string bad))
+    return bad
+}
+shadow main {
+    assert (== (array_length MODS) 12)
+    assert (str_contains ULIMIT "ulimit")
+}

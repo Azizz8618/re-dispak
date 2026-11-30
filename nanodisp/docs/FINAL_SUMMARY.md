@@ -102,8 +102,123 @@ SHA256 финального загрузочного образа 2653:
    закоммичены; 29 файлов >500 КБ; regenerate перезаписывает ручные bootzone-
    правки; нет lock-таблицы SHA N2 по волнам.
 
-Поэтому корректная квалификация результата: **структурный/текстовый port with
-byte-gated object windows and a bootable hybrid disk**, а не полностью
+Поэтому корректная квалификация результата: **структурный/текстовый порт с
+byte-gated object windows and a загружаемым гибридным диском**, а не полностью
 семантический перенос ОС на NanoLang. Все перечисленные ограничения явные,
-PASS по simh 2653 и dispak/byte/decks остаются в силе как гейты, но некак
+PASS по simh 2653 и dispak/byte/decks остаются в силе как гейты, но не как
 доказательство semantic equivalence.
+
+## 12. Выполнение плана исправлений (R0-R3, R5 проверены)
+
+- **R0**: `nanodisp/tools/verify_tool_lock.py --check` → `RESULT: PASS tools=7
+  run_env=11 manifest=440`, exit 0; negative control exit 2. Файлы
+  `TOOL_LOCK.tsv`, `RUN_ENV.tsv`, `N2_WAVE_LOCK.tsv`, `MANIFEST.tsv` созданы.
+  Честно: ранний образ `a16e28ea…` MISSING, W1 wave SHA только префикс,
+  `reproducible=NO`, 439 артефактов `UNCOMMITTED`.
+- **R1 CFG**: `semantic/disp70/disp70.nano` — 0 `while (and (== G_PC`, 446
+  `bb_<ns>`, `216/216` labels и `170/170` branch targets, `trace.tsv ==
+  trace.expected.tsv`, `nanoc_c`/run exit 0 (`tests/results/semantics-cfg/disp70/`).
+- **R1 shadow**: `gens/kachka/e64` — `assert true` и `G_STEPS 1023` удалены,
+  добавлены terminal-state/G_TRACE proof, `nanoc_c`/run exit 0
+  (`tests/results/semantics-shadow/REPORT.md`).
+- **R2 wordproof**: `bonbot/termas/boek1` — `gate_input: false`, gate/etalon
+  только в `verify_*`, слова выведены из семантики (`tests/results/semantics-wordproof/`).
+- **R3**: один immutable `IMG_SHA=bcb4d361…` во всех 15 gate-логах; T0/T1 PASS,
+  T2 simh один `--final`: `All BESM-6 tests passed.`, `PASS=9 FAIL=0 NOTES=0`,
+  `DKS GATE PASS`, `ALL SELECTED TESTS PASSED` (`tests/results/REMEDIATION-R3/`).
+- **R5**: 5 коммитов только под `nanodisp/`: `3b50d72`, `34fb86e`, `0033ec5`,
+  `3089f3c`, `8bcb635`; `bootstrap_generators.py --check` → exit 0,
+  `CHECK: 138/138 SHA MATCH`. Счётчики 40 source / 98 payload информационные:
+  пользователь решил отказаться от постоянной перегенерации; source of truth -
+  закоммиченные `.nano`, генераторы и patches только как provenance.
+  NanoLang reproducibility-сценарий compile/run exit 0, `RESULT: PASS`, в отчёте
+  0 `PENDING` (`tests/results/REMEDIATION-R5/REPORT.md`).
+- **R4**: `config117a.tab` 12 bit-scoped и 4 слова `ДИСП70/НПЗ` остаются
+  **BLOCKED** до образа загруженной -117/A или решения оператора.
+
+**R6 финальная переквалификация:** Оговорки из §11 сохраняются. R5 зафиксировал
+целостность 138/138 SHA; живая перегенерация более не является критерием по
+решению пользователя. Окончательный статус остаётся:
+**структурный/текстовый порт с byte-gated объектными окнами и загружаемым гибридным
+диском**, а не полный семантический перенос. Зелёные R3-гейты доказывают только
+работоспособность диска `bcb4d361…` на одном `IMG_SHA`, не semantic equivalence.
+
+## 13. Работоспособность версии из NanoLang-исходников (финальное доказательство)
+
+Собран образ `nanodisp/build/nano_full_disk/2653` SHA
+`bcb4d3616c7924304f779af7312f5f9589f8b6bd62c2522e952da1926043ec64`
+из аппрувнутых NanoLang-window. Gate/эталон открывались только как oracle после
+фиксации плана; ни одного gate/эталонного слова в window не переносилось.
+
+Доказательства до boot: `sysdata diff=0`, `trailer diff=0`, diff вне data bytes=0,
+decoded words выбранных зон == window, скомпилированный NanoLang-эмиттер
+покрывает 63 логические зоны (70 raw зон с учётом `L>1`) из 1015 raw зон.
+Остальные 945 raw зон поименно перечислены в `build/nano_full_disk/ZONES.tsv`
+как `GATE-ONLY` с причиной ( DATA-NOT-CODE, NO-PROVED-WINDOW, BLOCKED wave).
+
+Один sequential simh `--final --tier fast --tier os`:
+`All BESM-6 tests passed.`, `PASS=9 FAIL=0 NOTES=0`, `DKS GATE PASS`,
+`ALL SELECTED TESTS PASSED`, exit 0. VERDICT **PASS**.
+
+Это первое доказательство работоспособности версии ОС, собранной из
+NanoLang-исходников. Оговорки:
+- 945 raw зон остаются gate-only, то есть диск не является «138/138 скомпилировано из нано»;
+- config/НПЗ остаются BLOCKED, но пользователь прямо указал, что две остальные
+  причины не критичны для приёмки;
+- SHA образа совпадает с предыдущим гибридом, потому что NanoLang-слова для
+  boot-зон совпали с gate; различается provenance сборки, а не байты диска.
+
+Отчёт: `nanodisp/tests/results/nano-full-disk/REPORT.md`. simh запускался один раз.
+
+## 14. Расширение доказательной базы после §13 (текущее состояние)
+
+§13 остаётся верным для гибридного/per-window образа `bcb4d361…`. Дальнейшая
+работа не меняет этот факт, но снимает часть оговорок:
+
+- Все 119 модулей с `G_PC` переведены на общий `semantic/runtime/besm_sim.nano`;
+  в `semantic/*/*.nano` осталось **0** G_PC-циклов (было 101 720 в 112 файлах).
+  Crossrefs идут через owner-qualified `contracts.nano`. Отчёты
+  `tests/results/runtime-migrate-{a..i}/REPORT.md`, `tests/results/{besm-sim,crossref-pilot}/REPORT.md`.
+- Обнаружен и исправлен неверный тезис "для скомпилированного C `cmp` не проходит":
+  C-пилот даёт 149/149 слов, `DIFF_WORDS=0`, `cmp` exit 0. Мост S1
+  (`tools/zone_pack.py`) упаковывает листинг dispak в `S0520-L1` с сохранением
+  sysdata/trailer; byte identity подтверждена. BLOCKED остаётся только загрузка
+  в зону ОС из PERSO-библиотеки.
+- Покрытие зон выросло: `nano-aggregate` 112 PROVED window (122 logical),
+  `nano-remaining` +7, `nano-rem2` +5 staging, +5 archive, +16 resident.
+- Первый образ **только из PROVED-NANO window** (`build/nano_all_final/2653`,
+  SHA `58e0f607…`) собран корректно (sysdata/trailer/non-data diff=0, decoded
+  words == window), но один simh `--final` дал `os_dks_local PASS=5 FAIL=4`:
+  приоритет wave вытеснил boot-safe окна, нужные для terminal/DKS. VERDICT FAIL.
+  Приоритет boot-safe исправлен (5 окон, SHA сверены с `manifest.json`), один
+  authorized повторный `--final` прошёл: образ `49ff7d6c...c6b21`, exit 0,
+  `All BESM-6 tests passed.`, `PASS=9 FAIL=0`, `DKS GATE PASS`,
+  `ALL SELECTED TESTS PASSED`. VERDICT **PASS** при 128 PROVED window,
+  91 CODE + 53 DATA proved logical zones, 871 GATE-ONLY. Четвёртый маркер
+  восстановлен финализатором из сброшенного stdout самого harness (exit 0),
+  без нового запуска simh. Отчёт: `tests/results/nano-all-final/REPORT.md`.
+
+Две некритичные причины (`config117a.tab` bit-scoped и 4 слова ДИСП70/НПЗ)
+остаются BLOCKED по прямому указанию пользователя.
+
+## 15. Максимальная provenance и финальный gate (завершение)
+
+Образ `build/nano_all_complete/2653` SHA `49ff7d6c…c6b21` (байты совпадают с
+`build/nano_all_final/2653`: все 221 новое окно gate-идентичны, 13 boot-safe/
+zone-vast отличий сохранены). 349 окон, 365 логических зон (115 CODE, 250 DATA),
+650 gate-only, 0 конфликтов. Источники: W2 24 (DATA-слоты из base), W3 67,
+W4 5, W5 125; W1 57 доказаны только для диска 2348 и в образ не вошли;
+targets 0/74.
+
+`PROOF.json`: `sysdata_differences=0`, `trailer_differences=0`,
+`non_data_differences=0`, `decoded_words_match_to_effective_window=true`,
+`new_zones_gate_identical=true`, `bad=[]`. Один sequential simh
+`--final --tier fast --tier os`: harness exit 0, `All BESM-6 tests passed.`,
+`PASS=9 FAIL=0`, `DKS GATE PASS`, `ALL SELECTED TESTS PASSED`. VERDICT **PASS**.
+Отчёт: `tests/results/nano-all-complete/REPORT.md`.
+
+Честное ограничение: 650 зон остаются gate-only по `docs/gate_only_reclass.tsv`
+(чужые библиотеки, паспорта/журналы, runtime-данные, PERSO, DOC-ZERO) — в
+ре-dispak нет задающих их word source. Для полной побайтовой деривации нужны
+исходные тома/архивы этих библиотек, которых в разрешённом источнике нет.
+config117a.tab и ДИСП70/НПЗ остаются BLOCKED по прямому указанию пользователя.

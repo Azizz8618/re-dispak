@@ -1,0 +1,147 @@
+# semantic_comments_b_scenario.nano - group B semantic comment proof.
+# Proves for the 10 extract-code/resource modules: header provenance,
+# verbatim COMMENT-SOURCE / GENERATED-FROM-LST policy, three mandatory
+# blocks, <=80 columns, nanoc_c compile exit 0, run exit 0 and unchanged
+# code/state proof versus the committed HEAD version. simh is not used.
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as F
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let SEM: string = ROOT + "/nanodisp/semantic"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let TMP: string = "/tmp/.private/azizz/opencode/semantic-comments-b"
+let MODS: array<string> = ["e64", "robot", "puskach", "nombob", "prikaz",
+                           "tupr", "apunkt", "e60", "clock", "kachka"]
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat { assert (== (cat "a" "b") "ab") }
+
+fn pathmod(m: string) -> string {
+    return (cat (cat (cat SEM "/") (cat m "/")) (cat m ".nano"))
+}
+shadow pathmod {
+    let mut want: string = "/home/azizz/Yandex.Disk/re-dispak"
+    set want (cat want "/nanodisp/semantic/e64/e64.nano")
+    assert (== (pathmod "e64") want)
+}
+
+fn join(a: string, b: string) -> string { return (+ a (+ " " b)) }
+shadow join { assert (== (join "x" "y") "x y") }
+
+fn step(command: string, name: string) -> int {
+    let r: P.Output = (P.run command)
+    let text: string = (+ (int_to_string r.code)
+                          (+ r.stdout (+ "\nSTDERR " r.stderr)))
+    (F.write (cat (cat TMP "/") (cat name ".log")) text)
+    (println (join name (int_to_string r.code)))
+    return r.code
+}
+shadow step {
+    let r: P.Output = (P.run "true")
+    assert (== r.code 0)
+}
+
+fn expect_token(path: string, token: string) -> int {
+    if (not (F.exists path)) {
+        (println (join "MISSING" path))
+        return 1
+    }
+    let text: string = (F.read path)
+    if (not (str_contains text token)) {
+        (println (join (join "NO TOKEN" token) path))
+        return 1
+    }
+    return 0
+}
+shadow expect_token { assert (== (cat "a" "b") "ab") }
+
+fn short_lines(path: string, m: string) -> int {
+    let mut awk: string = "bash -c 'awk \"length(\\$0)>80"
+    set awk (cat awk "{exit 1}\" ")
+    let cmd: string = (cat awk (cat path "'"))
+    return (step cmd (cat m "_len80"))
+}
+shadow short_lines { assert (== (cat "x" "y") "xy") }
+
+fn compile_run(m: string) -> int {
+    let src: string = (pathmod m)
+    let exe: string = (cat TMP (cat "/" m))
+    let mut cmd: string = (cat "bash -c 'ulimit -v 2000000; " NANOC)
+    set cmd (cat cmd (cat " " (cat src (cat " -o " (cat exe "'")))))
+    let c: int = (step cmd (cat m "_compile"))
+    if (!= c 0) { return c }
+    return (step exe (cat m "_run"))
+}
+shadow compile_run { assert (== (cat "x" "y") "xy") }
+
+# The proof compares comment-stripped code and let-declarations of the
+# committed HEAD file against the edited file, so it is a word/state proof
+# that a comment-only change cannot perturb.
+fn code_state_proof(m: string) -> int {
+    let src: string = (pathmod m)
+    let head: string = (cat TMP (cat "/" (cat m ".head")))
+    let mut get: string = (cat "bash -c 'cd " ROOT)
+    set get (cat get (cat " && git show HEAD:nanodisp/semantic/" m))
+    set get (cat get (cat "/" (cat m (cat ".nano > " (cat head "'")))))
+    let c: int = (step get (cat m "_head"))
+    if (!= c 0) { return c }
+    let mut py: string = "python3 -c 'import hashlib,sys; "
+    set py (cat py "f=lambda L:[x.split(\"#\",1)[0].rstrip()")
+    set py (cat py " for x in L if x.split(\"#\",1)[0].strip()]; ")
+    set py (cat py "g=lambda L:[x for x in f(L)")
+    set py (cat py " if x.strip().startswith(\"let\")]; ")
+    set py (cat py "h=lambda F,L:hashlib.sha256(")
+    set py (cat py "chr(10).join(F(L)).encode()).hexdigest(); ")
+    set py (cat py "a=open(sys.argv[1]).read().splitlines(); ")
+    set py (cat py "b=open(sys.argv[2]).read().splitlines(); ")
+    set py (cat py "print(\"CODE\",h(f,a),h(f,b)); ")
+    set py (cat py "print(\"STATE\",h(g,a),h(g,b)); ")
+    set py (cat py "sys.exit(0 if h(f,a)==h(f,b) and h(g,a)==h(g,b) else 1)' ")
+    let cmd: string = (cat py (cat head (cat " " src)))
+    return (step cmd (cat m "_code_state"))
+}
+shadow code_state_proof { assert (== (cat "x" "y") "xy") }
+
+fn check_module(m: string) -> int {
+    let src: string = (pathmod m)
+    let mut bad: int = 0
+    if (!= (expect_token src "# SHA256 ") 0) { set bad (+ bad 1) }
+    if (!= (expect_token src "# COMMENT POLICY:") 0) { set bad (+ bad 1) }
+    if (!= (expect_token src "# SOURCE OF TRUTH:") 0) { set bad (+ bad 1) }
+    let bTEXT: int = (expect_token src "# === BLOCK: TEXT TABLE ===")
+    if (!= bTEXT 0) { set bad (+ bad 1) }
+    let bNUMERIC: int = (expect_token src "# === BLOCK: NUMERIC TABLE ===")
+    if (!= bNUMERIC 0) { set bad (+ bad 1) }
+    let bVARIABLE: int = (expect_token src "# === BLOCK: VARIABLE STATE ===")
+    if (!= bVARIABLE 0) { set bad (+ bad 1) }
+    if (!= (expect_token src "COMMENT-SOURCE") 0) { set bad (+ bad 1) }
+    if (!= (expect_token src "GENERATED/FROM-LST") 0) { set bad (+ bad 1) }
+    if (!= (short_lines src m) 0) { set bad (+ bad 1) }
+    if (!= (compile_run m) 0) { set bad (+ bad 1) }
+    if (!= (code_state_proof m) 0) { set bad (+ bad 1) }
+    return bad
+}
+shadow check_module { assert (== (pathmod "e64") (pathmod "e64")) }
+
+fn check_word_proof() -> int {
+    let mut cmd: string = (cat "bash -c 'cd " ROOT)
+    set cmd (cat cmd " && git diff --quiet -- ")
+    set cmd (cat cmd "nanodisp/semantic/e64/word_proof.json'")
+    return (step cmd "word_proof_untouched")
+}
+shadow check_word_proof { assert (== (cat "x" "y") "xy") }
+
+fn main() -> int {
+    (F.mkdir_p TMP)
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        let m: string = (at MODS i)
+        set bad (+ bad (check_module m))
+        set i (+ i 1)
+    }
+    set bad (+ bad (check_word_proof))
+    (println (join "SEMANTIC_COMMENTS_B_BAD" (int_to_string bad)))
+    return bad
+}
+shadow main { assert (== (array_length MODS) 10) }

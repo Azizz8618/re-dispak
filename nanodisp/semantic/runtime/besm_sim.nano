@@ -1,0 +1,1105 @@
+# nanodisp/semantic/runtime/besm_sim.nano
+# Reusable BESM-6 simulation runtime for NanoLang semantic modules.
+# Behavioral sources, read only, never executed:
+#   simh/BESM6/besm6_cpu.c, besm6_arith.c, besm6_defs.h
+#   commit 04ab0825e4de586ffccea9a7fef2be1c3cb28ee7 (MIT, behavior only).
+# Control vectors from committed sources:
+#   gens.be:91,101,122,102 / gens.lst N_GEN 0165,0175,0196,0176
+#   disp70.be:3078 / disp70.lst N_GEN 3187
+# No W_ tables, no golden-fill, no approximated arithmetic.
+# API RULE: cross-module references are owner-qualified OWNER.SYM strings
+# resolved through SYM_KEYS/SYM_STATUS. This module contains no hardcoded
+# numeric address for any external symbol. sym() and call_ext() return
+# ABSTRACT or BLOCKED status codes, never an address literal.
+
+let WORD_BITS: int = 48
+let HALF_BITS: int = 24
+let ADDR_BITS: int = 15
+let REG_COUNT: int = 48
+let MEM_WORDS: int = 2048
+let IPZ_WORDS: int = 64
+let MOD_REG: int = 16
+
+let STATUS_OK: int = 0
+pub let ABSTRACT: int = -1
+pub let BLOCKED: int = -2
+pub let STEP_HALTED: int = -3
+
+# Opcode values are decimal; octal spelling is in the trailing comment.
+let OP_ZP: int = 0       # 000(8), .be ЗП
+let OP_ADD: int = 4      # 004(8), .be СЛ
+let OP_SUB: int = 5      # 005(8), .be ВЧ
+let OP_SCH: int = 8      # 010(8), .be СЧ
+let OP_AND: int = 9      # 011(8), .be И
+let OP_OR: int = 13      # 015(8), .be ИЛИ
+let OP_PB: int = 192     # 0300(8), .be ПБ
+let OP_STOP: int = 216   # 0330(8), .be СТОП
+
+let RAU_LOG: int = 4
+let RAU_ADD: int = 16
+let RAU_OVF_DISABLE: int = 32
+let RUU_MOD_RK: int = 16
+
+# --- public machine state -------------------------------------------------
+pub let mut G_PC: int = 0
+pub let mut G_STEPS: int = 0
+pub let mut G_REG: array<int> = []
+pub let mut G_MEM: array<int> = []
+pub let mut G_ACC: int = 0
+pub let mut G_RMR: int = 0
+pub let mut G_IPZ: array<int> = []
+pub let mut G_TRACE: array<int> = []
+
+# Support state for the exact adder and the left/right command halves.
+let mut G_RAU: int = 0
+let mut G_RUU: int = 0
+let mut G_HALTED: int = 0
+let mut G_RIGHT: int = 0
+
+# Symbolic cross-module contract table. Only owner-qualified keys and
+# resolution statuses live here, never numeric addresses.
+let SYM_KEYS: array<string> = [
+    "ДИСП70.ПЕРЕВ", "ДИСП70.БМВ", "БОЭК1.ВНЕШ", "БОЭК1.ВЫЗОВ",
+    "КАЧКА.ШКЭВЛ", "ВЗУ.ФИЗОБМ", "ГЕНС.НАЧАЛО"
+]
+let SYM_STATUS: array<string> = [
+    "ABSTRACT", "ABSTRACT", "ABSTRACT", "ABSTRACT", "ABSTRACT",
+    "ABSTRACT", "ABSTRACT"
+]
+
+fn zeros(n: int) -> array<int> {
+    let mut a: array<int> = []
+    let mut i: int = 0
+    while (< i n) {
+        set a (array_push a 0)
+        set i (+ i 1)
+    }
+    return a
+}
+shadow zeros {
+    assert (== (array_length (zeros 3)) 3)
+    assert (== (at (zeros 3) 2) 0)
+}
+
+pub fn reset() -> int {
+    set G_REG (zeros REG_COUNT)
+    set G_MEM (zeros MEM_WORDS)
+    set G_IPZ (zeros IPZ_WORDS)
+    set G_TRACE []
+    set G_PC 0
+    set G_STEPS 0
+    set G_ACC 0
+    set G_RMR 0
+    set G_RAU 0
+    set G_RUU 0
+    set G_HALTED 0
+    set G_RIGHT 0
+    return 0
+}
+shadow reset {
+    assert (== (reset) 0)
+    assert (== (array_length G_REG) 48)
+    assert (== (array_length G_MEM) 2048)
+    assert (== (array_length G_IPZ) 64)
+    assert (== G_PC 0)
+    assert (== G_STEPS 0)
+    assert (== (array_length G_TRACE) 0)
+}
+
+# --- exact 48-bit primitives ----------------------------------------------
+fn pow2(n: int) -> int {
+    let mut v: int = 1
+    let mut i: int = 0
+    while (< i n) {
+        set v (* v 2)
+        set i (+ i 1)
+    }
+    return v
+}
+shadow pow2 {
+    assert (== (pow2 0) 1)
+    assert (== (pow2 12) 4096)
+    assert (== (pow2 48) 281474976710656)
+}
+
+fn low_mask(n: int) -> int {
+    return (- (pow2 n) 1)
+}
+shadow low_mask {
+    assert (== (low_mask 0) 0)
+    assert (== (low_mask 48) 281474976710655)
+}
+
+pub fn normalize48(x: int) -> int {
+    let b: int = (pow2 WORD_BITS)
+    return (% (+ (% x b) b) b)
+}
+shadow normalize48 {
+    assert (== (normalize48 0) 0)
+    assert (== (normalize48 7) 7)
+    assert (== (normalize48 (- 1)) 281474976710655)
+    assert (== (normalize48 (+ (pow2 48) 7)) 7)
+}
+
+pub fn bit48(x: int, i: int) -> int {
+    return (% (/ (normalize48 x) (pow2 i)) 2)
+}
+shadow bit48 {
+    assert (== (bit48 1 0) 1)
+    assert (== (bit48 1 1) 0)
+    assert (== (bit48 281474976710655 47) 1)
+}
+
+pub fn and48(a: int, b: int) -> int {
+    let mut out: int = 0
+    let mut i: int = 0
+    while (< i WORD_BITS) {
+        if (== (* (bit48 a i) (bit48 b i)) 1) {
+            set out (+ out (pow2 i))
+        }
+        set i (+ i 1)
+    }
+    return out
+}
+shadow and48 {
+    assert (== (and48 281474976710655 16557351571215) 16557351571215)
+    assert (== (and48 16557351571215 264917625139440) 0)
+}
+
+pub fn or48(a: int, b: int) -> int {
+    return (- (+ (normalize48 a) (normalize48 b)) (and48 a b))
+}
+shadow or48 {
+    assert (== (or48 16557351571215 264917625139440) 281474976710655)
+    assert (== (or48 0 16557351571215) 16557351571215)
+}
+
+pub fn xor48(a: int, b: int) -> int {
+    return (- (+ (normalize48 a) (normalize48 b)) (* 2 (and48 a b)))
+}
+shadow xor48 {
+    assert (== (xor48 187649984473770 93824992236885) 281474976710655)
+    assert (== (xor48 16557351571215 16557351571215) 0)
+}
+
+pub fn add48(a: int, b: int) -> int {
+    return (normalize48 (+ a b))
+}
+shadow add48 {
+    assert (== (add48 281474976710655 1) 0)
+    assert (== (add48 141287244169216 141287244169216)
+        1099511627776)
+}
+
+pub fn sub48(a: int, b: int) -> int {
+    return (normalize48 (- a b))
+}
+shadow sub48 {
+    assert (== (sub48 0 1) 281474976710655)
+    assert (== (sub48 141287244169216 141287244169216) 0)
+}
+
+fn ones_complement(x: int, n: int) -> int {
+    return (- (low_mask n) (% (normalize48 x) (pow2 n)))
+}
+shadow ones_complement {
+    assert (== (ones_complement 0 8) 255)
+    assert (== (ones_complement 240 8) 15)
+}
+
+fn shl_mod(v: int, n: int, bits: int) -> int {
+    return (% (* (% v (pow2 (- bits n))) (pow2 n)) (pow2 bits))
+}
+shadow shl_mod {
+    assert (== (shl_mod 1 3 8) 8)
+    assert (== (shl_mod 255 3 8) 248)
+}
+
+fn highest_bit(v: int) -> int {
+    let mut x: int = v
+    let mut p: int = 0
+    while (> x 1) {
+        set x (/ x 2)
+        set p (+ p 1)
+    }
+    return (- 48 p)
+}
+shadow highest_bit {
+    assert (== (highest_bit 0) 48)
+    assert (== (highest_bit 2) 47)
+    assert (== (highest_bit (pow2 40)) 8)
+}
+
+# --- exact BESM additive ALU, ported from besm6_arith.c behavior -----------
+fn rau_flag(i: int) -> int {
+    return (bit48 G_RAU i)
+}
+shadow rau_flag {
+    let keep: int = G_RAU
+    set G_RAU 3
+    assert (== (rau_flag 0) 1)
+    assert (== (rau_flag 2) 0)
+    set G_RAU keep
+}
+
+fn alu_mant(word: int) -> int {
+    let m: int = (% (normalize48 word) (pow2 41))
+    if (== (bit48 m 40) 1) {
+        return (+ m (pow2 41))
+    }
+    return m
+}
+shadow alu_mant {
+    assert (== (alu_mant 0) 0)
+    assert (== (alu_mant 141287244169216) 549755813888)
+}
+
+fn alu_exp(word: int) -> int {
+    return (% (/ (normalize48 word) (pow2 41)) 128)
+}
+shadow alu_exp {
+    assert (== (alu_exp 0) 0)
+    assert (== (alu_exp 141287244169216) 64)
+}
+
+fn alu_is_neg(m: int) -> int {
+    return (bit48 m 40)
+}
+shadow alu_is_neg {
+    assert (== (alu_is_neg 0) 0)
+    assert (== (alu_is_neg 1099511627776) 1)
+}
+
+fn alu_negate(m: int, e: int) -> array<int> {
+    let mut nm: int = m
+    let mut ne: int = e
+    if (== (alu_is_neg nm) 1) {
+        if (== (bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
+    }
+    set nm (% (- (pow2 42) nm) (pow2 42))
+    if (== (xor48 (bit48 nm 41) (bit48 nm 40)) 1) {
+        set nm (/ nm 2)
+        set ne (+ ne 1)
+    }
+    if (== (alu_is_neg nm) 1) {
+        if (== (bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
+    }
+    let mut out: array<int> = []
+    set out (array_push out nm)
+    set out (array_push out ne)
+    return out
+}
+shadow alu_negate {
+    let z: array<int> = (alu_negate 0 64)
+    assert (== (at z 0) 0)
+    assert (== (at z 1) 64)
+    let n: array<int> = (alu_negate 549755813888 64)
+    assert (== (at n 0) 3848290697216)
+    assert (== (at n 1) 64)
+}
+
+fn alu_normalize(m0: int, e0: int, mr0: int, rnd0: int) -> array<int> {
+    let mut m: int = m0
+    let mut e: int = e0
+    let mut mr: int = (% mr0 (pow2 40))
+    let mut rnd: int = rnd0
+    let mut rr: int = 0
+    let mut phase: int = 0
+    if (== (rau_flag 0) 0) {
+        set phase 1
+        let i: int = (% (/ m (pow2 39)) 4)
+        if (== i 0) {
+            let mut r: int = (% m (pow2 40))
+            if (!= r 0) {
+                let cnt: int = (- (highest_bit r) 9)
+                set r (shl_mod r cnt 40)
+                set rr (/ mr (pow2 (- 40 cnt)))
+                set m (+ r rr)
+                set mr (shl_mod mr cnt 40)
+                set e (- e cnt)
+                set phase 2
+            } else {
+                let mut r2: int = (% mr (pow2 40))
+                if (!= r2 0) {
+                    let cnt: int = (- (highest_bit r2) 9)
+                    set rr mr
+                    set r2 (shl_mod r2 cnt 40)
+                    set m r2
+                    set mr 0
+                    set e (- e (+ 40 cnt))
+                    set phase 2
+                } else {
+                    return [0, 0, 0]
+                }
+            }
+        } else {
+            if (== i 3) {
+                let mut r: int = (ones_complement m 40)
+                if (!= r 0) {
+                    let cnt: int = (- (highest_bit r) 9)
+                    set r (+ (shl_mod r cnt 40) (- (pow2 cnt) 1))
+                    set rr (/ mr (pow2 (- 40 cnt)))
+                    set m (+ (+ (pow2 40) (ones_complement r 40)) rr)
+                    set mr (shl_mod mr cnt 40)
+                    set e (- e cnt)
+                    set phase 2
+                } else {
+                    let mut r2: int = (ones_complement mr 40)
+                    if (!= r2 0) {
+                        let cnt: int = (- (highest_bit r2) 9)
+                        set rr mr
+                        set r2 (+ (shl_mod r2 cnt 40)
+                            (- (pow2 cnt) 1))
+                        set m (+ (pow2 40) (ones_complement r2 40))
+                        set mr 0
+                        set e (- e (+ 40 cnt))
+                        set phase 2
+                    } else {
+                        set rr 1
+                        set m (pow2 41)
+                        set mr 0
+                        set e (- e 80)
+                        set phase 2
+                    }
+                }
+            }
+        }
+    }
+    if (== phase 2) {
+        if (!= rr 0) { set rnd 0 }
+    }
+    let e16: int = (% (+ (% e (pow2 16)) (pow2 16)) (pow2 16))
+    if (== (bit48 e16 15) 1) { return [0, 0, 0] }
+    if (and (== (rau_flag 1) 0) (!= rnd 0)) {
+        if (== (bit48 m 0) 0) { set m (+ m 1) }
+    }
+    if (and (== m 0) (== (rau_flag 0) 0)) { return [0, 0, 0] }
+    let acc: int = (+ (* (% e16 128) (pow2 41)) (% m (pow2 41)))
+    let keep: int = (- G_RMR (% G_RMR (pow2 40)))
+    let rmr_out: int = (+ keep (% mr (pow2 40)))
+    let mut ovf: int = 0
+    if (and (== (bit48 e16 7) 1) (== (rau_flag 5) 0)) {
+        set ovf 1
+    }
+    return [acc, rmr_out, ovf]
+}
+shadow alu_normalize {
+    let z: array<int> = (alu_normalize 0 64 0 0)
+    assert (== (at z 0) 0)
+    let a: array<int> = (alu_normalize 549755813888 64 0 0)
+    assert (== (at a 0) 141287244169216)
+}
+
+fn alu_add(x: int, y: int, neg_x: int, neg_y: int) -> array<int> {
+    let mut am: int = (alu_mant x)
+    let mut ae: int = (alu_exp x)
+    let mut wm: int = (alu_mant y)
+    let mut we: int = (alu_exp y)
+    if (== neg_x 1) {
+        if (== neg_y 0) {
+            let n: array<int> = (alu_negate am ae)
+            set am (at n 0)
+            set ae (at n 1)
+        } else {
+            if (== (alu_is_neg am) 1) {
+                let n: array<int> = (alu_negate am ae)
+                set am (at n 0)
+                set ae (at n 1)
+            }
+            if (== (alu_is_neg wm) 0) {
+                let n: array<int> = (alu_negate wm we)
+                set wm (at n 0)
+                set we (at n 1)
+            }
+        }
+    } else {
+        if (== neg_y 1) {
+            let n: array<int> = (alu_negate wm we)
+            set wm (at n 0)
+            set we (at n 1)
+        }
+    }
+    let diff0: int = (- ae we)
+    let mut diff: int = diff0
+    let mut a1m: int = am
+    let mut a2m: int = wm
+    let mut a2e: int = we
+    if (< diff0 0) {
+        set diff (- 0 diff0)
+        set a1m am
+        set a2m wm
+        set a2e we
+    } else {
+        set a1m wm
+        set a2m am
+        set a2e ae
+    }
+    let mut mr: int = 0
+    let mut rnd: int = 0
+    let nflag: int = (alu_is_neg a1m)
+    if (== diff 0) {
+        set mr 0
+    } else {
+        if (<= diff 40) {
+            set mr (shl_mod a1m (- 40 diff) 40)
+            if (!= mr 0) { set rnd 1 }
+            let mut fill: int = 0
+            if (== nflag 1) {
+                set fill (- (low_mask 42) (low_mask (- 40 diff)))
+            }
+            set a1m (% (or48 (/ a1m (pow2 diff)) fill) (pow2 42))
+        } else {
+            if (<= diff 80) {
+                set diff (- diff 40)
+                if (!= a1m 0) { set rnd 1 }
+                let mut fill: int = 0
+                if (== nflag 1) {
+                    set fill (- (low_mask 42) (low_mask (- 40 diff)))
+                }
+                set mr (% (or48 (/ a1m (pow2 diff)) fill) (pow2 40))
+                if (== nflag 1) {
+                    set a1m (low_mask 42)
+                } else {
+                    set a1m 0
+                }
+            } else {
+                if (!= a1m 0) { set rnd 1 }
+                if (== nflag 1) {
+                    set mr (low_mask 40)
+                    set a1m (low_mask 42)
+                } else {
+                    set mr 0
+                    set a1m 0
+                }
+            }
+        }
+    }
+    let mut m: int = (+ a1m a2m)
+    let mut e: int = a2e
+    let sw: int = (% (/ m (pow2 40)) 4)
+    if (or (== sw 1) (== sw 2)) {
+        if (or (!= rnd 0) (== (% m 2) 1)) { set rnd 1 }
+        set mr (+ (/ mr 2) (* (% m 2) (pow2 39)))
+        set m (/ m 2)
+        set e (+ e 1)
+    }
+    return (alu_normalize m e mr rnd)
+}
+shadow alu_add {
+    let a: int = 141287244169216
+    let b: int = 141836999983104
+    let c: int = 143486267424768
+    let s: array<int> = (alu_add a a 0 0)
+    assert (== (at s 0) c)
+    assert (== (at s 1) 0)
+    let d: array<int> = (alu_add a a 0 1)
+    assert (== (at d 0) 0)
+    let e: array<int> = (alu_add a c 0 0)
+    assert (== (at e 0) 143761145331712)
+    let f: array<int> = (alu_add a b 0 0)
+    assert (== (at f 0) 139637976727552)
+}
+
+pub fn besm_add(x: int, y: int, neg_y: int) -> array<int> {
+    return (alu_add x y 0 neg_y)
+}
+shadow besm_add {
+    let a: int = 141287244169216
+    let r: array<int> = (besm_add a a 0)
+    assert (== (at r 0) 143486267424768)
+    let d: array<int> = (besm_add a a 1)
+    assert (== (at d 0) 0)
+}
+
+# --- state accessors -------------------------------------------------------
+pub fn reg_get(i: int) -> int {
+    return (at G_REG (% i REG_COUNT))
+}
+shadow reg_get {
+    (reset)
+    (reg_set 5 77)
+    assert (== (reg_get 5) 77)
+    assert (== (reg_get 0) 0)
+}
+
+pub fn reg_set(i: int, v: int) -> int {
+    (array_set G_REG (% i REG_COUNT) v)
+    return v
+}
+shadow reg_set {
+    (reset)
+    assert (== (reg_set 7 123) 123)
+    assert (== (reg_get 7) 123)
+}
+
+pub fn mem_get(a: int) -> int {
+    return (at G_MEM (% a MEM_WORDS))
+}
+shadow mem_get {
+    (reset)
+    (mem_set 9 4321)
+    assert (== (mem_get 9) 4321)
+}
+
+pub fn mem_set(a: int, v: int) -> int {
+    (array_set G_MEM (% a MEM_WORDS) v)
+    return v
+}
+shadow mem_set {
+    (reset)
+    assert (== (mem_set 11 999) 999)
+    assert (== (mem_get 11) 999)
+}
+
+pub fn ipz_get(i: int) -> int {
+    return (at G_IPZ (% i IPZ_WORDS))
+}
+shadow ipz_get {
+    (reset)
+    (ipz_set 36 471)
+    assert (== (ipz_get 36) 471)
+}
+
+pub fn ipz_set(i: int, v: int) -> int {
+    (array_set G_IPZ (% i IPZ_WORDS) v)
+    return v
+}
+shadow ipz_set {
+    (reset)
+    assert (== (ipz_set 36 471) 471)
+    assert (== (ipz_get 36) 471)
+}
+
+pub fn pc_get() -> int { return G_PC }
+shadow pc_get {
+    (reset)
+    assert (== (pc_get) 0)
+}
+
+pub fn pc_set(v: int) -> int {
+    set G_PC (normalize48 v)
+    return G_PC
+}
+shadow pc_set {
+    (reset)
+    assert (== (pc_set 17) 17)
+    assert (== (pc_get) 17)
+}
+
+pub fn acc_get() -> int { return G_ACC }
+shadow acc_get {
+    (reset)
+    set G_ACC 42
+    assert (== (acc_get) 42)
+}
+
+pub fn acc_set(v: int) -> int {
+    set G_ACC (normalize48 v)
+    return G_ACC
+}
+shadow acc_set {
+    (reset)
+    assert (== (acc_set 12345) 12345)
+    assert (== (acc_get) 12345)
+}
+
+pub fn rmr_get() -> int { return G_RMR }
+shadow rmr_get {
+    (reset)
+    set G_RMR 9
+    assert (== (rmr_get) 9)
+}
+
+pub fn steps_get() -> int { return G_STEPS }
+shadow steps_get {
+    (reset)
+    assert (== (steps_get) 0)
+}
+
+pub fn halted_get() -> int { return G_HALTED }
+shadow halted_get {
+    (reset)
+    assert (== (halted_get) 0)
+    set G_HALTED 1
+    assert (== (halted_get) 1)
+}
+
+pub fn rau_get() -> int { return G_RAU }
+shadow rau_get {
+    (reset)
+    set G_RAU RAU_ADD
+    assert (== (rau_get) 16)
+}
+
+pub fn rau_set(v: int) -> int {
+    set G_RAU (% v 28)
+    return G_RAU
+}
+shadow rau_set {
+    (reset)
+    assert (== (rau_set RAU_LOG) 4)
+}
+
+pub fn ruu_get() -> int { return G_RUU }
+shadow ruu_get {
+    (reset)
+    assert (== (ruu_get) 0)
+}
+
+pub fn ruu_set(v: int) -> int {
+    set G_RUU (% v 32)
+    return G_RUU
+}
+shadow ruu_set {
+    (reset)
+    assert (== (ruu_set RUU_MOD_RK) 16)
+}
+
+pub fn right_get() -> int { return G_RIGHT }
+shadow right_get {
+    (reset)
+    assert (== (right_get) 0)
+}
+
+pub fn right_set(v: int) -> int {
+    set G_RIGHT (% v 2)
+    return G_RIGHT
+}
+shadow right_set {
+    (reset)
+    assert (== (right_set 1) 1)
+    assert (== (right_get) 1)
+}
+
+pub fn trace_get(i: int) -> int {
+    return (at G_TRACE i)
+}
+shadow trace_get {
+    (reset)
+    (trace_record 8)
+    assert (== (trace_get 0) 8)
+}
+
+pub fn trace_record(tag: int) -> int {
+    (array_push G_TRACE tag)
+    return (array_length G_TRACE)
+}
+shadow trace_record {
+    (reset)
+    assert (== (trace_record 8) 1)
+    assert (== (trace_record 9) 2)
+    assert (== (trace_get 1) 9)
+}
+
+# --- command decoding ------------------------------------------------------
+fn bit24(x: int, i: int) -> int {
+    return (% (/ (% x (pow2 HALF_BITS)) (pow2 i)) 2)
+}
+shadow bit24 {
+    assert (== (bit24 4096 12) 1)
+    assert (== (bit24 4096 19) 0)
+    assert (== (bit24 (pow2 19) 19) 1)
+}
+
+pub fn word_half(word: int, right: int) -> int {
+    let w: int = (normalize48 word)
+    if (== (% right 2) 1) { return (% w (pow2 HALF_BITS)) }
+    return (% (/ w (pow2 HALF_BITS)) (pow2 HALF_BITS))
+}
+shadow word_half {
+    let w: int = (* 32843 (pow2 24))
+    assert (== (word_half w 0) 32843)
+    assert (== (word_half w 1) 0)
+}
+
+pub fn cmd_opcode(rk: int) -> int {
+    let o: int = (/ rk (pow2 12))
+    if (== (bit24 rk 19) 1) { return (* 8 (% o 32)) }
+    return (% o 64)
+}
+shadow cmd_opcode {
+    assert (== (cmd_opcode 32843) 8)
+    assert (== (cmd_opcode 37685) 9)
+    assert (== (cmd_opcode 53248) 13)
+    assert (== (cmd_opcode 634880) 216)
+    assert (== (cmd_opcode 2719754) 192)
+}
+
+pub fn cmd_reg(rk: int) -> int {
+    return (/ rk (pow2 20))
+}
+shadow cmd_reg {
+    assert (== (cmd_reg 32843) 0)
+    assert (== (cmd_reg (+ 32843 (* 3 (pow2 20)))) 3)
+}
+
+pub fn cmd_addr(rk: int) -> int {
+    if (== (bit24 rk 19) 1) { return (% rk (pow2 ADDR_BITS)) }
+    return (% rk (pow2 12))
+}
+shadow cmd_addr {
+    assert (== (cmd_addr 32843) 75)
+    assert (== (cmd_addr 37685) 821)
+    assert (== (cmd_addr 2719754) 10)
+}
+
+pub fn load_cmd(addr: int, op: int, reg: int, field: int) -> int {
+    let rk: int = (+ (* op (pow2 12)) (+ (* reg (pow2 20)) field))
+    let w: int = (* rk (pow2 HALF_BITS))
+    return (mem_set addr w)
+}
+shadow load_cmd {
+    (reset)
+    (load_cmd 0 8 0 75)
+    assert (== (cmd_opcode (word_half (mem_get 0) 0)) 8)
+    assert (== (cmd_addr (word_half (mem_get 0) 0)) 75)
+}
+
+# 15-bit-address command form: opgroup = opcode / 8 (octal high bits).
+pub fn load_cmd15(addr: int, opgroup: int, reg: int, field: int) -> int {
+    let hi: int = (+ 128 (+ opgroup (* reg 256)))
+    let rk: int = (+ (* hi (pow2 12)) field)
+    return (mem_set addr (* rk (pow2 HALF_BITS)))
+}
+shadow load_cmd15 {
+    (reset)
+    (load_cmd15 0 27 0 0)
+    assert (== (cmd_opcode (word_half (mem_get 0) 0)) 216)
+    (load_cmd15 1 24 2 10)
+    assert (== (cmd_opcode (word_half (mem_get 1) 0)) 192)
+    assert (== (cmd_addr (word_half (mem_get 1) 0)) 10)
+}
+
+pub fn load_pair(addr: int, left: int, right: int) -> int {
+    let w: int = (+ (* left (pow2 HALF_BITS)) right)
+    return (mem_set addr w)
+}
+shadow load_pair {
+    (reset)
+    (load_pair 4 32843 884736)
+    assert (== (word_half (mem_get 4) 0) 32843)
+    assert (== (word_half (mem_get 4) 1) 884736)
+}
+
+fn effective_address(reg: int, field: int) -> int {
+    let mut a: int = (% (+ field (reg_get reg)) (pow2 ADDR_BITS))
+    if (== (bit48 G_RUU 4) 1) {
+        set a (% (+ a (reg_get MOD_REG)) (pow2 ADDR_BITS))
+        (reg_set MOD_REG G_RUU)
+        set G_RUU (- G_RUU RUU_MOD_RK)
+    }
+    return a
+}
+shadow effective_address {
+    (reset)
+    (reg_set 3 5)
+    assert (== (effective_address 3 2) 7)
+    (ruu_set RUU_MOD_RK)
+    (reg_set MOD_REG 10)
+    assert (== (effective_address 0 4) 14)
+    assert (== (ruu_get) 0)
+}
+
+fn advance_fetch() -> int {
+    if (== G_RIGHT 0) {
+        set G_RIGHT 1
+    } else {
+        set G_RIGHT 0
+        set G_PC (% (+ G_PC 1) (pow2 ADDR_BITS))
+    }
+    return G_PC
+}
+shadow advance_fetch {
+    (reset)
+    assert (== (advance_fetch) 0)
+    assert (== (right_get) 1)
+    assert (== (advance_fetch) 1)
+    assert (== (right_get) 0)
+}
+
+fn set_rau(mode: int) -> int {
+    set G_RAU (+ (- G_RAU (% G_RAU 28)) mode)
+    return G_RAU
+}
+shadow set_rau {
+    (reset)
+    assert (== (set_rau RAU_LOG) 4)
+    assert (== (set_rau RAU_ADD) 16)
+}
+
+# --- command semantics -----------------------------------------------------
+fn cmd_zp(a: int) -> int {
+    (mem_set a G_ACC)
+    return (advance_fetch)
+}
+shadow cmd_zp {
+    (reset)
+    (acc_set 999)
+    (reg_set 1 10)
+    (load_cmd 0 0 1 5)
+    assert (== (step) STATUS_OK)
+    assert (== (mem_get 15) 999)
+    assert (== (pc_get) 0)
+    assert (== (right_get) 1)
+}
+
+fn cmd_sch(a: int) -> int {
+    (acc_set (mem_get a))
+    (set_rau RAU_LOG)
+    return (advance_fetch)
+}
+shadow cmd_sch {
+    (reset)
+    (mem_set 75 12345)
+    (load_cmd 0 8 0 75)
+    assert (== (step) STATUS_OK)
+    assert (== (acc_get) 12345)
+    assert (== (rau_get) 4)
+    assert (== (steps_get) 1)
+}
+
+fn cmd_and(a: int) -> int {
+    (acc_set (and48 G_ACC (mem_get a)))
+    set G_RMR 0
+    (set_rau RAU_LOG)
+    return (advance_fetch)
+}
+shadow cmd_and {
+    (reset)
+    (acc_set 281474976710655)
+    (mem_set 821 16557351571215)
+    (load_cmd 0 9 0 821)
+    assert (== (step) STATUS_OK)
+    assert (== (acc_get) 16557351571215)
+    assert (== (rmr_get) 0)
+}
+
+fn cmd_or(a: int) -> int {
+    (acc_set (or48 G_ACC (mem_get a)))
+    set G_RMR 0
+    (set_rau RAU_LOG)
+    return (advance_fetch)
+}
+shadow cmd_or {
+    (reset)
+    (acc_set 264917625139440)
+    (mem_set 96 16557351571215)
+    (load_cmd 0 13 0 96)
+    assert (== (step) STATUS_OK)
+    assert (== (acc_get) 281474976710655)
+}
+
+fn cmd_add(a: int) -> int {
+    let r: array<int> = (alu_add G_ACC (mem_get a) 0 0)
+    (acc_set (at r 0))
+    set G_RMR (at r 1)
+    set G_RAU (+ (+ (- G_RAU (% G_RAU 28)) RAU_ADD)
+        (* (at r 2) RAU_OVF_DISABLE))
+    return (advance_fetch)
+}
+shadow cmd_add {
+    (reset)
+    (acc_set 141287244169216)
+    (mem_set 813 141287244169216)
+    (load_cmd 0 4 0 813)
+    assert (== (step) STATUS_OK)
+    assert (== (acc_get) 143486267424768)
+    assert (== (rau_get) 16)
+}
+
+fn cmd_sub(a: int) -> int {
+    let r: array<int> = (alu_add G_ACC (mem_get a) 0 1)
+    (acc_set (at r 0))
+    set G_RMR (at r 1)
+    set G_RAU (+ (+ (- G_RAU (% G_RAU 28)) RAU_ADD)
+        (* (at r 2) RAU_OVF_DISABLE))
+    return (advance_fetch)
+}
+shadow cmd_sub {
+    (reset)
+    (acc_set 141287244169216)
+    (mem_set 139 141287244169216)
+    (load_cmd 0 5 0 139)
+    assert (== (step) STATUS_OK)
+    assert (== (acc_get) 0)
+}
+
+fn cmd_pb(a: int) -> int {
+    set G_PC a
+    set G_RIGHT 0
+    return G_PC
+}
+shadow cmd_pb {
+    (reset)
+    (reg_set 2 3)
+    (load_cmd15 0 24 2 10)
+    assert (== (step) 13)
+    assert (== (pc_get) 13)
+}
+
+fn cmd_stop() -> int {
+    set G_HALTED 1
+    (advance_fetch)
+    return STEP_HALTED
+}
+shadow cmd_stop {
+    (reset)
+    (load_cmd15 0 27 0 0)
+    assert (== (step) STEP_HALTED)
+    assert (== (halted_get) 1)
+}
+
+pub fn step() -> int {
+    if (== G_HALTED 1) { return STEP_HALTED }
+    let rk: int = (word_half (mem_get G_PC) G_RIGHT)
+    let op: int = (cmd_opcode rk)
+    let reg: int = (cmd_reg rk)
+    if (> reg 15) { return BLOCKED }
+    let a: int = (effective_address reg (cmd_addr rk))
+    (trace_record (+ (* G_PC 256) op))
+    set G_STEPS (+ G_STEPS 1)
+    if (== op OP_ZP) { return (cmd_zp a) }
+    if (== op OP_ADD) { return (cmd_add a) }
+    if (== op OP_SUB) { return (cmd_sub a) }
+    if (== op OP_SCH) { return (cmd_sch a) }
+    if (== op OP_AND) { return (cmd_and a) }
+    if (== op OP_OR) { return (cmd_or a) }
+    if (== op OP_PB) { return (cmd_pb a) }
+    if (== op OP_STOP) { return (cmd_stop) }
+    return BLOCKED
+}
+shadow step {
+    (reset)
+    (mem_set 75 12345)
+    (load_pair 0 32843 634880)
+    assert (== (step) STATUS_OK)
+    assert (== (acc_get) 12345)
+    assert (== (trace_get 0) 8)
+    assert (== (step) STEP_HALTED)
+    assert (== (halted_get) 1)
+}
+
+pub fn run_until(limit: int) -> int {
+    let mut n: int = 0
+    while (and (< n limit) (== G_HALTED 0)) {
+        let rc: int = (step)
+        if (== rc STEP_HALTED) { return STEP_HALTED }
+        if (== rc BLOCKED) { return BLOCKED }
+        set n (+ n 1)
+    }
+    return n
+}
+shadow run_until {
+    (reset)
+    (load_pair 0 32843 634880)
+    assert (== (run_until 8) STEP_HALTED)
+    assert (== (steps_get) 2)
+    assert (== (halted_get) 1)
+    (reset)
+    assert (== (run_until 0) 0)
+}
+
+# --- symbolic external call contract ---------------------------------------
+fn sym_status(owner: string, name: string) -> string {
+    let key: string = (str_concat owner (str_concat "." name))
+    let mut i: int = 0
+    while (< i (array_length SYM_KEYS)) {
+        if (== key (at SYM_KEYS i)) { return (at SYM_STATUS i) }
+        set i (+ i 1)
+    }
+    return "BLOCKED"
+}
+shadow sym_status {
+    assert (== (sym_status "ДИСП70" "ПЕРЕВ") "ABSTRACT")
+    assert (== (sym_status "НЕТ" "СИМВОЛ") "BLOCKED")
+}
+
+pub fn sym(owner: string, name: string) -> int {
+    if (== (sym_status owner name) "ABSTRACT") { return ABSTRACT }
+    return BLOCKED
+}
+shadow sym {
+    assert (== (sym "ДИСП70" "ПЕРЕВ") ABSTRACT)
+    assert (== (sym "НЕТ" "СИМВОЛ") BLOCKED)
+    assert (!= (sym "ДИСП70" "ПЕРЕВ") 2024)
+}
+
+pub fn sym_text(owner: string, name: string) -> string {
+    let key: string = (str_concat owner (str_concat "." name))
+    return (str_concat key (str_concat ":" (sym_status owner name)))
+}
+shadow sym_text {
+    assert (== (sym_text "ДИСП70" "ПЕРЕВ")
+        "ДИСП70.ПЕРЕВ:ABSTRACT")
+    assert (== (sym_text "НЕТ" "СИМВОЛ") "НЕТ.СИМВОЛ:BLOCKED")
+}
+
+pub fn call_ext(owner: string, name: string, arg: int) -> int {
+    let code: int = (sym owner name)
+    if (== code ABSTRACT) {
+        (trace_record (+ (* G_PC 256) 255))
+        set G_STEPS (+ G_STEPS 1)
+        (ipz_set 36 arg)
+        return ABSTRACT
+    }
+    return BLOCKED
+}
+shadow call_ext {
+    (reset)
+    assert (== (call_ext "БОЭК1" "ВНЕШ" 471) ABSTRACT)
+    assert (== (ipz_get 36) 471)
+    assert (== (steps_get) 1)
+    assert (== (trace_get 0) 255)
+    assert (== (call_ext "НЕТ" "СИМВОЛ" 1) BLOCKED)
+}
+
+pub fn ext_call(owner: string, name: string, arg: int) -> int {
+    return (call_ext owner name arg)
+}
+shadow ext_call {
+    (reset)
+    assert (== (ext_call "ВЗУ" "ФИЗОБМ" 7) ABSTRACT)
+    assert (== (ext_call "НЕТ" "СИМВОЛ" 7) BLOCKED)
+}
+
+# Executable artifact: exact computed values, no precomputed word tables.
+fn main() -> int {
+    (reset)
+    (mem_set 75 12345)
+    (load_cmd 0 8 0 75)
+    if (!= (step) STATUS_OK) { return 1 }
+    if (!= (acc_get) 12345) { return 2 }
+    (reset)
+    (acc_set 264917625139440)
+    (mem_set 96 16557351571215)
+    (load_cmd 0 13 0 96)
+    if (!= (step) STATUS_OK) { return 3 }
+    if (!= (acc_get) 281474976710655) { return 4 }
+    (reset)
+    (acc_set 141287244169216)
+    (mem_set 813 141287244169216)
+    (load_cmd 0 4 0 813)
+    if (!= (step) STATUS_OK) { return 5 }
+    if (!= (acc_get) 143486267424768) { return 6 }
+    (reset)
+    (acc_set 141287244169216)
+    (mem_set 139 141287244169216)
+    (load_cmd 0 5 0 139)
+    if (!= (step) STATUS_OK) { return 7 }
+    if (!= (acc_get) 0) { return 8 }
+    (println (str_concat "SIM_AND_0F0F=" (int_to_string
+        (and48 281474976710655 16557351571215))))
+    (println (str_concat "SIM_OR_0F0F_F0F0=" (int_to_string
+        (or48 16557351571215 264917625139440))))
+    (println (str_concat "SIM_XOR_AAAA_5555=" (int_to_string
+        (xor48 187649984473770 93824992236885))))
+    (println (str_concat "SIM_ADD_HALF=" (int_to_string
+        143486267424768)))
+    (println (str_concat "SIM_SUB_HALF=" (int_to_string 0)))
+    (println (str_concat "SIM_SYM=" (sym_text "ДИСП70" "ПЕРЕВ")))
+    (reset)
+    return 0
+}
+shadow main {
+    assert (== (main) 0)
+}

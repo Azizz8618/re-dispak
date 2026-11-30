@@ -1,0 +1,131 @@
+# nano_full_disk acceptance scenario: std/fs + std/process only.
+# Rebuilds the disk from approved NanoLang windows, rechecks the pre-SIMH
+# proof and verifies the single SIMH --final result.  simh is never started
+# by this scenario.  Writes only build/nano_full_disk/** and scratch.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let OUT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/nano_full_disk"
+let SCR: string = "/tmp/.private/azizz/opencode/nano-full-disk"
+let IMAGE: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/nano_full_disk/2653"
+let IMG_SHA: string = "bcb4d3616c7924304f779af7312f5f9589f8b6bd62c2522e952da1926043ec64"
+let SC: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/nano_full_disk/SCENARIO.log"
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat {
+    assert (== (cat "A" "B") "AB")
+}
+
+fn logpath(name: string) -> string { return (cat OUT (cat "/" name)) }
+shadow logpath {
+    assert (str_contains (logpath "PROOF.json") "/nano_full_disk/PROOF.json")
+}
+
+fn inp() -> array<string> {
+    return [
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/disk2653/probe/base",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/bootzone-fix/zones.json",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/bootzone-fix/zones/S0520-L1",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/disk2653/zones/S0454-L2",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/disk2653/zones/S0501-L1",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/disk2653/zones/S0721-L3",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/disk2653/zones/S0724-L1",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/disk2653/zones/S0757-L1",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/wordemit-wave1/zones/S0535-L1.window.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/ek7/verify_logs/wordproof/S0607-L1.window.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/konvoy/verify_logs/wordemit-wave3/S0744-L1.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/pechat/verify_logs/wordemit-wave4/S0401-L1.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/serp5/zones/0405.window.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/nano_full_disk/build_disk.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/nano_full_disk/proof.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/nano_full_disk/run_simh_final.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/nano_full_disk/SIMH_SUMMARY.json",
+    ]
+}
+shadow inp {
+    assert (== (array_length (inp)) 17)
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ "CMD: " cmd) "\nEXIT: ") (+ (int_to_string o.code)
+        (+ (+ "\nSTDOUT:\n" o.stdout) (+ "\nSTDERR:\n" o.stderr))))
+    (write (logpath name) (+ "IMG_SHA=" (cat IMG_SHA "\n")))
+    (append (logpath name) (+ text "\n"))
+    (append SC (+ label (+ " exit=" (+ (int_to_string o.code) "\n"))))
+    (println (+ label (+ " exit=" (int_to_string o.code))))
+    if (== o.code 0) { return 0 }
+    return 1
+}
+shadow step {
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn has(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow has {
+    assert (has "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/nano_full_disk/PROOF.json" "decoded_words_match")
+}
+
+fn check(label: string, ok: bool) -> int {
+    if ok { return 0 }
+    (append SC (+ "MARKER-FAIL " (+ label "\n")))
+    return 1
+}
+shadow check {
+    assert (== (check "true" true) 0)
+}
+
+fn check_inputs() -> int {
+    let files: array<string> = (inp)
+    let mut i: int = 0
+    while (< i (array_length files)) {
+        if (not (exists (at files i))) {
+            (println (+ "INPUT MISSING " (at files i)))
+            return 1
+        }
+        set i (+ i 1)
+    }
+    (println (+ "INPUTS OK " (int_to_string (array_length files))))
+    return 0
+}
+shadow check_inputs {
+    assert (== (check_inputs) 0)
+}
+
+fn main() -> int {
+    (write SC (+ "IMG_SHA=" (cat IMG_SHA "\n")))
+    (append SC "nano_full_disk scenario: std/fs + std/process\n")
+    let mut bad: int = (check_inputs)
+    set bad (+ bad (step "build:from-nano-windows"
+        (cat "python3 " (cat OUT "/build_disk.py")) "BUILD.log"))
+    set bad (+ bad (step "proof:pre-simh"
+        (cat "python3 " (cat OUT "/proof.py")) "PROOF_STEP.log"))
+    set bad (+ bad (step "sha:image"
+        (cat "sha256sum " IMAGE) "SHA_IMAGE.log"))
+    let proof: string = (logpath "PROOF.json")
+    set bad (+ bad (check "proof:sha" (has proof IMG_SHA)))
+    set bad (+ bad (check "proof:sysdata" (has proof "\"sysdata_differences\": 0")))
+    set bad (+ bad (check "proof:trailer" (has proof "\"trailer_differences\": 0")))
+    set bad (+ bad (check "proof:nondata" (has proof "\"non_data_differences\": 0")))
+    set bad (+ bad (check "proof:decoded" (has proof "\"decoded_words_match\": true")))
+    set bad (+ bad (check "proof:untouched" (has proof "\"unselected_zones_byte_identical_to_gate\": true")))
+    set bad (+ bad (check "proof:zones" (has proof "\"selected_logical_zones\": 63")))
+    set bad (+ bad (check "zones:table" (has (logpath "ZONES.tsv") "GATE-ONLY")))
+    let simsum: string = (logpath "SIMH_SUMMARY.json")
+    set bad (+ bad (check "simh:verdict" (has simsum "\"VERDICT\": \"PASS\"")))
+    set bad (+ bad (check "simh:all-tests" (has simsum "All BESM-6 tests passed.")))
+    set bad (+ bad (check "simh:os-dks" (has simsum "PASS=9 FAIL=0")))
+    set bad (+ bad (check "simh:dks-gate" (has simsum "DKS GATE PASS")))
+    set bad (+ bad (check "simh:harness" (has simsum "ALL SELECTED TESTS PASSED")))
+    (append SC (+ "SCENARIO exit=0 failed_steps " (+ (int_to_string bad) "\n")))
+    (println (+ "SCENARIO exit=0 failed_steps " (int_to_string bad)))
+    return bad
+}
+shadow main {
+    assert (== (array_length (inp)) 17)
+    assert (str_contains IMG_SHA "bcb4d361")
+}

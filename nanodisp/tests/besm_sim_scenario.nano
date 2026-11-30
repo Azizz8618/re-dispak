@@ -1,0 +1,235 @@
+# nanodisp/tests/besm_sim_scenario.nano
+# Proof driver for semantic/runtime/besm_sim.nano. It imports the runtime,
+# checks five command vectors read from committed .lst files, proves that
+# symbolic cross-module references are not numeric constants, compiles the
+# runtime under ulimit -v 2000000, and runs the computed proof artifact.
+# No simh, disk, .be, rvs.src, build, readable, tools or manifest write.
+
+module "../semantic/runtime/besm_sim.nano" as S
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import read, mkdir_p
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+
+let MODULE: string = (cat "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+    "/semantic/runtime/besm_sim.nano")
+let GENS: string = "/home/azizz/Yandex.Disk/re-dispak/gens.lst"
+let DISP70: string = "/home/azizz/Yandex.Disk/re-dispak/disp70.lst"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let OUT: string = "/tmp/.private/azizz/opencode/besm-sim"
+let EXE: string = "/tmp/.private/azizz/opencode/besm-sim/besm_sim_check"
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn has(s: string, needle: string) -> int {
+    if (>= (str_index_of s needle) 0) { return 0 }
+    return 1
+}
+shadow has {
+    assert (== (has "abcdef" "cd") 0)
+    assert (== (has "abcdef" "xy") 1)
+}
+
+# The runtime source must contain only symbolic external references.
+fn check_source(src: string) -> int {
+    if (>= (str_index_of src "let W_") 0) { return 7 }
+    if (>= (str_index_of src "emit_word") 0) { return 8 }
+    if (>= (str_index_of src "etalon") 0) { return 9 }
+    if (>= (str_index_of src "let S_") 0) { return 1 }
+    if (>= (str_index_of src "set G_PC -1") 0) { return 2 }
+    if (< (str_index_of src "owner-qualified OWNER.SYM") 0) {
+        return 3
+    }
+    if (< (str_index_of src "ABSTRACT") 0) { return 4 }
+    if (< (str_index_of src "pub fn sym(owner: string") 0) {
+        return 5
+    }
+    if (< (str_index_of src "pub fn call_ext(owner: string") 0) {
+        return 6
+    }
+    return 0
+}
+shadow check_source {
+    assert (== (check_source (read MODULE)) 0)
+    assert (== (check_source "let S_X = 4634") 1)
+    assert (== (check_source "ABSTRACT owner-qualified OWNER.SYM") 5)
+    assert (== (check_source "let W_X = 1") 7)
+    assert (== (check_source "fn emit_word() -> int { return 0 }") 8)
+    assert (== (check_source "etalon") 9)
+}
+
+# Five vectors: .be mnemonic and .lst command field are checked before use.
+fn check_vectors(g: string, d: string) -> int {
+    if (!= (has g "00 010 0113       0165") 0) { return 1 }
+    if (!= (has g "00 111 1465       0175") 0) { return 2 }
+    if (!= (has g "00 100 1455       0176") 0) { return 3 }
+    if (!= (has g "00 015 0140       0196") 0) { return 4 }
+    if (!= (has d "00 005 0213       3187") 0) { return 5 }
+    return 0
+}
+shadow check_vectors {
+    assert (== (check_vectors (read GENS) (read DISP70)) 0)
+    assert (== (check_vectors "" (read DISP70)) 1)
+}
+
+# gens.be:91 / gens.lst N_GEN 0165: СЧ E40, opcode 010, field 0113.
+fn vec_sch() -> int {
+    (S.reset)
+    (S.mem_set 75 12345)
+    (S.load_cmd 0 8 0 75)
+    if (!= (S.step) 0) { return 1 }
+    if (!= (S.acc_get) 12345) { return 2 }
+    if (!= (S.steps_get) 1) { return 3 }
+    if (!= (S.trace_get 0) 8) { return 4 }
+    return 0
+}
+shadow vec_sch {
+    assert (== (vec_sch) 0)
+}
+
+# gens.be:101 / gens.lst N_GEN 0175: И П16, opcode 011, field 1465.
+fn vec_and() -> int {
+    (S.reset)
+    (S.acc_set 281474976710655)
+    (S.mem_set 821 16557351571215)
+    (S.load_cmd 0 9 0 821)
+    if (!= (S.step) 0) { return 1 }
+    if (!= (S.acc_get) 16557351571215) { return 2 }
+    if (!= (S.rmr_get) 0) { return 3 }
+    return 0
+}
+shadow vec_and {
+    assert (== (vec_and) 0)
+}
+
+# gens.be:102 / gens.lst N_GEN 0176: ЗП КОДТР, opcode 000, field 1455.
+fn vec_zp() -> int {
+    (S.reset)
+    (S.acc_set 999)
+    (S.load_cmd 0 0 0 813)
+    if (!= (S.step) 0) { return 1 }
+    if (!= (S.mem_get 813) 999) { return 2 }
+    if (!= (S.steps_get) 1) { return 3 }
+    return 0
+}
+shadow vec_zp {
+    assert (== (vec_zp) 0)
+}
+
+# gens.be:122 / gens.lst N_GEN 0196: ИЛИ E19, opcode 015, field 0140.
+fn vec_or() -> int {
+    (S.reset)
+    (S.acc_set 264917625139440)
+    (S.mem_set 96 16557351571215)
+    (S.load_cmd 0 13 0 96)
+    if (!= (S.step) 0) { return 1 }
+    if (!= (S.acc_get) 281474976710655) { return 2 }
+    return 0
+}
+shadow vec_or {
+    assert (== (vec_or) 0)
+}
+
+# disp70.be:3078 / disp70.lst N_GEN 3187: ВЧ ЭК39, opcode 005, field 0213.
+fn vec_sub() -> int {
+    (S.reset)
+    (S.acc_set 141287244169216)
+    (S.mem_set 139 141287244169216)
+    (S.load_cmd 0 5 0 139)
+    if (!= (S.step) 0) { return 1 }
+    if (!= (S.acc_get) 0) { return 2 }
+    if (!= (S.steps_get) 1) { return 3 }
+    return 0
+}
+shadow vec_sub {
+    assert (== (vec_sub) 0)
+}
+
+# The reference is an owner-qualified string resolved to a status code.
+fn sym_proof() -> int {
+    if (!= (S.sym "ДИСП70" "ПЕРЕВ") S.ABSTRACT) { return 1 }
+    if (!= (S.sym_text "ДИСП70" "ПЕРЕВ")
+        "ДИСП70.ПЕРЕВ:ABSTRACT") { return 2 }
+    if (!= (S.call_ext "БОЭК1" "ВНЕШ" 471) S.ABSTRACT) { return 3 }
+    if (!= (S.ext_call "ВЗУ" "ФИЗОБМ" 7) S.ABSTRACT) { return 4 }
+    if (!= (S.sym "НЕТ" "СИМВОЛ") S.BLOCKED) { return 5 }
+    if (!= (S.ipz_get 36) 7) { return 6 }
+    return 0
+}
+shadow sym_proof {
+    assert (== (sym_proof) 0)
+}
+
+fn check_output(o: string) -> int {
+    if (!= (has o "SIM_AND_0F0F=16557351571215") 0) { return 1 }
+    if (!= (has o "SIM_OR_0F0F_F0F0=281474976710655") 0) {
+        return 2
+    }
+    if (!= (has o "SIM_XOR_AAAA_5555=281474976710655") 0) {
+        return 3
+    }
+    if (!= (has o "SIM_ADD_HALF=143486267424768") 0) {
+        return 4
+    }
+    if (!= (has o "SIM_SUB_HALF=0") 0) { return 5 }
+    if (!= (has o "SIM_SYM=ДИСП70.ПЕРЕВ:ABSTRACT") 0) {
+        return 6
+    }
+    return 0
+}
+shadow check_output {
+    assert (== (check_output "SIM_AND_0F0F=16557351571215") 2)
+    assert (== (check_output "") 1)
+}
+
+fn main() -> int {
+    (mkdir_p OUT)
+    let src: string = (read MODULE)
+    let g: string = (read GENS)
+    let d: string = (read DISP70)
+    if (!= (check_source src) 0) { return 1 }
+    if (!= (check_vectors g d) 0) { return 2 }
+    if (!= (vec_sch) 0) { return 3 }
+    if (!= (vec_and) 0) { return 4 }
+    if (!= (vec_zp) 0) { return 5 }
+    if (!= (vec_or) 0) { return 6 }
+    if (!= (vec_sub) 0) { return 7 }
+    if (!= (sym_proof) 0) { return 8 }
+
+    # Independent compile under the required memory ceiling. Shadows run
+    # inside nanoc_c before it publishes the binary.
+    let cmd: string = (cat "sh -c 'ulimit -v 2000000; " (cat NANOC
+        (cat " " (cat MODULE (cat " -o " (cat EXE "'"))))))
+    let c: P.Output = (P.run cmd)
+    if (!= c.code 0) { return 9 }
+    let r: P.Output = (P.run EXE)
+    if (!= r.code 0) { return 10 }
+    if (!= (check_output r.stdout) 0) { return 11 }
+
+    let hs: P.Output = (P.run (cat "sha256sum " (cat MODULE
+        (cat " " (cat GENS (cat " " (cat DISP70 (cat " " EXE))))))))
+    if (!= hs.code 0) { return 12 }
+
+    (println "BESM-SIM SOURCE-CHECK=PASS")
+    (println "BESM-SIM VECTORS=5 PASS")
+    (println "BESM-SIM SHADOW=PASS")
+    (println "BESM-SIM COMPILE-EXIT=0 LIMIT=2000000")
+    (println "BESM-SIM RUN-EXIT=0")
+    (println (cat "BESM-SIM SYMBOLIC-REF=" (S.sym_text "ДИСП70" "ПЕРЕВ")))
+    (println "BESM-SIM NONCONST=1")
+    (println (cat "BESM-SIM SHA256\n" hs.stdout))
+    (println r.stdout)
+    (println "BESM-SIM PASS")
+    return 0
+}
+shadow main {
+    assert (== (check_source (read MODULE)) 0)
+    assert (== (check_vectors (read GENS) (read DISP70)) 0)
+    assert (== (vec_sch) 0)
+    assert (== (vec_and) 0)
+    assert (== (vec_zp) 0)
+    assert (== (vec_or) 0)
+    assert (== (vec_sub) 0)
+    assert (== (sym_proof) 0)
+}

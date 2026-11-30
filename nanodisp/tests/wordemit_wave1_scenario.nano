@@ -1,0 +1,159 @@
+# Wordemit wave 1 scenario: semantic NanoLang word emitters only.
+# Gates: dispak batch task/deck (no simh) and gate-image word comparison
+# used strictly as an oracle after generation.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import
+    exists, read, write, mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import
+    run, Output
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let SEM: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic"
+let LOG: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/wordemit-wave1/logs"
+let TMP: string = "/tmp/.private/azizz/opencode/wordemit-wave1"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let CTMP: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/apunkt/verify_logs/tmp"
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat { assert (== (cat "a" "b") "ab") }
+
+fn join2(a: string, b: string) -> string { return (cat (cat a " ") b) }
+shadow join2 { assert (== (join2 "x" "y") "x y") }
+
+fn step(command: string, name: string) -> int {
+    let r: Output = (run command)
+    let text: string = (join2 (join2 "EXIT " (int_to_string r.code))
+                            r.stdout)
+    (write (cat (cat LOG "/") (cat name ".step.log")) text)
+    (println (join2 name text))
+    return r.code
+}
+shadow step { assert (== (step "true" "shadow_step") 0) }
+
+fn compile_run(src: string, name: string) -> int {
+    let pre: string = (cat "bash -c 'ulimit -v 2000000; TMPDIR=" CTMP)
+    let pre2: string = (cat (cat pre " ") NANOC)
+    let dst: string = (cat TMP (cat "/" name))
+    let cmd: string = (cat (cat (cat pre2 " ") src)
+                           (cat " -o " (cat dst "'")))
+    let c: int = (step cmd name)
+    if (!= c 0) { return c }
+    let rcmd: string = (cat "bash -c '" (cat TMP (cat "/" name)))
+    return (step (cat rcmd "'") (cat name "_run"))
+}
+shadow compile_run {
+    assert (== (compile_run (cat SEM "/apunkt/apunkt_words.nano")
+                            "shadow_compile") 0)
+}
+
+fn verify_words(mod: string) -> int {
+    let cmd: string = (cat "python3 " (cat (cat SEM "/")
+                                          (cat mod "/verify_wordproof.py")))
+    return (step cmd (cat mod "_verify"))
+}
+shadow verify_words {
+    assert (== (verify_words "apunkt") 0)
+}
+
+fn check_proof(mod: string, zone: string, total: int) -> int {
+    let p: string = (cat SEM (cat "/" (cat mod "/word_proof.json")))
+    let text: string = (read p)
+    if (not (str_contains text "\"status\": \"PASS\"")) {
+        return 1
+    }
+    let want: string = (cat "\"matched\": " (int_to_string total))
+    if (not (str_contains text want)) { return 1 }
+    let win: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/"
+    let path: string = (cat (cat win "tests/results/wordemit-wave1/zones/")
+                            (cat zone ".window.bin"))
+    if (not (exists path)) { return 1 }
+    return 0
+}
+shadow check_proof {
+    assert (== (check_proof "apunkt" "S0535-L1" 1024) 0)
+}
+
+fn dispak_gate() -> int {
+    let cmd: string = (cat "python3 " (cat SEM
+                                         "/apunkt/dispak_gate.py"))
+    let c: int = (step cmd "dispak_gate")
+    if (!= c 0) { return c }
+    let text: string = (read (cat LOG "/dispak_summary.json"))
+    if (not (str_contains text "\"canonical_disks_unchanged\": true")) {
+        return 1
+    }
+    if (not (str_contains text "\"verdict\": \"PASS\"")) {
+        return 1
+    }
+    return 0
+}
+shadow dispak_gate {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn main() -> int {
+    (mkdir_p LOG)
+    (mkdir_p (cat LOG "/../zones"))
+    (mkdir_p TMP)
+    let mods: array<string> = [
+        "apunkt",
+        "arfa",
+        "arkhin",
+        "avmd",
+        "avml",
+        "avrasp",
+        "bac",
+        "bop",
+        "bop1",
+        "clock",
+        "dmlmb",
+        "dnepr",
+    ]
+    let zones: array<string> = [
+        "S0535-L1",
+        "S0721-L3",
+        "S0501-L1",
+        "S0605-L1",
+        "S0725-L1",
+        "S0417-L1",
+        "S0513-L1",
+        "S0572-L1",
+        "S0576-L1",
+        "S0574-L1",
+        "S0755-L2",
+        "S0532-L1",
+    ]
+    let totals: array<int> = [
+        1024,
+        3072,
+        1024,
+        1024,
+        1024,
+        1024,
+        1024,
+        1024,
+        1024,
+        1024,
+        2048,
+        1024,
+    ]
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length mods)) {
+        let mod: string = (at mods i)
+        let dir: string = (cat (cat SEM "/") mod)
+        let src: string = (cat (cat dir "/") (cat mod "_words.nano"))
+        let name: string = (cat mod "_words")
+        if (!= (compile_run src name) 0) { set bad (+ bad 1) }
+        if (!= (verify_words mod) 0) { set bad (+ bad 1) }
+        if (!= (check_proof mod (at zones i) (at totals i)) 0) {
+            set bad (+ bad 1)
+        }
+        set i (+ i 1)
+    }
+    if (!= (dispak_gate) 0) { set bad (+ bad 1) }
+    (println (join2 "SCENARIO failed_steps" (int_to_string bad)))
+    return bad
+}
+shadow main {
+    assert (== (check_proof "apunkt" "S0535-L1" 1024) 0)
+}

@@ -1,0 +1,143 @@
+# C modernization M0/M1, dispak-only proof.
+# No parse/lower/genbesm/gcc: the C source is serialised into a dispak source
+# volume and compiled by the PERSO C compiler loaded with *PERSO:413600.
+# simh is not started here; it is reserved for the separate final wave.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let M1: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_modern/m1"
+let LOGS: string = (+ M1 "/logs")
+let LOG: string = (+ LOGS "/SCENARIO.log")
+let RESULT: string = (+ LOGS "/SCENARIO_RESULT.txt")
+let DISKS: string = (+ M1 "/disks")
+let HOME_DIR: string = (+ M1 "/home")
+let TOOLS: string = (+ M1 "/tools")
+let JOBS: string = (+ M1 "/jobs")
+let WORK: string = (+ M1 "/work")
+let FROZEN: string = (+ M1 "/frozen")
+let SOURCE: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/c_bridge/tupr/tupr_c.genc.c"
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat {
+    assert (== (cat "A" "B") "AB")
+    assert (== (cat M1 "/logs") LOGS)
+}
+
+fn logpath(name: string) -> string { return (cat LOGS (cat "/" name)) }
+shadow logpath {
+    assert (str_contains (logpath "pilot.lst") "/c_modern/m1/logs/pilot.lst")
+}
+
+fn disp_cmd(job: string, name: string) -> string {
+    let stem: string = (logpath name)
+    let cmd: string = (cat (cat (cat (cat (cat "bash " (cat TOOLS "/run_dispak.sh"))
+        (cat " " JOBS)) (cat "/" job)) " > ") (cat stem ".lst"))
+    return (cat (cat cmd (cat " 2> " (cat stem ".err")))
+        (cat "; echo $? > " (cat stem ".exit")))
+}
+shadow disp_cmd {
+    assert (str_contains (disp_cmd "control_perso.b6" "control") "run_dispak.sh")
+    assert (str_contains (disp_cmd "tupr_perso.b6" "pilot") "pilot.exit")
+}
+
+fn check_cmd(name: string) -> string {
+    return (cat (cat (cat (cat "python3 " (cat TOOLS "/check_dispak.py"))
+        (cat " " (cat (logpath name) ".lst"))) (cat " " (cat (logpath name) ".check.txt")))
+        (cat " " (logpath (cat name ".exit"))))
+}
+shadow check_cmd {
+    assert (str_contains (check_cmd "control") "check_dispak.py")
+    assert (str_contains (check_cmd "pilot") "pilot.check.txt")
+}
+
+let FREEZE_CMD: string = (cat "sha256sum -c " (cat FROZEN "/CURRENT_SHA256SUMS.txt"))
+let CONTROL_CMD: string = (disp_cmd "control_perso.b6" "control")
+let PILOT_CMD: string = (disp_cmd "tupr_perso.b6" "pilot")
+let CHECK_CONTROL_CMD: string = (check_cmd "control")
+let CHECK_PILOT_CMD: string = (check_cmd "pilot")
+let OUTPUT_CONTROL_CMD: string = (cat (cat (cat (cat "python3 " (cat TOOLS "/check_output.py"))
+    (cat " " (cat (logpath "control") ".lst"))) (cat " " (cat WORK "/control.expected")))
+    (cat " " (logpath "control.output.txt")))
+let ARTIFACT_SHA_CMD: string = (cat (cat (cat (cat (cat "sha256sum " (cat WORK "/tupr_pilot.c"))
+    (cat " " (cat WORK "/tupr_pilot.bin"))) (cat " " (cat JOBS "/tupr_perso.b6")))
+    (cat " " (logpath "pilot.lst"))) "")
+
+fn marker(path: string, needle: string) -> bool { return (str_contains (read path) needle) }
+shadow marker {
+    assert (marker (cat FROZEN "/CURRENT_SHA256SUMS.txt") "tupr_c.genc.c")
+    assert (not (marker (cat FROZEN "/CURRENT_SHA256SUMS.txt") "NO-SUCH-MARKER"))
+}
+
+fn verdict(path: string) -> string {
+    if (marker path "VERDICT=PROVED") { return "PROVED" }
+    return "BLOCKED"
+}
+shadow verdict {
+    assert (== (verdict (logpath "control.check.txt")) "PROVED")
+    assert (== (verdict (logpath "pilot.check.txt")) "BLOCKED")
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p LOGS)
+    let o: Output = (run cmd)
+    let text: string = (cat (cat (cat (cat "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (cat (cat "\nSTDOUT:\n" o.stdout)
+        (cat "\nSTDERR:\n" o.stderr)))
+    (append (logpath name) (cat text "\n"))
+    (append LOG (cat label (cat " exit=" (cat (int_to_string o.code) "\n"))))
+    (println (cat label (cat " exit=" (int_to_string o.code))))
+    if (== o.code 0) { return 0 }
+    return 1
+}
+shadow step {
+    (mkdir_p LOGS)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+    assert (== (write (logpath "shadow_step_m1.log") "ok") 0)
+}
+
+fn main() -> int {
+    (mkdir_p LOGS)
+    (write LOG "C modernization M1, dispak-only chain\n")
+    let mut bad: int = 0
+
+    set bad (+ bad (step "freeze:sha256" FREEZE_CMD "freeze.log"))
+    set bad (+ bad (step "source:exists" (cat "test -s " SOURCE) "source.log"))
+    set bad (+ bad (step "dispak:control" CONTROL_CMD "control_run.log"))
+    set bad (+ bad (step "check:control" CHECK_CONTROL_CMD "control_check.log"))
+    set bad (+ bad (step "output:control" OUTPUT_CONTROL_CMD "control_output.log"))
+    set bad (+ bad (step "dispak:pilot" PILOT_CMD "pilot_run.log"))
+    set bad (+ bad (step "check:pilot" CHECK_PILOT_CMD "pilot_check.log"))
+    set bad (+ bad (step "artifacts:sha256" ARTIFACT_SHA_CMD "artifacts.log"))
+
+    let cv: string = (verdict (logpath "control.check.txt"))
+    let pv: string = (verdict (logpath "pilot.check.txt"))
+
+    if (not (== cv "PROVED")) {
+        (append LOG "MARKER-FAIL control plumbing\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (logpath "control.check.txt") "diagnostic_total=0")) {
+        (append LOG "MARKER-FAIL control diagnostics\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (logpath "control.output.txt") "MATCH=1")) {
+        (append LOG "MARKER-FAIL control output\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (logpath "pilot.check.txt") "VERDICT=BLOCKED")) {
+        (append LOG "MARKER-FAIL pilot verdict not recorded\n")
+        set bad (+ bad 1)
+    }
+
+    let summary: string = (cat (cat "CONTROL=" cv) (cat " PILOT=" pv))
+    (write RESULT (cat summary (cat "\nFAILED_STEPS=" (int_to_string bad))))
+    (println (cat summary (cat " failed_steps=" (int_to_string bad))))
+    if (not (== bad 0)) { return 1 }
+    return 0
+}
+shadow main {
+    assert (== (cat "a" "b") "ab")
+    assert (== (verdict (logpath "control.check.txt")) "PROVED")
+    assert (marker (logpath "control.check.txt") "diagnostic_total=0")
+}

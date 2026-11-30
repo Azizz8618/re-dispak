@@ -1,0 +1,77 @@
+# nanodisp/tests/runtime_migrate_d_scenario.nano
+# Wave D proof driver: 17 semantic modules now import the shared
+# semantic/runtime/besm_sim.nano.  Source policy, word/state SHA against the
+# reconstructed pre-migration working tree, nanoc_c compile/run under
+# ulimit -v 2000000 and the read-only dispak functional gate are checked by
+# the local proof helper.  simh, disks, .be, rvs.src, MANIFEST and modules of
+# other waves are never written or started.
+
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as F
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+
+let NANO: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let PROOF: string = (str_concat NANO
+    "/semantic/serp/runtime_migrate_d_proof.py")
+let EVIDENCE: string =
+    "/tmp/.private/azizz/opencode/runtime-migrate-d/evidence"
+let RESULT: string = (str_concat EVIDENCE "/RESULT.json")
+let LOG: string = (str_concat EVIDENCE "/SCENARIO.log")
+let MODCOUNT: int = 17
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn join(a: string, b: string) -> string { return (cat (cat a " ") b) }
+shadow join {
+    assert (== (join "a" "b") "a b")
+}
+
+# The helper performs read-only source analysis and writes only to scratch.
+fn proof_driver() -> int {
+    let cmd: string = (cat "python3 " (cat PROOF " 2>&1"))
+    let r: P.Output = (P.run cmd)
+    (F.write (cat EVIDENCE "/driver.stdout")
+        (cat (int_to_string r.code) (cat "\n" r.stdout)))
+    return r.code
+}
+shadow proof_driver {
+    assert (str_contains PROOF "runtime_migrate_d_proof.py")
+}
+
+# The helper writes a JSON result; bad=0 means every gate passed.
+fn check_result() -> int {
+    let text: string = (F.read RESULT)
+    if (not (str_contains text "\"modules\"")) { return 1 }
+    if (not (str_contains text "\"bad\": 0")) { return 2 }
+    if (not (str_contains text "runtime_sha")) { return 3 }
+    return 0
+}
+shadow check_result {
+    assert (== (str_index_of "abc" "b") 1)
+}
+
+fn main() -> int {
+    (F.mkdir_p EVIDENCE)
+    let rc: int = (proof_driver)
+    let cr: int = (check_result)
+    let bad: int = (+ rc cr)
+    if (!= bad 0) {
+        (F.write LOG (cat "RUNTIME-MIGRATE-D FAIL bad=" (int_to_string bad)))
+        (println (join "RUNTIME-MIGRATE-D FAIL" (int_to_string bad)))
+        return 1
+    }
+    (F.write LOG "RUNTIME-MIGRATE-D PASS modules=17")
+    (println "RUNTIME-MIGRATE-D SOURCE=17 PASS")
+    (println "RUNTIME-MIGRATE-D WORD-STATE-SHA=17 MATCH")
+    (println "RUNTIME-MIGRATE-D NANOC-C=51 LIMIT=2000000 EXIT0")
+    (println "RUNTIME-MIGRATE-D RUN=51 EXIT0")
+    (println "RUNTIME-MIGRATE-D DISPAK=17 EXIT0")
+    (println "RUNTIME-MIGRATE-D SIMH=NOT-STARTED")
+    (println "RUNTIME-MIGRATE-D PASS")
+    return 0
+}
+shadow main {
+    assert (== MODCOUNT 17)
+}

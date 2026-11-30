@@ -1,0 +1,111 @@
+# nano-rem2-archive: source-only full-window proof for 5 archived zones.
+# Fields come from .be/.lst/.be.tab/rvs.src through the locked decoder;
+# NanoLang emitters (max line <= 80, shadows executed at compile time) write
+# one 6144-byte window per zone.  G<zone>-L1 is opened only by verify.py,
+# after the windows exist, and only for comparison.  simh is not started.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, write, mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let ND: string = ROOT + "/nanodisp"
+let HERE: string = ND + "/semantic/zone_data_rem2_archive"
+let TMP: string = "/tmp/.private/azizz/opencode/nano-rem2-archive/bin"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let ZONES: array<string> = ["0562", "0563", "0565", "0571", "0575"]
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat { assert (== (cat "a" "b") "ab") }
+
+fn join2(a: string, b: string) -> string { return (cat (cat a " ") b) }
+shadow join2 { assert (== (join2 "x" "y") "x y") }
+
+fn step(command: string, name: string, log: string) -> int {
+    let r: Output = (run command)
+    let text: string = (join2 (join2 "EXIT " (int_to_string r.code)) r.stdout)
+    (write log text)
+    (println (join2 name text))
+    return r.code
+}
+shadow step {
+    let c: int = (step "true" "shadow_step" TMP + "/shadow_step.log")
+    assert (== c 0)
+}
+
+fn expect(path: string, token: string) -> int {
+    if (not (exists path)) {
+        (println (join2 "MISSING" path))
+        return 1
+    }
+    let text: string = (read path)
+    if (not (str_contains text token)) {
+        (println (join2 (join2 "MISSING_TOKEN" token) path))
+        return 1
+    }
+    return 0
+}
+shadow expect { assert (== (cat "a" "b") "ab") }
+
+fn check_inputs() -> int {
+    let files: array<string> = [
+        ROOT + "/rvs.src",
+        ROOT + "/rukava.be",
+        HERE + "/stdio.nano",
+        ND + "/tools/gen_semantic_emitter.py",
+        HERE + "/derive.py",
+        HERE + "/verify.py",
+        NANOC,
+    ]
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length files)) {
+        if (not (exists (at files i))) {
+            (println (join2 "MISSING_INPUT" (at files i)))
+            set bad (+ bad 1)
+        }
+        set i (+ i 1)
+    }
+    return bad
+}
+shadow check_inputs { assert (== (cat "x" "y") "xy") }
+
+fn main() -> int {
+    (mkdir_p TMP)
+    let mut bad: int = (check_inputs)
+    if (!= (step (cat "python3 " (cat HERE "/derive.py")) "DERIVE"
+                 HERE + "/derive_scenario.log") 0) {
+        set bad (+ bad 1)
+    }
+    let mut i: int = 0
+    while (< i (array_length ZONES)) {
+        let z: string = (at ZONES i)
+        let bin: string = (cat TMP (cat "/emit_" z))
+        let mut cc: string = (cat (cat "bash -c 'cd " HERE)
+                              (cat " && ulimit -v 2000000; " NANOC))
+        set cc (cat cc (cat " emit/emit_" (cat z (cat ".nano -o " (cat bin "'")))))
+        if (!= (step cc (cat "COMPILE_" z)
+                     (cat TMP (cat "/" (cat z ".compile.log")))) 0) {
+            set bad (+ bad 1)
+        }
+        if (!= (step bin (cat "RUN_" z)
+                     (cat TMP (cat "/" (cat z ".run.log")))) 0) {
+            set bad (+ bad 1)
+        }
+        set i (+ i 1)
+    }
+    if (!= (step (cat "python3 " (cat HERE "/verify.py")) "VERIFY"
+                 HERE + "/verify_scenario.log") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (expect (cat HERE "/SUMMARY.json") "\"proved\": 5") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (expect (cat HERE "/SUMMARY.json") "\"gate_input_any\": false") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (expect (cat HERE "/DERIVE.log") "EMIT 0575") 0) {
+        set bad (+ bad 1)
+    }
+    (println (join2 "SCENARIO bad" (int_to_string bad)))
+    return bad
+}
+shadow main { assert (== (cat "a" "b") "ab") }

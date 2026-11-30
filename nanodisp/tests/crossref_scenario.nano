@@ -1,0 +1,214 @@
+# Cross-reference pilot scenario: owner-qualified symbolic links.
+# Compile/run with shadow under ulimit -v 2000000, check hardcode reduction,
+# emit a symbolic resolution log with sources, and run the dispak functional
+# gate for e64 and disp70. simh, tmux, disks, .be, rvs.src, MANIFEST and
+# semantic/runtime/besm_sim.nano are neither read for writing nor modified.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import read, write, append, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+from "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/runtime/contracts.nano" import resolve, call_ext, is_abstract, symbol_source, resolver_of, resolution_line
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let RES: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/crossref-pilot"
+let SCRATCH: string = "/tmp/.private/azizz/opencode/crossref-pilot"
+let DHOME: string = "/tmp/.private/azizz/opencode/crossref-pilot/dispak-home"
+let DPATH: string = "/tmp/.private/azizz/opencode/crossref-pilot/disks"
+let DPATH_ALL: string = "/tmp/.private/azizz/opencode/crossref-pilot/disks:/usr/local/share/besm6:/home/azizz/.besm6"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let DISPAK: string = "/usr/local/bin/dispak"
+let LOG: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/crossref-pilot/SCENARIO.log"
+let REPORT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/crossref-pilot/REPORT.md"
+let WP: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/e64/word_proof.json"
+let E64: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/e64/e64.nano"
+let D70: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/disp70/disp70.nano"
+let CONTRACTS: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/runtime/contracts.nano"
+
+fn cat(a: string, b: string) -> string {
+    return (a + b)
+}
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn rpath(name: string) -> string {
+    return (cat RES (cat "/" name))
+}
+shadow rpath {
+    assert (str_contains (rpath "X") "/crossref-pilot/X")
+}
+
+fn joinPath(dir: string, name: string) -> string {
+    return (cat dir (cat "/" name))
+}
+shadow joinPath {
+    assert (== (joinPath "/a" "b") "/a/b")
+}
+
+fn step(label: string, command: string, name: string) -> int {
+    let o: Output = (run command)
+    let text: string = (cat (cat (cat "CMD: " command) (cat "\nEXIT: " (int_to_string o.code)))
+        (cat (cat "\nSTDOUT:\n" o.stdout) (cat "\nSTDERR:\n" o.stderr)))
+    (write (rpath name) text)
+    (append LOG (cat (cat label " exit=") (cat (int_to_string o.code) "\n")))
+    (println (cat (cat label " exit=") (int_to_string o.code)))
+    return o.code
+}
+shadow step {
+    (mkdir_p RES)
+    let c: int = (step "true" "true" "shadow_step.log")
+    assert (== c 0)
+    assert (str_contains (read (rpath "shadow_step.log")) "EXIT: 0")
+}
+
+fn expect_zero(label: string, command: string, name: string) -> int {
+    let code: int = (step label command name)
+    if (!= code 0) { return 1 }
+    return 0
+}
+shadow expect_zero {
+    assert (== (expect_zero "true" "true" "shadow_expect.log") 0)
+}
+
+fn grep_count(path: string, pattern: string) -> int {
+    let o: Output = (run (cat (cat "grep -c " pattern) (cat " " path)))
+    return (string_to_int (str_trim o.stdout))
+}
+shadow grep_count {
+    assert (>= (grep_count (cat ROOT "/rvs.src") "'зонгп'") 1)
+}
+
+fn marker(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker (cat ROOT "/rvs.src") "зонгп 430407")
+    assert (not (marker (cat ROOT "/rvs.src") "зонгп 999999"))
+}
+
+fn compile_under_limit(src: string, bin: string, name: string) -> int {
+    let command: string = (cat "bash -c 'ulimit -v 2000000; " (cat NANOC (cat " " (cat src (cat " -o " (cat bin "'"))))))
+    return (expect_zero "compile" command name)
+}
+shadow compile_under_limit {
+    assert (str_contains "bash -c 'ulimit -v 2000000; nanoc_c x.nano -o x.bin'" "ulimit -v 2000000")
+}
+
+fn prep() -> int {
+    (mkdir_p RES)
+    (mkdir_p SCRATCH)
+    (mkdir_p DHOME)
+    (mkdir_p DPATH)
+    (write LOG "")
+    (write (rpath "SCENARIO_OUTPUT.txt") "")
+    return 0
+}
+shadow prep {
+    assert (== (mkdir_p "/tmp/.private/azizz/opencode/crossref-pilot/shadow_prep") 0)
+}
+
+fn resolution_log() -> int {
+    let owners: array<string> = ["ДИСП70", "БОЭК1", "БОЭК1", "БОЭК1", "НЕТ-ТАКОГО"]
+    let syms: array<string> = ["ПЕРЕВ", "АВДРУГ", "ВЫЗОВ", "НПЗ", "НЕТ"]
+    let mut out: string = "# symbolic resolution log | owner|symbol|source:line|resolver|mode\n"
+    let mut i: int = 0
+    while (< i (array_length owners)) {
+        let owner: string = (at owners i)
+        let sym: string = (at syms i)
+        let mut mode: string = "CFG"
+        if (== (is_abstract owner sym) 1) { set mode "ABSTRACT/BLOCKED" }
+        set out (out + (cat (resolution_line owner sym) (cat "|" (cat mode "\n"))))
+        set i (+ i 1)
+    }
+    return (write (rpath "SYMBOLIC_RESOLUTION.log") out)
+}
+shadow resolution_log {
+    assert (== (symbol_source "ДИСП70" "ПЕРЕВ") "disp70.be.tab:530")
+    assert (== (symbol_source "БОЭК1" "АВДРУГ") "boek1.be.tab:13")
+    assert (== (symbol_source "БОЭК1" "ВЫЗОВ") "boek1.be.tab:42")
+    assert (== (resolver_of "ДИСП70" "ПЕРЕВ") "disp70.f_PEREV")
+    assert (== (is_abstract "НЕТ-ТАКОГО" "НЕТ") 1)
+}
+
+fn hardcode_checks() -> int {
+    let mut bad: int = 0
+    let e64c: int = (grep_count E64 "'let S_.*= [0-9]'")
+    let d70c: int = (grep_count D70 "'let S_.*= [0-9]'")
+    (write (rpath "HARDCODE_COUNT.txt") (cat (cat "e64=" (int_to_string e64c)) (cat "\ndisp70=" (cat (int_to_string d70c) "\n"))))
+    if (>= e64c 319) { set bad (+ bad 1) }
+    if (>= d70c 448) { set bad (+ bad 1) }
+    if (not (== (grep_count E64 "'S_DISP70_PEREV'") 0)) { set bad (+ bad 1) }
+    if (not (== (grep_count D70 "'S_BOEK1_AVDRUG'") 0)) { set bad (+ bad 1) }
+    if (not (marker E64 "(call_ext \"ДИСП70\" \"ПЕРЕВ\" 1)")) { set bad (+ bad 1) }
+    if (not (marker D70 "(call_ext \"БОЭК1\" \"АВДРУГ\" 1)")) { set bad (+ bad 1) }
+    if (not (marker D70 "(call_ext \"БОЭК1\" \"ВЫЗОВ\" 1)")) { set bad (+ bad 1) }
+    if (not (marker WP "\"symbol\": \"0000000000004634\"")) { set bad (+ bad 1) }
+    if (not (marker WP "\"status\": \"PASS\"")) { set bad (+ bad 1) }
+    return bad
+}
+shadow hardcode_checks {
+    assert (str_contains "(call_ext \"ДИСП70\" \"ПЕРЕВ\" 1)" "ПЕРЕВ")
+    assert (== (grep_count CONTRACTS "'pub fn call_ext'") 1)
+}
+
+fn dispak_gate(modname: string, deck: string, label: string) -> int {
+    let outfile: string = (joinPath RES (cat "dispak_" (cat modname ".lst")))
+    let head: string = (cat "cd " (cat SCRATCH (cat " && HOME=" (cat DHOME (cat " BESM6_PATH=" DPATH_ALL)))))
+    let tail: string = (cat " timeout 90 " (cat DISPAK (cat " -p --path=" DPATH_ALL)))
+    let command: string = (cat head (cat tail (cat " " (cat deck (cat " > " (cat outfile " 2>&1"))))))
+    let mut bad: int = (expect_zero label command (cat "dispak_" (cat modname "_step.log")))
+    if (not (marker outfile "ЧИСЛО ОШИБОК=0000")) { set bad (+ bad 1) }
+    if (not (marker outfile "КОНЕЦ ЗАДАЧИ")) { set bad (+ bad 1) }
+    return bad
+}
+shadow dispak_gate {
+    assert (str_contains (cat DISPAK " -p") "dispak -p")
+}
+
+fn report_checks() -> int {
+    let mut bad: int = 0
+    if (not (exists REPORT)) { set bad (+ bad 1) }
+    if (not (marker REPORT "old hardcode")) { set bad (+ bad 1) }
+    if (not (marker REPORT "symbolic")) { set bad (+ bad 1) }
+    if (not (marker REPORT "disp70.be.tab:530")) { set bad (+ bad 1) }
+    if (not (marker REPORT "boek1.be.tab:13")) { set bad (+ bad 1) }
+    if (not (marker REPORT "DONE")) { set bad (+ bad 1) }
+    return bad
+}
+shadow report_checks {
+    assert (str_contains "old hardcode -> symbolic" "symbolic")
+}
+
+fn verdict(bad: int) -> string {
+    if (== bad 0) { return "PASS" }
+    return "FAIL"
+}
+shadow verdict {
+    assert (== (verdict 0) "PASS")
+    assert (== (verdict 1) "FAIL")
+}
+
+fn main() -> int {
+    (prep)
+    let mut bad: int = 0
+    set bad (+ bad (compile_under_limit CONTRACTS (joinPath SCRATCH "contracts.bin") "compile_contracts.log"))
+    set bad (+ bad (compile_under_limit E64 (joinPath SCRATCH "e64.bin") "compile_e64.log"))
+    set bad (+ bad (compile_under_limit D70 (joinPath SCRATCH "disp70.bin") "compile_disp70.log"))
+    set bad (+ bad (expect_zero "run:contracts" (joinPath SCRATCH "contracts.bin") "run_contracts.log"))
+    set bad (+ bad (expect_zero "run:e64" (joinPath SCRATCH "e64.bin") "run_e64.log"))
+    set bad (+ bad (expect_zero "run:disp70" (joinPath SCRATCH "disp70.bin") "run_disp70.log"))
+    set bad (+ bad (hardcode_checks))
+    set bad (+ bad (resolution_log))
+    set bad (+ bad (dispak_gate "e64" (cat ROOT "/e64.be.b6") "dispak:e64"))
+    set bad (+ bad (dispak_gate "disp70" (cat ROOT "/disp70.be.b6") "dispak:disp70"))
+    set bad (+ bad (report_checks))
+    let lines: string = (cat (cat "RESULT: " (verdict bad))
+        (cat "\nfails=" (cat (int_to_string bad) "\nsimh=NOT-RUN\n")))
+    (write (rpath "SCENARIO_OUTPUT.txt") lines)
+    (println (cat "RESULT fails=" (int_to_string bad)))
+    if (== bad 0) { return 0 }
+    return 1
+}
+shadow main {
+    assert (== (resolve "ДИСП70" "ПЕРЕВ") (call_ext "ДИСП70" "ПЕРЕВ" 1))
+    assert (str_contains (rpath "SCENARIO_OUTPUT.txt") "/crossref-pilot/")
+}

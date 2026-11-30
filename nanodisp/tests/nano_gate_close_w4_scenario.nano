@@ -1,0 +1,92 @@
+# nano_gate_close_w4_scenario.nano -- orchestrate the W4 documentary closure.
+# No simh/tmux; gate is an oracle only in verify.py after windows are fixed.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import mkdir_p, read, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import Output
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let ZD: string = (ND + "/semantic/zone_data_gate_close_w4")
+let TMP: string = (ZD + "/tmp")
+let REPORTS: string = (ND + "/tests/results/nano-gate-close-w4")
+let REPORT: string = (REPORTS + "/REPORT.md")
+let LOG: string = (ZD + "/SCENARIO.log")
+let STEPS: string = (ZD + "/STEPS.log")
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+fn step(label: string, cmd: string) -> int {
+    let o: Output = (run cmd)
+    let text: string = (cat (cat (cat (cat "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (cat (cat "\nSTDOUT:\n" o.stdout)
+        (cat "\nSTDERR:\n" o.stderr)))
+    (append STEPS (cat text "\n"))
+    (append LOG (cat (cat (cat label " exit=")
+        (int_to_string o.code)) "\n"))
+    return o.code
+}
+shadow step {
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+fn has(path: string, needle: string) -> int {
+    if (not (exists path)) { return 1 }
+    if (not (str_contains (read path) needle)) { return 1 }
+    return 0
+}
+shadow has {
+    assert (== (has (cat ND "/semantic/zone_data_gate_close_w4/SOURCES.md")
+        "rukava.be") 0)
+}
+fn main() -> int {
+    (mkdir_p TMP)
+    (mkdir_p REPORTS)
+    (write LOG "nano_gate_close_w4 scenario\n")
+    (write STEPS "")
+    let mut bad: int = 0
+    if (!= (step "plan" (cat "python3 " (cat ZD "/build_plan.py"))) 0) {
+        set bad (+ bad 1)
+    }
+    let c1: string = (cat "bash -c 'ulimit -v 2000000; TMPDIR=" TMP)
+    let c2: string = (cat c1 "; export TMPDIR; cd ")
+    let c3: string = (cat c2 ND)
+    let c4: string = (cat c3 " && ")
+    let c5: string = (cat c4 NANOC)
+    let c6: string = (cat c5 " semantic/zone_data_gate_close_w4/w4_emit.nano -o ")
+    let compile_cmd: string = (cat c6 (cat TMP "/w4_emit_bin'"))
+    if (!= (step "compile_emitter" compile_cmd) 0) { set bad (+ bad 1) }
+    let r1: string = (cat "bash -c 'ulimit -v 2000000; cd " ND)
+    let run_cmd: string = (cat r1 (cat " && " (cat TMP "/w4_emit_bin'")))
+    if (!= (step "run_emitter" run_cmd) 0) { set bad (+ bad 1) }
+    if (!= (step "windows" (cat "python3 " (cat ZD "/make_windows.py"))) 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step "verify_oracle" (cat "python3 " (cat ZD "/verify.py"))) 0) {
+        set bad (+ bad 1)
+    }
+    let summary: string = (cat ZD "/SUMMARY.txt")
+    if (!= (has summary "ROWS=98") 0) { set bad (+ bad 1) }
+    if (!= (has summary "PROVED-NANO=5") 0) { set bad (+ bad 1) }
+    if (!= (has summary "BLOCKED=93") 0) { set bad (+ bad 1) }
+    if (!= (has summary "WORD_BYTES_EACH=6") 0) { set bad (+ bad 1) }
+    if (!= (has summary "RESULT BAD=0") 0) { set bad (+ bad 1) }
+    if (!= (step "report" (cat "python3 " (cat ZD "/report.py"))) 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (has REPORT "PROVED-NANO: 5 / 98") 0) { set bad (+ bad 1) }
+    let sha_cmd: string = (cat "sha256sum " (cat ZD "/w4_emit.nano "))
+    let s2: string = (cat sha_cmd (cat ZD "/EXPECTATIONS.tsv "))
+    let s3: string = (cat s2 (cat ZD "/MANIFEST.tsv "))
+    let s4: string = (cat s3 (cat ZD "/VERIFY.tsv "))
+    let s5: string = (cat s4 (cat ZD "/SUMMARY.txt "))
+    if (!= (step "sha" (cat s5 (cat REPORT ""))) 0) { set bad (+ bad 1) }
+    (append LOG (cat (cat "SCENARIO exit=" (int_to_string bad))
+        (cat " failed_steps=" (cat (int_to_string bad) "\n"))))
+    return bad
+}
+shadow main {
+    assert (== (array_length (str_split "a\tb" "\t")) 2)
+}

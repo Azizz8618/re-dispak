@@ -1,0 +1,86 @@
+# nano_gate_close_w5_scenario.nano -- W5 GATE-ONLY closure orchestration.
+# Only local builders, nanoc_c and NanoLang-less verifiers run.  Logs stay
+# in semantic/zone_data_gate_close_w5/logs.  No disk/.be/rvs.src/simh write.
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as F
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let V: string = ND + "/semantic/zone_data_gate_close_w5"
+let L: string = V + "/logs"
+let O: string = V + "/obj"
+let W: string = V + "/windows"
+let REPORT: string = ND + "/tests/results/nano-gate-close-w5/REPORT.md"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+
+fn step(label: string, command: string, name: string) -> int {
+    (F.mkdir_p L)
+    (F.mkdir_p O)
+    let r: P.Output = (P.run command)
+    let text: string = (+ (+ (+ "CMD: " command) "\nEXIT: ")
+                          (+ (int_to_string r.code)
+                             (+ "\nSTDOUT:\n" (+ r.stdout
+                                (+ "\nSTDERR:\n" r.stderr)))))
+    (F.write (+ L (+ "/" name)) text)
+    (F.append (+ L "/SCENARIO.log")
+              (+ label (+ " exit=" (+ (int_to_string r.code) "\n"))))
+    println (+ label (+ " exit=" (int_to_string r.code)))
+    return r.code
+}
+shadow step {
+    (F.mkdir_p L)
+    let r: P.Output = (P.run "true")
+    assert (== r.code 0)
+}
+
+fn expect(path: string, token: string) -> int {
+    if (not (F.exists path)) { return 1 }
+    if (str_contains (F.read path) token) { return 0 }
+    (F.append (+ L "/SCENARIO.log") (+ "MARKER-FAIL " path))
+    return 1
+}
+shadow expect {
+    assert (str_contains "RESULT BAD=0" "BAD=0")
+    assert (not (str_contains "RESULT BAD=0" "BAD=1"))
+}
+
+fn compile(name: string) -> int {
+    let command: string = (+ (+ "bash -c 'ulimit -v 2000000; " NANOC)
+                           (+ " " (+ V (+ "/" (+ name (+ ".nano -o "
+                              (+ O (+ "/" (+ name "'")))))))))
+    return (step (+ "compile:" name) command (+ "compile_" (+ name ".log")))
+}
+shadow compile {
+    assert (str_contains "ulimit -v 2000000" "2000000")
+}
+
+fn main() -> int {
+    (F.mkdir_p V)
+    (F.mkdir_p O)
+    (F.mkdir_p L)
+    (F.mkdir_p W)
+    (F.write (+ L "/SCENARIO.log") "nano_gate_close_w5 scenario\n")
+    let mut bad: int = 0
+    set bad (+ bad (step "classify" ("python3 " + V + "/classify.py") "classify.log"))
+    set bad (+ bad (expect (+ L "/classify.log") "ROWS=507"))
+    set bad (+ bad (step "derive" ("python3 " + V + "/derive.py") "derive.log"))
+    set bad (+ bad (expect (+ L "/derive.log") "ZONES=254"))
+    set bad (+ bad (compile "emit_w5_a"))
+    set bad (+ bad (compile "emit_w5_b"))
+    set bad (+ bad (step "run:a" (+ O "/emit_w5_a") "run_a.log"))
+    set bad (+ bad (step "run:b" (+ O "/emit_w5_b") "run_b.log"))
+    set bad (+ bad (step "verify" ("python3 " + V + "/verify.py") "verify.log"))
+    set bad (+ bad (expect (+ L "/verify.log") "PROVED=125"))
+    set bad (+ bad (expect (+ L "/verify.log") "BLOCKED=382"))
+    set bad (+ bad (expect (+ L "/verify.log") "FIDELITY_BAD=0"))
+    set bad (+ bad (step "report" ("python3 " + V + "/make_report.py") "report.log"))
+    set bad (+ bad (expect (+ L "/report.log") "PROVED=125"))
+    set bad (+ bad (expect REPORT "VERDICT: PARTIAL (125 PROVED-NANO, 382 BLOCKED)"))
+    set bad (+ bad (step "finalize" ("python3 " + V + "/finalize.py") "finalize.log"))
+    set bad (+ bad (expect (+ V "/SHA256SUMS.txt") "REPORT.md"))
+    (F.append (+ L "/SCENARIO.log") ("RESULT BAD=" + (int_to_string bad) + "\n"))
+    println ("RESULT BAD=" + (int_to_string bad))
+    return bad
+}
+shadow main {
+    assert (== (array_length (str_split "a b" " ")) 2)
+    assert (== (array_length (str_split "a b c d" " ")) 4)
+}

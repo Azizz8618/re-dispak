@@ -1,0 +1,287 @@
+# nanodisp/tests/runtime_migrate_b_scenario.nano
+# Wave B proof: six semantic modules import the shared BESM-6 runtime.
+# Checks: word/state preservation, no new numeric constants, runtime
+# delegation, <=80 columns, comment tags, nanoc_c compile + run, dispak
+# batch gate (no simh). Writes only /tmp scratch and prints this report.
+module "../semantic/runtime/besm_sim.nano" as S
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as F
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat { assert (== (cat "a" "b") "ab") }
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let SEM: string = (cat ROOT "/nanodisp/semantic")
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let DISPAK: string = "/usr/local/bin/dispak"
+let TMP: string = "/tmp/.private/azizz/opencode/runtime-migrate-b"
+let PROOF: string = (cat TMP "/proof.py")
+let SCRATCH: string = (cat TMP "/dispak")
+let DISKS: string = (cat SCRATCH "/disks")
+let ENVHOME: string = (cat SCRATCH "/ENV")
+let BASE: string = "/usr/local/share/besm6/"
+let MODS: array<string> = ["kachka", "tupr", "clock", "e60", "e60d", "kit"]
+
+fn canon() -> string {
+    let mut s: string = (cat BASE "2048 ")
+    set s (cat s (cat BASE "2053 "))
+    set s (cat s (cat BASE "2099 "))
+    set s (cat s (cat BASE "2148 "))
+    return (cat s (cat BASE "2222"))
+}
+shadow canon {
+    let mut want: string = (cat BASE "2048 ")
+    set want (cat want (cat BASE "2053 "))
+    set want (cat want (cat BASE "2099 "))
+    set want (cat want (cat BASE "2148 "))
+    set want (cat want (cat BASE "2222"))
+    assert (== (canon) want)
+}
+
+fn pathmod(m: string) -> string {
+    let mut p: string = (cat SEM "/")
+    set p (cat p (cat m "/"))
+    return (cat p (cat m ".nano"))
+}
+shadow pathmod {
+    let want: string = (cat SEM "/kit/kit.nano")
+    assert (== (pathmod "kit") want)
+}
+
+fn exepath(m: string) -> string {
+    return (cat TMP (cat "/" (cat m ".bin")))
+}
+shadow exepath {
+    assert (== (exepath "e60") (cat TMP "/e60.bin"))
+}
+
+fn has(s: string, needle: string) -> int {
+    if (>= (str_index_of s needle) 0) { return 0 }
+    return 1
+}
+shadow has {
+    assert (== (has "abcdef" "cd") 0)
+    assert (== (has "abcdef" "xy") 1)
+}
+
+fn run_log(cmd: string, name: string) -> P.Output {
+    let r: P.Output = (P.run cmd)
+    let mut text: string = (int_to_string r.code)
+    set text (cat text (cat "\nSTDOUT\n" r.stdout))
+    set text (cat text (cat "\nSTDERR\n" r.stderr))
+    (F.write (cat TMP (cat "/" (cat name ".log"))) text)
+    return r
+}
+shadow run_log {
+    let r: P.Output = (P.run "true")
+    assert (== r.code 0)
+}
+
+fn write_lines(path: string, lines: array<string>) -> int {
+    let mut body: string = ""
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        set body (cat body (cat (at lines i) "\n"))
+        set i (+ i 1)
+    }
+    return (F.write path body)
+}
+shadow write_lines { assert (== (str_concat "a" "b") "ab") }
+
+# Python proof reads the committed HEAD version through git show, so it
+# compares only the wave B code change, not earlier comment-only edits.
+let PY: array<string> = [
+    "import hashlib",
+    "import re",
+    "import subprocess",
+    "import sys",
+    "",
+    "mod, cur, tmp = sys.argv[1:4]",
+    "base = \"HEAD:nanodisp/semantic/\" + mod + \"/\" + mod + \".nano\"",
+    "head = subprocess.check_output(",
+    "    [\"git\", \"show\", base],",
+    "    cwd=\"/home/azizz/Yandex.Disk/re-dispak\").decode()",
+    "a = open(cur, encoding=\"utf-8\").read()",
+    "",
+    "",
+    "def norm(t):",
+    "    return re.sub(r\"\\s+\", \" \", \"\\n\".join(",
+    "        l.split(\"#\")[0] for l in t.splitlines()))",
+    "",
+    "",
+    "def words(t):",
+    "    s = norm(t)",
+    "    d = re.findall(r'let (?:C_|TXT_|A_|EXT_)[A-Za-z0-9_]*\\s*:\\s*'",
+    "                   r'(?:int|string)\\s*=\\s*(?:\"[^\"]*\"|-?\\d+)', s)",
+    "    pat = r'\\(mem_set\\s+\\d+\\s+(?:\\([^()]*\\)|[^\\s()]+)'",
+    "    m = re.findall(pat, s)",
+    "    return d, m",
+    "",
+    "",
+    "KEEP = (\"branch_target\", \"G_TRACE\", \"rmr\", \"rau_value\",",
+    "        \"mod_pending\", \"mod_value\", \"cycle_off\", \"follow\",",
+    "        \"stop_flag\", \"uvv_count\", \"ext_count\", \"pre_flag\",",
+    "        \"mem_other\", \"mem_\")",
+    "",
+    "",
+    "def state(t):",
+    "    out = []",
+    "    for line in t.splitlines():",
+    "        c = line.split(\"#\")[0].strip()",
+    "        m = re.match(r\"let mut ([A-Za-z_][A-Za-z0-9_]*)\\s*:\", c)",
+    "        if m and m.group(1).startswith(KEEP):",
+    "            out.append(re.sub(r\"\\s+\", \" \", c))",
+    "    return out",
+    "",
+    "",
+    "wa, ma = words(head)",
+    "wb, mb = words(a)",
+    "need = [",
+    "    'module \"../runtime/besm_sim.nano\" as S',",
+    "    \"fn bit(w: int, i: int) -> int { return (S.bit48 w i) }\",",
+    "    \"fn op_and(a: int, b: int) -> int { return (S.and48 a b) }\",",
+    "    \"fn op_or(a: int, b: int) -> int { return (S.or48 a b) }\",",
+    "    \"fn op_xor(a: int, b: int) -> int { return (S.xor48 a b) }\",",
+    "    \"fn norm48(v: int) -> int { return (S.normalize48 v) }\",",
+    "    \"fn reg_get(n: int) -> int { return (S.reg_get n) }\",",
+    "    \"fn reg_set(n: int, v: int) -> void { (S.reg_set n v) }\",",
+    "    \"=== BLOCK: TEXT TABLE ===\",",
+    "    \"=== BLOCK: NUMERIC TABLE ===\",",
+    "    \"=== BLOCK: VARIABLE STATE ===\",",
+    "    \"COMMENT-SOURCE\",",
+    "    \"GENERATED/FROM-LST\",",
+    "]",
+    "if mod in (\"kachka\", \"e60d\", \"kit\"):",
+    "    tag = \"fn or48(a: int, b: int) -> int { return (S.or48 a b) }\"",
+    "    need.append(tag)",
+    "expected = {",
+    "    \"kachka\": (105, 150), \"tupr\": (52, 492), \"clock\": (7, 692),",
+    "    \"e60\": (28, 1112), \"e60d\": (208, 160), \"kit\": (331, 96),",
+    "}",
+    "checks = []",
+    "checks.append((\"WORD\", wa == wb and ma == mb))",
+    "checks.append((\"STATE\", state(head) == state(a)))",
+    "na = set(re.findall(r\"\\b\\d+\\b\", norm(head)))",
+    "nb = set(re.findall(r\"\\b\\d+\\b\", norm(a)))",
+    "checks.append((\"NONCONST\", nb <= na))",
+    "checks.append((\"RUNTIME\", all(x in a for x in need)))",
+    "width = max(len(line) for line in a.splitlines())",
+    "checks.append((\"WIDTH\", width <= 80))",
+    "cs = a.count(\"COMMENT-SOURCE\")",
+    "gen = a.count(\"GENERATED/FROM-LST\")",
+    "checks.append((\"COMMENTS\", (cs, gen) == expected[mod]))",
+    "print(\"WORD\", mod, len(wb), len(mb),",
+    "      hashlib.sha256((\"\\n\".join(wb + mb)).encode()).hexdigest())",
+    "for name, ok in checks:",
+    "    print(name, mod, \"OK\" if ok else \"FAIL\")",
+    "sys.exit(0 if all(ok for _, ok in checks) else 1)"]
+
+fn proof_module(m: string) -> int {
+    let mut cmd: string = (cat "python3 " PROOF)
+    set cmd (cat cmd (cat " " (cat m (cat " " (pathmod m)))))
+    set cmd (cat cmd (cat " " TMP))
+    let r: P.Output = (run_log cmd (cat m "_wordstate"))
+    if (!= r.code 0) { return 1 }
+    let w: string = (cat "WORD " (cat m " OK"))
+    let st: string = (cat "STATE " (cat m " OK"))
+    if (!= (has r.stdout w) 0) { return 2 }
+    if (!= (has r.stdout st) 0) { return 3 }
+    return 0
+}
+shadow proof_module { assert (== (has "WORD kit OK" "WORD kit OK") 0) }
+
+fn compile_run(m: string) -> int {
+    let mut cmd: string = "sh -c 'ulimit -v 2000000; "
+    set cmd (cat cmd (cat NANOC (cat " " (pathmod m))))
+    set cmd (cat cmd (cat " -o " (cat (exepath m) "'")))
+    let c: P.Output = (run_log cmd (cat m "_compile"))
+    if (!= c.code 0) { return 1 }
+    let r: P.Output = (run_log (exepath m) (cat m "_run"))
+    if (!= r.code 0) { return 2 }
+    return 0
+}
+shadow compile_run { assert (== (has "ok" "ok") 0) }
+
+# Runtime state and symbolic external calls under the same import as the
+# six modules: no numeric address is assigned to an external symbol.
+fn runtime_link() -> int {
+    (S.reset)
+    (S.mem_set 75 12345)
+    (S.load_cmd 0 8 0 75)
+    if (!= (S.step) 0) { return 1 }
+    if (!= (S.acc_get) 12345) { return 2 }
+    (S.reset)
+    (S.acc_set 264917625139440)
+    (S.mem_set 96 16557351571215)
+    (S.load_cmd 0 13 0 96)
+    if (!= (S.step) 0) { return 3 }
+    if (!= (S.acc_get) 281474976710655) { return 4 }
+    if (!= (S.sym "ДИСП70" "ПЕРЕВ") S.ABSTRACT) { return 5 }
+    if (!= (S.call_ext "БОЭК1" "ВНЕШ" 471) S.ABSTRACT) { return 6 }
+    if (!= (S.ipz_get 36) 471) { return 7 }
+    let blocked: string = (cat "НЕТ" ".СИМВОЛ:BLOCKED")
+    if (!= (S.sym_text "НЕТ" "СИМВОЛ") blocked) { return 8 }
+    return 0
+}
+shadow runtime_link {
+    assert (== (S.sym "ДИСП70" "ПЕРЕВ") S.ABSTRACT)
+}
+
+fn disk_hashes() -> string {
+    let r: P.Output = (P.run (cat "sha256sum " (canon)))
+    return r.stdout
+}
+shadow disk_hashes { assert (== (str_concat "a" "b") "ab") }
+
+fn dispak_gate() -> int {
+    (F.mkdir_p DISKS)
+    (F.mkdir_p (cat ENVHOME "/.besm6/input_queue"))
+    let cp: P.Output = (P.run (cat "cp " (cat (canon) (cat " " DISKS))))
+    if (!= cp.code 0) { return 1 }
+    let before: string = (disk_hashes)
+    let paths: string = (cat DISKS ":/usr/local/share/besm6")
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        let m: string = (at MODS i)
+        let mut cmd: string = (cat "HOME=" ENVHOME)
+        set cmd (cat cmd (cat " BESM6_PATH=" (cat paths " ")))
+        set cmd (cat cmd (cat DISPAK (cat " -p --path=" paths)))
+        set cmd (cat cmd (cat " " (cat ROOT (cat "/" (cat m ".be.b6")))))
+        let r: P.Output = (run_log cmd (cat "dispak_" m))
+        if (!= r.code 0) { return 2 }
+        if (!= (has r.stdout "ЧИСЛО ОШИБОК=0000") 0) { return 3 }
+        set i (+ i 1)
+    }
+    if (!= (disk_hashes) before) { return 4 }
+    return 0
+}
+shadow dispak_gate {
+    assert (== (has "ЧИСЛО ОШИБОК=0000"
+        "ЧИСЛО ОШИБОК=0000") 0)
+}
+
+fn main() -> int {
+    (F.mkdir_p TMP)
+    if (!= (write_lines PROOF PY) 0) { return 1 }
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        let m: string = (at MODS i)
+        if (!= (proof_module m) 0) { return 2 }
+        if (!= (compile_run m) 0) { return 3 }
+        set i (+ i 1)
+    }
+    if (!= (runtime_link) 0) { return 4 }
+    if (!= (dispak_gate) 0) { return 5 }
+    (println "RUNTIME-MIGRATE-B WORD/STATE=6 PASS")
+    (println "RUNTIME-MIGRATE-B NONCONST/COMMENTS/WIDTH=6 PASS")
+    (println "RUNTIME-MIGRATE-B NANOC-C=6 EXIT0 RUN=6 EXIT0")
+    (println "RUNTIME-MIGRATE-B SHARED-SIM=PASS SYMBOLIC=ABSTRACT")
+    (println "RUNTIME-MIGRATE-B DISPAK=6 PASS DISKS=UNCHANGED")
+    (println "RUNTIME-MIGRATE-B SIMH=NOT-STARTED")
+    (println "RUNTIME-MIGRATE-B PASS")
+    return 0
+}
+shadow main {
+    assert (== (has "ok" "ok") 0)
+    assert (== (str_concat "a" "b") "ab")
+}

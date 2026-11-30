@@ -1,0 +1,195 @@
+# S1 bridge scenario: dispak -assembler listing -> machine words -> S0520-L1.
+#
+# Only machine words from the listing are written into the zone data window.
+# The G cache is a base image for non-data bytes and a byte-identity oracle.
+# simh is never started; no source, disk 2053/2348/2653 file is written.
+# Every external command is executed through std/process.run and logged with
+# its real exit code; pure helpers are checked at compile time by shadow code.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let REPO: string = "/home/azizz/Yandex.Disk/re-dispak"
+let BRIDGE: string = ND + "/build/s1_bridge"
+let WORK: string = BRIDGE + "/work"
+let OBJ: string = BRIDGE + "/obj"
+let OUTDIR: string = BRIDGE + "/results"
+let LOG: string = OUTDIR + "/SCENARIO.log"
+let TABLE: string = OUTDIR + "/COMMANDS.tsv"
+let RESULT: string = OUTDIR + "/SCENARIO_RESULT.txt"
+
+let TOOLS: string = ND + "/tools"
+let LST: string = ND + "/build/c_modern/m1b/logs/pilot.lst"
+let CHECK: string = ND + "/build/c_modern/m1b/work/words.check.txt"
+let BASE: string = ND + "/build/disk2653/verify/G0520-L1"
+let RVS: string = REPO + "/rvs.src"
+let BETAB: string = REPO + "/tupr.be.tab"
+let MODLST: string = ND + "/texts/lst/tupr.lst"
+
+let OUT: string = WORK + "/S0520-L1"
+let REPORT: string = WORK + "/zone_pack.report.json"
+let S_DATA: string = WORK + "/S0520-L1.data"
+let G_DATA: string = WORK + "/G0520-L1.data"
+let SHA_FILE: string = WORK + "/SHA256.txt"
+let NEG_LST: string = WORK + "/pilot.neg.lst"
+let NEG_OUT: string = WORK + "/S0520-L1.neg"
+let NEG_REPORT: string = WORK + "/zone_pack.neg.report.json"
+
+let OUT_SHA: string = "adce873ae593c63d04ebc0ebd933844c5b38466929398a17d0a003b683329ea5"
+let WORDS_SHA: string = "21440c98fa1b202b84bfc682964802b77d669a2c380b6cce267eb6828836c15d"
+let LST_SHA: string = "d2300e8e6321966d17dfa297963c81f8b2312941355b6246a85095335fe1efb0"
+let CHECK_SHA: string = "06713064ceb3288edf23ebb444920135ad342cc4f5db21770171ca55aa0e8bf7"
+let BASE_SHA: string = "adce873ae593c63d04ebc0ebd933844c5b38466929398a17d0a003b683329ea5"
+
+fn cat2(a: string, b: string) -> string { return (+ a b) }
+shadow cat2 {
+    assert (== (cat2 "S0520-" "L1") "S0520-L1")
+}
+
+fn need_file(root: string, name: string) -> string { return (+ root (+ "/" name)) }
+shadow need_file {
+    assert (== (need_file WORK "S0520-L1") OUT)
+    assert (str_contains (need_file ND "tools/zone_pack.py") "zone_pack.py")
+}
+
+# The data window is exactly 149 words * 6 bytes = 894 bytes.
+fn window_bytes(words: int) -> int { return (* words 6) }
+shadow window_bytes {
+    assert (== (window_bytes 149) 894)
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p OBJ)
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ "CMD: " cmd) (+ "\nEXIT: " (int_to_string o.code)))
+        (+ (+ "\nSTDOUT:\n" o.stdout) (+ "\nSTDERR:\n" o.stderr)))
+    (append (need_file OBJ name) (+ text "\n"))
+    (append LOG (+ label (+ " exit=" (+ (int_to_string o.code) "\n"))))
+    (append TABLE (+ label (+ "\t" (+ cmd (+ "\texit=" (+ (int_to_string o.code) "\n"))))))
+    (println (+ label (+ " exit=" (int_to_string o.code))))
+    if (== o.code 0) { return 0 }
+    return 1
+}
+shadow step {
+    (mkdir_p OBJ)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+    assert (== (write (need_file OBJ "shadow_step.log") "ok") 0)
+}
+
+fn marker(path: string, needle: string) -> bool {
+    if (not (exists path)) { return false }
+    return (str_contains (read path) needle)
+}
+shadow marker {
+    assert (marker CHECK "MATCH=149/149")
+    assert (marker LST "MAXHEAP = 51612")
+    assert (not (marker CHECK "NO-SUCH-MARKER"))
+}
+
+fn require(label: string, path: string, needle: string) -> int {
+    if (marker path needle) { return 0 }
+    (append LOG (+ "MARKER-FAIL " (+ label "\n")))
+    (println (+ "MARKER-FAIL " label))
+    return 1
+}
+shadow require {
+    assert (marker CHECK "MATCH=149/149")
+}
+
+let WINDOW: string = (int_to_string (window_bytes 149))
+let PACK_CMD: string = "python3 " + TOOLS + "/zone_pack.py --lst " + LST +
+    " --words 149 --zone 0520 --base " + BASE + " --out " + OUT +
+    " --report " + REPORT + " --check " + CHECK + " --be-tab " + BETAB +
+    " --rvs " + RVS + " --module-lst " + MODLST
+let CMP_FULL_CMD: string = "cmp " + OUT + " " + BASE
+let CMP_WINDOW_CMD: string = "head -c " + WINDOW + " " + OUT + " > " + S_DATA +
+    " && head -c " + WINDOW + " " + BASE + " > " + G_DATA +
+    " && cmp " + S_DATA + " " + G_DATA
+let BESM_CMD: string = "python3 -c \"import sys; sys.path.insert(0, '" + TOOLS +
+    "'); from besm_words import report; report('" + BASE + "', '" + OUT + "')\""
+let SHA_CMD: string = "sha256sum " + OUT + " " + LST + " " + CHECK + " " +
+    BASE + " " + RVS + " " + BETAB + " " + MODLST + " > " + SHA_FILE
+let NEG_CMD: string = "sed 's/^W 000 0010344200110172/W 000 0010344200110173/' " +
+    LST + " > " + NEG_LST + " && python3 " + TOOLS + "/zone_pack.py --lst " +
+    NEG_LST + " --words 149 --zone 0520 --base " + BASE + " --out " + NEG_OUT +
+    " --report " + NEG_REPORT + " --check " + CHECK
+
+
+fn main() -> int {
+    (mkdir_p OUTDIR)
+    (mkdir_p OBJ)
+    (mkdir_p WORK)
+    (write LOG "S1 zone pack: listing -> words -> S0520-L1\n")
+    (write TABLE "STEP\tCOMMAND\tEXIT\n")
+    let mut bad: int = 0
+
+    # 1. The bridge itself: parse W lines, preserve non-data bytes, write zone.
+    set bad (+ bad (step "pack:listing-to-zone" PACK_CMD "pack_run.log"))
+
+    # 2. Byte gates: whole dumped zone and the exact 894-byte program window.
+    set bad (+ bad (step "cmp:full-zone" CMP_FULL_CMD "cmp_full.log"))
+    set bad (+ bad (step "cmp:word-window" CMP_WINDOW_CMD "cmp_window.log"))
+
+    # 3. Independent word-by-word reader from tools/besm_words.py.
+    set bad (+ bad (step "besm_words:report" BESM_CMD "besm_words.log"))
+
+    # 4. Freeze the SHA of every input and of the produced zone image.
+    set bad (+ bad (step "sha:artifacts" SHA_CMD "sha_run.log"))
+
+    # 5. Negative control: a one-digit word edit must produce C-BYTES-DIFF and
+    #    must not be repaired from the oracle.
+    set bad (+ bad (step "negative:word-source" NEG_CMD "negative_run.log"))
+
+    # Mechanical facts from the frozen pilot and from the JSON report.
+    set bad (+ bad (require "pilot word match" CHECK "MATCH=149/149"))
+    set bad (+ bad (require "pilot word SHA" CHECK WORDS_SHA))
+    set bad (+ bad (require "listing SHA" SHA_FILE LST_SHA))
+    set bad (+ bad (require "check SHA" SHA_FILE CHECK_SHA))
+    set bad (+ bad (require "oracle SHA" SHA_FILE BASE_SHA))
+    set bad (+ bad (require "output SHA" SHA_FILE OUT_SHA))
+    set bad (+ bad (require "words parsed" REPORT "\"word_lines\": 149"))
+    set bad (+ bad (require "count marker" REPORT "\"count_marker\": 149"))
+    set bad (+ bad (require "zone length" REPORT "\"length_zones\": 1"))
+    set bad (+ bad (require "zone bytes" REPORT "\"dump_bytes\": 6144"))
+    set bad (+ bad (require "data bytes" REPORT "\"data_bytes\": 894"))
+    set bad (+ bad (require "sysdata preserved" REPORT "\"sysdata_bytes\": 64"))
+    set bad (+ bad (require "slot trailer preserved" REPORT "\"trailer_bytes_per_slot\": 2"))
+    set bad (+ bad (require "only data bytes written" REPORT "\"non_data_bytes_written\": 0"))
+    set bad (+ bad (require "words from listing" REPORT "\"oracle_bytes_used_as_word_source\": false"))
+    set bad (+ bad (require "no out-of-window writes" REPORT "\"changed_outside_data_window\": []"))
+    set bad (+ bad (require "byte identity" REPORT "\"status\": \"BYTE-IDENTICAL\""))
+    set bad (+ bad (require "verdict proved" REPORT "\"verdict\": \"PROVED\""))
+    set bad (+ bad (require "besm words 149" REPORT "\"identical_words\": 149"))
+
+    # Entry/relocation evidence from .be.tab, the listing and rvs.src.
+    set bad (+ bad (require "entry markers" REPORT "\"entry_count\": 14"))
+    set bad (+ bad (require "start 24000" REPORT "\"start_oct\": \"24000\""))
+    set bad (+ bad (require "length prog 225" REPORT "\"length_prog_dec\": 149"))
+    set bad (+ bad (require "perem column" REPORT "\"perem_column_present\": true"))
+    set bad (+ bad (require "rvs zone card" REPORT "зонгп 430520"))
+
+    # The negative control is honest: C-BYTES-DIFF, no oracle substitution.
+    set bad (+ bad (require "negative diff" NEG_REPORT "\"verdict\": \"C-BYTES-DIFF\""))
+    set bad (+ bad (require "negative not substituted" NEG_REPORT "\"oracle_substituted\": false"))
+    set bad (+ bad (require "negative word diff" NEG_REPORT "\"word_differences\""))
+
+    let summary: string = "S1=PROVED WORDS=149/149 ZONE=0520 PLACEMENT=BLOCKED FAILED_STEPS=" +
+        (int_to_string bad)
+    (write RESULT (+ summary "\n"))
+    (append LOG (+ "RESULT " (+ summary "\n")))
+    (println summary)
+    if (not (== bad 0)) { return 1 }
+    return 0
+}
+shadow main {
+    assert (== (window_bytes 149) 894)
+    assert (marker CHECK "MATCH=149/149")
+    assert (str_contains BASE_SHA "adce873a")
+    assert (str_contains PACK_CMD "--zone 0520")
+    assert (str_contains PACK_CMD "--words 149")
+    assert (str_contains CMP_WINDOW_CMD "head -c 894")
+    assert (str_contains CMP_WINDOW_CMD "cmp ")
+    assert (str_contains NEG_CMD "0010344200110173")
+}

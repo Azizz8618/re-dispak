@@ -1,0 +1,213 @@
+# WAVE5 word-emitting scenario, NanoLang only, 13 modules.
+# For each module: source-only field extraction, nanoc_c compile with shadow
+# under ulimit -v 2000000, NanoLang word emission, then oracle-only word proof
+# with a full-length zone window. simh is never invoked and no disk, .be,
+# rvs.src, MANIFEST or other module is written.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, write, mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let TMP: string = "/tmp/.private/azizz/opencode/wordemit-wave5-gate/bin"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let MODS: array<string> = ["serp5", "siprog", "slojka", "smena1", "svyaz", "trakh", "trubka", "uchet", "upryach", "v1k", "v3v4", "v6v7", "vektor"]
+let ZONES: array<string> = ["0405", "0454", "0575", "0602", "0716", "0504", "0413", "0737", "0571", "0423", "0562", "0600", "0500"]
+
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat { assert (== (cat "a" "b") "ab") }
+
+fn join2(a: string, b: string) -> string { return (cat (cat a " ") b) }
+shadow join2 { assert (== (join2 "x" "y") "x y") }
+
+fn step(command: string, name: string, log: string) -> int {
+    let r: Output = (run command)
+    let text: string = (join2 (join2 "EXIT " (int_to_string r.code)) r.stdout)
+    (write log text)
+    (println (join2 name text))
+    return r.code
+}
+shadow step {
+    let c: int = (step "true" "shadow_step" "/tmp/.private/azizz/opencode/wordemit-wave5-gate/shadow_step.log")
+    assert (== c 0)
+}
+
+fn check_inputs() -> int {
+    let files: array<string> = [
+        "/home/azizz/Yandex.Disk/re-dispak/serp5.be",
+        "/home/azizz/Yandex.Disk/re-dispak/serp5.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/serp5.be.tab",
+        "/home/azizz/Yandex.Disk/re-dispak/rvs.src",
+        "/home/azizz/Yandex.Disk/re-dispak/G0405-L1",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/serp5.etalon.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/serp5/wave5_fields.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/serp5/serp5_word_logic.nano",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/serp5/wave5_verify.py",
+        "/home/azizz/Yandex.Disk/re-dispak/siprog.be",
+        "/home/azizz/Yandex.Disk/re-dispak/siprog.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/siprog.be.tab",
+        "/home/azizz/Yandex.Disk/re-dispak/rvs.src",
+        "/home/azizz/Yandex.Disk/re-dispak/G0454-L2",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/siprog.etalon.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/siprog/wave5_fields.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/siprog/siprog_word_logic.nano",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/siprog/wave5_verify.py",
+        "/home/azizz/Yandex.Disk/re-dispak/slojka.be",
+        "/home/azizz/Yandex.Disk/re-dispak/slojka.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/slojka.be.tab",
+        "/home/azizz/Yandex.Disk/re-dispak/rvs.src",
+        "/home/azizz/Yandex.Disk/re-dispak/G0575-L1",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/slojka.etalon.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/slojka/wave5_fields.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/slojka/slojka_word_logic.nano",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/slojka/wave5_verify.py",
+        "/home/azizz/Yandex.Disk/re-dispak/smena1.be",
+        "/home/azizz/Yandex.Disk/re-dispak/smena1.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/smena1.be.tab",
+        "/home/azizz/Yandex.Disk/re-dispak/rvs.src",
+        "/home/azizz/Yandex.Disk/re-dispak/G0602-L1",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/smena1.etalon.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/smena1/wave5_fields.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/smena1/smena1_word_logic.nano",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/smena1/wave5_verify.py",
+        "/home/azizz/Yandex.Disk/re-dispak/svyaz.be",
+        "/home/azizz/Yandex.Disk/re-dispak/svyaz.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/svyaz.be.tab",
+        "/home/azizz/Yandex.Disk/re-dispak/rvs.src",
+        "/home/azizz/Yandex.Disk/re-dispak/G0716-L1",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/svyaz.etalon.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/svyaz/wave5_fields.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/svyaz/svyaz_word_logic.nano",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/svyaz/wave5_verify.py",
+        "/home/azizz/Yandex.Disk/re-dispak/trakh.be",
+        "/home/azizz/Yandex.Disk/re-dispak/trakh.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/trakh.be.tab",
+        "/home/azizz/Yandex.Disk/re-dispak/rvs.src",
+        "/home/azizz/Yandex.Disk/re-dispak/G0504-L1",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/trakh.etalon.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/trakh/wave5_fields.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/trakh/trakh_word_logic.nano",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/trakh/wave5_verify.py",
+        "/home/azizz/Yandex.Disk/re-dispak/trubka.be",
+        "/home/azizz/Yandex.Disk/re-dispak/trubka.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/trubka.be.tab",
+        "/home/azizz/Yandex.Disk/re-dispak/rvs.src",
+        "/home/azizz/Yandex.Disk/re-dispak/G0413-L1",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/trubka.etalon.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/trubka/wave5_fields.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/trubka/trubka_word_logic.nano",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/trubka/wave5_verify.py",
+        "/home/azizz/Yandex.Disk/re-dispak/uchet.be",
+        "/home/azizz/Yandex.Disk/re-dispak/uchet.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/uchet.be.tab",
+        "/home/azizz/Yandex.Disk/re-dispak/rvs.src",
+        "/home/azizz/Yandex.Disk/re-dispak/G0737-L1",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/uchet.etalon.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/uchet/wave5_fields.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/uchet/uchet_word_logic.nano",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/uchet/wave5_verify.py",
+        "/home/azizz/Yandex.Disk/re-dispak/upryach.be",
+        "/home/azizz/Yandex.Disk/re-dispak/upryach.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/upryach.be.tab",
+        "/home/azizz/Yandex.Disk/re-dispak/rvs.src",
+        "/home/azizz/Yandex.Disk/re-dispak/G0571-L1",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/upryach.etalon.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/upryach/wave5_fields.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/upryach/upryach_word_logic.nano",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/upryach/wave5_verify.py",
+        "/home/azizz/Yandex.Disk/re-dispak/v1k.be",
+        "/home/azizz/Yandex.Disk/re-dispak/v1k.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/v1k.be.tab",
+        "/home/azizz/Yandex.Disk/re-dispak/rvs.src",
+        "/home/azizz/Yandex.Disk/re-dispak/G0423-L1",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/v1k.etalon.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/v1k/wave5_fields.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/v1k/v1k_word_logic.nano",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/v1k/wave5_verify.py",
+        "/home/azizz/Yandex.Disk/re-dispak/v3v4.be",
+        "/home/azizz/Yandex.Disk/re-dispak/v3v4.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/v3v4.be.tab",
+        "/home/azizz/Yandex.Disk/re-dispak/rvs.src",
+        "/home/azizz/Yandex.Disk/re-dispak/G0562-L1",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/v3v4.etalon.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/v3v4/wave5_fields.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/v3v4/v3v4_word_logic.nano",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/v3v4/wave5_verify.py",
+        "/home/azizz/Yandex.Disk/re-dispak/v6v7.be",
+        "/home/azizz/Yandex.Disk/re-dispak/v6v7.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/v6v7.be.tab",
+        "/home/azizz/Yandex.Disk/re-dispak/rvs.src",
+        "/home/azizz/Yandex.Disk/re-dispak/G0600-L1",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/v6v7.etalon.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/v6v7/wave5_fields.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/v6v7/v6v7_word_logic.nano",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/v6v7/wave5_verify.py",
+        "/home/azizz/Yandex.Disk/re-dispak/vektor.be",
+        "/home/azizz/Yandex.Disk/re-dispak/vektor.lst",
+        "/home/azizz/Yandex.Disk/re-dispak/vektor.be.tab",
+        "/home/azizz/Yandex.Disk/re-dispak/rvs.src",
+        "/home/azizz/Yandex.Disk/re-dispak/G0500-L1",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/vektor.etalon.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/vektor/wave5_fields.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/vektor/vektor_word_logic.nano",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/vektor/wave5_verify.py",
+    ]
+    let mut i: int = 0
+    while (< i (array_length files)) {
+        if (not (exists (at files i))) {
+            (println (join2 "INPUT MISSING" (at files i)))
+            return 1
+        }
+        set i (+ i 1)
+    }
+    (println (join2 "INPUTS OK" (int_to_string (array_length files))))
+    return 0
+}
+shadow check_inputs { assert true }
+
+fn module_steps(mod: string, zone: string) -> int {
+    let sem: string = (cat ROOT (cat "/semantic/" mod))
+    let logs: string = (cat sem "/verify_logs/wave5")
+    let mut bad: int = 0
+    let fcmd: string = (cat "python3 " (cat sem "/wave5_fields.py"))
+    if (!= (step fcmd (cat mod "_fields") (cat logs (cat "/" (cat mod ".fields.step.log")))) 0) {
+        set bad (+ bad 1)
+    }
+    let source: string = (cat sem (cat "/" (cat mod "_word_logic.nano")))
+    let binary: string = (cat TMP (cat "/" mod))
+    let ccmd: string = (cat (cat (cat "bash -c 'ulimit -v 2000000; " NANOC)
+                             (cat (cat " " source) (cat " -o " binary))) "'")
+    if (!= (step ccmd (cat mod "_nanoc") (cat logs (cat "/" (cat mod ".compile.log")))) 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step binary (cat mod "_emit") (cat logs (cat "/" (cat mod ".run.log")))) 0) {
+        set bad (+ bad 1)
+    }
+    let vcmd: string = (cat "python3 " (cat sem "/wave5_verify.py"))
+    if (!= (step vcmd (cat mod "_proof") (cat logs (cat "/" (cat mod ".verify.log")))) 0) {
+        set bad (+ bad 1)
+    }
+    let proof: string = (cat sem "/word_proof.json")
+    if (not (exists proof)) { set bad (+ bad 1) }
+    if (not (str_contains (read proof) "\"window_total\"")) { set bad (+ bad 1) }
+    if (not (exists (cat sem (cat "/zones/" (cat zone ".window.bin"))))) {
+        set bad (+ bad 1)
+    }
+    return bad
+}
+shadow module_steps { assert true }
+
+fn main() -> int {
+    (mkdir_p TMP)
+    let mut bad: int = (check_inputs)
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        set bad (+ bad (module_steps (at MODS i) (at ZONES i)))
+        set i (+ i 1)
+    }
+    (println (join2 "SCENARIO exit=0 failed_steps" (int_to_string bad)))
+    return bad
+}
+shadow main {
+    assert (== (array_length MODS) 13)
+    assert (== (array_length ZONES) 13)
+}

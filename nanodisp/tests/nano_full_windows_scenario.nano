@@ -1,0 +1,91 @@
+# nano_full_windows_scenario.nano -- NanoLang orchestration for the
+# semantic-only full-zone window build.
+#
+# std/process runs the builder and the compiled NanoLang verifier; std/fs
+# writes the command logs and reads the proof markers.  The builder uses only
+# semantic NanoLang word-proof paths as word sources and treats G*-L* and
+# *.etalon.bin strictly as comparison oracles.  No simh, disk, .be, rvs.src
+# or repository MANIFEST is written.
+
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as F
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let OUT: string = ND + "/build/nano_full_zones"
+let OBJ: string = OUT + "/obj"
+let LOGS: string = OUT + "/logs"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let BUILDER: string = OUT + "/tools/build_nano_full_windows.py"
+let VERIFIER: string = OUT + "/tools/verify_windows.nano"
+let LOG: string = LOGS + "/SCENARIO.log"
+
+fn step(label: string, command: string, name: string) -> int {
+    (F.mkdir_p LOGS)
+    (F.mkdir_p OBJ)
+    let r: P.Output = (P.run command)
+    let text: string = (+ (+ (+ "CMD: " command) "\nEXIT: ")
+                          (+ (int_to_string r.code)
+                             (+ "\nSTDOUT:\n" (+ r.stdout
+                                (+ "\nSTDERR:\n" r.stderr)))))
+    (F.write (+ LOGS (+ "/" name)) text)
+    (F.append LOG (+ label (+ " exit=" (+ (int_to_string r.code) "\n"))))
+    println (+ label (+ " exit=" (int_to_string r.code)))
+    return r.code
+}
+shadow step {
+    (F.mkdir_p LOGS)
+    let r: P.Output = (P.run "true")
+    assert (== r.code 0)
+}
+
+fn marker(path: string, token: string) -> bool {
+    if (not (F.exists path)) { return false }
+    return (str_contains (F.read path) token)
+}
+shadow marker {
+    assert (str_contains "PROOF OK" "PROOF")
+}
+
+fn expect(path: string, token: string) -> int {
+    if (marker path token) { return 0 }
+    (F.append LOG (+ "MARKER-FAIL " (+ path (+ " " token))))
+    println (+ "MARKER-FAIL " path)
+    return 1
+}
+shadow expect {
+    assert (== (array_length (str_split "a,b" ",")) 2)
+}
+
+fn main() -> int {
+    (F.mkdir_p OUT)
+    (F.mkdir_p OBJ)
+    (F.mkdir_p LOGS)
+    (F.write LOG "nano_full_windows scenario\n")
+    let mut bad: int = 0
+
+    set bad (+ bad (step "build:windows"
+        ("python3 " + BUILDER) "build.log"))
+    set bad (+ bad (expect (LOGS + "/build.log") "RESULT BAD=0"))
+    set bad (+ bad (expect (OUT + "/SUMMARY.txt") "ROWS=138"))
+
+    set bad (+ bad (step "compile:verifier"
+        ("bash -c 'ulimit -v 2000000; " + NANOC + " " + VERIFIER +
+         " -o " + OBJ + "/verify_windows'") "compile_verifier.log"))
+    set bad (+ bad (step "run:verifier"
+        (OBJ + "/verify_windows") "run_verifier.log"))
+    set bad (+ bad (expect (LOGS + "/run_verifier.log") "VERIFY BAD=0"))
+
+    set bad (+ bad (expect (OUT + "/MANIFEST.tsv") "PROVED-NANO"))
+    set bad (+ bad (expect (OUT + "/SUMMARY.txt") "PROVED=16"))
+    set bad (+ bad (expect (ND +
+        "/tests/results/nano-full-windows/REPORT.md") "VERDICT:"))
+
+    (F.append LOG ("RESULT BAD=" + (int_to_string bad) + "\n"))
+    println ("RESULT BAD=" + (int_to_string bad))
+    return bad
+}
+shadow main {
+    (F.mkdir_p LOGS)
+    assert (== (array_length (str_split "a b" " ")) 2)
+    assert (str_contains "VERIFY BAD=0" "BAD=0")
+}

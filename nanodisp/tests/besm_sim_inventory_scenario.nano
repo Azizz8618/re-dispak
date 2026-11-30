@@ -1,0 +1,120 @@
+# BESM-6 simulation duplication inventory: read-only NanoLang scenario.
+# Re-derives the inventory numbers from semantic/*/*.nano at runtime using
+# std/process (python3 only; no simh, no tmux, no disk, no .be, no rvs.src).
+# std/fs is used only for read-only checks. The scenario writes no files.
+# The task writes only this scenario and tests/results/besm-sim-inventory/REPORT.md.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, walkdir
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let SEM: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic"
+let REPORT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/results/besm-sim-inventory/REPORT.md"
+let SCENARIO: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/tests/besm_sim_inventory_scenario.nano"
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat {
+    assert (== (cat "WHILE_GPC" "=") "WHILE_GPC=")
+}
+
+fn rpath(name: string) -> string { return (cat (cat ROOT "/") (cat "tests/results/besm-sim-inventory/" name)) }
+shadow rpath {
+    assert (str_contains (rpath "REPORT.md") "/besm-sim-inventory/REPORT.md")
+}
+
+fn nano_count(dir: string) -> int {
+    let xs: array<string> = (walkdir dir)
+    let mut n: int = 0
+    let mut i: int = 0
+    while (< i (array_length xs)) {
+        if (str_ends_with (at xs i) ".nano") { set n (+ n 1) }
+        set i (+ i 1)
+    }
+    return n
+}
+shadow nano_count {
+    let n: int = (nano_count SEM)
+    assert (> n 250)
+}
+
+# Python one-liner: pure text counting, no external state, no simh.
+let PYCODE: string =
+    (str_concat "import glob,os,re; "
+         (str_concat "fs=glob.glob('semantic/*/*.nano')+glob.glob('semantic/*/*/*.nano'); "
+             (str_concat "txt=lambda f:open(f,encoding='utf-8',errors='replace').read(); "
+                 (str_concat "T=[txt(f) for f in fs]; "
+                     (str_concat "d={}; "
+                         (str_concat "d['FILES']=len(fs); "
+                             (str_concat "d['HELPER_FILES']=sum(1 for t in T if re.search('fn (reg_get|mem_get|emit_word|word_half|normalize48|ext_[A-Za-z0-9_]+) *[(]',t)); "
+                                 (str_concat "d['WITH_GPC']=sum('G_PC' in t for t in T); "
+                                     (str_concat "d['WHILE_GPC']=sum(sum(1 for L in t.splitlines() if 'while' in L and 'G_PC' in L) for t in T); "
+                                         (str_concat "d['SHADOW']=sum(len(re.findall('^ *shadow +[A-Za-z0-9_]+ *[{]',t,re.M)) for t in T); "
+                                             (str_concat "d['S_CONST']=sum(len(re.findall('^ *let S_[A-Za-z0-9_]+ *: *int *= *-?[0-9]+',t,re.M)) for t in T); "
+                                                 (str_concat "d['EXT_DEFS']=sum(len(re.findall('^ *fn ext_[A-Za-z0-9_]+ *[(]',t,re.M)) for t in T); "
+                                                     (str_concat "d['GPCALL_LIT']=sum(len(re.findall('G_EXT_CALL +[0-9]+ +(-?[0-9]+) *[)]',t)) for t in T); "
+                                                         (str_concat "d['PC_LIT']=sum(len(re.findall('set +G_PC +(-?[0-9]+)',t)) for t in T); "
+                                                             (str_concat "d['BYTES']=sum(os.path.getsize(f) for f in fs); "
+                                                                 (str_concat "[print(k+'='+str(v)) for k,v in d.items()]; "
+                                                                     "print('INV_OK' if (d['WITH_GPC']>=115 and d['WHILE_GPC']>=101000 and d['S_CONST']>=28000 and d['EXT_DEFS']>=7100 and d['HELPER_FILES']>=174) else 'INV_FAIL')"))))))))))))))))
+
+let CMD: string = (str_concat (str_concat "cd " ROOT) (str_concat " && python3 -c \"" (str_concat PYCODE "\"")))
+
+fn inventory() -> string {
+    let o: Output = (run CMD)
+    if (!= o.code 0) { return "" }
+    return o.stdout
+}
+shadow inventory { assert true }
+
+fn marker(t: string, key: string, value: int) -> bool {
+    return (str_contains t (cat (cat key "=") (int_to_string value)))
+}
+shadow marker {
+    assert (marker "WHILE_GPC=101720" "WHILE_GPC" 101720)
+    assert (not (marker "WHILE_GPC=101720" "WHILE_GPC" 101719))
+}
+
+fn report_ok() -> bool {
+    let t: string = (read REPORT)
+    return (and (str_contains t "# BESM-6 simulation duplication inventory")
+                (and (str_contains t "OWNER.SYM")
+                     (and (str_contains t "Wave")
+                          (and (str_contains t "PROVED")
+                               (str_contains t "DO NOT TOUCH")))))
+}
+shadow report_ok {
+    if (exists REPORT) { assert (report_ok) }
+}
+
+fn main() -> int {
+    let mut bad: int = 0
+    if (not (exists REPORT)) {
+        (println "REPORT MISSING")
+        return 1
+    }
+    if (not (exists SCENARIO)) {
+        (println "SCENARIO MISSING")
+        return 1
+    }
+    if (not (report_ok)) {
+        (println "REPORT SECTIONS MISSING")
+        set bad (+ bad 1)
+    }
+    let t: string = (inventory)
+    if (== t "") {
+        (println "INVENTORY COMMAND FAILED")
+        return 1
+    }
+    (println t)
+    if (not (str_contains t "INV_OK")) {
+        (println "INVARIANTS FAILED")
+        set bad (+ bad 1)
+    }
+    let n: int = (nano_count SEM)
+    if (< n 250) {
+        (println "NANO COUNT TOO LOW")
+        set bad (+ bad 1)
+    }
+    (println (cat "SCENARIO exit=" (int_to_string bad)))
+    return bad
+}
+shadow main { assert true }

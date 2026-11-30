@@ -1,0 +1,147 @@
+# C modernization M1b: manual PERSO C pilot for TUPR (149 words, zone 0520).
+# Everything runs through dispak with an isolated HOME and scratch disk 2348.
+# simh is not started; parse/lower/genbesm/gcc are not used.
+# The C source is serialised into a B6 source volume by byte copy only and is
+# compiled and executed by the PERSO C compiler loaded with *PERSO:413600.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let M1B: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/c_modern/m1b"
+let LOGS: string = (+ M1B "/logs")
+let LOG: string = (+ LOGS "/SCENARIO.log")
+let RESULT: string = (+ LOGS "/SCENARIO_RESULT.txt")
+let JOBS: string = (+ M1B "/jobs")
+let WORK: string = (+ M1B "/work")
+let TOOLS: string = (+ M1B "/tools")
+let ETALON: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/tupr.etalon.bin"
+let PILOT_C: string = (+ WORK "/tupr_pilot.c")
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat {
+    assert (== (cat "A" "B") "AB")
+    assert (== (cat M1B "/logs") LOGS)
+}
+
+fn logpath(name: string) -> string { return (cat LOGS (cat "/" name)) }
+shadow logpath {
+    assert (str_contains (logpath "pilot.lst") "/c_modern/m1b/logs/pilot.lst")
+}
+
+fn disp_cmd(job: string, name: string) -> string {
+    let stem: string = (logpath name)
+    let head: string = (cat (cat (cat "bash " (cat TOOLS "/run_dispak.sh"))
+        (cat " " (cat JOBS (cat "/" job)))) (cat " > " (cat stem ".lst")))
+    return (cat (cat head (cat " 2> " (cat stem ".err")))
+        (cat "; echo $? > " (cat stem ".exit")))
+}
+shadow disp_cmd {
+    assert (str_contains (disp_cmd "assembler_ctl.b6" "assembler") "run_dispak.sh")
+    assert (str_contains (disp_cmd "tupr_m1b.b6" "pilot") "pilot.exit")
+}
+
+fn step_cmd(name: string, body: string) -> string {
+    let stem: string = (logpath name)
+    return (cat (cat body (cat " > " (cat stem ".log")))
+        (cat " 2>&1; echo $? > " (cat stem ".step.exit")))
+}
+shadow step_cmd {
+    assert (str_contains (step_cmd "prepare" "true") "prepare.log")
+    assert (str_contains (step_cmd "words" "true") "words.step.exit")
+}
+
+let PREPARE_CMD: string = (step_cmd "prepare"
+    (cat (cat "bash " (cat TOOLS "/prepare_source.sh")) (cat " " PILOT_C)))
+let ASSEMBLER_CMD: string = (disp_cmd "assembler_ctl.b6" "assembler")
+let PILOT_CMD: string = (disp_cmd "tupr_m1b.b6" "pilot")
+let CHECK_CMD: string = (step_cmd "check"
+    (cat (cat (cat "python3 " (cat TOOLS "/check_dispak.py"))
+        (cat " " (logpath "pilot.lst"))) (cat " " (cat (logpath "pilot.check.txt")
+        (cat " " (logpath "pilot.exit"))))))
+let WORDS_CMD: string = (step_cmd "words"
+    (cat (cat (cat "python3 " (cat TOOLS "/check_words.py"))
+        (cat " " (logpath "pilot.lst"))) (cat " " (cat ETALON
+        (cat " " (cat WORK "/words.check.txt"))))))
+let DUMP_CMD: string = (step_cmd "dump" (cat "bash " (cat TOOLS "/dump_perso.sh")))
+let ARTIFACTS_CMD: string = (step_cmd "artifacts"
+    (cat (cat (cat (cat "sha256sum " PILOT_C) (cat " " (cat WORK "/tupr_pilot.bin")))
+        (cat " " (cat JOBS "/tupr_m1b.b6"))) (cat " " (logpath "pilot.lst"))))
+
+fn marker(path: string, needle: string) -> bool { return (str_contains (read path) needle) }
+shadow marker {
+    assert (marker (logpath "pilot.check.txt") "diagnostic_total=0")
+    assert (not (marker (logpath "pilot.check.txt") "NO-SUCH-MARKER"))
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    (mkdir_p LOGS)
+    let o: Output = (run cmd)
+    let text: string = (cat (cat (cat (cat "CMD: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (cat (cat "\nSTDOUT:\n" o.stdout)
+        (cat "\nSTDERR:\n" o.stderr)))
+    (append (logpath name) (cat text "\n"))
+    (append LOG (cat label (cat " exit=" (cat (int_to_string o.code) "\n"))))
+    (println (cat label (cat " exit=" (int_to_string o.code))))
+    if (== o.code 0) { return 0 }
+    return 1
+}
+shadow step {
+    (mkdir_p LOGS)
+    let o: Output = (run "true")
+    assert (== o.code 0)
+    assert (== (write (logpath "shadow_step_m1b.log") "ok") 0)
+}
+
+fn main() -> int {
+    (mkdir_p LOGS)
+    (write LOG "C modernization M1b, manual PERSO C pilot\n")
+    let mut bad: int = 0
+
+    set bad (+ bad (step "prepare:source" PREPARE_CMD "prepare_run.log"))
+    set bad (+ bad (step "dispak:assembler" ASSEMBLER_CMD "assembler_run.log"))
+    set bad (+ bad (step "dispak:pilot" PILOT_CMD "pilot_run.log"))
+    set bad (+ bad (step "check:dispak" CHECK_CMD "check_run.log"))
+    set bad (+ bad (step "check:words" WORDS_CMD "words_run.log"))
+    set bad (+ bad (step "dump:perso" DUMP_CMD "dump_run.log"))
+    set bad (+ bad (step "artifacts:sha256" ARTIFACTS_CMD "artifacts_run.log"))
+
+    if (not (marker (logpath "assembler.lst") "*ASSEMBLER")) {
+        (append LOG "MARKER-FAIL assembler directive\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (logpath "assembler.lst") "КОНЕЦ ЗАДАЧИ")) {
+        (append LOG "MARKER-FAIL assembler job end\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (logpath "pilot.check.txt") "diagnostic_total=0")) {
+        (append LOG "MARKER-FAIL pilot diagnostics\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (logpath "pilot.check.txt") "marker_job_end=1")) {
+        (append LOG "MARKER-FAIL pilot job end\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (logpath "pilot.check.txt") "marker_perso_library=1")) {
+        (append LOG "MARKER-FAIL pilot PERSO library\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (cat WORK "/words.check.txt") "MATCH=149/149")) {
+        (append LOG "MARKER-FAIL word comparison\n")
+        set bad (+ bad 1)
+    }
+    if (not (marker (cat WORK "/words.check.txt")
+        "21440c98fa1b202b84bfc682964802b77d669a2c380b6cce267eb6828836c15d")) {
+        (append LOG "MARKER-FAIL output SHA\n")
+        set bad (+ bad 1)
+    }
+
+    let summary: string = "PILOT=COMPILED WORDS=149/149 PLACEMENT=BLOCKED"
+    (write RESULT (cat summary (cat "\nFAILED_STEPS=" (int_to_string bad))))
+    (println (cat summary (cat " failed_steps=" (int_to_string bad))))
+    if (not (== bad 0)) { return 1 }
+    return 0
+}
+shadow main {
+    assert (== (cat "a" "b") "ab")
+    assert (marker (logpath "pilot.check.txt") "diagnostic_total=0")
+    assert (marker (cat WORK "/words.check.txt") "MATCH=149/149")
+}

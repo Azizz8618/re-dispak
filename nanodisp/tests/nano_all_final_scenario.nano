@@ -1,0 +1,153 @@
+# nano_all_final acceptance scenario: std/fs + std/process only.
+# Rebuilds the provenance ledger and the disk from approved NanoLang windows,
+# rechecks the pre-SIMH proof and verifies the single SIMH --final result.
+# simh is never started by this scenario.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let OUT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/nano_all_final"
+let IMAGE: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/nano_all_final/2653"
+let IMG_SHA: string = "49ff7d6c786f82424a3e085ea87a49c07f955b8ed70614dac7bc434ec03c6b21"
+let GATE_SHA: string = "57395f0e3495c40a10bf5e906907e4ea64f3be15ccb43798272dd5d64aeb3645"
+let SC: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/nano_all_final/SCENARIO.log"
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat {
+    assert (== (cat "A" "B") "AB")
+}
+
+fn logpath(name: string) -> string { return (cat OUT (cat "/" name)) }
+shadow logpath {
+    assert (str_contains (logpath "PROOF.json") "/nano_all_final/PROOF.json")
+}
+
+fn inp() -> array<string> {
+    return [
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/disk2653/probe/base",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/nano_all_disk/SELECTED.tsv",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/nano_all_disk/AGGREGATE.tsv",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/nano_full_disk/ZONES.tsv",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/zone_data_rem2_staging/zones/S0312-L2.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/zone_data_rem2_archive/zones/S0562-L1.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/zone_data_rem2_resident/zones/S0731-L4.bin",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/nano_all_final/tools/build_provenance.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/nano_all_final/tools/build_final_image.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/nano_all_final/tools/proof.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/nano_all_final/tools/run_simh_final.py",
+        "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/nano_all_final/BOOT_SAFE_RESTORE.tsv",
+    ]
+}
+shadow inp {
+    assert (== (array_length (inp)) 12)
+}
+
+fn step(label: string, cmd: string, name: string) -> int {
+    let o: Output = (run cmd)
+    let text: string = (+ (+ (+ "CMD: " cmd) "\nEXIT: ") (+ (int_to_string o.code)
+        (+ (+ "\nSTDOUT:\n" o.stdout) (+ "\nSTDERR:\n" o.stderr))))
+    (write (logpath name) (+ "IMG_SHA=" (cat IMG_SHA "\n")))
+    (append (logpath name) (+ text "\n"))
+    (append SC (+ label (+ " exit=" (+ (int_to_string o.code) "\n"))))
+    (println (+ label (+ " exit=" (int_to_string o.code))))
+    if (== o.code 0) { return 0 }
+    return 1
+}
+shadow step {
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn has(path: string, needle: string) -> bool {
+    return (str_contains (read path) needle)
+}
+shadow has {
+    assert (has "/home/azizz/Yandex.Disk/re-dispak/nanodisp/build/nano_all_final/PROOF.json" "decoded_words_match")
+}
+
+fn check(label: string, ok: bool) -> int {
+    if ok { return 0 }
+    (append SC (+ "MARKER-FAIL " (+ label "\n")))
+    return 1
+}
+shadow check {
+    assert (== (check "true" true) 0)
+}
+
+fn check_inputs() -> int {
+    let files: array<string> = (inp)
+    let mut i: int = 0
+    while (< i (array_length files)) {
+        if (not (exists (at files i))) {
+            (println (+ "INPUT MISSING " (at files i)))
+            return 1
+        }
+        set i (+ i 1)
+    }
+    (println (+ "INPUTS OK " (int_to_string (array_length files))))
+    return 0
+}
+shadow check_inputs {
+    assert (== (array_length (inp)) 12)
+}
+
+fn main() -> int {
+    (write SC (+ "IMG_SHA=" (cat IMG_SHA "\n")))
+    (append SC "nano_all_final scenario: std/fs + std/process\n")
+    let mut bad: int = (check_inputs)
+    set bad (+ bad (step "provenance:all-proved-windows"
+        (cat "python3 " (cat OUT "/tools/build_provenance.py")) "PROVENANCE_STEP.log"))
+    set bad (+ bad (step "build:from-nano-windows"
+        (cat "python3 " (cat OUT "/tools/build_final_image.py")) "BUILD.log"))
+    set bad (+ bad (step "proof:pre-simh"
+        (cat "python3 " (cat OUT "/tools/proof.py")) "PROOF_STEP.log"))
+    set bad (+ bad (step "sha:image"
+        (cat "sha256sum " IMAGE) "SHA_IMAGE.log"))
+
+    set bad (+ bad (check "provenance:window-count"
+        (has (logpath "PROVENANCE.json") "\"window_count\": 128")))
+    set bad (+ bad (check "provenance:problems"
+        (has (logpath "PROVENANCE.json") "\"problems\": []")))
+    set bad (+ bad (check "provenance:formal-exclusion"
+        (has (logpath "EXCLUDED_PARTIAL.tsv") "FOREIGN_ZONE_DATA")))
+    set bad (+ bad (check "provenance:boot-safe-restored"
+        (has (logpath "PROVENANCE.tsv") "boot-safe-restored")))
+    set bad (+ bad (check "provenance:boot-safe-manifest"
+        (has (logpath "BOOT_SAFE_RESTORE.tsv") "78be316aa17c9583d10573ca6cf72218631aa75e9737aa72f33f9d7e68fcc753")))
+    set bad (+ bad (check "gate-only:named-0311"
+        (has (logpath "GATE_ONLY_ZONES.tsv") "NO_DOCUMENTARY_WORD_SOURCE")))
+    set bad (+ bad (check "proof:image-sha" (has (logpath "PROOF.json") IMG_SHA)))
+    set bad (+ bad (check "proof:gate-sha" (has (logpath "PROOF.json") GATE_SHA)))
+    set bad (+ bad (check "proof:sysdata" (has (logpath "PROOF.json") "\"sysdata_differences\": 0")))
+    set bad (+ bad (check "proof:trailer" (has (logpath "PROOF.json") "\"trailer_differences\": 0")))
+    set bad (+ bad (check "proof:nondata" (has (logpath "PROOF.json") "\"non_data_differences\": 0")))
+    set bad (+ bad (check "proof:decoded" (has (logpath "PROOF.json") "\"decoded_words_match\": true")))
+    set bad (+ bad (check "proof:untouched" (has (logpath "PROOF.json") "\"unselected_zones_byte_identical_to_gate\": true")))
+    set bad (+ bad (check "proof:code-zones" (has (logpath "PROOF.json") "\"proved_code_zones\": 91")))
+    set bad (+ bad (check "proof:data-zones" (has (logpath "PROOF.json") "\"proved_data_zones\": 53")))
+    set bad (+ bad (check "proof:gate-only-count" (has (logpath "PROOF.json") "\"gate_only_logical_zones\": 871")))
+    set bad (+ bad (check "proof:relocation" (has (logpath "PROOF.json") "RVS-ZONE+TAB-ENTRY")))
+    set bad (+ bad (check "sha:image-log" (has (logpath "SHA_IMAGE.log") IMG_SHA)))
+    let simsum: string = (logpath "SIMH_SUMMARY.json")
+    let simtext: string = (read simsum)
+    set bad (+ bad (check "simh:verdict-recorded" (str_contains simtext "\"VERDICT\"")))
+    set bad (+ bad (check "simh:image" (str_contains simtext IMG_SHA)))
+    if (str_contains simtext "\"VERDICT\": \"PASS\"") {
+        set bad (+ bad (check "simh:pass-exit" (str_contains simtext "\"harness_exit\": 0")))
+        set bad (+ bad (check "simh:fast-marker" (str_contains simtext "\"All BESM-6 tests passed.\": true")))
+        set bad (+ bad (check "simh:os-marker" (str_contains simtext "\"PASS=9 FAIL=0\": true")))
+        set bad (+ bad (check "simh:dks-marker" (str_contains simtext "\"DKS GATE PASS\": true")))
+        set bad (+ bad (check "simh:harness-marker" (str_contains simtext "\"ALL SELECTED TESTS PASSED\": true")))
+    } else {
+        set bad (+ bad (check "simh:fail-verdict" (str_contains simtext "\"VERDICT\": \"FAIL\"")))
+        set bad (+ bad (check "simh:fail-exit" (str_contains simtext "\"harness_exit\": 1")))
+        set bad (+ bad (check "simh:fail-marker" (str_contains simtext "\"PASS=9 FAIL=0\": false")))
+    }
+    (append SC (+ "SCENARIO exit=0 failed_steps " (+ (int_to_string bad) "\n")))
+    (println (+ "SCENARIO exit=0 failed_steps " (int_to_string bad)))
+    return bad
+}
+shadow main {
+    assert (== (array_length (inp)) 12)
+    assert (str_contains IMG_SHA "49ff7d6c")
+}

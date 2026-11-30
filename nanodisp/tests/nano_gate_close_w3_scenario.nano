@@ -1,0 +1,139 @@
+# nano_gate_close_w3_scenario.nano -- orchestrate the W3 gate-only closure.
+# Documentary sources -> derive.py -> NanoLang emitter -> 157 windows.
+# Only then verify.py opens the gate as a word-by-word oracle.
+# simh, tmux, disks, .be, rvs.src and other semantic modules are not written.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, write, append, mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let HERE: string = ND + "/semantic/zone_data_gate_close_w3"
+let TMP: string = HERE + "/tmp"
+let LOGS: string = HERE + "/verify_logs"
+let REPORT: string = ND + "/tests/results/nano-gate-close-w3/REPORT.md"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+
+fn step(label: string, cmd: string) -> int {
+    (mkdir_p LOGS)
+    let o: Output = (run cmd)
+    let code: string = (int_to_string o.code)
+    let text: string = label + " CMD: " + cmd + " EXIT: " + code
+    (append (LOGS + "/STEPS.log") (text + "\n"))
+    (append (LOGS + "/SCENARIO.log")
+        (label + " exit=" + code + "\n"))
+    return o.code
+}
+shadow step {
+    assert (== ("a" + "b") "ab")
+}
+
+fn expect(path: string, needle: string) -> int {
+    if (not (exists path)) { return 1 }
+    if (not (str_contains (read path) needle)) { return 1 }
+    return 0
+}
+shadow expect {
+    assert (== (expect "/bin/true" "x") 1)
+}
+
+fn check_inputs() -> int {
+    let files: array<string> = [
+        "/home/azizz/Yandex.Disk/re-dispak/rukava.be",
+        "/home/azizz/Yandex.Disk/re-dispak/gens2.be",
+        "/home/azizz/Yandex.Disk/re-dispak/rvs.src",
+        "/home/azizz/Yandex.Disk/re-dispak/modlist.src",
+        "/home/azizz/Yandex.Disk/re-dispak/testdks/mbe60_bemsh_list.txt",
+        ND + "/docs/MONITOR80_ARAP_STUDY/FINDINGS.md",
+        ND + "/semantic/zone_data_rem2_staging/SOURCES.md",
+        ND + "/semantic/zone_data_low/classify.py",
+        ND + "/build/nano_all_final/GATE_ONLY_ZONES.tsv",
+        ND + "/build/disk2653/probe/base",
+        HERE + "/derive.py", HERE + "/verify.py", HERE + "/report.py",
+        NANOC,
+    ]
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length files)) {
+        if (not (exists (at files i))) {
+            (println ("MISSING_INPUT " + (at files i)))
+            set bad (+ bad 1)
+        }
+        set i (+ i 1)
+    }
+    return bad
+}
+shadow check_inputs {
+    assert (== (array_length (str_split "a b" " ")) 2)
+}
+
+fn main() -> int {
+    (mkdir_p TMP)
+    (mkdir_p LOGS)
+    (mkdir_p (HERE + "/zones"))
+    (mkdir_p (HERE + "/proof"))
+    (mkdir_p (ND + "/tests/results/nano-gate-close-w3"))
+    (write (LOGS + "/SCENARIO.log") "nano-gate-close-w3\n")
+    (write (LOGS + "/STEPS.log") "")
+    let mut bad: int = (check_inputs)
+
+    let derive_cmd: string = "bash -c 'cd " + ND +
+        " && ulimit -v 2000000; TMPDIR=" + TMP +
+        "; export TMPDIR; python3 " + HERE + "/derive.py'"
+    if (!= (step "derive" derive_cmd) 0) { set bad (+ bad 1) }
+
+    let compile_cmd: string = "bash -c 'cd " + ND +
+        " && ulimit -v 2000000; TMPDIR=" + TMP +
+        "; export TMPDIR; " + NANOC +
+        " semantic/zone_data_gate_close_w3/zone_data_gate_close_w3.nano" +
+        " -o semantic/zone_data_gate_close_w3/tmp/w3_bin'"
+    if (!= (step "compile_emitter" compile_cmd) 0) { set bad (+ bad 1) }
+
+    let run_cmd: string = "bash -c 'cd " + ND +
+        " && ulimit -v 2000000; " + HERE + "/tmp/w3_bin'"
+    if (!= (step "run_emitter" run_cmd) 0) { set bad (+ bad 1) }
+
+    let verify_cmd: string = "bash -c 'cd " + ND +
+        " && ulimit -v 2000000; python3 " + HERE + "/verify.py'"
+    if (!= (step "verify_oracle" verify_cmd) 0) { set bad (+ bad 1) }
+
+    let report_cmd: string = "bash -c 'cd " + ND +
+        " && ulimit -v 2000000; python3 " + HERE + "/report.py'"
+    if (!= (step "report" report_cmd) 0) { set bad (+ bad 1) }
+
+    if (!= (expect (HERE + "/SUMMARY.txt") "PROVED=67") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (expect (HERE + "/SUMMARY.txt") "BLOCKED=90") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (expect (HERE + "/SUMMARY.txt") "RESULT BAD=0") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (expect (HERE + "/SUMMARY.json")
+        "\"gate_input_any\": false") 0) { set bad (+ bad 1) }
+    if (!= (expect REPORT "PROVED-NANO; 90 are BLOCKED") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (expect (HERE + "/proof/0115.json") "PROVED-NANO") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (expect (HERE + "/proof/0200.json") "BLOCKED") 0) {
+        set bad (+ bad 1)
+    }
+
+    let sha_cmd: string = "bash -c 'cd " + ND + " && sha256sum " +
+        HERE + "/zone_data_gate_close_w3.nano " +
+        HERE + "/verify.py " + HERE + "/report.py " +
+        HERE + "/CLASSIFICATION.tsv " + HERE + "/MANIFEST.tsv " +
+        REPORT + "'"
+    if (!= (step "sha" sha_cmd) 0) { set bad (+ bad 1) }
+
+    let out: string = "SCENARIO exit=" + (int_to_string bad)
+    (append (LOGS + "/SCENARIO.log")
+        (out + " failed_steps=" + (int_to_string bad) + "\n"))
+    (println out)
+    return bad
+}
+shadow main {
+    assert (== (+ 67 90) 157)
+    assert (== (ND + "/tests") (ND + "/tests"))
+}

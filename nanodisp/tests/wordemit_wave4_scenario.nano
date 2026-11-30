@@ -1,0 +1,122 @@
+# Wave 4 word-emitting proof scenario (NanoLang only).
+# Checks the semantic field path, recompiles every generated NanoLang emitter
+# under ulimit -v 2000000, runs it, re-runs the gate-only word verifier and
+# checks the dispak functional gate logs.  simh is never started; no disk,
+# .be, rvs.src, MANIFEST or other wave module is written.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, write, mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let SEM: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic"
+let LOG: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/osa/verify_logs/wordemit-wave4"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let MODULES: array<string> = [
+    "osa", "osaner", "ovd", "pchkz", "pechat", "pgs",
+    "plan", "proces", "resurs", "serp", "serp3", "serp4"
+]
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat { assert (== (cat "a" "b") "ab") }
+
+fn join2(a: string, b: string) -> string { return (cat (cat a " ") b) }
+shadow join2 { assert (== (join2 "x" "y") "x y") }
+
+fn semdir(m: string) -> string { return (cat (cat SEM "/") m) }
+shadow semdir { assert (== (semdir "osa") "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/osa") }
+
+fn logdir(m: string) -> string { return (cat (cat (semdir m) "/verify_logs") "/wordemit-wave4") }
+shadow logdir { assert (== (logdir "osa") "/home/azizz/Yandex.Disk/re-dispak/nanodisp/semantic/osa/verify_logs/wordemit-wave4") }
+
+fn step(command: string, name: string) -> int {
+    let r: Output = (run command)
+    let text: string = (join2 (join2 "EXIT " (int_to_string r.code)) r.stdout)
+    (write (cat (cat LOG "/") (cat name ".step.log")) text)
+    (println (join2 name text))
+    return r.code
+}
+shadow step {
+    let c: int = (step "true" "shadow_step")
+    assert (== c 0)
+}
+
+fn inputs_ok(m: string) -> int {
+    let d: string = (semdir m)
+    let files: array<string> = [
+        (cat (cat d "/") (cat m ".nano")),
+        (cat (cat d "/") "wave4_wordgen.py"),
+        (cat (cat d "/") "wave4_verify.py"),
+        (cat (cat d "/") (cat m "_wave4_words.nano")),
+        (cat (cat d "/") (cat m "_wave4_fields.json")),
+        (cat (cat d "/") "word_proof.json"),
+        (cat (logdir m) (cat "/" (cat m ".dispak.stdout"))),
+        "/usr/local/bin/dispak"
+    ]
+    let mut i: int = 0
+    while (< i (array_length files)) {
+        if (not (exists (at files i))) {
+            (println (join2 "MISSING" (at files i)))
+            return 1
+        }
+        set i (+ i 1)
+    }
+    return 0
+}
+shadow inputs_ok { assert (== (inputs_ok "osa") 0) }
+
+fn compile_run(m: string) -> int {
+    let src: string = (cat (semdir m) (cat "/" (cat m "_wave4_words.nano")))
+    let bin: string = (cat LOG (cat "/" (cat m "_scenario_bin")))
+    let cmd: string = (cat (cat (cat "bash -c 'ulimit -v 2000000; " NANOC)
+                              (cat (cat " " src) (cat " -o " bin))) "'")
+    let c: int = (step cmd (cat m "_wave4_compile"))
+    if (!= c 0) { return c }
+    return (step bin (cat m "_wave4_run"))
+}
+shadow compile_run { assert (== (compile_run "osa") 0) }
+
+fn verify_module(m: string) -> int {
+    let cmd: string = (cat "python3 " (cat (semdir m) "/wave4_verify.py"))
+    return (step cmd (cat m "_wave4_verify"))
+}
+shadow verify_module { assert (== (verify_module "osa") 0) }
+
+fn check_proof(m: string) -> int {
+    let proof: string = (read (cat (semdir m) "/word_proof.json"))
+    if (not (str_contains proof "\"status\": \"PASS\"")) { return 1 }
+    if (not (str_contains proof "\"gate_mismatches\": 0")) { return 1 }
+    if (not (str_contains proof "\"window_mismatches\": 0")) { return 1 }
+    if (not (str_contains proof "\"gate_input\": false")) { return 1 }
+    return 0
+}
+shadow check_proof { assert (== (check_proof "osa") 0) }
+
+fn check_dispak(m: string) -> int {
+    let text: string = (read (cat (logdir m) (cat "/" (cat m ".dispak.stdout"))))
+    if (not (str_contains text "ОШИБОК=0000")) { return 1 }
+    if (not (str_contains text "КОНЕЦ ЗАДАЧИ")) { return 1 }
+    return 0
+}
+shadow check_dispak { assert (== (check_dispak "osa") 0) }
+
+fn main() -> int {
+    (mkdir_p LOG)
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length MODULES)) {
+        let m: string = (at MODULES i)
+        if (!= (inputs_ok m) 0) { set bad (+ bad 1) }
+        if (!= (compile_run m) 0) { set bad (+ bad 1) }
+        if (!= (verify_module m) 0) { set bad (+ bad 1) }
+        if (!= (check_proof m) 0) { set bad (+ bad 1) }
+        if (!= (check_dispak m) 0) { set bad (+ bad 1) }
+        set i (+ i 1)
+    }
+    (write (cat LOG "/SCENARIO.log")
+           (join2 "SCENARIO failed_steps" (int_to_string bad)))
+    (println (join2 "SCENARIO exit=0 failed_steps" (int_to_string bad)))
+    return bad
+}
+shadow main {
+    assert (== (check_proof "osa") 0)
+    assert (== (check_dispak "osa") 0)
+}

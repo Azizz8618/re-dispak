@@ -1,0 +1,87 @@
+# nano_gate_close_targets_scenario.nano -- final target-zone closure.
+# Only local builders, nanoc_c and the oracle verifier run.  Logs stay in
+# semantic/zone_data_gate_close_targets/logs.  simh is never started.
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as F
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let V: string = ND + "/semantic/zone_data_gate_close_targets"
+let L: string = V + "/logs"
+let O: string = V + "/obj"
+let REPORT: string = ND + "/tests/results/nano-gate-close-targets/REPORT.md"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+
+fn step(label: string, command: string, name: string) -> int {
+    (F.mkdir_p L)
+    (F.mkdir_p O)
+    let r: P.Output = (P.run command)
+    let text: string = (+ (+ (+ "CMD: " command) "\nEXIT: ")
+                          (+ (int_to_string r.code)
+                             (+ "\nSTDOUT:\n" (+ r.stdout
+                                (+ "\nSTDERR:\n" r.stderr)))))
+    (F.write (+ L (+ "/" name)) text)
+    (F.append (+ L "/SCENARIO.log")
+              (+ label (+ " exit=" (+ (int_to_string r.code) "\n"))))
+    println (+ label (+ " exit=" (int_to_string r.code)))
+    return r.code
+}
+shadow step {
+    (F.mkdir_p L)
+    let r: P.Output = (P.run "true")
+    assert (== r.code 0)
+}
+
+fn expect(path: string, token: string) -> int {
+    if (not (F.exists path)) { return 1 }
+    if (str_contains (F.read path) token) { return 0 }
+    (F.append (+ L "/SCENARIO.log") (+ "MARKER-FAIL " (+ path "\n")))
+    return 1
+}
+shadow expect {
+    assert (str_contains "WORDS_CHECKED=75776" "75776")
+    assert (not (str_contains "WORDS_CHECKED=75776" "75777"))
+}
+
+fn compile(name: string) -> int {
+    let command: string = (+ (+ "bash -c 'ulimit -v 2000000; " NANOC)
+                           (+ " " (+ V (+ "/" (+ name (+ ".nano -o "
+                              (+ O (+ "/" (+ name "'")))))))))
+    return (step (+ "compile:" name) command (+ "compile_" (+ name ".log")))
+}
+shadow compile {
+    assert (str_contains "ulimit -v 2000000" "2000000")
+}
+
+fn main() -> int {
+    (F.mkdir_p V)
+    (F.mkdir_p O)
+    (F.mkdir_p L)
+    (F.write (+ L "/SCENARIO.log") "nano_gate_close_targets scenario\n")
+    let mut bad: int = 0
+    set bad (+ bad (step "plan" ("python3 " + V + "/build_plan.py") "plan.log"))
+    set bad (+ bad (expect (+ L "/plan.log") "ROWS=74"))
+    set bad (+ bad (expect (+ L "/plan.log") "BLOCKED=74"))
+    set bad (+ bad (compile "emit_targets"))
+    set bad (+ bad (step "run:emit" (+ O "/emit_targets") "run_emit.log"))
+    set bad (+ bad (expect (+ L "/run_emit.log") "TARGETS_EMITTED=74"))
+    set bad (+ bad (step "windows" ("python3 " + V + "/make_windows.py")
+                       "windows.log"))
+    set bad (+ bad (expect (+ L "/windows.log") "WINDOWS=74"))
+    set bad (+ bad (step "verify" ("python3 " + V + "/verify.py") "verify.log"))
+    set bad (+ bad (expect (+ L "/verify.log") "WORDS_CHECKED=75776"))
+    set bad (+ bad (expect (+ L "/verify.log") "PROVED-NANO=0"))
+    set bad (+ bad (expect (+ L "/verify.log") "BLOCKED=74"))
+    set bad (+ bad (expect (+ L "/verify.log") "RESULT BAD=0"))
+    set bad (+ bad (step "report" ("python3 " + V + "/make_report.py")
+                       "report.log"))
+    set bad (+ bad (expect REPORT "PROVED-NANO: 0 / 74"))
+    set bad (+ bad (step "finalize" ("python3 " + V + "/finalize.py")
+                       "finalize.log"))
+    set bad (+ bad (expect (+ V "/SHA256SUMS.txt") "REPORT.md"))
+    (F.append (+ L "/SCENARIO.log") ("RESULT BAD=" + (int_to_string bad) + "\n"))
+    println ("RESULT BAD=" + (int_to_string bad))
+    return bad
+}
+shadow main {
+    assert (== (array_length (str_split "a b" " ")) 2)
+    assert (== (array_length (str_split "a b c d" " ")) 4)
+}

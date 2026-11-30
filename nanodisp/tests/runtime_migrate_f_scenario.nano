@@ -1,0 +1,487 @@
+# nanodisp/tests/runtime_migrate_f_scenario.nano
+# Wave F proof driver: 17 semantic modules import the shared BESM-6
+# simulation runtime.  It checks source policy, comment/word/address
+# preservation against frozen pre-migration digests, compiles and runs
+# every module under ulimit -v 2000000, exercises runtime word state
+# and owner-qualified symbols, runs the read-only dispak -p gate and
+# prints the result.  simh, disks, .be, rvs.src, MANIFEST, runtime/**
+# and modules of other waves are never written or started.
+module "../semantic/runtime/besm_sim.nano" as S
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as F
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let SEM: string = (cat ROOT "/nanodisp/semantic")
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let DISPAK: string = "/usr/local/bin/dispak"
+let TMP: string = "/tmp/.private/azizz/opencode/runtime-migrate-f/scenario"
+let PROOF: string = (cat TMP "/proof.py")
+let DATA: string = (cat TMP "/frozen.tsv")
+let SCRATCH: string = (cat TMP "/dispak")
+let DISKS: string = (cat SCRATCH "/disks")
+let ENVHOME: string = (cat SCRATCH "/ENV")
+let BASE: string = "/usr/local/share/besm6/"
+let MODS: array<string> = [
+    "siprog", "pchkz", "nakopl", "termas", "serp5", "prikaz",
+    "pechat", "slojka", "v1k", "nrkod", "trakh", "plan2",
+    "osaner", "avml", "konfus", "sbor80", "skor1"
+]
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat { assert (== (cat "a" "b") "ab") }
+
+fn has(s: string, needle: string) -> int {
+    if (>= (str_index_of s needle) 0) { return 0 }
+    return 1
+}
+shadow has {
+    assert (== (has "abcdef" "cd") 0)
+    assert (== (has "abcdef" "xy") 1)
+}
+
+fn pathmod(m: string) -> string {
+    return (cat (cat SEM (cat "/" m)) (cat "/" (cat m ".nano")))
+}
+shadow pathmod {
+    assert (str_contains (pathmod "ek2") "/semantic/ek2/ek2.nano")
+}
+
+fn exepath(m: string) -> string { return (cat TMP (cat "/" (cat m ".bin"))) }
+shadow exepath { assert (str_contains (exepath "v1k") "runtime-migrate-f") }
+
+fn run_log(cmd: string, name: string) -> P.Output {
+    let r: P.Output = (P.run cmd)
+    let mut text: string = (int_to_string r.code)
+    set text (cat text (cat "\nSTDOUT\n" r.stdout))
+    set text (cat text (cat "\nSTDERR\n" r.stderr))
+    (F.write (cat TMP (cat "/" (cat name ".log"))) text)
+    return r
+}
+shadow run_log {
+    let r: P.Output = (P.run "true")
+    assert (== r.code 0)
+}
+
+fn write_lines(path: string, lines: array<string>) -> int {
+    let mut body: string = ""
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        set body (cat body (cat (at lines i) "\n"))
+        set i (+ i 1)
+    }
+    return (F.write path body)
+}
+shadow write_lines { assert (== (str_concat "a" "b") "ab") }
+
+let PY: array<string> = [
+    "import hashlib",
+    "import re",
+    "import sys",
+    "mod, cur, data_path = sys.argv[1:4]",
+    "row = {}",
+    "bigs = []",
+    "for line in open(data_path, encoding=\"utf-8\"):",
+    "    p = line.rstrip(\"\\n\").split(\" \")",
+    "    if len(p) == 3 and p[0] == mod:",
+    "        row[p[1]] = p[2]",
+    "        if p[1] == \"BIG\":",
+    "            bigs.append(p[2])",
+    "if not row:",
+    "    sys.exit(2)",
+    "src = open(cur, encoding=\"utf-8\").read()",
+    "lines = src.split(\"\\n\")",
+    "def sh(ls):",
+    "    return hashlib.sha256(\"\\n\".join(ls).encode(\"utf-8\")).hexdigest()",
+    "pat = r\"^\\s*let (?:S_|L_|W_|D_|TXT_)\"",
+    "words = [l for l in lines if re.match(pat, l)]",
+    "syms = [l for l in lines if re.match(r\"^\\s*let S_\", l)]",
+    "inc = False",
+    "comments = []",
+    "for l in lines:",
+    "    if l == \"# === BLOCK: SHARED RUNTIME (besm_sim) ===\":",
+    "        inc = True",
+    "        continue",
+    "    if l == \"# === END BLOCK: SHARED RUNTIME (besm_sim) ===\":",
+    "        inc = False",
+    "        continue",
+    "    if inc:",
+    "        continue",
+    "    if l.lstrip().startswith(\"#\"):",
+    "        comments.append(l)",
+    "code = \"\\n\".join(l for l in lines if not l.lstrip().startswith(\"#\"))",
+    "num = r\"(?<![A-Za-z_0-9])-?\\d+(?![A-Za-z_0-9])\"",
+    "nums = set(int(x) for x in re.findall(num, code)",
+    "           if int(x) >= 32768)",
+    "allowed = set()",
+    "for x in \"\".join(bigs).split(\",\"):",
+    "    if x:",
+    "        allowed.add(int(x))",
+    "need = ['module \"../runtime/besm_sim.nano\" as S',",
+    "        \"# === BLOCK: SHARED RUNTIME (besm_sim) ===\",",
+    "        \"# === END BLOCK: SHARED RUNTIME (besm_sim) ===\"]",
+    "forbidden = [\"let mut G_PC:\", \"let mut G_REG:\", \"fn norm48(\",",
+    "             \"fn bit48(\", \"fn and48(\", \"fn or48(\", \"fn xor48(\",",
+    "             \"fn reg_get(\", \"fn reg_set(\"]",
+    "checks = []",
+    "checks.append((\"IMPORT\", all(x in src for x in need)))",
+    "checks.append((\"LOCAL\", all(x not in code for x in forbidden)))",
+    "checks.append((\"COMMENTS\", len(comments) == int(row[\"K\"]) and",
+    "               sh(comments) == row[\"C\"]))",
+    "checks.append((\"WORDS\", len(words) == int(row[\"N\"]) and",
+    "               sh(words) == row[\"W\"]))",
+    "checks.append((\"SYMS\", len(syms) == int(row[\"M\"]) and",
+    "               sh(syms) == row[\"Y\"]))",
+    "checks.append((\"WIDTH\", max(len(l) for l in lines) <= 80))",
+    "digest = hashlib.sha256(open(cur, \"rb\").read()).hexdigest()",
+    "checks.append((\"SHA\", digest == row[\"F\"]))",
+    "checks.append((\"NOCONST\", nums <= allowed))",
+    "ok = all(v for _, v in checks)",
+    "print(\"PROOF\", mod, \"PASS\" if ok else \"FAIL\")",
+    "for name, valid in checks:",
+    "    print(name, mod, \"OK\" if valid else \"FAIL\")",
+    "sys.exit(0 if ok else 1)",
+    "",
+    ""]
+
+let ROWS: array<string> = [
+    "siprog W d3f941b7a89a5262a46baf0e7c3f7a24609c2a35e928339d83f1a36b2892671a",
+    "siprog N 1479",
+    "siprog Y 6cdeef7ac97bdc2821d092ba63e707533c6aa3034c9359a847954c959b7a3299",
+    "siprog M 268",
+    "siprog C ea1bd451a614856e986015a25020afcc58b3ba245728c9be3e526f87da0600cb",
+    "siprog K 2213",
+    "siprog F 6a8d68f2d2d3c36229c938e39aa9dbe172d379ac54bd5ee01523d89a738703ee",
+    "siprog BIG 32768,549755813888,1099511627776,2199023255552,141287244",
+    "siprog BIG 169216,141836999983104,142936511610880,143486267424768,2",
+    "siprog BIG 63882790666240,281474976710655,281474976710656",
+    "pchkz W 8525cff52ab5d7d544684ebba11e80d74d2470838273eb2bc2476b6a75281071",
+    "pchkz N 1482",
+    "pchkz Y ea05b32377cc6f53ef5e7653c56cb7292b8f3f3cc3515a69b4084b97893da0c3",
+    "pchkz M 309",
+    "pchkz C a140f280f660133ae630fbe3a7a5a8052a22741db5ad44b2e835a7ec5b58d237",
+    "pchkz K 2509",
+    "pchkz F e465dcbd9b46fedc8175e7b94ff379927606bae86d9663de3f0449d349c723ad",
+    "pchkz BIG 32768,770000,986895,2564138,252645135,252645137,67431198",
+    "pchkz BIG 2,824717618,13136560399,25769804544,25769869824,64677154",
+    "pchkz BIG 575,64679194930,64964931379,64981180672,65199476516,6523",
+    "pchkz BIG 2254976,65431151138,137489745664,146602337312,1468366305",
+    "pchkz BIG 28,155242070031,172590108448,185357565967,258405892111,5",
+    "pchkz BIG 49755813888,1099511627776,1103925031212,1130114265388,21",
+    "pchkz BIG 99023255552,2216455769856,7726646165504,8830705405696,16",
+    "pchkz BIG 492674416640,16492674416655,16492675399680,1655709892608",
+    "pchkz BIG 0,16557098926095,16557098929935,16557098937895,165573505",
+    "pchkz BIG 84320,16557350584335,16557351567360,16557351571215,16557",
+    "pchkz BIG 352825615,16557353348652,16557353348653,16557353541687,1",
+    "pchkz BIG 6557353611570,16557353674767,16557353675535,165573536763",
+    "pchkz BIG 24,16557839290127,16557839486735,16557839945487,16557940",
+    "pchkz BIG 941327,16647916486671,16673603200291,16678031982607,1670",
+    "pchkz BIG 8046695439,16750375609656,16751080308751,35326678737957,",
+    "pchkz BIG 35352415645184,39720698515248,39755060019215,40746609352",
+    "pchkz BIG 759,40888913378831,40922449383202,40922449388069,4419170",
+    "pchkz BIG 9145615,47438553952783,47532406025728,48379319367680,496",
+    "pchkz BIG 37190935086,50788827144448,51883945700909,52987686686465",
+    "pchkz BIG ,55224943390757,56140359540778,56311940264719,1412872441",
+    "pchkz BIG 69216,141836999983104,142936511610880,143486267424768,26",
+    "pchkz BIG 3882790666240,281474976710655,281474976710656",
+    "nakopl W d5e3b1078c0053a50ef42321020a23033e56c65f8403c3022d1bc3028956bb8e",
+    "nakopl N 1576",
+    "nakopl Y 96cfe57747568024749177b5f391fff87712d911d6ed821776a48ca6e828c350",
+    "nakopl M 415",
+    "nakopl C 97b2154f0f26559cbc038670b87b05bec5f8fd6f97199f4cca9e55e43ef157c9",
+    "nakopl K 2390",
+    "nakopl F 9375c3963aaf6ac712be106a0d45892d24f4a434a9115b4c904a87229e670a7d",
+    "nakopl BIG 32768,252645137,549755813888,1099511627776,2199023255552",
+    "nakopl BIG ,35326678737957,141287244169216,141836999983104,14293651",
+    "nakopl BIG 1610880,143486267424768,263882790666240,281474976710655,",
+    "nakopl BIG 281474976710656",
+    "termas W b280d91ac85a17c4068a07efef573b934d807fa397ab3ecbb91fba1f6ef32986",
+    "termas N 1286",
+    "termas Y 1dd8de284ce903d827d8ae6ab68af7aad04663d7491a9445868bfadc2ee76434",
+    "termas M 172",
+    "termas C c3ecf7bf8ccf8030f2f9ecbff9266a2b16e53b9c0ab40844fc717087175a159e",
+    "termas K 2470",
+    "termas F 47ddc5a4855c3ec1b68933fab5e4eb931974af7d7b4adce36cb91f576b654bdf",
+    "termas BIG 32768,139274,266240,296129,14452968,549755813888,1099511",
+    "termas BIG 627776,2199023255552,2336641147904,141287244169216,14183",
+    "termas BIG 6999983104,142936511610880,143486267424768,1891161683394",
+    "termas BIG 56,263882790666240,281474976710655,281474976710656,71306",
+    "termas BIG 0693677946",
+    "serp5 W 8620761af647977bbb2d366fcf537923c690a0214978082a5514e3a4b3ceda34",
+    "serp5 N 1346",
+    "serp5 Y d257c4893f9d075ae860b26d4f505177bd8c9da96e051b5cd7e5d3f8d8c57ec2",
+    "serp5 M 273",
+    "serp5 C 7be6fc116eb15fe1efe0f50d3f5966fc492966af3011d28bcbf35a5eb89136da",
+    "serp5 K 2304",
+    "serp5 F 0c17318fef96c387c285e25a68bd8a1754d89ba6612a6b8ae35ce72e9f6c0d6d",
+    "serp5 BIG 32768,252645137,549755813888,1099511627776,2199023255552",
+    "serp5 BIG ,35326678737957,141287244169216,141836999983104,14293651",
+    "serp5 BIG 1610880,143486267424768,263882790666240,281474976710655,",
+    "serp5 BIG 281474976710656",
+    "prikaz W bc5c26d5608bbf1252de812c9237eeb835854eed1a52e1005dd1d17501f1795e",
+    "prikaz N 1445",
+    "prikaz Y f315cc8df03cf364632328caa11c1e262cdef057f2a42b71ea0fdefafbb73579",
+    "prikaz M 353",
+    "prikaz C b0e6636b8d01f6f92ee9fd56d887304e1b5599019c2e59b875bb502ec2f74df8",
+    "prikaz K 4644",
+    "prikaz F b1063ae084e37367c566f8392ec40c749cb90efc21f8c37eaceea8934cce5aad",
+    "prikaz BIG 32768,110592,134161,134166,134250,134264,134265,134266,1",
+    "prikaz BIG 34267,134268,134269,134270,134271,180000,261120,1048576,",
+    "prikaz BIG 1800000,4161407,176160768,234881038,252666723,268435456,",
+    "prikaz BIG 536870912,137438956544,549755813888,558367542016,1099511",
+    "prikaz BIG 627776,2199023255552,2354181661455,2397433433617,3848290",
+    "prikaz BIG 698239,6597069766656,7726764066567,7761258549007,7856320",
+    "prikaz BIG 559889,7864625082382,7864842531345,7864943849489,7890478",
+    "prikaz BIG 960896,8123450614627,8909932724224,16492725208832,242064",
+    "prikaz BIG 35827728,35391420632849,35391420633359,36837934497792,37",
+    "prikaz BIG 556019203857,38668129668881,40979458363153,4193691730305",
+    "prikaz BIG 7,43084484404067,46317852827665,50720009432337,507930055",
+    "prikaz BIG 84145,51815343661073,55182279455249,60689555350371,66000",
+    "prikaz BIG 764538641,66000780201745,66151338938129,70644762935296,1",
+    "prikaz BIG 08851651149824,108916075663203,109276852912128,109278520",
+    "prikaz BIG 370019,140737488355328,141287244169216,141836999983104,1",
+    "prikaz BIG 42936511610880,143486267424768,263882790666240,281470681",
+    "prikaz BIG 743360,281470698520320,281474976710655,281474976710656",
+    "pechat W 2a52c72c40b218f2e7768b06ebb15f8a2e16d338348893822b746a71ee4143a1",
+    "pechat N 1253",
+    "pechat Y 11b42ea53072ea9fc1baa0cbcc2dfb831343bf97ff8c5d66462d672bdbb69871",
+    "pechat M 262",
+    "pechat C 47d6bbb379b2c10e722837323659a0e5b9499df6d2bb29f8eb210b585a8647c3",
+    "pechat K 2272",
+    "pechat F 1497c39f6c542f54de67728d469e07a62deadd5c6a190af3e151562328b40c9f",
+    "pechat BIG 32768,110011,111111,549755813888,1099511627776,219902325",
+    "pechat BIG 5552,141287244169216,141836999983104,142936511610880,143",
+    "pechat BIG 486267424768,263882790666240,281474976710655,28147497671",
+    "pechat BIG 0656",
+    "slojka W 2b1cf21a13442b6ef73cb77189458c1a007d68373bbfe116971e6ef95a735dae",
+    "slojka N 1191",
+    "slojka Y 00302434833df7e3c480ea43b777fec6c4d8bd4bbf142317ea98715dc0f52a7a",
+    "slojka M 232",
+    "slojka C 537e9d1bb40e83867cc557846a5952ac14e52e67703489fd4c7716077aea8fc2",
+    "slojka K 1960",
+    "slojka F 130c6f9e545c7d5d8bdbdc96d5d274dfabdaf1176b26d551bfea7bf9040bb40e",
+    "slojka BIG 32768,549755813888,1099511627776,2199023255552,141287244",
+    "slojka BIG 169216,141836999983104,142936511610880,143486267424768,2",
+    "slojka BIG 63882790666240,281474976710655,281474976710656",
+    "v1k W 14908bbda479eb5472129779bf461c1630c462694d764b470c0e04b09a1ddce0",
+    "v1k N 1054",
+    "v1k Y 1adb4599c92a6994da3425956794b23f8e410d8ce9f092655e1b460bce4d75c7",
+    "v1k M 146",
+    "v1k C bf9add35e59bee932dd84537ae99444bfac09c2970e59f55e8be84e54c3e5487",
+    "v1k K 2002",
+    "v1k F 51e720e3d839b0b3abb4a7c29fdd446c10fdf16e459792711e4bd151f9c1e93a",
+    "v1k BIG 32768,549755813888,1099511627776,2199023255552,141287244",
+    "v1k BIG 169216,141836999983104,142936511610880,143486267424768,2",
+    "v1k BIG 63882790666240,281474976710655,281474976710656",
+    "nrkod W 828f57850f2acaa542f519c58d477ce245fc70dd1a8e94366e9e907ac7199cba",
+    "nrkod N 1056",
+    "nrkod Y 832c0c90514c5085f15629f9d5319c7b356324fd223344a8f370315c54b4ec8a",
+    "nrkod M 151",
+    "nrkod C 9b3f6eb0d7b03b2ccc18e90c6e9beda8e227d3a95da2eb6d30052b2e16d23588",
+    "nrkod K 1750",
+    "nrkod F 63cd93e80746e37662b9b4a402f66eb01a11aac5a9860be93af370ba2b4c5ac0",
+    "nrkod BIG 32768,549755813888,1099511627776,2199023255552,141287244",
+    "nrkod BIG 169216,141836999983104,142936511610880,143486267424768,2",
+    "nrkod BIG 63882790666240,281474976710655,281474976710656",
+    "trakh W be7e4557559c854affe323ebbcad1f52cd747d476fe3fe859abb0bd88089e8ea",
+    "trakh N 1167",
+    "trakh Y 2be465c629a5c69f1d86cac9a4ed4bd5861829d66d918e16fb9284f03879fa7e",
+    "trakh M 267",
+    "trakh C fa603111da21bfab0a4369fa17eab709c7c7e7a6b1d08197a2bc03c8bcb1b0fe",
+    "trakh K 1926",
+    "trakh F 55506fa6ed7e74f0fd0af69a8abbfd831db005e3deca06a5f9273a3f5fe36969",
+    "trakh BIG 32768,549755813888,1099511627776,2199023255552,141287244",
+    "trakh BIG 169216,141836999983104,142936511610880,143486267424768,2",
+    "trakh BIG 63882790666240,281474976710655,281474976710656",
+    "plan2 W 1fd5cfa06970c6fc97c4d0a5d72de2b912d5ff9d16210da098841ad87207b1ef",
+    "plan2 N 1164",
+    "plan2 Y 6c332478902955f18dd7b09addb8f0b47abd3dd715e14ff929ac194989609213",
+    "plan2 M 294",
+    "plan2 C 09c2f2d2d0f010c0fbe29f4278bdcf2db6801a49ca2c6ae39c3c59359d53f405",
+    "plan2 K 1914",
+    "plan2 F 124c38409c48d8789d54c1a5eac78b704ee0a7e19b3446358f4cb3112e43cf3f",
+    "plan2 BIG 32768,252645137,549755813888,1099511627776,2199023255552",
+    "plan2 BIG ,35326678737957,141287244169216,141836999983104,14293651",
+    "plan2 BIG 1610880,143486267424768,263882790666240,281474976710655,",
+    "plan2 BIG 281474976710656",
+    "osaner W 0751446db33a22457207750e9f31b1b78d090d043bf40caec0ddbe2f58544e5e",
+    "osaner N 1052",
+    "osaner Y 9d62c9facdbd0a22ccf398475115127cf26d3e2c96e61bf838b14e209c51ce96",
+    "osaner M 190",
+    "osaner C beb20756b23335c8a8c7e3bacc40a1effa6289a21e2261bd42bfa36c0a36c27d",
+    "osaner K 1566",
+    "osaner F 22dd46447081199d7197d0c52c1e117fa6f5cc4dc10db26aa7552e1501169986",
+    "osaner BIG 32768,549755813888,1099511627776,2199023255552,141287244",
+    "osaner BIG 169216,141836999983104,142936511610880,143486267424768,2",
+    "osaner BIG 63882790666240,281474976710655,281474976710656",
+    "avml W e3a3dd9494780fcd7308f9a657facf2c6adddba671474b882b4aaa9860106900",
+    "avml N 994",
+    "avml Y 06089b0e8d5cb57446ba62acb3236f9a9fa1b8d16c81d2aabee4bd8ef226c760",
+    "avml M 171",
+    "avml C c5dd8d457f1fdba4d696685a722aa15a000b3df9d063ac8a903b5ba60f3566b4",
+    "avml K 1901",
+    "avml F 277e031b3ce0bea2d36152c80e082c130fafcf25723c6841ee19d3468264fa41",
+    "avml BIG 32768,549755813888,1099511627776,2199023255552,141287244",
+    "avml BIG 169216,141836999983104,142936511610880,143486267424768,2",
+    "avml BIG 63882790666240,281474976710655,281474976710656",
+    "konfus W 028c2aa9289f7bca3db5fef05709ee546c6a0dc9d8a646253a692b7e3bcbbe6e",
+    "konfus N 719",
+    "konfus Y af7d003f1908f5cd6eacfb2159f4aca1f508c782e40604ce4a3b0e5360583619",
+    "konfus M 20",
+    "konfus C 9ef28a098c88c22f54739a25db22d4cd2dc443b9d6d1f9d90780eaa4dabf405f",
+    "konfus K 1529",
+    "konfus F f06539c4161b8e93a8faffa485ffc7a907719ff238f039d4da8dbbc13df17372",
+    "konfus BIG 32768,106496,163931,167873,368640,549755813888,109951162",
+    "konfus BIG 7776,2199023255552,141287244169216,141836999983104,14293",
+    "konfus BIG 6511610880,143486267424768,263882790666240,2814749767106",
+    "konfus BIG 55,281474976710656",
+    "sbor80 W f200e41d75920dc1fda0aea72b05e4ec4ebfbcaae73b8233eacec5ac29c4676b",
+    "sbor80 N 772",
+    "sbor80 Y d1e62ca8c502114c59f8652a21d24dcf7fc7b1591ab21f7daace3f5e4c5f1564",
+    "sbor80 M 183",
+    "sbor80 C 6006170fec938c5b6a5b0acc8274316c04a3a0c79efcc8705fc17cddd3a2dfd6",
+    "sbor80 K 1265",
+    "sbor80 F 88ff379b8c23deba4707a93db8e2aa312568ed02e7a570a9406198e7ba3f1b54",
+    "sbor80 BIG 32768,252645137,549755813888,1099511627776,2199023255552",
+    "sbor80 BIG ,35326678737957,141287244169216,141836999983104,14293651",
+    "sbor80 BIG 1610880,143486267424768,263882790666240,281474976710655,",
+    "sbor80 BIG 281474976710656",
+    "skor1 W d3a319e17d1aa196a6929b9010c1b5266806633a7414c28c3f4f7ecb825505fb",
+    "skor1 N 574",
+    "skor1 Y 676374c8dc2df14d56c367ef5ca152701c637f1cf1d568a8882c304d68c6416f",
+    "skor1 M 84",
+    "skor1 C a7952ca47996d466fcb174e6b2626acba3e77ceb276c0a2786e81273c1d836bf",
+    "skor1 K 1213",
+    "skor1 F dc1686e89298829e3ed439bf7a75e476a411db030f7c940bf1db80c21e378ebb",
+    "skor1 BIG 32768,167873,368640,549755813888,1099511627776,219902325",
+    "skor1 BIG 5552,141287244169216,141836999983104,142936511610880,143",
+    "skor1 BIG 486267424768,263882790666240,281474976710655,28147497671",
+    "skor1 BIG 0656",
+    ""]
+
+fn proof_module(m: string) -> int {
+    let mut cmd: string = (cat "python3 " PROOF)
+    set cmd (cat cmd (cat " " (cat m (cat " " (pathmod m)))))
+    set cmd (cat cmd (cat " " DATA))
+    let r: P.Output = (run_log cmd (cat "proof_" m))
+    if (!= r.code 0) { return 1 }
+    if (!= (has r.stdout (cat "PROOF " (cat m " PASS"))) 0) { return 2 }
+    return 0
+}
+shadow proof_module { assert (== (has "PROOF v1k PASS" "v1k") 0) }
+
+fn compile_run(m: string) -> int {
+    let mut cmd: string = "sh -c 'ulimit -v 2000000; "
+    set cmd (cat cmd "export NANO_SHADOW_TIMEOUT_SECONDS=180; ")
+    set cmd (cat cmd (cat NANOC (cat " " (pathmod m))))
+    set cmd (cat cmd (cat " -o " (cat (exepath m) "'")))
+    let c: P.Output = (run_log cmd (cat "compile_" m))
+    if (!= c.code 0) { return 1 }
+    let r: P.Output = (run_log (exepath m) (cat "run_" m))
+    if (!= r.code 0) { return 2 }
+    return 0
+}
+shadow compile_run { assert (str_contains (exepath "v1k") ".bin") }
+
+# Runtime word state: primitives and register/PC accessors come from the
+# shared module; no numeric address is assigned to an external symbol.
+fn word_state() -> int {
+    if (!= (S.normalize48 -1) 281474976710655) { return 1 }
+    if (!= (S.bit48 1 0) 1) { return 2 }
+    if (!= (S.and48 281474976710655 16557351571215) 16557351571215) { return 3 }
+    if (!= (S.or48 16557351571215 264917625139440) 281474976710655) { return 4 }
+    if (!= (S.xor48 187649984473770 93824992236885)
+        281474976710655) { return 5 }
+    (S.reset)
+    if (!= (S.pc_set 17) 17) { return 6 }
+    if (!= (S.pc_get) 17) { return 7 }
+    (S.pc_set -1)
+    if (!= (S.pc_get) (S.normalize48 -1)) { return 8 }
+    if (!= (S.reg_set 5 77) 77) { return 9 }
+    if (!= (S.reg_get 5) 77) { return 10 }
+    if (!= (S.sym "ДИСП70" "ПЕРЕВ") S.ABSTRACT) { return 11 }
+    if (!= (S.call_ext "БОЭК1" "ВНЕШ" 471) S.ABSTRACT) { return 12 }
+    if (!= (S.sym "НЕТ" "СИМВОЛ") S.BLOCKED) { return 13 }
+    return 0
+}
+shadow word_state {
+    assert (== (word_state) 0)
+}
+
+fn canon() -> string {
+    let mut s: string = (cat BASE "2048 ")
+    set s (cat s (cat BASE "2053 "))
+    set s (cat s (cat BASE "2099 "))
+    set s (cat s (cat BASE "2148 "))
+    return (cat s (cat BASE "2222"))
+}
+shadow canon { assert (str_contains (canon) "2048") }
+
+fn disk_hashes() -> string {
+    let r: P.Output = (P.run (cat "sha256sum " (canon)))
+    return r.stdout
+}
+shadow disk_hashes { assert (== (cat "a" "b") "ab") }
+
+fn dispak_gate() -> int {
+    (F.mkdir_p DISKS)
+    (F.mkdir_p (cat ENVHOME "/.besm6/input_queue"))
+    let cp: P.Output = (P.run (cat "cp " (cat (canon) (cat " " DISKS))))
+    if (!= cp.code 0) { return 1 }
+    let before: string = (disk_hashes)
+    let paths: string = (cat DISKS ":/usr/local/share/besm6")
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        let m: string = (at MODS i)
+        let mut cmd: string = (cat "HOME=" ENVHOME)
+        set cmd (cat cmd (cat " BESM6_PATH=" (cat paths " ")))
+        set cmd (cat cmd (cat DISPAK (cat " -p --path=" paths)))
+        set cmd (cat cmd (cat " " (cat ROOT (cat "/" (cat m ".be.b6")))))
+        let r: P.Output = (run_log cmd (cat "dispak_" m))
+        if (!= r.code 0) { return 2 }
+        if (!= (has r.stdout "ЧИСЛО ОШИБОК=0000") 0) { return 3 }
+        set i (+ i 1)
+    }
+    if (!= (disk_hashes) before) { return 4 }
+    return 0
+}
+shadow dispak_gate { assert (== (has "abc" "b") 0) }
+
+fn main() -> int {
+    (F.mkdir_p TMP)
+    if (!= (write_lines PROOF PY) 0) { return 1 }
+    if (!= (write_lines DATA ROWS) 0) { return 1 }
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length MODS)) {
+        let m: string = (at MODS i)
+        let p: int = (proof_module m)
+        let b: int = (compile_run m)
+        let mut msg: string = (cat m (cat " proof=" (int_to_string p)))
+        set msg (cat msg (cat " compile/run=" (int_to_string b)))
+        (println msg)
+        set bad (+ bad p)
+        set bad (+ bad b)
+        set i (+ i 1)
+    }
+    let ws: int = (word_state)
+    let dg: int = (dispak_gate)
+    (println (cat "word-state=" (cat (int_to_string ws)
+        (cat " dispak=" (int_to_string dg)))))
+    set bad (+ bad ws)
+    set bad (+ bad dg)
+    if (!= bad 0) {
+        (println (cat "RUNTIME-MIGRATE-F FAIL bad=" (int_to_string bad)))
+        return 1
+    }
+    (println "RUNTIME-MIGRATE-F SOURCE=17 PASS")
+    (println "RUNTIME-MIGRATE-F COMMENTS/WORDS/ADDRESSES=17 PASS")
+    (println "RUNTIME-MIGRATE-F WIDTH<=80 PASS")
+    (println "RUNTIME-MIGRATE-F WORD-STATE=13 PASS")
+    (println "RUNTIME-MIGRATE-F SYMBOLIC=ABSTRACT/BLOCKED PASS")
+    (println "RUNTIME-MIGRATE-F NANOC-C=17 EXIT0 RUN=17 EXIT0")
+    (println "RUNTIME-MIGRATE-F DISPAK=17 PASS DISKS=UNCHANGED")
+    (println "RUNTIME-MIGRATE-F SIMH=NOT-STARTED")
+    (println "RUNTIME-MIGRATE-F PASS")
+    return 0
+}
+shadow main { assert (== (has "abc" "b") 0) }

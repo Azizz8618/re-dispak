@@ -1,0 +1,121 @@
+# Remaining GATE-ONLY code zones: source-only word emission and oracle proof.
+# For every zone: derive fields from rvs.src/.be/.lst through the proven N2
+# decoder, compile a NanoLang emitter (shadows run at compile time), run it to
+# write a full-length window, then verify word by word against the oracle.
+# The gate/disk is opened only by verify.py after the windows are fixed.
+# simh, tmux, disks, .be, rvs.src, ZONES.tsv and other semantic modules are
+# not written.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import exists, read, write, mkdir_p
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let ND: string = ROOT + "/nanodisp"
+let HERE: string = ND + "/semantic/zone_data_remaining"
+let LOG: string = HERE + "/verify_logs"
+let TMP: string = "/tmp/.private/azizz/opencode/nano-remaining/bin"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let ZONES: array<string> = ["0526", "0561", "0562", "0563", "0565", "0566",
+    "0570", "0571", "0573", "0575", "0600", "0602", "0621", "0625",
+    "0674", "0717", "0730", "0731", "0752", "0754",
+    "0311", "0312", "0314", "0315"]
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat { assert (== (cat "a" "b") "ab") }
+
+fn join2(a: string, b: string) -> string { return (cat (cat a " ") b) }
+shadow join2 { assert (== (join2 "x" "y") "x y") }
+
+fn step(command: string, name: string, log: string) -> int {
+    let r: Output = (run command)
+    let text: string = (join2 (join2 "EXIT " (int_to_string r.code)) r.stdout)
+    (write log text)
+    (println (join2 name text))
+    return r.code
+}
+shadow step {
+    let c: int = (step "true" "shadow_step" TMP + "/shadow_step.log")
+    assert (== c 0)
+}
+
+fn expect(path: string, token: string) -> int {
+    if (not (exists path)) {
+        (println (join2 "MISSING" path))
+        return 1
+    }
+    let text: string = (read path)
+    if (not (str_contains text token)) {
+        (println (join2 (join2 "MISSING_TOKEN" token) path))
+        return 1
+    }
+    return 0
+}
+shadow expect { assert (== (cat "a" "b") "ab") }
+
+fn check_inputs() -> int {
+    let files: array<string> = [
+        ROOT + "/rvs.src",
+        ROOT + "/rukava.be",
+        ROOT + "/modloc.txt",
+        ND + "/tools/gen_semantic_emitter.py",
+        ND + "/semantic/gp2/wordemit_wave3.py",
+        HERE + "/derive.py",
+        HERE + "/verify.py",
+        NANOC,
+    ]
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length files)) {
+        if (not (exists (at files i))) {
+            (println (join2 "MISSING_INPUT" (at files i)))
+            set bad (+ bad 1)
+        }
+        set i (+ i 1)
+    }
+    return bad
+}
+shadow check_inputs { assert (== (cat "x" "y") "xy") }
+
+fn main() -> int {
+    (mkdir_p TMP)
+    (mkdir_p LOG)
+    let mut bad: int = (check_inputs)
+    if (!= (step (cat "python3 " (cat HERE "/derive.py")) "DERIVE"
+                 (cat LOG "/derive.log")) 0) {
+        set bad (+ bad 1)
+    }
+    let mut i: int = 0
+    while (< i (array_length ZONES)) {
+        let z: string = (at ZONES i)
+        let src: string = (cat HERE (cat "/emit_" (cat z ".nano")))
+        let bin: string = (cat TMP (cat "/" z))
+        if (not (exists src)) {
+            (println (join2 "MISSING_EMITTER" src))
+            set bad (+ bad 1)
+        } else {
+            let cc: string = (cat (cat "bash -c 'ulimit -v 2000000; " NANOC)
+                                  (cat " " (cat src (cat " -o " (cat bin "'")))))
+            if (!= (step cc (cat "COMPILE_" z)
+                        (cat LOG (cat "/" (cat z ".compile.log")))) 0) {
+                set bad (+ bad 1)
+            }
+            if (!= (step bin (cat "RUN_" z)
+                       (cat LOG (cat "/" (cat z ".run.log")))) 0) {
+                set bad (+ bad 1)
+            }
+        }
+        set i (+ i 1)
+    }
+    if (!= (step (cat "python3 " (cat HERE "/verify.py")) "VERIFY"
+                 (cat LOG "/verify.log")) 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (expect (cat HERE "/SUMMARY.json") "\"gate_input_any\": false") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (expect (cat HERE "/DERIVE.log") "DERIVE 0752") 0) {
+        set bad (+ bad 1)
+    }
+    (println (join2 "SCENARIO bad" (int_to_string bad)))
+    return bad
+}
+shadow main { assert (== (cat "a" "b") "ab") }

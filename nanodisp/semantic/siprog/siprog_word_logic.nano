@@ -1,0 +1,146 @@
+# siprog_word_logic.nano -- wave5 semantic word emitter for zone 0454.
+#
+# Reads only fields/siprog.fields.tsv, a neutral table derived from
+# siprog.be/.lst/siprog.be.tab/rvs.src by wave5_fields.py using the canonical
+# source-only translator. No etalon, gate cache, disk or simulator image is
+# read here. Every object word is assembled by this NanoLang arithmetic.
+#
+# Reused unchanged from the proven bootzone/termas word paths: the 24-bit
+# half, the half-to-word packing, the octal text printer and the field-at
+# row loop. The record source and the shadow samples are siprog-specific.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import read, write, mkdir_p, append
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let HERE: string = ROOT + "/semantic/siprog"
+let FIELDS: string = HERE + "/fields/siprog.fields.tsv"
+let OUT: string = HERE + "/fields/words_siprog.oct"
+let LOG: string = HERE + "/verify_logs/wave5/siprog_word_logic.log"
+let SPAN: int = 1053
+
+fn half(prefix: int, field: int) -> int {
+    return (+ (* prefix 32768) field)
+}
+shadow half {
+    assert (== (half 1 18) 32786)
+    assert (== (half 0 0) 0)
+}
+
+fn assemble(kind: int, lp: int, lf: int, rp: int, rf: int,
+            data: int) -> int {
+    if (== kind 0) { return 0 }
+    if (== kind 2) { return data }
+    let left: int = (half lp lf)
+    let right: int = (half rp rf)
+    return (+ (* left 16777216) right)
+}
+shadow assemble {
+    assert (== (assemble 1 467 0 1217 1 0) 256736004964353)
+    assert (== (assemble 2 0 0 0 0 26096) 26096)
+    assert (== (assemble 0 0 0 0 0 0) 0)
+}
+
+fn oct_digit(v: int) -> int { return (% v 8) }
+shadow oct_digit {
+    assert (== (oct_digit 8) 0)
+    assert (== (oct_digit 15) 7)
+}
+
+fn oct_text16(v: int) -> string {
+    let mut out: string = ""
+    let mut x: int = v
+    let mut i: int = 0
+    while (< i 16) {
+        set out (+ (int_to_string (oct_digit x)) out)
+        set x (/ x 8)
+        set i (+ i 1)
+    }
+    return out
+}
+shadow oct_text16 {
+    assert (== (oct_text16 0) "0000000000000000")
+    assert (== (oct_text16 281474976710655) "7777777777777777")
+}
+
+fn field_at(line: string, wanted: int) -> string {
+    let n: int = (str_length line)
+    let mut start: int = 0
+    let mut field: int = 0
+    let mut i: int = 0
+    while (< i n) {
+        if (== (char_at line i) 9) {
+            if (== field wanted) {
+                return (str_substring line start (- i start))
+            }
+            set field (+ field 1)
+            set start (+ i 1)
+        }
+        set i (+ i 1)
+    }
+    if (== field wanted) { return (str_substring line start (- n start)) }
+    return ""
+}
+shadow field_at {
+    assert (== (field_at "0\t1\t2" 1) "1")
+}
+
+fn num(s: string) -> int { return (string_to_int (str_trim s)) }
+shadow num {
+    assert (== (num " 12 ") 12)
+    assert (== (num "-1") -1)
+}
+
+fn row_word(line: string) -> string {
+    let kind: int = (num (field_at line 1))
+    let lp: int = (num (field_at line 2))
+    let lf: int = (num (field_at line 3))
+    let rp: int = (num (field_at line 4))
+    let rf: int = (num (field_at line 5))
+    let data: int = (num (field_at line 6))
+    return (oct_text16 (assemble kind lp lf rp rf data))
+}
+shadow row_word {
+    assert (== (row_word "0\t1\t3\t28679\t25\t212\t0") "0037000703100324")
+    assert (== (row_word "7\t2\t0\t0\t0\t0\t140737488355328") "4000000000000000")
+    assert (== (row_word "1052\t0\t0\t0\t0\t0\t0") "0000000000000000")
+}
+
+fn emit() -> int {
+    let src: string = (read FIELDS)
+    let lines: array<string> = (str_split src "\n")
+    let mut out: string = "# words from wave5 source fields by siprog_word_logic.nano\n"
+    let mut n: int = 0
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        let line: string = (str_trim (at lines i))
+        if (== (str_length line) 0) {
+            set i (+ i 1)
+            continue
+        }
+        if (str_starts_with line "#") {
+            set i (+ i 1)
+            continue
+        }
+        set out (+ out (+ (row_word line) "\n"))
+        set n (+ n 1)
+        set i (+ i 1)
+    }
+    (write OUT out)
+    if (!= n SPAN) { return 1 }
+    return 0
+}
+shadow emit {
+    assert (== (oct_text16 (half 467 0)) "0000000072300000")
+}
+
+fn main() -> int {
+    (mkdir_p (HERE + "/fields"))
+    (mkdir_p (HERE + "/verify_logs/wave5"))
+    let bad: int = (emit)
+    (append LOG ("WORDS=" + (int_to_string SPAN) + " BAD=" +
+                 (int_to_string bad) + " SOURCE=siprog.fields.tsv\n"))
+    return bad
+}
+shadow main {
+    assert (== SPAN 1053)
+}

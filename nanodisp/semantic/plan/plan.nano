@@ -10,6 +10,18 @@
 #   71109c359eea14ecfc218bb3c099292da5cec29f8078550132eb792bb65ac9f3
 # Primitives reused verbatim from semantic/disp70/disp70.nano
 # (proven compiler/run/shadow path); exact / and % arithmetic.
+# === BLOCK: SHARED RUNTIME (besm_sim) ===
+# REUSE semantic/runtime/besm_sim.nano: proven 48-bit word primitives,
+# register file, PC accessors and owner-qualified symbolic call contract.
+# Only pub fn is reachable across modules (nanoc_c forbids global writes);
+# module-specific raw state stays local with unchanged geometry.
+module "../runtime/besm_sim.nano" as S
+# Boundary sentinels: normalize48(-1/-2) keeps the local control-flow
+# meaning while the PC itself lives in the shared runtime.
+let PC_END: int = (S.normalize48 -1)
+let PC_BLOCKED: int = (S.normalize48 -2)
+# === END BLOCK: SHARED RUNTIME (besm_sim) ===
+
 let WORD_BITS: int = 48
 let ADDR_BITS: int = 15
 let REG_COUNT: int = 48
@@ -65,13 +77,6 @@ shadow low_mask {
     assert (== (low_mask 8) 255)
 }
 # REUSE semantic/runtime/besm.nano:95 norm48
-fn norm48(x: int) -> int {
-    let b: int = (pow2 WORD_BITS)
-    return (% (+ (% x b) b) b)
-}
-shadow norm48 {
-    assert (== (norm48 (- 1)) 281474976710655)
-}
 # REUSE semantic/runtime/besm.nano:109 shl_mod
 fn shl_mod(v: int, n: int, bits: int) -> int {
     return (% (* (% v (pow2 (- bits n))) (pow2 n)) (pow2 bits))
@@ -80,45 +85,12 @@ shadow shl_mod {
     assert (== (shl_mod 1 3 8) 8)
 }
 # REUSE semantic/runtime/besm.nano:107 bit48
-fn bit48(x: int, i: int) -> int {
-    return (% (/ (norm48 x) (pow2 i)) 2)
-}
-shadow bit48 {
-    assert (== (bit48 1 0) 1)
-    assert (== (bit48 281474976710655 47) 1)
-}
 # REUSE semantic/runtime/besm.nano:119 and48
-fn and48(a: int, b: int) -> int {
-    let mut out: int = 0
-    let mut i: int = 0
-    while (< i WORD_BITS) {
-        if (== (* (bit48 a i) (bit48 b i)) 1) {
-            set out (+ out (pow2 i))
-        }
-        set i (+ i 1)
-    }
-    return out
-}
-shadow and48 {
-    assert (== (and48 255 15) 15)
-}
 # REUSE semantic/runtime/besm.nano:137 or48
-fn or48(a: int, b: int) -> int {
-    return (- (+ (norm48 a) (norm48 b)) (and48 a b))
-}
-shadow or48 {
-    assert (== (or48 240 15) 255)
-}
 # REUSE semantic/runtime/besm.nano:145 xor48
-fn xor48(a: int, b: int) -> int {
-    return (- (+ (norm48 a) (norm48 b)) (* 2 (and48 a b)))
-}
-shadow xor48 {
-    assert (== (xor48 255 15) 240)
-}
 # REUSE semantic/runtime/besm.nano:157 ones_complement
 fn ones_complement(x: int, n: int) -> int {
-    return (- (low_mask n) (% (norm48 x) (pow2 n)))
+    return (- (low_mask n) (% (S.normalize48 x) (pow2 n)))
 }
 shadow ones_complement {
     assert (== (ones_complement 240 8) 15)
@@ -139,12 +111,12 @@ shadow highest_bit {
 }
 # besm6_arith.c:512 count_ones, exact by division.
 fn count_ones(v0: int) -> int {
-    let mut v: int = (norm48 v0)
+    let mut v: int = (S.normalize48 v0)
     let mut c: int = 0
     let mut i: int = 0
     while (< i WORD_BITS) {
-        if (== (bit48 v 0) 1) { set c (+ c 1) }
-        set v (- v (* (bit48 v 0) 1))
+        if (== (S.bit48 v 0) 1) { set c (+ c 1) }
+        set v (- v (* (S.bit48 v 0) 1))
         set v (/ v 2)
         set i (+ i 1)
     }
@@ -156,7 +128,7 @@ shadow count_ones {
 }
 # besm6_arith.c:525 besm6_shift, exact right/left shift with RMR.
 fn shift48(acc0: int, n: int) -> array<int> {
-    let mut acc: int = (norm48 acc0)
+    let mut acc: int = (S.normalize48 acc0)
     let mut rmr: int = 0
     if (> n 0) {
         if (< n 48) {
@@ -192,8 +164,8 @@ shadow shift48 {
 }
 # besm6_arith.c:474 pack, exact by division (loop over 48 bits).
 fn pack48(val0: int, mask0: int) -> int {
-    let mut val: int = (norm48 val0)
-    let mut mask: int = (norm48 mask0)
+    let mut val: int = (S.normalize48 val0)
+    let mut mask: int = (S.normalize48 mask0)
     let mut result: int = 0
     let mut i: int = 0
     while (< i WORD_BITS) {
@@ -214,8 +186,8 @@ shadow pack48 {
 }
 # besm6_arith.c:491 unpack, exact by multiplication.
 fn unpack48(val0: int, mask0: int) -> int {
-    let mut val: int = (norm48 val0)
-    let mut mask: int = (norm48 mask0)
+    let mut val: int = (S.normalize48 val0)
+    let mut mask: int = (S.normalize48 mask0)
     let mut result: int = 0
     let mut i: int = 0
     while (< i WORD_BITS) {
@@ -236,8 +208,8 @@ shadow unpack48 {
 # REUSE semantic/runtime/besm.nano:209 alu_mant / alu_exp / alu_negate /
 # alu_normalize / alu_add. Ported here because those functions are private.
 fn alu_mant(word: int) -> int {
-    let m: int = (% (norm48 word) (pow2 41))
-    if (== (bit48 m 40) 1) { return (+ m (pow2 41)) }
+    let m: int = (% (S.normalize48 word) (pow2 41))
+    if (== (S.bit48 m 40) 1) { return (+ m (pow2 41)) }
     return m
 }
 shadow alu_mant {
@@ -245,14 +217,14 @@ shadow alu_mant {
     assert (== (alu_mant 141287244169216) 549755813888)
 }
 fn alu_exp(word: int) -> int {
-    return (% (/ (norm48 word) (pow2 41)) 128)
+    return (% (/ (S.normalize48 word) (pow2 41)) 128)
 }
 shadow alu_exp {
     assert (== (alu_exp 0) 0)
     assert (== (alu_exp 141287244169216) 64)
 }
 fn alu_is_neg(m: int) -> int {
-    return (bit48 m 40)
+    return (S.bit48 m 40)
 }
 shadow alu_is_neg {
     assert (== (alu_is_neg 1099511627776) 1)
@@ -261,15 +233,15 @@ fn alu_negate(m0: int, e0: int) -> array<int> {
     let mut nm: int = m0
     let mut ne: int = e0
     if (== (alu_is_neg nm) 1) {
-        if (== (bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
+        if (== (S.bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
     }
     set nm (% (- (pow2 42) nm) (pow2 42))
-    if (== (xor48 (bit48 nm 41) (bit48 nm 40)) 1) {
+    if (== (S.xor48 (S.bit48 nm 41) (S.bit48 nm 40)) 1) {
         set nm (/ nm 2)
         set ne (+ ne 1)
     }
     if (== (alu_is_neg nm) 1) {
-        if (== (bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
+        if (== (S.bit48 nm 41) 0) { set nm (+ nm (pow2 41)) }
     }
     let mut out: array<int> = []
     set out (array_push out nm)
@@ -289,7 +261,7 @@ fn alu_normalize(m0: int, e0: int, mr0: int, rnd0: int,
     let mut rnd: int = rnd0
     let mut rr: int = 0
     let mut phase: int = 0
-    if (== (bit48 rau 0) 0) {
+    if (== (S.bit48 rau 0) 0) {
         set phase 1
         let i: int = (% (/ m (pow2 39)) 4)
         if (== i 0) {
@@ -352,14 +324,14 @@ fn alu_normalize(m0: int, e0: int, mr0: int, rnd0: int,
         if (!= rr 0) { set rnd 0 }
     }
     let e16: int = (% (+ (% e (pow2 16)) (pow2 16)) (pow2 16))
-    if (== (bit48 e16 15) 1) {
+    if (== (S.bit48 e16 15) 1) {
         let zz: array<int> = [0, 0, 0]
         return zz
     }
-    if (and (== (bit48 rau 1) 0) (!= rnd 0)) {
-        if (== (bit48 m 0) 0) { set m (+ m 1) }
+    if (and (== (S.bit48 rau 1) 0) (!= rnd 0)) {
+        if (== (S.bit48 m 0) 0) { set m (+ m 1) }
     }
-    if (and (== m 0) (== (bit48 rau 0) 0)) {
+    if (and (== m 0) (== (S.bit48 rau 0) 0)) {
         let zz: array<int> = [0, 0, 0]
         return zz
     }
@@ -367,7 +339,7 @@ fn alu_normalize(m0: int, e0: int, mr0: int, rnd0: int,
     let keep: int = (- rmr0 (% rmr0 (pow2 40)))
     let rmr_out: int = (+ keep (% mr (pow2 40)))
     let mut ovf: int = 0
-    if (and (== (bit48 e16 7) 1) (== (bit48 rau 5) 0)) {
+    if (and (== (S.bit48 e16 7) 1) (== (S.bit48 rau 5) 0)) {
         set ovf 1
     }
     let mut out: array<int> = []
@@ -384,13 +356,13 @@ shadow alu_normalize {
 
 # Machine state. Registers hold 15-bit BESM addresses; G_PC holds the
 # authoritative .be source line of the next instruction (unique per command).
-let mut G_REG: array<int> = (zeros REG_COUNT)
+
 let mut G_MEM: array<int> = (zeros MEM_WORDS)
 let mut G_ACC: int = 0
 let mut G_RMR: int = 0
 let mut G_RAU: int = 0
 let mut G_RUU: int = 0
-let mut G_PC: int = -1
+
 let mut G_MOD_VALUE: int = 0
 let mut G_HALTED: int = 0
 let mut G_STEPS: int = 0
@@ -406,13 +378,13 @@ let mut G_EXT_IO: int = 0
 
 
 fn reset_state() -> int {
-    set G_REG (array_new REG_COUNT 0)
+    (S.reset)
     set G_MEM (array_new MEM_WORDS 0)
     set G_ACC 0
     set G_RMR 0
     set G_RAU 0
     set G_RUU 0
-    set G_PC -1
+    (S.pc_set -1)
     set G_MOD_VALUE 0
     set G_HALTED 0
     set G_STEPS 0
@@ -429,35 +401,20 @@ fn reset_state() -> int {
 shadow reset_state {
     assert (== (reset_state) 0)
     assert (== (at G_MEM 0) 0)
-    assert (== G_PC -1)
-}
-fn reg_get(i: int) -> int {
-    return (at G_REG (% i REG_COUNT))
-}
-shadow reg_get {
-    assert (== (reg_get 0) 0)
-}
-fn reg_set(i: int, v: int) -> int {
-    (array_set G_REG (% i REG_COUNT) v)
-    return v
-}
-shadow reg_set {
-    (reset_state)
-    assert (== (reg_set 5 17) 17)
-    assert (== (reg_get 5) 17)
+    assert (== (S.pc_get) PC_END)
 }
 fn ea(reg: int, addr: int) -> int {
-    let mut a: int = (% (+ addr (reg_get reg)) (pow2 ADDR_BITS))
-    if (== (bit48 G_RUU 4) 1) {
-        set a (% (+ a (reg_get MOD_REG)) (pow2 ADDR_BITS))
-        (array_set G_REG MOD_REG G_MOD_VALUE)
+    let mut a: int = (% (+ addr (S.reg_get reg)) (pow2 ADDR_BITS))
+    if (== (S.bit48 G_RUU 4) 1) {
+        set a (% (+ a (S.reg_get MOD_REG)) (pow2 ADDR_BITS))
+        (S.reg_set MOD_REG G_MOD_VALUE)
         set G_RUU (- G_RUU RUU_MOD_RK)
     }
     return a
 }
 shadow ea {
     (reset_state)
-    (reg_set 3 5)
+    (S.reg_set 3 5)
     assert (== (ea 3 2) 7)
 }
 fn rd(a: int) -> int {
@@ -542,7 +499,7 @@ fn alu_add(x: int, y: int, nx: int, ny: int) -> array<int> {
             if (== nflag 1) {
                 set fill (- (low_mask 42) (low_mask (- 40 diff)))
             }
-            set a1m (% (or48 (/ a1m (pow2 diff)) fill) (pow2 42))
+            set a1m (% (S.or48 (/ a1m (pow2 diff)) fill) (pow2 42))
         } else {
             if (<= diff 80) {
                 set diff (- diff 40)
@@ -551,7 +508,7 @@ fn alu_add(x: int, y: int, nx: int, ny: int) -> array<int> {
                 if (== nflag 1) {
                     set fill (- (low_mask 42) (low_mask (- 40 diff)))
                 }
-                set mr (% (or48 (/ a1m (pow2 diff)) fill) (pow2 40))
+                set mr (% (S.or48 (/ a1m (pow2 diff)) fill) (pow2 40))
                 if (== nflag 1) {
                     set a1m (low_mask 42)
                 } else {
@@ -661,7 +618,7 @@ fn cmd_zp(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     (wr a G_ACC)
     if (and (== addr 0) (== reg 17)) {
-        (reg_set 17 (% (+ (reg_get 17) 1) (pow2 ADDR_BITS)))
+        (S.reg_set 17 (% (+ (S.reg_get 17) 1) (pow2 ADDR_BITS)))
     }
     return 0
 }
@@ -674,8 +631,8 @@ shadow cmd_zp {
 fn cmd_zpm(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     (wr a G_ACC)
-    (reg_set 17 (addr15 (- (reg_get 17) 1)))
-    set G_ACC (rd (reg_get 17))
+    (S.reg_set 17 (addr15 (- (S.reg_get 17) 1)))
+    set G_ACC (rd (S.reg_get 17))
     (rau_set RAU_LOG)
     return 0
 }
@@ -695,7 +652,7 @@ fn cmd_reg(addr: int) -> int {
         return 0
     }
     if (== addr 31) {
-        set G_GRP (and48 G_GRP G_ACC)
+        set G_GRP (S.and48 G_GRP G_ACC)
         return 0
     }
     if (== addr 28) {
@@ -720,13 +677,13 @@ shadow cmd_reg {
     assert (== G_ACC 5)
 }
 fn cmd_stk_push() -> int {
-    (wr (reg_get 17) G_ACC)
-    (reg_set 17 (% (+ (reg_get 17) 1) (pow2 ADDR_BITS)))
+    (wr (S.reg_get 17) G_ACC)
+    (S.reg_set 17 (% (+ (S.reg_get 17) 1) (pow2 ADDR_BITS)))
     return 0
 }
 shadow cmd_stk_push {
     (reset_state)
-    (reg_set 17 40)
+    (S.reg_set 17 40)
     set G_ACC 3
     (cmd_stk_push)
     assert (== (rd 40) 3)
@@ -740,7 +697,7 @@ fn cmd_schm(reg: int, addr: int) -> int {
 }
 shadow cmd_schm {
     (reset_state)
-    (reg_set 17 40)
+    (S.reg_set 17 40)
     (wr 9 11)
     (cmd_schm 0 9)
     assert (== G_ACC 11)
@@ -748,7 +705,7 @@ shadow cmd_schm {
 fn cmd_add(reg: int, addr: int, nx: int, ny: int, log: int) -> int {
     let a: int = (ea reg addr)
     if (and (== addr 0) (== reg 17)) {
-        (reg_set 17 (addr15 (- (reg_get 17) 1)))
+        (S.reg_set 17 (addr15 (- (S.reg_get 17) 1)))
     }
     let r: array<int> = (alu_add G_ACC (rd a) nx ny)
     set G_ACC (at r 0)
@@ -777,7 +734,7 @@ shadow cmd_sch {
 }
 fn cmd_i(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
-    set G_ACC (and48 G_ACC (rd a))
+    set G_ACC (S.and48 G_ACC (rd a))
     set G_RMR 0
     (rau_set RAU_LOG)
     return 0
@@ -792,7 +749,7 @@ shadow cmd_i {
 fn cmd_ntzh(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     set G_RMR G_ACC
-    set G_ACC (xor48 G_ACC (rd a))
+    set G_ACC (S.xor48 G_ACC (rd a))
     (rau_set RAU_LOG)
     return 0
 }
@@ -806,7 +763,7 @@ shadow cmd_ntzh {
 fn cmd_slts(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     set G_ACC (% (+ G_ACC (rd a)) (pow2 49))
-    if (== (bit48 G_ACC 48) 1) {
+    if (== (S.bit48 G_ACC 48) 1) {
         set G_ACC (% (+ G_ACC 1) (pow2 48))
     }
     set G_RMR 0
@@ -842,7 +799,7 @@ shadow cmd_znak {
 }
 fn cmd_or(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
-    set G_ACC (or48 G_ACC (rd a))
+    set G_ACC (S.or48 G_ACC (rd a))
     set G_RMR 0
     (rau_set RAU_LOG)
     return 0
@@ -911,7 +868,7 @@ fn cmd_ch(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     let c: int = (count_ones G_ACC)
     set G_ACC (% (+ c (rd a)) (pow2 49))
-    if (== (bit48 G_ACC 48) 1) {
+    if (== (S.bit48 G_ACC 48) 1) {
         set G_ACC (% (+ G_ACC 1) (pow2 48))
     }
     (rau_set RAU_LOG)
@@ -931,7 +888,7 @@ fn cmd_ned(reg: int, addr: int) -> int {
         set G_ACC (at s 0)
         set G_RMR (at s 1)
         set G_ACC (% (+ n (rd a)) (pow2 49))
-        if (== (bit48 G_ACC 48) 1) {
+        if (== (S.bit48 G_ACC 48) 1) {
             set G_ACC (% (+ G_ACC 1) (pow2 48))
         }
     } else {
@@ -998,7 +955,7 @@ shadow cmd_rzh {
 }
 fn cmd_schrzh(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
-    set G_ACC (* (% (and48 G_RAU a) 127) (pow2 41))
+    set G_ACC (* (% (S.and48 G_RAU a) 127) (pow2 41))
     (rau_set RAU_LOG)
     return 0
 }
@@ -1032,46 +989,46 @@ shadow cmd_schmr {
 }
 fn cmd_ui(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
-    (reg_set (% a 31) (% G_ACC (pow2 ADDR_BITS)))
-    (reg_set 0 0)
+    (S.reg_set (% a 31) (% G_ACC (pow2 ADDR_BITS)))
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_ui {
     (reset_state)
     set G_ACC 15
     (cmd_ui 0 5)
-    assert (== (reg_get 5) 15)
+    assert (== (S.reg_get 5) 15)
 }
 fn cmd_uia(reg: int, addr: int) -> int {
-    (reg_set reg (% addr (pow2 ADDR_BITS)))
-    (reg_set 0 0)
+    (S.reg_set reg (% addr (pow2 ADDR_BITS)))
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_uia {
     (reset_state)
     (cmd_uia 16 41)
-    assert (== (reg_get 16) 41)
+    assert (== (S.reg_get 16) 41)
 }
 fn cmd_uia_pc(reg: int, pc: int) -> int {
-    (reg_set reg pc)
-    (reg_set 0 0)
+    (S.reg_set reg pc)
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_uia_pc {
     (reset_state)
     (cmd_uia_pc 16 77)
-    assert (== (reg_get 16) 77)
+    assert (== (S.reg_get 16) 77)
 }
 fn cmd_uim(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
     let rg: int = (% a 31)
     let ad: int = (% G_ACC (pow2 ADDR_BITS))
     if (!= rg 17) {
-        (reg_set 17 (addr15 (- (reg_get 17) 1)))
-        set G_ACC (rd (reg_get 17))
+        (S.reg_set 17 (addr15 (- (S.reg_get 17) 1)))
+        set G_ACC (rd (S.reg_get 17))
     }
-    (reg_set rg ad)
-    (reg_set 0 0)
+    (S.reg_set rg ad)
+    (S.reg_set 0 0)
     (rau_set RAU_LOG)
     return 0
 }
@@ -1079,55 +1036,55 @@ shadow cmd_uim {
     (reset_state)
     set G_ACC 22
     (cmd_uim 0 5)
-    assert (== (reg_get 5) 22)
+    assert (== (S.reg_get 5) 22)
 }
 fn cmd_schi(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
-    set G_ACC (% (reg_get (% a 31)) (pow2 ADDR_BITS))
+    set G_ACC (% (S.reg_get (% a 31)) (pow2 ADDR_BITS))
     (rau_set RAU_LOG)
     return 0
 }
 shadow cmd_schi {
     (reset_state)
-    (reg_set 5 99)
+    (S.reg_set 5 99)
     (cmd_schi 0 5)
     assert (== G_ACC 99)
 }
 fn cmd_schim(reg: int, addr: int) -> int {
     (cmd_stk_push)
     let a: int = (ea reg addr)
-    set G_ACC (% (reg_get (% a 31)) (pow2 ADDR_BITS))
+    set G_ACC (% (S.reg_get (% a 31)) (pow2 ADDR_BITS))
     (rau_set RAU_LOG)
     return 0
 }
 shadow cmd_schim {
     (reset_state)
-    (reg_set 5 99)
+    (S.reg_set 5 99)
     (cmd_schim 0 5)
     assert (== G_ACC 99)
 }
 fn cmd_uii(dst: int, src: int) -> int {
-    (reg_set dst (reg_get src))
-    (reg_set 0 0)
+    (S.reg_set dst (S.reg_get src))
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_uii {
     (reset_state)
-    (reg_set 5 61)
+    (S.reg_set 5 61)
     (cmd_uii 6 5)
-    assert (== (reg_get 6) 61)
+    assert (== (S.reg_get 6) 61)
 }
 fn cmd_sli(dst: int, src: int) -> int {
-    (reg_set dst (% (+ (reg_get dst) (reg_get src)) (pow2 ADDR_BITS)))
-    (reg_set 0 0)
+    (S.reg_set dst (% (+ (S.reg_get dst) (S.reg_get src)) (pow2 ADDR_BITS)))
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_sli {
     (reset_state)
-    (reg_set 5 7)
-    (reg_set 6 3)
+    (S.reg_set 5 7)
+    (S.reg_set 6 3)
     (cmd_sli 6 5)
-    assert (== (reg_get 6) 10)
+    assert (== (S.reg_get 6) 10)
 }
 fn cmd_rau_a(addr: int) -> int {
     set G_RAU (% addr 64)
@@ -1140,14 +1097,14 @@ shadow cmd_rau_a {
 }
 fn cmd_moda(a: int) -> int {
     set G_MOD_VALUE a
-    (reg_set MOD_REG a)
+    (S.reg_set MOD_REG a)
     set G_RUU (+ G_RUU RUU_MOD_RK)
     return 0
 }
 shadow cmd_moda {
     (reset_state)
     (cmd_moda 17)
-    assert (== (reg_get MOD_REG) 17)
+    assert (== (S.reg_get MOD_REG) 17)
 }
 fn cmd_mod(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
@@ -1158,7 +1115,7 @@ shadow cmd_mod {
     (reset_state)
     (wr 30 321)
     (cmd_mod 0 30)
-    assert (== (reg_get MOD_REG) 321)
+    assert (== (S.reg_get MOD_REG) 321)
 }
 # Exact branch predicates, simh besm6_cpu.c:1625-1663.
 fn take_po() -> int {
@@ -1167,10 +1124,10 @@ fn take_po() -> int {
         if (!= G_ACC 0) { return 1 }
     } else {
         if (== mode RAU_ADD) {
-            if (== (bit48 G_ACC 40) 0) { return 1 }
+            if (== (S.bit48 G_ACC 40) 0) { return 1 }
         } else {
             if (== mode RAU_MULT) {
-                if (== (bit48 G_ACC 47) 0) { return 1 }
+                if (== (S.bit48 G_ACC 47) 0) { return 1 }
             }
         }
     }
@@ -1189,10 +1146,10 @@ fn take_pe() -> int {
         if (== G_ACC 0) { return 1 }
     } else {
         if (== mode RAU_ADD) {
-            if (== (bit48 G_ACC 40) 1) { return 1 }
+            if (== (S.bit48 G_ACC 40) 1) { return 1 }
         } else {
             if (== mode RAU_MULT) {
-                if (== (bit48 G_ACC 47) 1) { return 1 }
+                if (== (S.bit48 G_ACC 47) 1) { return 1 }
             }
         }
     }
@@ -1932,14 +1889,14 @@ shadow addr_to_pc {
 }
 
 fn cmd_link(reg: int, pc: int) -> int {
-    (reg_set reg pc)
-    (reg_set 0 0)
+    (S.reg_set reg pc)
+    (S.reg_set 0 0)
     return 0
 }
 shadow cmd_link {
     (reset_state)
     (cmd_link 16 77)
-    assert (== (reg_get 16) 77)
+    assert (== (S.reg_get 16) 77)
 }
 fn cmd_stop() -> int {
     set G_HALTED 1
@@ -1952,13 +1909,13 @@ shadow cmd_stop {
 }
 fn cmd_iret(reg: int) -> int {
     let a: int = (% (+ reg 3) 4)
-    set G_PC (addr_to_pc (reg_get a))
+    (S.pc_set (addr_to_pc (S.reg_get a)))
     return 0
 }
 shadow cmd_iret {
     (reset_state)
     (cmd_iret 0)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn cmd_uvv(reg: int, addr: int) -> int {
     let a: int = (ea reg addr)
@@ -1973,15 +1930,15 @@ shadow cmd_uvv {
     assert (== G_EXT_IO 24)
 }
 fn vozvrat(reg: int) -> int {
-    set G_PC (reg_get reg)
-    (reg_set 0 0)
+    (S.pc_set (S.reg_get reg))
+    (S.reg_set 0 0)
     return 0
 }
 shadow vozvrat {
     (reset_state)
-    (reg_set 3 55)
+    (S.reg_set 3 55)
     (vozvrat 3)
-    assert (== G_PC 55)
+    assert (== (S.pc_get) 55)
 }
 
 # External transfers: owner-qualified target from *.be.tab/rvs.src.
@@ -1989,1172 +1946,1172 @@ shadow vozvrat {
 # is modelled here (ASSUMED until 117/A boot).
 fn ext_DISP70_BLISKN() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_BLISKN)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_BLISKN {
     (reset_state)
     (ext_DISP70_BLISKN)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_BUDZh() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_BUDZH)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_BUDZh {
     (reset_state)
     (ext_DISP70_BUDZh)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_VREMYa() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_VREMYA)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_VREMYa {
     (reset_state)
     (ext_DISP70_VREMYa)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_VSEED() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_VSEED)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_VSEED {
     (reset_state)
     (ext_DISP70_VSEED)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_GOD() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_GOD)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_GOD {
     (reset_state)
     (ext_DISP70_GOD)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_E48P25() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_E48P25)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_E48P25 {
     (reset_state)
     (ext_DISP70_E48P25)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_KIT_E48P42() -> int {
     (array_set G_EXT_CALL 1 S_KIT_E48P42)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_KIT_E48P42 {
     (reset_state)
     (ext_KIT_E48P42)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISKI_ENQ() -> int {
     (array_set G_EXT_CALL 1 S_DISKI_ENQ)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISKI_ENQ {
     (reset_state)
     (ext_DISKI_ENQ)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_SOSTAV_EGLAV() -> int {
     (array_set G_EXT_CALL 1 S_SOSTAV_EGLAV)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_SOSTAV_EGLAV {
     (reset_state)
     (ext_SOSTAV_EGLAV)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_SOSTAV_EOTKD() -> int {
     (array_set G_EXT_CALL 1 S_SOSTAV_EOTKD)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_SOSTAV_EOTKD {
     (reset_state)
     (ext_SOSTAV_EOTKD)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_SOSTAV_EOTMD() -> int {
     (array_set G_EXT_CALL 1 S_SOSTAV_EOTMD)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_SOSTAV_EOTMD {
     (reset_state)
     (ext_SOSTAV_EOTMD)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_ESTOP() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_ESTOP)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_ESTOP {
     (reset_state)
     (ext_DISP70_ESTOP)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_ZANOSM() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_ZANOSM)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_ZANOSM {
     (reset_state)
     (ext_DISP70_ZANOSM)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_ZANYaTA() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_ZANYATA)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_ZANYaTA {
     (reset_state)
     (ext_DISP70_ZANYaTA)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISKI_KTOM() -> int {
     (array_set G_EXT_CALL 1 S_DISKI_KTOM)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISKI_KTOM {
     (reset_state)
     (ext_DISKI_KTOM)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_KUS545() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_KUS545)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_KUS545 {
     (reset_state)
     (ext_DISP70_KUS545)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_KUSBK() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_KUSBK)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_KUSBK {
     (reset_state)
     (ext_DISP70_KUSBK)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_MALKAT() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_MALKAT)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_MALKAT {
     (reset_state)
     (ext_DISP70_MALKAT)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_MGRP() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_MGRP)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_MGRP {
     (reset_state)
     (ext_DISP70_MGRP)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_MDR() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_MDR)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_MDR {
     (reset_state)
     (ext_DISP70_MDR)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_MChPZ() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_MCHPZ)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_MChPZ {
     (reset_state)
     (ext_DISP70_MChPZ)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_NOMMB() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_NOMMB)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_NOMMB {
     (reset_state)
     (ext_DISP70_NOMMB)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_NOMMB1() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_NOMMB1)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_NOMMB1 {
     (reset_state)
     (ext_DISP70_NOMMB1)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_NOMML1() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_NOMML1)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_NOMML1 {
     (reset_state)
     (ext_DISP70_NOMML1)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_OBShchTOM() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_OBSHCHTOM)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_OBShchTOM {
     (reset_state)
     (ext_DISP70_OBShchTOM)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_P17() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_P17)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_P17 {
     (reset_state)
     (ext_DISP70_P17)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_P177() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_P177)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_P177 {
     (reset_state)
     (ext_DISP70_P177)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_P1777() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_P1777)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_P1777 {
     (reset_state)
     (ext_DISP70_P1777)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_P3() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_P3)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_P3 {
     (reset_state)
     (ext_DISP70_P3)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_P37() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_P37)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_P37 {
     (reset_state)
     (ext_DISP70_P37)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_P7() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_P7)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_P7 {
     (reset_state)
     (ext_DISP70_P7)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_P77() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_P77)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_P77 {
     (reset_state)
     (ext_DISP70_P77)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_PEREV() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_PEREV)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_PEREV {
     (reset_state)
     (ext_DISP70_PEREV)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_PREDEL() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_PREDEL)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_PREDEL {
     (reset_state)
     (ext_DISP70_PREDEL)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_MOTT_PROB6() -> int {
     (array_set G_EXT_CALL 1 S_MOTT_PROB6)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_MOTT_PROB6 {
     (reset_state)
     (ext_MOTT_PROB6)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_TBUF() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_TBUF)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_TBUF {
     (reset_state)
     (ext_DISP70_TBUF)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_TZNMD() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_TZNMD)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_TZNMD {
     (reset_state)
     (ext_DISP70_TZNMD)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_TUSP() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_TUSP)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_TUSP {
     (reset_state)
     (ext_DISP70_TUSP)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_UKAZD() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_UKAZD)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_UKAZD {
     (reset_state)
     (ext_DISP70_UKAZD)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_VZU_FIZZP() -> int {
     (array_set G_EXT_CALL 1 S_VZU_FIZZP)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_VZU_FIZZP {
     (reset_state)
     (ext_VZU_FIZZP)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_VZU_FIZOBM() -> int {
     (array_set G_EXT_CALL 1 S_VZU_FIZOBM)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_VZU_FIZOBM {
     (reset_state)
     (ext_VZU_FIZOBM)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_ShZNMB() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_SHZNMB)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_ShZNMB {
     (reset_state)
     (ext_DISP70_ShZNMB)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_ShIFRM() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_SHIFRM)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_ShIFRM {
     (reset_state)
     (ext_DISP70_ShIFRM)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_ShKIV() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_SHKIV)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_ShKIV {
     (reset_state)
     (ext_DISP70_ShKIV)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_KIT_ShKOR() -> int {
     (array_set G_EXT_CALL 1 S_KIT_SHKOR)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_KIT_ShKOR {
     (reset_state)
     (ext_KIT_ShKOR)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_KAChKA_ShKRZ() -> int {
     (array_set G_EXT_CALL 1 S_KACHKA_SHKRZ)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_KAChKA_ShKRZ {
     (reset_state)
     (ext_KAChKA_ShKRZ)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_plan_EK50() -> int {
     (array_set G_EXT_CALL 1 0)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_plan_EK50 {
     (reset_state)
     (ext_plan_EK50)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_plan_EK62() -> int {
     (array_set G_EXT_CALL 1 0)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_plan_EK62 {
     (reset_state)
     (ext_plan_EK62)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_plan_EK64() -> int {
     (array_set G_EXT_CALL 1 0)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_plan_EK64 {
     (reset_state)
     (ext_plan_EK64)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_plan_EK70() -> int {
     (array_set G_EXT_CALL 1 0)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_plan_EK70 {
     (reset_state)
     (ext_plan_EK70)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_plan_EK71() -> int {
     (array_set G_EXT_CALL 1 0)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_plan_EK71 {
     (reset_state)
     (ext_plan_EK71)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_plan_EK74() -> int {
     (array_set G_EXT_CALL 1 0)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_plan_EK74 {
     (reset_state)
     (ext_plan_EK74)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_plan_EK75() -> int {
     (array_set G_EXT_CALL 1 0)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_plan_EK75 {
     (reset_state)
     (ext_plan_EK75)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_DISP70_EK9() -> int {
     (array_set G_EXT_CALL 1 S_DISP70_EK9)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_DISP70_EK9 {
     (reset_state)
     (ext_DISP70_EK9)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn ext_SOSTAV_YaChGLAV() -> int {
     (array_set G_EXT_CALL 1 S_SOSTAV_YACHGLAV)
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow ext_SOSTAV_YaChGLAV {
     (reset_state)
     (ext_SOSTAV_YaChGLAV)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 
 fn f_start() -> int {
-    while (and (== G_PC L_72) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_72) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:89
         (cmd_sch 0 0)
-        set G_PC L_73
+        (S.pc_set L_73)
     }
-    while (and (== G_PC L_73) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_73) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:90
 # SYMBOL-RESOLVED ДИСП70.ТБУФ@04516/disp70.be.tab:676 FROM-LST 90
         (cmd_link 15 L_75)
         (ext_DISP70_TBUF)
-        set G_PC L_75
+        (S.pc_set L_75)
     }
-    while (and (== G_PC L_75) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_75) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:92
         (cmd_sd 0 56)
-        set G_PC L_76
+        (S.pc_set L_76)
     }
-    while (and (== G_PC L_76) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_76) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:93
 # SYMBOL-RESOLVED PLAN.М1@00001/plan.be.tab:90 FROM-LST 93
         (cmd_ui 0 1)
-        set G_PC L_77
+        (S.pc_set L_77)
     }
-    while (and (== G_PC L_77) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_77) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:94
         (cmd_sd 0 62)
-        set G_PC L_78
+        (S.pc_set L_78)
     }
-    while (and (== G_PC L_78) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_78) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:95
 # SYMBOL-RESOLVED ДИСП70.НОММБ1@00604/disp70.be.tab:450 FROM-LST 95
         (cmd_or 0 388)
-        set G_PC L_79
+        (S.pc_set L_79)
     }
-    while (and (== G_PC L_79) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_79) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:96
 # SYMBOL-RESOLVED PLAN.КУСПЛ2@10311/plan.be.tab:80; UNRE FROM-LST 96
         (cmd_or 0 4297)
-        set G_PC L_80
+        (S.pc_set L_80)
     }
-    while (and (== G_PC L_80) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_80) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:97
 # SYMBOL-RESOLVED ПЛАН.РУСПЛ2@10306/plan.be.tab:139; UNR FROM-LST 97
         (cmd_zp 0 4294)
-        set G_PC L_81
+        (S.pc_set L_81)
     }
-    while (and (== G_PC L_81) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_81) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:98
 # SYMBOL-RESOLVED PLAN.М1@00001/plan.be.tab:90 FROM-LST 98
         (cmd_schi 0 1)
-        set G_PC L_82
+        (S.pc_set L_82)
     }
-    while (and (== G_PC L_82) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_82) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:99
         (cmd_sd 0 62)
-        set G_PC L_83
+        (S.pc_set L_83)
     }
-    while (and (== G_PC L_83) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_83) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:100
 # SYMBOL-RESOLVED ДИСП70.КУС545@03100/disp70.be.tab:353 FROM-LST 100
         (cmd_or 0 1600)
-        set G_PC L_84
+        (S.pc_set L_84)
     }
-    while (and (== G_PC L_84) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_84) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:101
 # SYMBOL-RESOLVED ДИСП70.НОММЛ1@00606/disp70.be.tab:453 FROM-LST 101
         (cmd_slts 0 390)
-        set G_PC L_85
+        (S.pc_set L_85)
     }
-    while (and (== G_PC L_85) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_85) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:102
 # SYMBOL-RESOLVED ПЛАН.РУС545@10305/plan.be.tab:135; UNR FROM-LST 102
         (cmd_zp 0 4293)
-        set G_PC L_89
+        (S.pc_set L_89)
     }
-    while (and (== G_PC L_89) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_89) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:106
 # SYMBOL-RESOLVED ДИСП70.ПРЕДЕЛ@02040/disp70.be.tab:545 FROM-LST 106
         (cmd_sch 0 1056)
-        set G_PC L_90
+        (S.pc_set L_90)
     }
-    while (and (== G_PC L_90) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_90) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:107
 # SYMBOL-RESOLVED СОСТАВ.ЕОТКД@00106/sostav.be.tab:84 FROM-LST 107
         (cmd_i 0 70)
-        set G_PC L_91
+        (S.pc_set L_91)
     }
-    while (and (== G_PC L_91) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_91) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:108
 # SYMBOL-RESOLVED PLAN.НОТК@10132/plan.be.tab:114 FROM-LST 108
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_174
+            (S.pc_set L_174)
         } else {
-            set G_PC L_92
+            (S.pc_set L_92)
         }
     }
-    while (and (== G_PC L_92) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_92) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:109
 # SYMBOL-RESOLVED ДИСП70.ПРЕДЕЛ@02040/disp70.be.tab:545 FROM-LST 109
         (cmd_ntzh 0 1056)
-        set G_PC L_93
+        (S.pc_set L_93)
     }
-    while (and (== G_PC L_93) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_93) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:110
 # SYMBOL-RESOLVED ДИСП70.ПРЕДЕЛ@02040/disp70.be.tab:545 FROM-LST 110
         (cmd_zp 0 1056)
-        set G_PC L_95
+        (S.pc_set L_95)
     }
-    while (and (== G_PC L_95) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_95) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:112
         (cmd_uia 4 0)
-        set G_PC L_96
+        (S.pc_set L_96)
     }
     return 0
 }
 shadow f_start {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_72
+    (S.pc_set L_72)
     (f_start)
     let mut ok: int = 0
-    if (== G_PC -1) { set ok 1 }
-    if (== G_PC L_96) { set ok 1 }
-    if (== G_PC L_174) { set ok 1 }
+    if (== (S.pc_get) PC_END) { set ok 1 }
+    if (== (S.pc_get) L_96) { set ok 1 }
+    if (== (S.pc_get) L_174) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_OTKAZD() -> int {
-    while (and (== G_PC L_96) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_96) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:113
 # SYMBOL-RESOLVED ДИСП70.ТЗНМД@00663/disp70.be.tab:704 FROM-LST 113
         (cmd_sch 4 435)
-        set G_PC L_97
+        (S.pc_set L_97)
     }
-    while (and (== G_PC L_97) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_97) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:114
 # SYMBOL-RESOLVED СОСТАВ.ЕОТМД@00110/sostav.be.tab:87 FROM-LST 114
         (cmd_i 0 72)
-        set G_PC L_98
+        (S.pc_set L_98)
     }
-    while (and (== G_PC L_98) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_98) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:115
 # SYMBOL-RESOLVED PLAN.НУС3@10127/plan.be.tab:117 FROM-LST 115
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_166
+            (S.pc_set L_166)
         } else {
-            set G_PC L_99
+            (S.pc_set L_99)
         }
     }
-    while (and (== G_PC L_99) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_99) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:116
 # SYMBOL-RESOLVED UNRESOLVED:; ДИСП70.МЧПЗ@00056/disp70. FROM-LST 116
         (cmd_uia 12 32722)
-        set G_PC L_100
+        (S.pc_set L_100)
     }
     return 0
 }
 shadow f_OTKAZD {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_96
+    (S.pc_set L_96)
     (f_OTKAZD)
     let mut ok: int = 0
-    if (== G_PC L_100) { set ok 1 }
-    if (== G_PC L_166) { set ok 1 }
+    if (== (S.pc_get) L_100) { set ok 1 }
+    if (== (S.pc_get) L_166) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_PUS2() -> int {
-    while (and (== G_PC L_100) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_100) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:117
 # SYMBOL-RESOLVED КАЧКА.ШКРЗ@72103/kachka.be.tab:22 FROM-LST 117
         (cmd_sch 0 29763)
-        set G_PC L_101
+        (S.pc_set L_101)
     }
-    while (and (== G_PC L_101) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_101) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:118
 # SYMBOL-RESOLVED PLAN.Е48@00103/plan.be.tab:60; ДИСП70. FROM-LST 118
         (cmd_i 12 113)
-        set G_PC L_102
+        (S.pc_set L_102)
     }
-    while (and (== G_PC L_102) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_102) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:119
 # SYMBOL-RESOLVED PLAN.НУС2@10117/plan.be.tab:116 FROM-LST 119
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_150
+            (S.pc_set L_150)
         } else {
-            set G_PC L_103
+            (S.pc_set L_103)
         }
     }
-    while (and (== G_PC L_103) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_103) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:120
 # SYMBOL-RESOLVED ДИСП70.ТУСП@02223/disp70.be.tab:729; Д FROM-LST 120
         (cmd_mod 12 1217)
-        set G_PC L_104
+        (S.pc_set L_104)
     }
-    while (and (== G_PC L_104) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_104) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:121
         (cmd_uia 11 0)
-        set G_PC L_105
+        (S.pc_set L_105)
     }
-    while (and (== G_PC L_105) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_105) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:122
 # SYMBOL-RESOLVED UNRESOLVED: FROM-LST 122
         (cmd_uia 16 32753)
-        set G_PC L_106
+        (S.pc_set L_106)
     }
     return 0
 }
 shadow f_PUS2 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_100
+    (S.pc_set L_100)
     (f_PUS2)
     let mut ok: int = 0
-    if (== G_PC L_106) { set ok 1 }
-    if (== G_PC L_150) { set ok 1 }
+    if (== (S.pc_get) L_106) { set ok 1 }
+    if (== (S.pc_get) L_150) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_PUS1() -> int {
-    while (and (== G_PC L_106) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_106) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:123
         (cmd_uia 5 4)
-        set G_PC L_107
+        (S.pc_set L_107)
     }
     return 0
 }
 shadow f_PUS1 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_106
+    (S.pc_set L_106)
     (f_PUS1)
     let mut ok: int = 0
-    if (== G_PC L_107) { set ok 1 }
+    if (== (S.pc_get) L_107) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_PUS() -> int {
-    while (and (== G_PC L_107) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_107) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:125
         (cmd_moda (ea 11 0))
-        set G_PC L_108
+        (S.pc_set L_108)
     }
-    while (and (== G_PC L_108) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_108) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:126
 # SYMBOL-RESOLVED ДИСП70.ШЗНМБ@00051/disp70.be.tab:780 FROM-LST 126
         (cmd_sch 16 56)
-        set G_PC L_109
+        (S.pc_set L_109)
     }
-    while (and (== G_PC L_109) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_109) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:127
         (cmd_sd 5 72)
-        set G_PC L_110
+        (S.pc_set L_110)
     }
-    while (and (== G_PC L_110) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_110) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:128
 # SYMBOL-RESOLVED ДИСП70.П17@00436/disp70.be.tab:502 FROM-LST 128
         (cmd_i 0 286)
-        set G_PC L_111
+        (S.pc_set L_111)
     }
-    while (and (== G_PC L_111) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_111) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:129
 # SYMBOL-RESOLVED PLAN.НУС@10114/plan.be.tab:119 FROM-LST 129
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_144
+            (S.pc_set L_144)
         } else {
-            set G_PC L_112
+            (S.pc_set L_112)
         }
     }
-    while (and (== G_PC L_112) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_112) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:130
 # SYMBOL-RESOLVED ПЛАН.РАЯ@10341/plan.be.tab:134; UNRESO FROM-LST 130
         (cmd_zp 0 4321)
-        set G_PC L_113
+        (S.pc_set L_113)
     }
-    while (and (== G_PC L_113) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_113) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:131
 # SYMBOL-RESOLVED PLAN.М6@00006/plan.be.tab:102 FROM-LST 131
         (cmd_uii 6 16)
-        set G_PC L_114
+        (S.pc_set L_114)
     }
-    while (and (== G_PC L_114) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_114) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:132
         (cmd_uia 6 (ea 6 15))
-        set G_PC L_115
+        (S.pc_set L_115)
     }
-    while (and (== G_PC L_115) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_115) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:133
 # SYMBOL-RESOLVED PLAN.М6@00006/plan.be.tab:102 FROM-LST 133
         (cmd_sli 6 6)
-        set G_PC L_116
+        (S.pc_set L_116)
     }
-    while (and (== G_PC L_116) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_116) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:134
 # SYMBOL-RESOLVED PLAN.ОТКМД@10077/plan.be.tab:123 FROM-LST 134
         (cmd_moda (ea 0 4159))
-        set G_PC L_117
+        (S.pc_set L_117)
     }
-    while (and (== G_PC L_117) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_117) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:135
-        if (== (reg_get 5) 0) {
-            set G_PC -1
+        if (== (S.reg_get 5) 0) {
+            (S.pc_set -1)
         } else {
-            set G_PC L_118
+            (S.pc_set L_118)
         }
     }
-    while (and (== G_PC L_118) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_118) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:136
         (cmd_uia 6 (ea 6 1))
-        set G_PC L_119
+        (S.pc_set L_119)
     }
     return 0
 }
 shadow f_PUS {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_107
+    (S.pc_set L_107)
     (f_PUS)
     # ASSUMED-Until-117A-Boot: computed branch target is data-dependent
-    assert (!= G_PC -2)
+    assert (!= (S.pc_get) -2)
 }
 
 fn f_OTKMD() -> int {
-    while (and (== G_PC L_119) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_119) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:137
 # SYMBOL-RESOLVED ДИСП70.УКАЗД@00050/disp70.be.tab:732 FROM-LST 137
         (cmd_sch 11 40)
-        set G_PC L_120
+        (S.pc_set L_120)
     }
-    while (and (== G_PC L_120) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_120) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:138
 # SYMBOL-RESOLVED PLAN.Е32@00123/plan.be.tab:42 FROM-LST 138
         (cmd_i 6 83)
-        set G_PC L_121
+        (S.pc_set L_121)
     }
-    while (and (== G_PC L_121) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_121) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:139
 # SYMBOL-RESOLVED PLAN.НУС@10114/plan.be.tab:119 FROM-LST 139
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_144
+            (S.pc_set L_144)
         } else {
-            set G_PC L_122
+            (S.pc_set L_122)
         }
     }
-    while (and (== G_PC L_122) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_122) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:140
 # SYMBOL-RESOLVED ДИСП70.МДР@00101/disp70.be.tab:405 FROM-LST 140
         (cmd_sch 11 65)
-        set G_PC L_123
+        (S.pc_set L_123)
     }
-    while (and (== G_PC L_123) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_123) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:141
 # SYMBOL-RESOLVED PLAN.Е32@00123/plan.be.tab:42 FROM-LST 141
         (cmd_i 6 83)
-        set G_PC L_124
+        (S.pc_set L_124)
     }
-    while (and (== G_PC L_124) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_124) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:142
 # SYMBOL-RESOLVED PLAN.НУС@10114/plan.be.tab:119 FROM-LST 142
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_144
+            (S.pc_set L_144)
         } else {
-            set G_PC L_125
+            (S.pc_set L_125)
         }
     }
-    while (and (== G_PC L_125) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_125) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:143
 # SYMBOL-RESOLVED ПЛАН.РАЯ@10341/plan.be.tab:134; UNRESO FROM-LST 143
         (cmd_sch 0 4321)
-        set G_PC L_126
+        (S.pc_set L_126)
     }
-    while (and (== G_PC L_126) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_126) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:146
 # SYMBOL-RESOLVED ДИСП70.П3@00513/disp70.be.tab:514 FROM-LST 146
         (cmd_i 0 331)
-        set G_PC L_127
+        (S.pc_set L_127)
     }
-    while (and (== G_PC L_127) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_127) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:147
 # SYMBOL-RESOLVED PLAN.М17@00017/plan.be.tab:89 FROM-LST 147
         (cmd_ui 0 15)
-        set G_PC L_128
+        (S.pc_set L_128)
     }
-    while (and (== G_PC L_128) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_128) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:148
 # SYMBOL-RESOLVED ПЛАН.РАЯ@10341/plan.be.tab:134; UNRESO FROM-LST 148
         (cmd_sch 0 4321)
-        set G_PC L_129
+        (S.pc_set L_129)
     }
-    while (and (== G_PC L_129) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_129) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:149
         (cmd_sd 0 66)
-        set G_PC L_130
+        (S.pc_set L_130)
     }
-    while (and (== G_PC L_130) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_130) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:150
 # SYMBOL-RESOLVED PLAN.М15@00015/plan.be.tab:87 FROM-LST 150
         (cmd_ui 0 13)
-        set G_PC L_131
+        (S.pc_set L_131)
     }
-    while (and (== G_PC L_131) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_131) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:151
         (cmd_moda (ea 11 0))
-        set G_PC L_132
+        (S.pc_set L_132)
     }
-    while (and (== G_PC L_132) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_132) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:152
 # SYMBOL-RESOLVED ДИСП70.ОБЩТОМ@00071/disp70.be.tab:474 FROM-LST 152
         (cmd_sch 15 57)
-        set G_PC L_133
+        (S.pc_set L_133)
     }
-    while (and (== G_PC L_133) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_133) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:153
 # SYMBOL-RESOLVED ДИСКИ.КТОМ@73454/diski.be.tab:151 FROM-LST 153
         (cmd_sd 17 30507)
-        set G_PC L_134
+        (S.pc_set L_134)
     }
-    while (and (== G_PC L_134) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_134) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:154
 # SYMBOL-RESOLVED ДИСП70.П77@00172/disp70.be.tab:525 FROM-LST 154
         (cmd_i 0 122)
-        set G_PC L_135
+        (S.pc_set L_135)
     }
-    while (and (== G_PC L_135) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_135) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:155
 # SYMBOL-RESOLVED ПЛАН.РАЯ@10341/plan.be.tab:134; UNRESO FROM-LST 155
         (cmd_zp 0 4321)
-        set G_PC L_136
+        (S.pc_set L_136)
     }
-    while (and (== G_PC L_136) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_136) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:156
 # SYMBOL-RESOLVED PLAN.М4@00004/plan.be.tab:100 FROM-LST 156
         (cmd_schi 0 4)
-        set G_PC L_137
+        (S.pc_set L_137)
     }
-    while (and (== G_PC L_137) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_137) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:157
 # SYMBOL-RESOLVED ПЛАН.РАЯ@10341/plan.be.tab:134; UNRESO FROM-LST 157
         (cmd_ntzh 0 4321)
-        set G_PC L_138
+        (S.pc_set L_138)
     }
-    while (and (== G_PC L_138) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_138) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:158
 # SYMBOL-RESOLVED PLAN.НУС@10114/plan.be.tab:119 FROM-LST 158
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_144
+            (S.pc_set L_144)
         } else {
-            set G_PC L_140
+            (S.pc_set L_140)
         }
     }
-    while (and (== G_PC L_140) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_140) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:160
 # SYMBOL-RESOLVED СОСТАВ.ЕОТМД@00110/sostav.be.tab:87 FROM-LST 160
         (cmd_sch 0 72)
-        set G_PC L_141
+        (S.pc_set L_141)
     }
-    while (and (== G_PC L_141) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_141) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:161
 # SYMBOL-RESOLVED ДИСП70.ТЗНМД@00663/disp70.be.tab:704 FROM-LST 161
         (cmd_i 4 435)
-        set G_PC L_142
+        (S.pc_set L_142)
     }
-    while (and (== G_PC L_142) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_142) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:162
 # SYMBOL-RESOLVED ДИСП70.ТЗНМД@00663/disp70.be.tab:704 FROM-LST 162
         (cmd_ntzh 4 435)
-        set G_PC L_143
+        (S.pc_set L_143)
     }
-    while (and (== G_PC L_143) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_143) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:163
 # SYMBOL-RESOLVED PLAN.НУС3А@10126/plan.be.tab:118 FROM-LST 163
-        set G_PC L_164
+        (S.pc_set L_164)
     }
     return 0
 }
 shadow f_OTKMD {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_119
+    (S.pc_set L_119)
     (f_OTKMD)
     let mut ok: int = 0
-    if (== G_PC L_144) { set ok 1 }
-    if (== G_PC L_164) { set ok 1 }
+    if (== (S.pc_get) L_144) { set ok 1 }
+    if (== (S.pc_get) L_164) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_NUS() -> int {
-    while (and (== G_PC L_144) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_144) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:165
 # SYMBOL-RESOLVED PLAN.НУС1@10116/plan.be.tab:115 FROM-LST 165
         (cmd_moda (ea 0 4174))
-        set G_PC L_145
+        (S.pc_set L_145)
     }
-    while (and (== G_PC L_145) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_145) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:166
-        if (== (reg_get 5) 0) {
-            set G_PC -1
+        if (== (S.reg_get 5) 0) {
+            (S.pc_set -1)
         } else {
-            set G_PC L_146
+            (S.pc_set L_146)
         }
     }
-    while (and (== G_PC L_146) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_146) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:167
         (cmd_uia 5 0)
-        set G_PC L_147
+        (S.pc_set L_147)
     }
-    while (and (== G_PC L_147) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_147) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:168
 # SYMBOL-RESOLVED PLAN.ПУС@10071/plan.be.tab:132 FROM-LST 168
-        set G_PC L_107
+        (S.pc_set L_107)
     }
     return 0
 }
 shadow f_NUS {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_144
+    (S.pc_set L_144)
     (f_NUS)
     # ASSUMED-Until-117A-Boot: computed branch target is data-dependent
-    assert (!= G_PC -2)
+    assert (!= (S.pc_get) -2)
 }
 
 fn f_NUS1() -> int {
-    while (and (== G_PC L_148) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_148) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:169
 # SYMBOL-RESOLVED PLAN.ПУС1@10070/plan.be.tab:130 FROM-LST 169
         (cmd_moda (ea 0 4152))
-        set G_PC L_149
+        (S.pc_set L_149)
     }
-    while (and (== G_PC L_149) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_149) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:170
-        if (!= (reg_get 16) 0) {
-            (reg_set 16 (% (+ (reg_get 16) 1) (pow2 ADDR_BITS)))
-            set G_PC -1
+        if (!= (S.reg_get 16) 0) {
+            (S.reg_set 16 (% (+ (S.reg_get 16) 1) (pow2 ADDR_BITS)))
+            (S.pc_set -1)
         } else {
-            set G_PC L_150
+            (S.pc_set L_150)
         }
     }
     return 0
@@ -3162,117 +3119,117 @@ fn f_NUS1() -> int {
 shadow f_NUS1 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_148
+    (S.pc_set L_148)
     (f_NUS1)
     # ASSUMED-Until-117A-Boot: computed branch target is data-dependent
-    assert (!= G_PC -2)
+    assert (!= (S.pc_get) -2)
 }
 
 fn f_NUS2() -> int {
-    while (and (== G_PC L_150) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_150) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:171
 # SYMBOL-RESOLVED PLAN.ПУС2@10065/plan.be.tab:131 FROM-LST 171
         (cmd_moda (ea 0 4149))
-        set G_PC L_151
+        (S.pc_set L_151)
     }
-    while (and (== G_PC L_151) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_151) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:172
-        if (!= (reg_get 12) 0) {
-            (reg_set 12 (% (+ (reg_get 12) 1) (pow2 ADDR_BITS)))
-            set G_PC -1
+        if (!= (S.reg_get 12) 0) {
+            (S.reg_set 12 (% (+ (S.reg_get 12) 1) (pow2 ADDR_BITS)))
+            (S.pc_set -1)
         } else {
-            set G_PC L_152
+            (S.pc_set L_152)
         }
     }
-    while (and (== G_PC L_152) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_152) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:173
 # SYMBOL-RESOLVED ДИСП70.ТЗНМД@00663/disp70.be.tab:704 FROM-LST 173
         (cmd_sch 4 435)
-        set G_PC L_153
+        (S.pc_set L_153)
     }
-    while (and (== G_PC L_153) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_153) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:174
 # SYMBOL-RESOLVED СОСТАВ.ЕОТМД@00110/sostav.be.tab:87 FROM-LST 174
         (cmd_i 0 72)
-        set G_PC L_155
+        (S.pc_set L_155)
     }
-    while (and (== G_PC L_155) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_155) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:176
 # SYMBOL-RESOLVED PLAN.НУС3@10127/plan.be.tab:117 FROM-LST 176
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_166
+            (S.pc_set L_166)
         } else {
-            set G_PC L_156
+            (S.pc_set L_156)
         }
     }
-    while (and (== G_PC L_156) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_156) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:177
 # SYMBOL-RESOLVED ДИСП70.ТЗНМД@00663/disp70.be.tab:704 FROM-LST 177
         (cmd_ntzh 4 435)
-        set G_PC L_157
+        (S.pc_set L_157)
     }
-    while (and (== G_PC L_157) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_157) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:178
 # SYMBOL-RESOLVED PLAN.КС@10354/plan.be.tab:77; UNRESOLV FROM-LST 178
         (cmd_i 0 4332)
-        set G_PC L_158
+        (S.pc_set L_158)
     }
-    while (and (== G_PC L_158) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_158) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:179
 # SYMBOL-RESOLVED ДИСП70.ТЗНМД@00663/disp70.be.tab:704 FROM-LST 179
         (cmd_zp 4 435)
-        set G_PC L_159
+        (S.pc_set L_159)
     }
-    while (and (== G_PC L_159) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_159) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:180
 # SYMBOL-RESOLVED PLAN.Е40@00113/plan.be.tab:51 FROM-LST 180
         (cmd_i 0 75)
-        set G_PC L_160
+        (S.pc_set L_160)
     }
-    while (and (== G_PC L_160) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_160) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:181
 # SYMBOL-RESOLVED PLAN.НУС3@10127/plan.be.tab:117 FROM-LST 181
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_166
+            (S.pc_set L_166)
         } else {
-            set G_PC L_161
+            (S.pc_set L_161)
         }
     }
-    while (and (== G_PC L_161) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_161) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:182
 # SYMBOL-RESOLVED ДИСП70.ТЗНМД@00663/disp70.be.tab:704 FROM-LST 182
         (cmd_sch 4 435)
-        set G_PC L_162
+        (S.pc_set L_162)
     }
-    while (and (== G_PC L_162) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_162) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:183
 # SYMBOL-RESOLVED КИТ.Е48П42@72135/kit.be.tab:71 FROM-LST 183
         (cmd_i 0 29789)
-        set G_PC L_163
+        (S.pc_set L_163)
     }
-    while (and (== G_PC L_163) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_163) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:184
 # SYMBOL-RESOLVED PLAN.НУС3@10127/plan.be.tab:117 FROM-LST 184
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_166
+            (S.pc_set L_166)
         } else {
-            set G_PC L_164
+            (S.pc_set L_164)
         }
     }
     return 0
@@ -3280,648 +3237,648 @@ fn f_NUS2() -> int {
 shadow f_NUS2 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_150
+    (S.pc_set L_150)
     (f_NUS2)
     # ASSUMED-Until-117A-Boot: computed branch target is data-dependent
-    assert (!= G_PC -2)
+    assert (!= (S.pc_get) -2)
 }
 
 fn f_NUS3A() -> int {
-    while (and (== G_PC L_164) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_164) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:185
 # SYMBOL-RESOLVED ДИСП70.ТЗНМД@00663/disp70.be.tab:704 FROM-LST 185
         (cmd_zp 4 435)
-        set G_PC L_166
+        (S.pc_set L_166)
     }
     return 0
 }
 shadow f_NUS3A {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_164
+    (S.pc_set L_164)
     (f_NUS3A)
     let mut ok: int = 0
-    if (== G_PC L_166) { set ok 1 }
+    if (== (S.pc_get) L_166) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_NUS3() -> int {
-    while (and (== G_PC L_166) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_166) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:187
         (cmd_uia 4 (ea 4 1))
-        set G_PC L_168
+        (S.pc_set L_168)
     }
-    while (and (== G_PC L_168) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_168) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:189
 # SYMBOL-RESOLVED PLAN.М4@00004/plan.be.tab:100 FROM-LST 189
         (cmd_schi 0 4)
-        set G_PC L_169
+        (S.pc_set L_169)
     }
-    while (and (== G_PC L_169) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_169) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:190
 # SYMBOL-RESOLVED PLAN.Е7@00154/plan.be.tab:66 FROM-LST 190
         (cmd_i 0 108)
-        set G_PC L_170
+        (S.pc_set L_170)
     }
-    while (and (== G_PC L_170) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_170) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:191
 # SYMBOL-RESOLVED PLAN.ОТКАЗД@10063/plan.be.tab:122 FROM-LST 191
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_96
+            (S.pc_set L_96)
         } else {
-            set G_PC L_174
+            (S.pc_set L_174)
         }
     }
-    while (and (== G_PC L_174) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_174) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:196
 # SYMBOL-RESOLVED ДИСП70.ЗАНЯТА@00442/disp70.be.tab:259 FROM-LST 196
         (cmd_sch 0 290)
-        set G_PC L_175
+        (S.pc_set L_175)
     }
-    while (and (== G_PC L_175) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_175) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:197
 # SYMBOL-RESOLVED PLAN.Е7@00154/plan.be.tab:66 FROM-LST 197
         (cmd_i 0 108)
-        set G_PC L_176
+        (S.pc_set L_176)
     }
-    while (and (== G_PC L_176) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_176) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:198
 # SYMBOL-RESOLVED PLAN.ПОКАРА@10236/plan.be.tab:126 FROM-LST 198
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_312
+            (S.pc_set L_312)
         } else {
-            set G_PC L_177
+            (S.pc_set L_177)
         }
     }
-    while (and (== G_PC L_177) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_177) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:199
 # SYMBOL-RESOLVED ДИСП70.МГРП@01455/disp70.be.tab:402 FROM-LST 199
         (cmd_sch 0 813)
-        set G_PC L_178
+        (S.pc_set L_178)
     }
-    while (and (== G_PC L_178) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_178) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:200
 # SYMBOL-RESOLVED ДИСП70.ЕСТОП@00136/disp70.be.tab:235 FROM-LST 200
         (cmd_i 0 94)
-        set G_PC L_179
+        (S.pc_set L_179)
     }
-    while (and (== G_PC L_179) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_179) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:201
 # SYMBOL-RESOLVED PLAN.ПОКАРА@10236/plan.be.tab:126 FROM-LST 201
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_312
+            (S.pc_set L_312)
         } else {
-            set G_PC L_180
+            (S.pc_set L_180)
         }
     }
-    while (and (== G_PC L_180) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_180) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:202
         (cmd_sch 0 0)
-        set G_PC L_181
+        (S.pc_set L_181)
     }
-    while (and (== G_PC L_181) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_181) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:203
 # SYMBOL-RESOLVED ДИСП70.ТБУФ@04516/disp70.be.tab:676 FROM-LST 203
         (cmd_link 15 L_183)
         (ext_DISP70_TBUF)
-        set G_PC L_183
+        (S.pc_set L_183)
     }
-    while (and (== G_PC L_183) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_183) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:205
         (cmd_sd 0 56)
-        set G_PC L_184
+        (S.pc_set L_184)
     }
-    while (and (== G_PC L_184) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_184) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:206
 # SYMBOL-RESOLVED PLAN.М2@00002/plan.be.tab:94 FROM-LST 206
         (cmd_ui 0 2)
-        set G_PC L_185
+        (S.pc_set L_185)
     }
-    while (and (== G_PC L_185) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_185) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:207
         (cmd_sd 0 62)
-        set G_PC L_186
+        (S.pc_set L_186)
     }
-    while (and (== G_PC L_186) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_186) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:208
 # SYMBOL-RESOLVED ДИСП70.КУСБК@03101/disp70.be.tab:354 FROM-LST 208
         (cmd_or 0 1601)
-        set G_PC L_187
+        (S.pc_set L_187)
     }
-    while (and (== G_PC L_187) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_187) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:211
 # SYMBOL-RESOLVED ДИСП70.НОММЛ1@00606/disp70.be.tab:453 FROM-LST 211
         (cmd_slts 0 390)
-        set G_PC L_188
+        (S.pc_set L_188)
     }
-    while (and (== G_PC L_188) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_188) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:212
 # SYMBOL-RESOLVED ПЛАН.РУСБК@10307/plan.be.tab:136; UNRE FROM-LST 212
         (cmd_zp 0 4295)
-        set G_PC L_189
+        (S.pc_set L_189)
     }
-    while (and (== G_PC L_189) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_189) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:213
 # SYMBOL-RESOLVED ДИСКИ.ЕNQ@75105/diski.be.tab:122 FROM-LST 213
         (cmd_link 15 L_190)
         (ext_DISKI_ENQ)
-        set G_PC L_190
+        (S.pc_set L_190)
     }
-    while (and (== G_PC L_190) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_190) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:214
 # SYMBOL-RESOLVED ПЛАН.РУСБК@10307/plan.be.tab:136; UNRE FROM-LST 214
         (cmd_sch 0 4295)
-        set G_PC L_191
+        (S.pc_set L_191)
     }
-    while (and (== G_PC L_191) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_191) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:215
 # SYMBOL-RESOLVED ВЗУ.ФИЗОБМ@05176/vzu.be.tab:318 FROM-LST 215
         (cmd_link 16 L_193)
         (ext_VZU_FIZOBM)
-        set G_PC L_193
+        (S.pc_set L_193)
     }
-    while (and (== G_PC L_193) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_193) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:217
         (cmd_uia 5 0)
-        set G_PC L_195
+        (S.pc_set L_195)
     }
-    while (and (== G_PC L_195) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_195) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:219
 # SYMBOL-RESOLVED UNRESOLVED: FROM-LST 219
         (cmd_uia 16 32765)
-        set G_PC L_196
+        (S.pc_set L_196)
     }
-    while (and (== G_PC L_196) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_196) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:220
 # SYMBOL-RESOLVED ДИСП70.ВСЕЕД@00163/disp70.be.tab:73 FROM-LST 220
         (cmd_sch 0 115)
-        set G_PC L_197
+        (S.pc_set L_197)
     }
     return 0
 }
 shadow f_NUS3 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_166
+    (S.pc_set L_166)
     (f_NUS3)
     let mut ok: int = 0
-    if (== G_PC -1) { set ok 1 }
-    if (== G_PC L_96) { set ok 1 }
-    if (== G_PC L_197) { set ok 1 }
-    if (== G_PC L_312) { set ok 1 }
+    if (== (S.pc_get) PC_END) { set ok 1 }
+    if (== (S.pc_get) L_96) { set ok 1 }
+    if (== (S.pc_get) L_197) { set ok 1 }
+    if (== (S.pc_get) L_312) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_TsROSGL() -> int {
-    while (and (== G_PC L_197) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_197) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:221
         (cmd_moda (ea 16 3))
-        set G_PC L_198
+        (S.pc_set L_198)
     }
-    while (and (== G_PC L_198) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_198) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:222
 # SYMBOL-RESOLVED ПЛАН.ШКАГЛ@10350/plan.be.tab:155; UNRE FROM-LST 222
         (cmd_zp 0 4328)
-        set G_PC L_199
+        (S.pc_set L_199)
     }
-    while (and (== G_PC L_199) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_199) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:223
 # SYMBOL-RESOLVED PLAN.ЦРОСГЛ@10145/plan.be.tab:153 FROM-LST 223
         (cmd_moda (ea 0 4197))
-        set G_PC L_200
+        (S.pc_set L_200)
     }
-    while (and (== G_PC L_200) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_200) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:224
-        if (!= (reg_get 16) 0) {
-            (reg_set 16 (% (+ (reg_get 16) 1) (pow2 ADDR_BITS)))
-            set G_PC -1
+        if (!= (S.reg_get 16) 0) {
+            (S.reg_set 16 (% (+ (S.reg_get 16) 1) (pow2 ADDR_BITS)))
+            (S.pc_set -1)
         } else {
-            set G_PC L_202
+            (S.pc_set L_202)
         }
     }
-    while (and (== G_PC L_202) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_202) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:226
         (cmd_uia 10 0)
-        set G_PC L_203
+        (S.pc_set L_203)
     }
-    while (and (== G_PC L_203) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_203) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:227
 # SYMBOL-RESOLVED ДИСП70.ВРЕМЯ@01345/disp70.be.tab:66 FROM-LST 227
         (cmd_sch 0 741)
-        set G_PC L_204
+        (S.pc_set L_204)
     }
-    while (and (== G_PC L_204) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_204) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:228
 # SYMBOL-RESOLVED ДИСП70.БУДЖ@02777/disp70.be.tab:47 FROM-LST 228
         (cmd_add 0 1535 0 1 0)
-        set G_PC L_205
+        (S.pc_set L_205)
     }
-    while (and (== G_PC L_205) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_205) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:229
 # SYMBOL-RESOLVED PLAN.МИН20@10321/plan.be.tab:108; UNRE FROM-LST 229
         (cmd_add 0 4305 1 1 0)
-        set G_PC L_206
+        (S.pc_set L_206)
     }
-    while (and (== G_PC L_206) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_206) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:230
 # SYMBOL-RESOLVED PLAN.НЕТВР@10157/plan.be.tab:113 FROM-LST 230
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_220
+            (S.pc_set L_220)
         } else {
-            set G_PC L_207
+            (S.pc_set L_207)
         }
     }
-    while (and (== G_PC L_207) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_207) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:231
 # SYMBOL-RESOLVED ДИСП70.ВРЕМЯ@01345/disp70.be.tab:66 FROM-LST 231
         (cmd_sch 0 741)
-        set G_PC L_208
+        (S.pc_set L_208)
     }
-    while (and (== G_PC L_208) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_208) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:232
 # SYMBOL-RESOLVED ДИСП70.БУДЖ@02777/disp70.be.tab:47 FROM-LST 232
         (cmd_zp 0 1535)
-        set G_PC L_209
+        (S.pc_set L_209)
     }
-    while (and (== G_PC L_209) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_209) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:233
 # SYMBOL-RESOLVED ДИСП70.ЭК9@00203/disp70.be.tab:889 FROM-LST 233
         (cmd_or 0 131)
-        set G_PC L_210
+        (S.pc_set L_210)
     }
-    while (and (== G_PC L_210) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_210) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:234
 # SYMBOL-RESOLVED PLAN.ЧАС@10322/plan.be.tab:154; UNRESO FROM-LST 234
         (cmd_div 0 4306)
-        set G_PC L_211
+        (S.pc_set L_211)
     }
-    while (and (== G_PC L_211) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_211) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:235
 # SYMBOL-RESOLVED ДИСП70.ЭК9@00203/disp70.be.tab:889 FROM-LST 235
         (cmd_add 0 131 0 0 0)
-        set G_PC L_212
+        (S.pc_set L_212)
     }
-    while (and (== G_PC L_212) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_212) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:236
 # SYMBOL-RESOLVED ДИСП70.П37@00515/disp70.be.tab:513 FROM-LST 236
         (cmd_i 0 333)
-        set G_PC L_213
+        (S.pc_set L_213)
     }
-    while (and (== G_PC L_213) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_213) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:237
 # SYMBOL-RESOLVED ДИСП70.ПЕРЕВ@04634/disp70.be.tab:530 FROM-LST 237
         (cmd_link 15 L_214)
         (ext_DISP70_PEREV)
-        set G_PC L_214
+        (S.pc_set L_214)
     }
-    while (and (== G_PC L_214) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_214) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:238
 # SYMBOL-RESOLVED МОТТ.ПРОБ6@77204/mott.be.tab:297 FROM-LST 238
         (cmd_pack 0 32388)
-        set G_PC L_215
+        (S.pc_set L_215)
     }
-    while (and (== G_PC L_215) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_215) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:239
         (cmd_sd 0 88)
-        set G_PC L_216
+        (S.pc_set L_216)
     }
-    while (and (== G_PC L_216) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_216) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:240
 # SYMBOL-RESOLVED ПЛАН.РАЯ1@10342/plan.be.tab:133; UNRES FROM-LST 240
         (cmd_zp 0 4322)
-        set G_PC L_217
+        (S.pc_set L_217)
     }
-    while (and (== G_PC L_217) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_217) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:241
         (cmd_uia 10 1)
-        set G_PC L_220
+        (S.pc_set L_220)
     }
     return 0
 }
 shadow f_TsROSGL {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_197
+    (S.pc_set L_197)
     (f_TsROSGL)
     # ASSUMED-Until-117A-Boot: computed branch target is data-dependent
-    assert (!= G_PC -2)
+    assert (!= (S.pc_get) -2)
 }
 
 fn f_Ts546() -> int {
-    while (and (== G_PC L_220) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_220) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:244
         (cmd_uia 2 (ea 2 8))
-        set G_PC L_221
+        (S.pc_set L_221)
     }
-    while (and (== G_PC L_221) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_221) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:245
 # SYMBOL-RESOLVED PLAN.М2@00002/plan.be.tab:94 FROM-LST 245
         (cmd_schi 0 2)
-        set G_PC L_222
+        (S.pc_set L_222)
     }
-    while (and (== G_PC L_222) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_222) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:246
 # SYMBOL-RESOLVED ДИСП70.П1777@00231/disp70.be.tab:500 FROM-LST 246
         (cmd_i 0 153)
-        set G_PC L_223
+        (S.pc_set L_223)
     }
-    while (and (== G_PC L_223) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_223) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:247
 # SYMBOL-RESOLVED PLAN.К546@10235/plan.be.tab:74 FROM-LST 247
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_308
+            (S.pc_set L_308)
         } else {
-            set G_PC L_224
+            (S.pc_set L_224)
         }
     }
-    while (and (== G_PC L_224) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_224) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:248
         (cmd_sd 0 67)
-        set G_PC L_225
+        (S.pc_set L_225)
     }
-    while (and (== G_PC L_225) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_225) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:249
 # SYMBOL-RESOLVED PLAN.М13@00013/plan.be.tab:85 FROM-LST 249
         (cmd_ui 0 11)
-        set G_PC L_226
+        (S.pc_set L_226)
     }
-    while (and (== G_PC L_226) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_226) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:250
 # SYMBOL-RESOLVED ДИСП70.П37@00515/disp70.be.tab:513 FROM-LST 250
         (cmd_i 0 333)
-        set G_PC L_227
+        (S.pc_set L_227)
     }
-    while (and (== G_PC L_227) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_227) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:251
 # SYMBOL-RESOLVED PLAN.М14@00014/plan.be.tab:86 FROM-LST 251
         (cmd_ui 0 12)
-        set G_PC L_228
+        (S.pc_set L_228)
     }
-    while (and (== G_PC L_228) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_228) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:252
 # SYMBOL-RESOLVED PLAN.БК6@00006/plan.be.tab:8 FROM-LST 252
         (cmd_sch 2 6)
-        set G_PC L_229
+        (S.pc_set L_229)
     }
-    while (and (== G_PC L_229) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_229) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:253
 # SYMBOL-RESOLVED PLAN.Е31@00124/plan.be.tab:41 FROM-LST 253
         (cmd_i 0 84)
-        set G_PC L_230
+        (S.pc_set L_230)
     }
-    while (and (== G_PC L_230) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_230) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:254
 # SYMBOL-RESOLVED PLAN.Ц546@10157/plan.be.tab:151 FROM-LST 254
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_220
+            (S.pc_set L_220)
         } else {
-            set G_PC L_231
+            (S.pc_set L_231)
         }
     }
-    while (and (== G_PC L_231) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_231) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:255
 # SYMBOL-RESOLVED PLAN.М13@00013/plan.be.tab:85 FROM-LST 255
         (cmd_schi 0 11)
-        set G_PC L_232
+        (S.pc_set L_232)
     }
-    while (and (== G_PC L_232) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_232) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:256
         (cmd_sd 0 69)
-        set G_PC L_233
+        (S.pc_set L_233)
     }
-    while (and (== G_PC L_233) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_233) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:257
 # SYMBOL-RESOLVED PLAN.М15@00015/plan.be.tab:87 FROM-LST 257
         (cmd_ui 0 13)
-        set G_PC L_234
+        (S.pc_set L_234)
     }
-    while (and (== G_PC L_234) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_234) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:258
 # SYMBOL-RESOLVED СОСТАВ.ЯЧГЛАВ@00004/sostav.be.tab:184 FROM-LST 258
         (cmd_sch 2 4)
-        set G_PC L_235
+        (S.pc_set L_235)
     }
-    while (and (== G_PC L_235) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_235) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:259
 # SYMBOL-RESOLVED СОСТАВ.ЕГЛАВ@00144/sostav.be.tab:63 FROM-LST 259
         (cmd_i 0 100)
-        set G_PC L_236
+        (S.pc_set L_236)
     }
-    while (and (== G_PC L_236) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_236) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:260
 # SYMBOL-RESOLVED PLAN.НГЛАВ@10204/plan.be.tab:111 FROM-LST 260
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_261
+            (S.pc_set L_261)
         } else {
-            set G_PC L_237
+            (S.pc_set L_237)
         }
     }
-    while (and (== G_PC L_237) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_237) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:261
 # SYMBOL-RESOLVED ПЛАН.РУС545@10305/plan.be.tab:135; UNR FROM-LST 261
         (cmd_sch 0 4293)
-        set G_PC L_238
+        (S.pc_set L_238)
     }
-    while (and (== G_PC L_238) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_238) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:262
 # SYMBOL-RESOLVED PLAN.Е545@10173/plan.be.tab:63 FROM-LST 262
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_243
+            (S.pc_set L_243)
         } else {
-            set G_PC L_239
+            (S.pc_set L_239)
         }
     }
-    while (and (== G_PC L_239) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_239) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:263
 # SYMBOL-RESOLVED ВЗУ.ФИЗОБМ@05176/vzu.be.tab:318 FROM-LST 263
         (cmd_link 16 L_241)
         (ext_VZU_FIZOBM)
-        set G_PC L_241
+        (S.pc_set L_241)
     }
-    while (and (== G_PC L_241) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_241) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:265
         (cmd_sch 0 0)
-        set G_PC L_242
+        (S.pc_set L_242)
     }
-    while (and (== G_PC L_242) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_242) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:266
 # SYMBOL-RESOLVED ПЛАН.РУС545@10305/plan.be.tab:135; UNR FROM-LST 266
         (cmd_zp 0 4293)
-        set G_PC L_243
+        (S.pc_set L_243)
     }
     return 0
 }
 shadow f_Ts546 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_220
+    (S.pc_set L_220)
     (f_Ts546)
     let mut ok: int = 0
-    if (== G_PC -1) { set ok 1 }
-    if (== G_PC L_220) { set ok 1 }
-    if (== G_PC L_243) { set ok 1 }
-    if (== G_PC L_261) { set ok 1 }
-    if (== G_PC L_308) { set ok 1 }
+    if (== (S.pc_get) PC_END) { set ok 1 }
+    if (== (S.pc_get) L_220) { set ok 1 }
+    if (== (S.pc_get) L_243) { set ok 1 }
+    if (== (S.pc_get) L_261) { set ok 1 }
+    if (== (S.pc_get) L_308) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_E545() -> int {
-    while (and (== G_PC L_243) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_243) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:268
 # SYMBOL-RESOLVED PLAN.М13@00013/plan.be.tab:85 FROM-LST 268
         (cmd_sli 11 1)
-        set G_PC L_244
+        (S.pc_set L_244)
     }
-    while (and (== G_PC L_244) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_244) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:269
 # SYMBOL-RESOLVED UNRESOLVED:; ДИСП70.МЧПЗ@00056/disp70. FROM-LST 269
         (cmd_uia 16 32722)
-        set G_PC L_245
+        (S.pc_set L_245)
     }
     return 0
 }
 shadow f_E545 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_243
+    (S.pc_set L_243)
     (f_E545)
     let mut ok: int = 0
-    if (== G_PC L_245) { set ok 1 }
+    if (== (S.pc_get) L_245) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_TsZRESh() -> int {
-    while (and (== G_PC L_245) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_245) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:270
 # SYMBOL-RESOLVED КАЧКА.ШКРЗ@72103/kachka.be.tab:22 FROM-LST 270
         (cmd_sch 0 29763)
-        set G_PC L_246
+        (S.pc_set L_246)
     }
-    while (and (== G_PC L_246) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_246) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:271
 # SYMBOL-RESOLVED PLAN.Е48@00103/plan.be.tab:60; ДИСП70. FROM-LST 271
         (cmd_i 16 113)
-        set G_PC L_247
+        (S.pc_set L_247)
     }
-    while (and (== G_PC L_247) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_247) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:272
 # SYMBOL-RESOLVED PLAN.КЦЗРЕШ@10200/plan.be.tab:81 FROM-LST 272
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_252
+            (S.pc_set L_252)
         } else {
-            set G_PC L_248
+            (S.pc_set L_248)
         }
     }
-    while (and (== G_PC L_248) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_248) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:273
 # SYMBOL-RESOLVED ДИСП70.ТУСП@02223/disp70.be.tab:729; Д FROM-LST 273
         (cmd_mod 16 1217)
-        set G_PC L_249
+        (S.pc_set L_249)
     }
-    while (and (== G_PC L_249) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_249) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:276
 # SYMBOL-RESOLVED ДИСП70.ШИФРМ@00077/disp70.be.tab:787 FROM-LST 276
         (cmd_sch 0 63)
-        set G_PC L_250
+        (S.pc_set L_250)
     }
-    while (and (== G_PC L_250) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_250) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:277
         (cmd_ntzh 13 128)
-        set G_PC L_251
+        (S.pc_set L_251)
     }
-    while (and (== G_PC L_251) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_251) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:278
 # SYMBOL-RESOLVED PLAN.Ц546@10157/plan.be.tab:151 FROM-LST 278
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_220
+            (S.pc_set L_220)
         } else {
-            set G_PC L_252
+            (S.pc_set L_252)
         }
     }
     return 0
@@ -3929,408 +3886,408 @@ fn f_TsZRESh() -> int {
 shadow f_TsZRESh {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_245
+    (S.pc_set L_245)
     (f_TsZRESh)
     let mut ok: int = 0
-    if (== G_PC L_220) { set ok 1 }
-    if (== G_PC L_252) { set ok 1 }
+    if (== (S.pc_get) L_220) { set ok 1 }
+    if (== (S.pc_get) L_252) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_KTsZRESh() -> int {
-    while (and (== G_PC L_252) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_252) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:280
 # SYMBOL-RESOLVED PLAN.ЦЗРЕШ@10174/plan.be.tab:152 FROM-LST 280
         (cmd_moda (ea 0 4220))
-        set G_PC L_253
+        (S.pc_set L_253)
     }
-    while (and (== G_PC L_253) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_253) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:281
-        if (!= (reg_get 16) 0) {
-            (reg_set 16 (% (+ (reg_get 16) 1) (pow2 ADDR_BITS)))
-            set G_PC -1
+        if (!= (S.reg_get 16) 0) {
+            (S.reg_set 16 (% (+ (S.reg_get 16) 1) (pow2 ADDR_BITS)))
+            (S.pc_set -1)
         } else {
-            set G_PC L_255
+            (S.pc_set L_255)
         }
     }
-    while (and (== G_PC L_255) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_255) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:283
 # SYMBOL-RESOLVED PLAN.Е48@00103/plan.be.tab:60 FROM-LST 283
         (cmd_sch 14 67)
-        set G_PC L_256
+        (S.pc_set L_256)
     }
-    while (and (== G_PC L_256) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_256) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:284
 # SYMBOL-RESOLVED ПЛАН.ШКАГЛ@10350/plan.be.tab:155; UNRE FROM-LST 284
         (cmd_moda (ea 0 4328))
-        set G_PC L_257
+        (S.pc_set L_257)
     }
-    while (and (== G_PC L_257) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_257) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:285
         (cmd_ntzh 15 0)
-        set G_PC L_258
+        (S.pc_set L_258)
     }
-    while (and (== G_PC L_258) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_258) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:286
 # SYMBOL-RESOLVED ПЛАН.ШКАГЛ@10350/plan.be.tab:155; UNRE FROM-LST 286
         (cmd_moda (ea 0 4328))
-        set G_PC L_259
+        (S.pc_set L_259)
     }
-    while (and (== G_PC L_259) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_259) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:287
         (cmd_zp 15 0)
-        set G_PC L_260
+        (S.pc_set L_260)
     }
-    while (and (== G_PC L_260) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_260) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:288
 # SYMBOL-RESOLVED PLAN.Ц546@10157/plan.be.tab:151 FROM-LST 288
-        set G_PC L_220
+        (S.pc_set L_220)
     }
     return 0
 }
 shadow f_KTsZRESh {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_252
+    (S.pc_set L_252)
     (f_KTsZRESh)
     # ASSUMED-Until-117A-Boot: computed branch target is data-dependent
-    assert (!= G_PC -2)
+    assert (!= (S.pc_get) -2)
 }
 
 fn f_NGLAV() -> int {
-    while (and (== G_PC L_261) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_261) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:289
 # SYMBOL-RESOLVED PLAN.БК6@00006/plan.be.tab:8 FROM-LST 289
         (cmd_sch 2 6)
-        set G_PC L_262
+        (S.pc_set L_262)
     }
-    while (and (== G_PC L_262) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_262) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:290
 # SYMBOL-RESOLVED PLAN.Е32@00123/plan.be.tab:42 FROM-LST 290
         (cmd_i 0 83)
-        set G_PC L_263
+        (S.pc_set L_263)
     }
-    while (and (== G_PC L_263) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_263) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:291
 # SYMBOL-RESOLVED PLAN.Ц546@10157/plan.be.tab:151 FROM-LST 291
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_220
+            (S.pc_set L_220)
         } else {
-            set G_PC L_264
+            (S.pc_set L_264)
         }
     }
-    while (and (== G_PC L_264) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_264) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:292
 # SYMBOL-RESOLVED PLAN.НЕГТЗ@10201/plan.be.tab:112 FROM-LST 292
         (cmd_moda (ea 0 4225))
-        set G_PC L_265
+        (S.pc_set L_265)
     }
-    while (and (== G_PC L_265) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_265) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:293
-        if (== (reg_get 10) 0) {
-            set G_PC -1
+        if (== (S.reg_get 10) 0) {
+            (S.pc_set -1)
         } else {
-            set G_PC L_266
+            (S.pc_set L_266)
         }
     }
-    while (and (== G_PC L_266) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_266) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:294
 # SYMBOL-RESOLVED ПЛАН.РУС545@10305/plan.be.tab:135; UNR FROM-LST 294
         (cmd_sch 0 4293)
-        set G_PC L_267
+        (S.pc_set L_267)
     }
-    while (and (== G_PC L_267) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_267) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:295
 # SYMBOL-RESOLVED PLAN.ЕС545@10212/plan.be.tab:71 FROM-LST 295
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_272
+            (S.pc_set L_272)
         } else {
-            set G_PC L_268
+            (S.pc_set L_268)
         }
     }
-    while (and (== G_PC L_268) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_268) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:296
 # SYMBOL-RESOLVED ВЗУ.ФИЗОБМ@05176/vzu.be.tab:318 FROM-LST 296
         (cmd_link 16 L_270)
         (ext_VZU_FIZOBM)
-        set G_PC L_270
+        (S.pc_set L_270)
     }
-    while (and (== G_PC L_270) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_270) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:298
         (cmd_sch 0 0)
-        set G_PC L_271
+        (S.pc_set L_271)
     }
-    while (and (== G_PC L_271) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_271) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:299
 # SYMBOL-RESOLVED ПЛАН.РУС545@10305/plan.be.tab:135; UNR FROM-LST 299
         (cmd_zp 0 4293)
-        set G_PC L_272
+        (S.pc_set L_272)
     }
     return 0
 }
 shadow f_NGLAV {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_261
+    (S.pc_set L_261)
     (f_NGLAV)
     # ASSUMED-Until-117A-Boot: computed branch target is data-dependent
-    assert (!= G_PC -2)
+    assert (!= (S.pc_get) -2)
 }
 
 fn f_ES545() -> int {
-    while (and (== G_PC L_272) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_272) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:301
 # SYMBOL-RESOLVED PLAN.М13@00013/plan.be.tab:85 FROM-LST 301
         (cmd_sli 11 1)
-        set G_PC L_273
+        (S.pc_set L_273)
     }
-    while (and (== G_PC L_273) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_273) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:302
         (cmd_sch 13 128)
-        set G_PC L_274
+        (S.pc_set L_274)
     }
-    while (and (== G_PC L_274) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_274) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:303
 # SYMBOL-RESOLVED PLAN.НЕГТЗ@10201/plan.be.tab:112 FROM-LST 303
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_255
+            (S.pc_set L_255)
         } else {
-            set G_PC L_275
+            (S.pc_set L_275)
         }
     }
-    while (and (== G_PC L_275) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_275) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:304
 # SYMBOL-RESOLVED ДИСП70.Е48П25@02647/disp70.be.tab:196 FROM-LST 304
         (cmd_i 0 1447)
-        set G_PC L_276
+        (S.pc_set L_276)
     }
-    while (and (== G_PC L_276) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_276) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:305
 # SYMBOL-RESOLVED PLAN.НЕГТЗ@10201/plan.be.tab:112 FROM-LST 305
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_255
+            (S.pc_set L_255)
         } else {
-            set G_PC L_277
+            (S.pc_set L_277)
         }
     }
-    while (and (== G_PC L_277) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_277) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:306
         (cmd_sch 13 128)
-        set G_PC L_278
+        (S.pc_set L_278)
     }
-    while (and (== G_PC L_278) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_278) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:307
         (cmd_sd 0 72)
-        set G_PC L_279
+        (S.pc_set L_279)
     }
-    while (and (== G_PC L_279) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_279) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:308
 # SYMBOL-RESOLVED ДИСП70.П37@00515/disp70.be.tab:513 FROM-LST 308
         (cmd_i 0 333)
-        set G_PC L_280
+        (S.pc_set L_280)
     }
-    while (and (== G_PC L_280) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_280) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:309
 # SYMBOL-RESOLVED ПЛАН.РАЯ@10341/plan.be.tab:134; UNRESO FROM-LST 309
         (cmd_zp 0 4321)
-        set G_PC L_281
+        (S.pc_set L_281)
     }
-    while (and (== G_PC L_281) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_281) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:310
 # SYMBOL-RESOLVED ДИСП70.ГОД@00221/disp70.be.tab:82 FROM-LST 310
         (cmd_sch 0 145)
-        set G_PC L_282
+        (S.pc_set L_282)
     }
-    while (and (== G_PC L_282) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_282) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:311
         (cmd_sd 0 88)
-        set G_PC L_283
+        (S.pc_set L_283)
     }
-    while (and (== G_PC L_283) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_283) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:312
 # SYMBOL-RESOLVED ДИСП70.П37@00515/disp70.be.tab:513 FROM-LST 312
         (cmd_i 0 333)
-        set G_PC L_284
+        (S.pc_set L_284)
     }
-    while (and (== G_PC L_284) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_284) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:313
 # SYMBOL-RESOLVED ПЛАН.РАЯ@10341/plan.be.tab:134; UNRESO FROM-LST 313
         (cmd_add 0 4321 1 0 0)
-        set G_PC L_285
+        (S.pc_set L_285)
     }
-    while (and (== G_PC L_285) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_285) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:314
 # SYMBOL-RESOLVED PLAN.НАДО@10232/plan.be.tab:110 FROM-LST 314
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_303
+            (S.pc_set L_303)
         } else {
-            set G_PC L_286
+            (S.pc_set L_286)
         }
     }
-    while (and (== G_PC L_286) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_286) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:315
         (cmd_rau_a (ea 0 7))
-        set G_PC L_287
+        (S.pc_set L_287)
     }
-    while (and (== G_PC L_287) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_287) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:316
 # SYMBOL-RESOLVED PLAN.НЕГТЗ@10201/plan.be.tab:112 FROM-LST 316
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_255
+            (S.pc_set L_255)
         } else {
-            set G_PC L_288
+            (S.pc_set L_288)
         }
     }
-    while (and (== G_PC L_288) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_288) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:317
         (cmd_sch 13 128)
-        set G_PC L_289
+        (S.pc_set L_289)
     }
-    while (and (== G_PC L_289) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_289) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:318
         (cmd_sd 0 80)
-        set G_PC L_290
+        (S.pc_set L_290)
     }
-    while (and (== G_PC L_290) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_290) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:319
 # SYMBOL-RESOLVED ДИСП70.П77@00172/disp70.be.tab:525 FROM-LST 319
         (cmd_i 0 122)
-        set G_PC L_291
+        (S.pc_set L_291)
     }
-    while (and (== G_PC L_291) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_291) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:320
 # SYMBOL-RESOLVED ПЛАН.РАЯ@10341/plan.be.tab:134; UNRESO FROM-LST 320
         (cmd_zp 0 4321)
-        set G_PC L_292
+        (S.pc_set L_292)
     }
-    while (and (== G_PC L_292) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_292) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:321
 # SYMBOL-RESOLVED ДИСП70.ГОД@00221/disp70.be.tab:82 FROM-LST 321
         (cmd_sch 0 145)
-        set G_PC L_293
+        (S.pc_set L_293)
     }
-    while (and (== G_PC L_293) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_293) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:322
         (cmd_sd 0 93)
-        set G_PC L_294
+        (S.pc_set L_294)
     }
-    while (and (== G_PC L_294) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_294) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:323
 # SYMBOL-RESOLVED ДИСП70.П77@00172/disp70.be.tab:525 FROM-LST 323
         (cmd_i 0 122)
-        set G_PC L_295
+        (S.pc_set L_295)
     }
-    while (and (== G_PC L_295) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_295) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:324
 # SYMBOL-RESOLVED ПЛАН.РАЯ@10341/plan.be.tab:134; UNRESO FROM-LST 324
         (cmd_add 0 4321 1 0 0)
-        set G_PC L_296
+        (S.pc_set L_296)
     }
-    while (and (== G_PC L_296) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_296) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:325
 # SYMBOL-RESOLVED PLAN.НАДО@10232/plan.be.tab:110 FROM-LST 325
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_303
+            (S.pc_set L_303)
         } else {
-            set G_PC L_297
+            (S.pc_set L_297)
         }
     }
-    while (and (== G_PC L_297) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_297) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:326
         (cmd_rau_a (ea 0 7))
-        set G_PC L_298
+        (S.pc_set L_298)
     }
-    while (and (== G_PC L_298) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_298) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:327
 # SYMBOL-RESOLVED PLAN.НЕГТЗ@10201/plan.be.tab:112 FROM-LST 327
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_255
+            (S.pc_set L_255)
         } else {
-            set G_PC L_299
+            (S.pc_set L_299)
         }
     }
-    while (and (== G_PC L_299) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_299) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:328
         (cmd_sch 13 128)
-        set G_PC L_300
+        (S.pc_set L_300)
     }
-    while (and (== G_PC L_300) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_300) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:329
 # SYMBOL-RESOLVED ДИСП70.П77@00172/disp70.be.tab:525 FROM-LST 329
         (cmd_i 0 122)
-        set G_PC L_301
+        (S.pc_set L_301)
     }
-    while (and (== G_PC L_301) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_301) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:330
 # SYMBOL-RESOLVED ПЛАН.РАЯ1@10342/plan.be.tab:133; UNRES FROM-LST 330
         (cmd_add 0 4322 1 0 0)
-        set G_PC L_302
+        (S.pc_set L_302)
     }
-    while (and (== G_PC L_302) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_302) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:331
 # SYMBOL-RESOLVED PLAN.НЕГТЗ@10201/plan.be.tab:112 FROM-LST 331
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_255
+            (S.pc_set L_255)
         } else {
-            set G_PC L_303
+            (S.pc_set L_303)
         }
     }
     return 0
@@ -4338,500 +4295,500 @@ fn f_ES545() -> int {
 shadow f_ES545 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_272
+    (S.pc_set L_272)
     (f_ES545)
     let mut ok: int = 0
-    if (== G_PC L_255) { set ok 1 }
-    if (== G_PC L_303) { set ok 1 }
+    if (== (S.pc_get) L_255) { set ok 1 }
+    if (== (S.pc_get) L_303) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_NADO() -> int {
-    while (and (== G_PC L_303) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_303) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:333
 # SYMBOL-RESOLVED PLAN.Е32@00123/plan.be.tab:42 FROM-LST 333
         (cmd_sch 0 83)
-        set G_PC L_304
+        (S.pc_set L_304)
     }
-    while (and (== G_PC L_304) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_304) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:334
 # SYMBOL-RESOLVED PLAN.БК6@00006/plan.be.tab:8 FROM-LST 334
         (cmd_ntzh 2 6)
-        set G_PC L_305
+        (S.pc_set L_305)
     }
-    while (and (== G_PC L_305) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_305) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:335
 # SYMBOL-RESOLVED PLAN.БК6@00006/plan.be.tab:8 FROM-LST 335
         (cmd_zp 2 6)
-        set G_PC L_306
+        (S.pc_set L_306)
     }
-    while (and (== G_PC L_306) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_306) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:336
         (cmd_uia 5 1)
-        set G_PC L_307
+        (S.pc_set L_307)
     }
-    while (and (== G_PC L_307) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_307) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:337
 # SYMBOL-RESOLVED PLAN.Ц546@10157/plan.be.tab:151 FROM-LST 337
-        set G_PC L_220
+        (S.pc_set L_220)
     }
     return 0
 }
 shadow f_NADO {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_303
+    (S.pc_set L_303)
     (f_NADO)
     let mut ok: int = 0
-    if (== G_PC L_220) { set ok 1 }
+    if (== (S.pc_get) L_220) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_K546() -> int {
-    while (and (== G_PC L_308) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_308) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:341
 # SYMBOL-RESOLVED UNRESOLVED: FROM-LST 341
         (cmd_uia 2 (ea 2 31744))
-        set G_PC L_312
+        (S.pc_set L_312)
     }
-    while (and (== G_PC L_312) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_312) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:346
 # SYMBOL-RESOLVED ПЛАН.РУСПЛ2@10306/plan.be.tab:139; UNR FROM-LST 346
         (cmd_sch 0 4294)
-        set G_PC L_313
+        (S.pc_set L_313)
     }
-    while (and (== G_PC L_313) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_313) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:347
 # SYMBOL-RESOLVED ВЗУ.ФИЗОБМ@05176/vzu.be.tab:318 FROM-LST 347
         (cmd_link 16 L_315)
         (ext_VZU_FIZOBM)
-        set G_PC L_315
+        (S.pc_set L_315)
     }
-    while (and (== G_PC L_315) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_315) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:349
 # SYMBOL-RESOLVED PLAN.М1@00001/plan.be.tab:90 FROM-LST 349
         (cmd_schi 0 1)
-        set G_PC L_316
+        (S.pc_set L_316)
     }
-    while (and (== G_PC L_316) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_316) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:350
         (cmd_sd 0 62)
-        set G_PC L_317
+        (S.pc_set L_317)
     }
-    while (and (== G_PC L_317) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_317) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:351
 # SYMBOL-RESOLVED ДИСП70.МАЛКАТ@03104/disp70.be.tab:396 FROM-LST 351
         (cmd_or 0 1604)
-        set G_PC L_318
+        (S.pc_set L_318)
     }
-    while (and (== G_PC L_318) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_318) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:352
 # SYMBOL-RESOLVED PLAN.Е18@00141/plan.be.tab:25 FROM-LST 352
         (cmd_or 0 97)
-        set G_PC L_319
+        (S.pc_set L_319)
     }
-    while (and (== G_PC L_319) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_319) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:353
 # SYMBOL-RESOLVED ДИСП70.НОММБ@00603/disp70.be.tab:452 FROM-LST 353
         (cmd_or 0 387)
-        set G_PC L_320
+        (S.pc_set L_320)
     }
-    while (and (== G_PC L_320) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_320) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:354
 # SYMBOL-RESOLVED ПЛАН.РУСМК@10310/plan.be.tab:138; UNRE FROM-LST 354
         (cmd_zp 0 4296)
-        set G_PC L_321
+        (S.pc_set L_321)
     }
-    while (and (== G_PC L_321) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_321) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:355
 # SYMBOL-RESOLVED ВЗУ.ФИЗОБМ@05176/vzu.be.tab:318 FROM-LST 355
         (cmd_link 16 L_322)
         (ext_VZU_FIZOBM)
-        set G_PC L_322
+        (S.pc_set L_322)
     }
-    while (and (== G_PC L_322) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_322) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:356
         (cmd_uia 6 0)
-        set G_PC L_323
+        (S.pc_set L_323)
     }
-    while (and (== G_PC L_323) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_323) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:357
 # SYMBOL-RESOLVED ПЛАН2.ПЛАН2@11000/plan2.be.tab:148; ПЛ FROM-LST 357
 # BOUNDARY-FROM-LST 357: external transfer ASSUMED
-        set G_PC -1
+        (S.pc_set -1)
     }
-    while (and (== G_PC L_327) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_327) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:361
         (cmd_uia 16 1)
-        set G_PC L_328
+        (S.pc_set L_328)
     }
-    while (and (== G_PC L_328) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_328) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:362
 # SYMBOL-RESOLVED ПЛАН.РУСМК@10310/plan.be.tab:138; UNRE FROM-LST 362
         (cmd_sch 0 4296)
-        set G_PC L_329
+        (S.pc_set L_329)
     }
-    while (and (== G_PC L_329) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_329) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:363
 # SYMBOL-RESOLVED PLAN.ПЕРЕВР@00640/plan.be.tab:124; ПЛА FROM-LST 363
         (cmd_moda (ea 1 29088))
-        set G_PC L_330
+        (S.pc_set L_330)
     }
-    while (and (== G_PC L_330) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_330) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:364
         (cmd_link 12 L_331)
-        (dispatch_addr (addr_to_pc (reg_get 12)))
-        set G_PC L_331
+        (dispatch_addr (addr_to_pc (S.reg_get 12)))
+        (S.pc_set L_331)
     }
-    while (and (== G_PC L_331) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_331) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:365
 # SYMBOL-RESOLVED PLAN.СЛМК@10250/plan.be.tab:142 FROM-LST 365
         (cmd_moda (ea 0 4264))
-        set G_PC L_332
+        (S.pc_set L_332)
     }
-    while (and (== G_PC L_332) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_332) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:366
-        if (== (reg_get 6) 0) {
-            set G_PC -1
+        if (== (S.reg_get 6) 0) {
+            (S.pc_set -1)
         } else {
-            set G_PC L_333
+            (S.pc_set L_333)
         }
     }
-    while (and (== G_PC L_333) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_333) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:367
 # SYMBOL-RESOLVED ПЛАН.РУСМК@10310/plan.be.tab:138; UNRE FROM-LST 367
         (cmd_sch 0 4296)
-        set G_PC L_334
+        (S.pc_set L_334)
     }
-    while (and (== G_PC L_334) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_334) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:368
 # SYMBOL-RESOLVED ВЗУ.ФИЗЗП@05224/vzu.be.tab:312 FROM-LST 368
         (cmd_link 16 L_336)
         (ext_VZU_FIZZP)
-        set G_PC L_336
+        (S.pc_set L_336)
     }
-    while (and (== G_PC L_336) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_336) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:370
 # SYMBOL-RESOLVED ПЛАН.РУСМК1@10304/plan.be.tab:137; UNR FROM-LST 370
         (cmd_sch 0 4292)
-        set G_PC L_337
+        (S.pc_set L_337)
     }
-    while (and (== G_PC L_337) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_337) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:371
         (cmd_uia 16 1)
-        set G_PC L_338
+        (S.pc_set L_338)
     }
-    while (and (== G_PC L_338) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_338) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:372
 # SYMBOL-RESOLVED PLAN.ЕМКТ1@10254/plan.be.tab:70 FROM-LST 372
         set G_RMR G_ACC
         if (== (take_pe) 1) {
-            set G_PC L_343
+            (S.pc_set L_343)
         } else {
-            set G_PC L_339
+            (S.pc_set L_339)
         }
     }
-    while (and (== G_PC L_339) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_339) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:373
         (cmd_uia 16 0)
-        set G_PC L_340
+        (S.pc_set L_340)
     }
-    while (and (== G_PC L_340) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_340) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:374
 # SYMBOL-RESOLVED ПЛАН.РУСМК@10310/plan.be.tab:138; UNRE FROM-LST 374
         (cmd_sch 0 4296)
-        set G_PC L_341
+        (S.pc_set L_341)
     }
-    while (and (== G_PC L_341) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_341) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:375
 # SYMBOL-RESOLVED ПЛАН.Е11Е1@10313/plan.be.tab:17; UNRES FROM-LST 375
         (cmd_or 0 4299)
-        set G_PC L_342
+        (S.pc_set L_342)
     }
-    while (and (== G_PC L_342) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_342) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:376
 # SYMBOL-RESOLVED ПЛАН.РУСМК1@10304/plan.be.tab:137; UNR FROM-LST 376
         (cmd_zp 0 4292)
-        set G_PC L_343
+        (S.pc_set L_343)
     }
     return 0
 }
 shadow f_K546 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_308
+    (S.pc_set L_308)
     (f_K546)
     let mut ok: int = 0
-    if (== G_PC -1) { set ok 1 }
+    if (== (S.pc_get) PC_END) { set ok 1 }
     assert (== ok 1)
 }
 
 fn f_EMKT1() -> int {
-    while (and (== G_PC L_343) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_343) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:377
 # SYMBOL-RESOLVED PLAN.М6@00006/plan.be.tab:102 FROM-LST 377
         (cmd_uii 6 16)
-        set G_PC L_344
+        (S.pc_set L_344)
     }
-    while (and (== G_PC L_344) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_344) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:378
 # SYMBOL-RESOLVED PLAN.ПЕРЕВР@00640/plan.be.tab:124; ПЛА FROM-LST 378
         (cmd_moda (ea 1 29088))
-        set G_PC L_345
+        (S.pc_set L_345)
     }
-    while (and (== G_PC L_345) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_345) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:380
         (cmd_link 12 L_346)
-        (dispatch_addr (addr_to_pc (reg_get 12)))
-        set G_PC L_346
+        (dispatch_addr (addr_to_pc (S.reg_get 12)))
+        (S.pc_set L_346)
     }
-    while (and (== G_PC L_346) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_346) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:381
 # SYMBOL-RESOLVED PLAN.СЛМК1@10260/plan.be.tab:141 FROM-LST 381
         (cmd_moda (ea 0 4272))
-        set G_PC L_347
+        (S.pc_set L_347)
     }
-    while (and (== G_PC L_347) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_347) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:382
-        if (== (reg_get 6) 0) {
-            set G_PC -1
+        if (== (S.reg_get 6) 0) {
+            (S.pc_set -1)
         } else {
-            set G_PC L_348
+            (S.pc_set L_348)
         }
     }
-    while (and (== G_PC L_348) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_348) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:383
 # SYMBOL-RESOLVED ПЛАН.РУСМК1@10304/plan.be.tab:137; UNR FROM-LST 383
         (cmd_sch 0 4292)
-        set G_PC L_349
+        (S.pc_set L_349)
     }
-    while (and (== G_PC L_349) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_349) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:384
 # SYMBOL-RESOLVED ВЗУ.ФИЗЗП@05224/vzu.be.tab:312 FROM-LST 384
         (cmd_link 16 L_351)
         (ext_VZU_FIZZP)
-        set G_PC L_351
+        (S.pc_set L_351)
     }
-    while (and (== G_PC L_351) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_351) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:386
 # SYMBOL-RESOLVED ПЛАН.РУСМК1@10304/plan.be.tab:137; UNR FROM-LST 386
         (cmd_sch 0 4292)
-        set G_PC L_352
+        (S.pc_set L_352)
     }
-    while (and (== G_PC L_352) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_352) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:387
 # SYMBOL-RESOLVED ДИСП70.П3@00513/disp70.be.tab:514 FROM-LST 387
         (cmd_ntzh 0 331)
-        set G_PC L_353
+        (S.pc_set L_353)
     }
-    while (and (== G_PC L_353) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_353) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:388
 # SYMBOL-RESOLVED ПЛАН.РУСМК1@10304/plan.be.tab:137; UNR FROM-LST 388
         (cmd_zp 0 4292)
-        set G_PC L_354
+        (S.pc_set L_354)
     }
-    while (and (== G_PC L_354) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_354) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:389
         (cmd_uia 16 0)
-        set G_PC L_355
+        (S.pc_set L_355)
     }
-    while (and (== G_PC L_355) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_355) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:390
         (cmd_uia 6 0)
-        set G_PC L_356
+        (S.pc_set L_356)
     }
-    while (and (== G_PC L_356) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_356) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:391
 # SYMBOL-RESOLVED PLAN.ПЕРЕВР@00640/plan.be.tab:124; ПЛА FROM-LST 391
         (cmd_moda (ea 1 29088))
-        set G_PC L_357
+        (S.pc_set L_357)
     }
-    while (and (== G_PC L_357) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_357) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:392
         (cmd_link 12 L_358)
-        (dispatch_addr (addr_to_pc (reg_get 12)))
-        set G_PC L_358
+        (dispatch_addr (addr_to_pc (S.reg_get 12)))
+        (S.pc_set L_358)
     }
-    while (and (== G_PC L_358) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_358) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:393
 # SYMBOL-RESOLVED PLAN.ВЫХОДИ@10266/plan.be.tab:12 FROM-LST 393
         (cmd_moda (ea 0 4278))
-        set G_PC L_359
+        (S.pc_set L_359)
     }
-    while (and (== G_PC L_359) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_359) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:394
-        if (== (reg_get 6) 0) {
-            set G_PC -1
+        if (== (S.reg_get 6) 0) {
+            (S.pc_set -1)
         } else {
-            set G_PC L_360
+            (S.pc_set L_360)
         }
     }
-    while (and (== G_PC L_360) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_360) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:395
 # SYMBOL-RESOLVED ПЛАН.РУСМК1@10304/plan.be.tab:137; UNR FROM-LST 395
         (cmd_sch 0 4292)
-        set G_PC L_361
+        (S.pc_set L_361)
     }
-    while (and (== G_PC L_361) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_361) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:396
 # SYMBOL-RESOLVED ВЗУ.ФИЗЗП@05224/vzu.be.tab:312 FROM-LST 396
         (cmd_link 16 L_365)
         (ext_VZU_FIZZP)
-        set G_PC L_365
+        (S.pc_set L_365)
     }
-    while (and (== G_PC L_365) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_365) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:400
 # SYMBOL-RESOLVED КИТ.ШКОР@72326/kit.be.tab:159 FROM-LST 400
         (cmd_sch 0 29910)
-        set G_PC L_366
+        (S.pc_set L_366)
     }
-    while (and (== G_PC L_366) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_366) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:401
 # SYMBOL-RESOLVED PLAN.НШКОР@10271/plan.be.tab:120 FROM-LST 401
         set G_RMR G_ACC
         if (== (take_po) 1) {
-            set G_PC L_371
+            (S.pc_set L_371)
         } else {
-            set G_PC L_368
+            (S.pc_set L_368)
         }
     }
-    while (and (== G_PC L_368) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_368) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:403
 # SYMBOL-RESOLVED PLAN.Е11@00150/plan.be.tab:16 FROM-LST 403
         (cmd_sch 0 104)
-        set G_PC L_369
+        (S.pc_set L_369)
     }
-    while (and (== G_PC L_369) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_369) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:406
 # SYMBOL-RESOLVED ДИСП70.ШКИВ@02077/disp70.be.tab:806 FROM-LST 406
         (cmd_or 0 1087)
-        set G_PC L_370
+        (S.pc_set L_370)
     }
-    while (and (== G_PC L_370) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_370) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:407
 # SYMBOL-RESOLVED ДИСП70.ШКИВ@02077/disp70.be.tab:806 FROM-LST 407
         (cmd_zp 0 1087)
-        set G_PC L_371
+        (S.pc_set L_371)
     }
     return 0
 }
 shadow f_EMKT1 {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_343
+    (S.pc_set L_343)
     (f_EMKT1)
     # ASSUMED-Until-117A-Boot: computed branch target is data-dependent
-    assert (!= G_PC -2)
+    assert (!= (S.pc_get) -2)
 }
 
 fn f_NShKOR() -> int {
-    while (and (== G_PC L_371) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_371) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:408
 # SYMBOL-RESOLVED ПЛАН.РУСПЛ2@10306/plan.be.tab:139; UNR FROM-LST 408
         (cmd_sch 0 4294)
-        set G_PC L_372
+        (S.pc_set L_372)
     }
-    while (and (== G_PC L_372) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_372) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:409
 # SYMBOL-RESOLVED ДИСП70.ТБУФ@04516/disp70.be.tab:676 FROM-LST 409
         (cmd_link 15 L_373)
         (ext_DISP70_TBUF)
-        set G_PC L_373
+        (S.pc_set L_373)
     }
-    while (and (== G_PC L_373) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_373) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:411
 # SYMBOL-RESOLVED ДИСП70.ЗАНОСМ@04603/disp70.be.tab:256 FROM-LST 411
         (cmd_link 16 L_374)
         (ext_DISP70_ZANOSM)
-        set G_PC L_374
+        (S.pc_set L_374)
     }
-    while (and (== G_PC L_374) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_374) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:412
 # SYMBOL-RESOLVED PLAN.Е36@00117/plan.be.tab:46 FROM-LST 412
         (cmd_sch 0 79)
-        set G_PC L_375
+        (S.pc_set L_375)
     }
-    while (and (== G_PC L_375) (< G_STEPS 256)) {
+    while (and (== (S.pc_get) L_375) (< G_STEPS 256)) {
         set G_STEPS (+ G_STEPS 1)
 # GENERATED/FROM-LST plan.lst:413
 # SYMBOL-RESOLVED ДИСП70.БЛИСКН@04510/disp70.be.tab:34 FROM-LST 413
         (ext_DISP70_BLISKN)
-        set G_PC -1
+        (S.pc_set -1)
     }
     return 0
 }
 shadow f_NShKOR {
     (reset_state)
     set G_STEPS 0
-    set G_PC L_371
+    (S.pc_set L_371)
     (f_NShKOR)
     let mut ok: int = 0
-    if (== G_PC -1) { set ok 1 }
+    if (== (S.pc_get) PC_END) { set ok 1 }
     assert (== ok 1)
 }
 
 fn dispatch_addr(a: int) -> int {
     let pc: int = (addr_to_pc a)
-    set G_PC pc
+    (S.pc_set pc)
     return pc
 }
 shadow dispatch_addr {
@@ -4840,1100 +4797,1100 @@ shadow dispatch_addr {
 }
 fn step_one() -> int {
     set G_STEPS 0
-    if (== G_PC L_72) {
+    if (== (S.pc_get) L_72) {
         (f_start)
         return 0
     }
-    if (== G_PC L_73) {
+    if (== (S.pc_get) L_73) {
         (f_start)
         return 0
     }
-    if (== G_PC L_75) {
+    if (== (S.pc_get) L_75) {
         (f_start)
         return 0
     }
-    if (== G_PC L_76) {
+    if (== (S.pc_get) L_76) {
         (f_start)
         return 0
     }
-    if (== G_PC L_77) {
+    if (== (S.pc_get) L_77) {
         (f_start)
         return 0
     }
-    if (== G_PC L_78) {
+    if (== (S.pc_get) L_78) {
         (f_start)
         return 0
     }
-    if (== G_PC L_79) {
+    if (== (S.pc_get) L_79) {
         (f_start)
         return 0
     }
-    if (== G_PC L_80) {
+    if (== (S.pc_get) L_80) {
         (f_start)
         return 0
     }
-    if (== G_PC L_81) {
+    if (== (S.pc_get) L_81) {
         (f_start)
         return 0
     }
-    if (== G_PC L_82) {
+    if (== (S.pc_get) L_82) {
         (f_start)
         return 0
     }
-    if (== G_PC L_83) {
+    if (== (S.pc_get) L_83) {
         (f_start)
         return 0
     }
-    if (== G_PC L_84) {
+    if (== (S.pc_get) L_84) {
         (f_start)
         return 0
     }
-    if (== G_PC L_85) {
+    if (== (S.pc_get) L_85) {
         (f_start)
         return 0
     }
-    if (== G_PC L_89) {
+    if (== (S.pc_get) L_89) {
         (f_start)
         return 0
     }
-    if (== G_PC L_90) {
+    if (== (S.pc_get) L_90) {
         (f_start)
         return 0
     }
-    if (== G_PC L_91) {
+    if (== (S.pc_get) L_91) {
         (f_start)
         return 0
     }
-    if (== G_PC L_92) {
+    if (== (S.pc_get) L_92) {
         (f_start)
         return 0
     }
-    if (== G_PC L_93) {
+    if (== (S.pc_get) L_93) {
         (f_start)
         return 0
     }
-    if (== G_PC L_95) {
+    if (== (S.pc_get) L_95) {
         (f_start)
         return 0
     }
-    if (== G_PC L_96) {
+    if (== (S.pc_get) L_96) {
         (f_OTKAZD)
         return 0
     }
-    if (== G_PC L_97) {
+    if (== (S.pc_get) L_97) {
         (f_OTKAZD)
         return 0
     }
-    if (== G_PC L_98) {
+    if (== (S.pc_get) L_98) {
         (f_OTKAZD)
         return 0
     }
-    if (== G_PC L_99) {
+    if (== (S.pc_get) L_99) {
         (f_OTKAZD)
         return 0
     }
-    if (== G_PC L_100) {
+    if (== (S.pc_get) L_100) {
         (f_PUS2)
         return 0
     }
-    if (== G_PC L_101) {
+    if (== (S.pc_get) L_101) {
         (f_PUS2)
         return 0
     }
-    if (== G_PC L_102) {
+    if (== (S.pc_get) L_102) {
         (f_PUS2)
         return 0
     }
-    if (== G_PC L_103) {
+    if (== (S.pc_get) L_103) {
         (f_PUS2)
         return 0
     }
-    if (== G_PC L_104) {
+    if (== (S.pc_get) L_104) {
         (f_PUS2)
         return 0
     }
-    if (== G_PC L_105) {
+    if (== (S.pc_get) L_105) {
         (f_PUS2)
         return 0
     }
-    if (== G_PC L_106) {
+    if (== (S.pc_get) L_106) {
         (f_PUS1)
         return 0
     }
-    if (== G_PC L_107) {
+    if (== (S.pc_get) L_107) {
         (f_PUS)
         return 0
     }
-    if (== G_PC L_108) {
+    if (== (S.pc_get) L_108) {
         (f_PUS)
         return 0
     }
-    if (== G_PC L_109) {
+    if (== (S.pc_get) L_109) {
         (f_PUS)
         return 0
     }
-    if (== G_PC L_110) {
+    if (== (S.pc_get) L_110) {
         (f_PUS)
         return 0
     }
-    if (== G_PC L_111) {
+    if (== (S.pc_get) L_111) {
         (f_PUS)
         return 0
     }
-    if (== G_PC L_112) {
+    if (== (S.pc_get) L_112) {
         (f_PUS)
         return 0
     }
-    if (== G_PC L_113) {
+    if (== (S.pc_get) L_113) {
         (f_PUS)
         return 0
     }
-    if (== G_PC L_114) {
+    if (== (S.pc_get) L_114) {
         (f_PUS)
         return 0
     }
-    if (== G_PC L_115) {
+    if (== (S.pc_get) L_115) {
         (f_PUS)
         return 0
     }
-    if (== G_PC L_116) {
+    if (== (S.pc_get) L_116) {
         (f_PUS)
         return 0
     }
-    if (== G_PC L_117) {
+    if (== (S.pc_get) L_117) {
         (f_PUS)
         return 0
     }
-    if (== G_PC L_118) {
+    if (== (S.pc_get) L_118) {
         (f_PUS)
         return 0
     }
-    if (== G_PC L_119) {
+    if (== (S.pc_get) L_119) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_120) {
+    if (== (S.pc_get) L_120) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_121) {
+    if (== (S.pc_get) L_121) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_122) {
+    if (== (S.pc_get) L_122) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_123) {
+    if (== (S.pc_get) L_123) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_124) {
+    if (== (S.pc_get) L_124) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_125) {
+    if (== (S.pc_get) L_125) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_126) {
+    if (== (S.pc_get) L_126) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_127) {
+    if (== (S.pc_get) L_127) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_128) {
+    if (== (S.pc_get) L_128) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_129) {
+    if (== (S.pc_get) L_129) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_130) {
+    if (== (S.pc_get) L_130) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_131) {
+    if (== (S.pc_get) L_131) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_132) {
+    if (== (S.pc_get) L_132) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_133) {
+    if (== (S.pc_get) L_133) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_134) {
+    if (== (S.pc_get) L_134) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_135) {
+    if (== (S.pc_get) L_135) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_136) {
+    if (== (S.pc_get) L_136) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_137) {
+    if (== (S.pc_get) L_137) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_138) {
+    if (== (S.pc_get) L_138) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_140) {
+    if (== (S.pc_get) L_140) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_141) {
+    if (== (S.pc_get) L_141) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_142) {
+    if (== (S.pc_get) L_142) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_143) {
+    if (== (S.pc_get) L_143) {
         (f_OTKMD)
         return 0
     }
-    if (== G_PC L_144) {
+    if (== (S.pc_get) L_144) {
         (f_NUS)
         return 0
     }
-    if (== G_PC L_145) {
+    if (== (S.pc_get) L_145) {
         (f_NUS)
         return 0
     }
-    if (== G_PC L_146) {
+    if (== (S.pc_get) L_146) {
         (f_NUS)
         return 0
     }
-    if (== G_PC L_147) {
+    if (== (S.pc_get) L_147) {
         (f_NUS)
         return 0
     }
-    if (== G_PC L_148) {
+    if (== (S.pc_get) L_148) {
         (f_NUS1)
         return 0
     }
-    if (== G_PC L_149) {
+    if (== (S.pc_get) L_149) {
         (f_NUS1)
         return 0
     }
-    if (== G_PC L_150) {
+    if (== (S.pc_get) L_150) {
         (f_NUS2)
         return 0
     }
-    if (== G_PC L_151) {
+    if (== (S.pc_get) L_151) {
         (f_NUS2)
         return 0
     }
-    if (== G_PC L_152) {
+    if (== (S.pc_get) L_152) {
         (f_NUS2)
         return 0
     }
-    if (== G_PC L_153) {
+    if (== (S.pc_get) L_153) {
         (f_NUS2)
         return 0
     }
-    if (== G_PC L_155) {
+    if (== (S.pc_get) L_155) {
         (f_NUS2)
         return 0
     }
-    if (== G_PC L_156) {
+    if (== (S.pc_get) L_156) {
         (f_NUS2)
         return 0
     }
-    if (== G_PC L_157) {
+    if (== (S.pc_get) L_157) {
         (f_NUS2)
         return 0
     }
-    if (== G_PC L_158) {
+    if (== (S.pc_get) L_158) {
         (f_NUS2)
         return 0
     }
-    if (== G_PC L_159) {
+    if (== (S.pc_get) L_159) {
         (f_NUS2)
         return 0
     }
-    if (== G_PC L_160) {
+    if (== (S.pc_get) L_160) {
         (f_NUS2)
         return 0
     }
-    if (== G_PC L_161) {
+    if (== (S.pc_get) L_161) {
         (f_NUS2)
         return 0
     }
-    if (== G_PC L_162) {
+    if (== (S.pc_get) L_162) {
         (f_NUS2)
         return 0
     }
-    if (== G_PC L_163) {
+    if (== (S.pc_get) L_163) {
         (f_NUS2)
         return 0
     }
-    if (== G_PC L_164) {
+    if (== (S.pc_get) L_164) {
         (f_NUS3A)
         return 0
     }
-    if (== G_PC L_166) {
+    if (== (S.pc_get) L_166) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_168) {
+    if (== (S.pc_get) L_168) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_169) {
+    if (== (S.pc_get) L_169) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_170) {
+    if (== (S.pc_get) L_170) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_174) {
+    if (== (S.pc_get) L_174) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_175) {
+    if (== (S.pc_get) L_175) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_176) {
+    if (== (S.pc_get) L_176) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_177) {
+    if (== (S.pc_get) L_177) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_178) {
+    if (== (S.pc_get) L_178) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_179) {
+    if (== (S.pc_get) L_179) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_180) {
+    if (== (S.pc_get) L_180) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_181) {
+    if (== (S.pc_get) L_181) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_183) {
+    if (== (S.pc_get) L_183) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_184) {
+    if (== (S.pc_get) L_184) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_185) {
+    if (== (S.pc_get) L_185) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_186) {
+    if (== (S.pc_get) L_186) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_187) {
+    if (== (S.pc_get) L_187) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_188) {
+    if (== (S.pc_get) L_188) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_189) {
+    if (== (S.pc_get) L_189) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_190) {
+    if (== (S.pc_get) L_190) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_191) {
+    if (== (S.pc_get) L_191) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_193) {
+    if (== (S.pc_get) L_193) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_195) {
+    if (== (S.pc_get) L_195) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_196) {
+    if (== (S.pc_get) L_196) {
         (f_NUS3)
         return 0
     }
-    if (== G_PC L_197) {
+    if (== (S.pc_get) L_197) {
         (f_TsROSGL)
         return 0
     }
-    if (== G_PC L_198) {
+    if (== (S.pc_get) L_198) {
         (f_TsROSGL)
         return 0
     }
-    if (== G_PC L_199) {
+    if (== (S.pc_get) L_199) {
         (f_TsROSGL)
         return 0
     }
-    if (== G_PC L_200) {
+    if (== (S.pc_get) L_200) {
         (f_TsROSGL)
         return 0
     }
-    if (== G_PC L_202) {
+    if (== (S.pc_get) L_202) {
         (f_TsROSGL)
         return 0
     }
-    if (== G_PC L_203) {
+    if (== (S.pc_get) L_203) {
         (f_TsROSGL)
         return 0
     }
-    if (== G_PC L_204) {
+    if (== (S.pc_get) L_204) {
         (f_TsROSGL)
         return 0
     }
-    if (== G_PC L_205) {
+    if (== (S.pc_get) L_205) {
         (f_TsROSGL)
         return 0
     }
-    if (== G_PC L_206) {
+    if (== (S.pc_get) L_206) {
         (f_TsROSGL)
         return 0
     }
-    if (== G_PC L_207) {
+    if (== (S.pc_get) L_207) {
         (f_TsROSGL)
         return 0
     }
-    if (== G_PC L_208) {
+    if (== (S.pc_get) L_208) {
         (f_TsROSGL)
         return 0
     }
-    if (== G_PC L_209) {
+    if (== (S.pc_get) L_209) {
         (f_TsROSGL)
         return 0
     }
-    if (== G_PC L_210) {
+    if (== (S.pc_get) L_210) {
         (f_TsROSGL)
         return 0
     }
-    if (== G_PC L_211) {
+    if (== (S.pc_get) L_211) {
         (f_TsROSGL)
         return 0
     }
-    if (== G_PC L_212) {
+    if (== (S.pc_get) L_212) {
         (f_TsROSGL)
         return 0
     }
-    if (== G_PC L_213) {
+    if (== (S.pc_get) L_213) {
         (f_TsROSGL)
         return 0
     }
-    if (== G_PC L_214) {
+    if (== (S.pc_get) L_214) {
         (f_TsROSGL)
         return 0
     }
-    if (== G_PC L_215) {
+    if (== (S.pc_get) L_215) {
         (f_TsROSGL)
         return 0
     }
-    if (== G_PC L_216) {
+    if (== (S.pc_get) L_216) {
         (f_TsROSGL)
         return 0
     }
-    if (== G_PC L_217) {
+    if (== (S.pc_get) L_217) {
         (f_TsROSGL)
         return 0
     }
-    if (== G_PC L_220) {
+    if (== (S.pc_get) L_220) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_221) {
+    if (== (S.pc_get) L_221) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_222) {
+    if (== (S.pc_get) L_222) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_223) {
+    if (== (S.pc_get) L_223) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_224) {
+    if (== (S.pc_get) L_224) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_225) {
+    if (== (S.pc_get) L_225) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_226) {
+    if (== (S.pc_get) L_226) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_227) {
+    if (== (S.pc_get) L_227) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_228) {
+    if (== (S.pc_get) L_228) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_229) {
+    if (== (S.pc_get) L_229) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_230) {
+    if (== (S.pc_get) L_230) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_231) {
+    if (== (S.pc_get) L_231) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_232) {
+    if (== (S.pc_get) L_232) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_233) {
+    if (== (S.pc_get) L_233) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_234) {
+    if (== (S.pc_get) L_234) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_235) {
+    if (== (S.pc_get) L_235) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_236) {
+    if (== (S.pc_get) L_236) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_237) {
+    if (== (S.pc_get) L_237) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_238) {
+    if (== (S.pc_get) L_238) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_239) {
+    if (== (S.pc_get) L_239) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_241) {
+    if (== (S.pc_get) L_241) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_242) {
+    if (== (S.pc_get) L_242) {
         (f_Ts546)
         return 0
     }
-    if (== G_PC L_243) {
+    if (== (S.pc_get) L_243) {
         (f_E545)
         return 0
     }
-    if (== G_PC L_244) {
+    if (== (S.pc_get) L_244) {
         (f_E545)
         return 0
     }
-    if (== G_PC L_245) {
+    if (== (S.pc_get) L_245) {
         (f_TsZRESh)
         return 0
     }
-    if (== G_PC L_246) {
+    if (== (S.pc_get) L_246) {
         (f_TsZRESh)
         return 0
     }
-    if (== G_PC L_247) {
+    if (== (S.pc_get) L_247) {
         (f_TsZRESh)
         return 0
     }
-    if (== G_PC L_248) {
+    if (== (S.pc_get) L_248) {
         (f_TsZRESh)
         return 0
     }
-    if (== G_PC L_249) {
+    if (== (S.pc_get) L_249) {
         (f_TsZRESh)
         return 0
     }
-    if (== G_PC L_250) {
+    if (== (S.pc_get) L_250) {
         (f_TsZRESh)
         return 0
     }
-    if (== G_PC L_251) {
+    if (== (S.pc_get) L_251) {
         (f_TsZRESh)
         return 0
     }
-    if (== G_PC L_252) {
+    if (== (S.pc_get) L_252) {
         (f_KTsZRESh)
         return 0
     }
-    if (== G_PC L_253) {
+    if (== (S.pc_get) L_253) {
         (f_KTsZRESh)
         return 0
     }
-    if (== G_PC L_255) {
+    if (== (S.pc_get) L_255) {
         (f_KTsZRESh)
         return 0
     }
-    if (== G_PC L_256) {
+    if (== (S.pc_get) L_256) {
         (f_KTsZRESh)
         return 0
     }
-    if (== G_PC L_257) {
+    if (== (S.pc_get) L_257) {
         (f_KTsZRESh)
         return 0
     }
-    if (== G_PC L_258) {
+    if (== (S.pc_get) L_258) {
         (f_KTsZRESh)
         return 0
     }
-    if (== G_PC L_259) {
+    if (== (S.pc_get) L_259) {
         (f_KTsZRESh)
         return 0
     }
-    if (== G_PC L_260) {
+    if (== (S.pc_get) L_260) {
         (f_KTsZRESh)
         return 0
     }
-    if (== G_PC L_261) {
+    if (== (S.pc_get) L_261) {
         (f_NGLAV)
         return 0
     }
-    if (== G_PC L_262) {
+    if (== (S.pc_get) L_262) {
         (f_NGLAV)
         return 0
     }
-    if (== G_PC L_263) {
+    if (== (S.pc_get) L_263) {
         (f_NGLAV)
         return 0
     }
-    if (== G_PC L_264) {
+    if (== (S.pc_get) L_264) {
         (f_NGLAV)
         return 0
     }
-    if (== G_PC L_265) {
+    if (== (S.pc_get) L_265) {
         (f_NGLAV)
         return 0
     }
-    if (== G_PC L_266) {
+    if (== (S.pc_get) L_266) {
         (f_NGLAV)
         return 0
     }
-    if (== G_PC L_267) {
+    if (== (S.pc_get) L_267) {
         (f_NGLAV)
         return 0
     }
-    if (== G_PC L_268) {
+    if (== (S.pc_get) L_268) {
         (f_NGLAV)
         return 0
     }
-    if (== G_PC L_270) {
+    if (== (S.pc_get) L_270) {
         (f_NGLAV)
         return 0
     }
-    if (== G_PC L_271) {
+    if (== (S.pc_get) L_271) {
         (f_NGLAV)
         return 0
     }
-    if (== G_PC L_272) {
+    if (== (S.pc_get) L_272) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_273) {
+    if (== (S.pc_get) L_273) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_274) {
+    if (== (S.pc_get) L_274) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_275) {
+    if (== (S.pc_get) L_275) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_276) {
+    if (== (S.pc_get) L_276) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_277) {
+    if (== (S.pc_get) L_277) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_278) {
+    if (== (S.pc_get) L_278) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_279) {
+    if (== (S.pc_get) L_279) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_280) {
+    if (== (S.pc_get) L_280) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_281) {
+    if (== (S.pc_get) L_281) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_282) {
+    if (== (S.pc_get) L_282) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_283) {
+    if (== (S.pc_get) L_283) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_284) {
+    if (== (S.pc_get) L_284) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_285) {
+    if (== (S.pc_get) L_285) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_286) {
+    if (== (S.pc_get) L_286) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_287) {
+    if (== (S.pc_get) L_287) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_288) {
+    if (== (S.pc_get) L_288) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_289) {
+    if (== (S.pc_get) L_289) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_290) {
+    if (== (S.pc_get) L_290) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_291) {
+    if (== (S.pc_get) L_291) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_292) {
+    if (== (S.pc_get) L_292) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_293) {
+    if (== (S.pc_get) L_293) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_294) {
+    if (== (S.pc_get) L_294) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_295) {
+    if (== (S.pc_get) L_295) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_296) {
+    if (== (S.pc_get) L_296) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_297) {
+    if (== (S.pc_get) L_297) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_298) {
+    if (== (S.pc_get) L_298) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_299) {
+    if (== (S.pc_get) L_299) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_300) {
+    if (== (S.pc_get) L_300) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_301) {
+    if (== (S.pc_get) L_301) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_302) {
+    if (== (S.pc_get) L_302) {
         (f_ES545)
         return 0
     }
-    if (== G_PC L_303) {
+    if (== (S.pc_get) L_303) {
         (f_NADO)
         return 0
     }
-    if (== G_PC L_304) {
+    if (== (S.pc_get) L_304) {
         (f_NADO)
         return 0
     }
-    if (== G_PC L_305) {
+    if (== (S.pc_get) L_305) {
         (f_NADO)
         return 0
     }
-    if (== G_PC L_306) {
+    if (== (S.pc_get) L_306) {
         (f_NADO)
         return 0
     }
-    if (== G_PC L_307) {
+    if (== (S.pc_get) L_307) {
         (f_NADO)
         return 0
     }
-    if (== G_PC L_308) {
+    if (== (S.pc_get) L_308) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_312) {
+    if (== (S.pc_get) L_312) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_313) {
+    if (== (S.pc_get) L_313) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_315) {
+    if (== (S.pc_get) L_315) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_316) {
+    if (== (S.pc_get) L_316) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_317) {
+    if (== (S.pc_get) L_317) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_318) {
+    if (== (S.pc_get) L_318) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_319) {
+    if (== (S.pc_get) L_319) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_320) {
+    if (== (S.pc_get) L_320) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_321) {
+    if (== (S.pc_get) L_321) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_322) {
+    if (== (S.pc_get) L_322) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_323) {
+    if (== (S.pc_get) L_323) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_327) {
+    if (== (S.pc_get) L_327) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_328) {
+    if (== (S.pc_get) L_328) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_329) {
+    if (== (S.pc_get) L_329) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_330) {
+    if (== (S.pc_get) L_330) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_331) {
+    if (== (S.pc_get) L_331) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_332) {
+    if (== (S.pc_get) L_332) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_333) {
+    if (== (S.pc_get) L_333) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_334) {
+    if (== (S.pc_get) L_334) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_336) {
+    if (== (S.pc_get) L_336) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_337) {
+    if (== (S.pc_get) L_337) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_338) {
+    if (== (S.pc_get) L_338) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_339) {
+    if (== (S.pc_get) L_339) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_340) {
+    if (== (S.pc_get) L_340) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_341) {
+    if (== (S.pc_get) L_341) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_342) {
+    if (== (S.pc_get) L_342) {
         (f_K546)
         return 0
     }
-    if (== G_PC L_343) {
+    if (== (S.pc_get) L_343) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_344) {
+    if (== (S.pc_get) L_344) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_345) {
+    if (== (S.pc_get) L_345) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_346) {
+    if (== (S.pc_get) L_346) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_347) {
+    if (== (S.pc_get) L_347) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_348) {
+    if (== (S.pc_get) L_348) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_349) {
+    if (== (S.pc_get) L_349) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_351) {
+    if (== (S.pc_get) L_351) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_352) {
+    if (== (S.pc_get) L_352) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_353) {
+    if (== (S.pc_get) L_353) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_354) {
+    if (== (S.pc_get) L_354) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_355) {
+    if (== (S.pc_get) L_355) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_356) {
+    if (== (S.pc_get) L_356) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_357) {
+    if (== (S.pc_get) L_357) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_358) {
+    if (== (S.pc_get) L_358) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_359) {
+    if (== (S.pc_get) L_359) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_360) {
+    if (== (S.pc_get) L_360) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_361) {
+    if (== (S.pc_get) L_361) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_365) {
+    if (== (S.pc_get) L_365) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_366) {
+    if (== (S.pc_get) L_366) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_368) {
+    if (== (S.pc_get) L_368) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_369) {
+    if (== (S.pc_get) L_369) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_370) {
+    if (== (S.pc_get) L_370) {
         (f_EMKT1)
         return 0
     }
-    if (== G_PC L_371) {
+    if (== (S.pc_get) L_371) {
         (f_NShKOR)
         return 0
     }
-    if (== G_PC L_372) {
+    if (== (S.pc_get) L_372) {
         (f_NShKOR)
         return 0
     }
-    if (== G_PC L_373) {
+    if (== (S.pc_get) L_373) {
         (f_NShKOR)
         return 0
     }
-    if (== G_PC L_374) {
+    if (== (S.pc_get) L_374) {
         (f_NShKOR)
         return 0
     }
-    if (== G_PC L_375) {
+    if (== (S.pc_get) L_375) {
         (f_NShKOR)
         return 0
     }
-    set G_PC -1
+    (S.pc_set -1)
     return 0
 }
 shadow step_one {
     (reset_state)
-    set G_PC -1
+    (S.pc_set -1)
     (step_one)
-    assert (== G_PC -1)
+    assert (== (S.pc_get) PC_END)
 }
 fn main() -> int {
     (reset_state)
-    set G_PC L_72
+    (S.pc_set L_72)
     let mut guard: int = 0
-    while (and (!= G_PC -1) (< guard 20000)) {
+    while (and (!= (S.pc_get) PC_END) (< guard 20000)) {
         (step_one)
         set guard (+ guard 1)
     }

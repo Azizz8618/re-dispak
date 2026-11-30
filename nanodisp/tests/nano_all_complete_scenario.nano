@@ -1,0 +1,103 @@
+# nano_all_complete_scenario.nano -- final orchestration of the maximal-provenance image.
+# Verifies the 349 windows, 221 new PROVED windows, the single SIMH --final gate
+# and the persisted markers. simh is NOT started here; no gate word is copied.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import
+    write, append, mkdir_p, read, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import
+    run, Output
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let OUT: string = (ND + "/build/nano_all_complete")
+let LOG: string = (OUT + "/scenario_logs")
+let TMP: string = (OUT + "/.scratch/scenario_tmp")
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let IMG_SHA: string = "49ff7d6c786f82424a3e085ea87a49c07f955b8ed70614dac7bc434ec03c6b21"
+
+fn cat(a: string, b: string) -> string { return (+ a b) }
+shadow cat { assert (== (cat "a" "b") "ab") }
+
+fn step(name: string, cmd: string) -> int {
+    let o: Output = (run cmd)
+    let msg: string = (cat (cat (cat "CMD: " cmd) "\nEXIT: ")
+        (cat (int_to_string o.code) (cat "\nOUT:\n" o.stdout)))
+    (append (cat LOG "/SCENARIO_STEPS.log") (cat msg "\n"))
+    (append (cat LOG "/SCENARIO.log")
+        (cat (cat name " exit=") (cat (int_to_string o.code) "\n")))
+    return o.code
+}
+shadow step {
+    let o: Output = (run "true")
+    assert (== o.code 0)
+}
+
+fn has(path: string, needle: string) -> int {
+    if (not (exists path)) { return 1 }
+    if (not (str_contains (read path) needle)) { return 1 }
+    return 0
+}
+shadow has {
+    assert (== (has (ND + "/docs/gate_only_reclass.tsv")
+                    "OS-CODE-NEEDS-PROOF") 0)
+}
+
+fn main() -> int {
+    (mkdir_p LOG)
+    (mkdir_p TMP)
+    (write (cat LOG "/SCENARIO.log") "nano_all_complete scenario\n")
+    (write (cat LOG "/SCENARIO_STEPS.log") "")
+    let mut bad: int = 0
+    let verify: string = ("python3 " + OUT + "/tools/verify_complete.py")
+    if (!= (step "verify_complete" verify) 0) { set bad (+ bad 1) }
+    let sha_cmd: string = "sha256sum " + OUT + "/2653 " + OUT +
+        "/PROVENANCE.tsv " + OUT + "/PROVENANCE.json " + OUT + "/PROOF.json"
+    if (!= (step "sha_artifacts" sha_cmd) 0) { set bad (+ bad 1) }
+    let check_sha: string = "bash -c 'test \"$(sha256sum " + OUT +
+        "/2653 | cut -d\" \" -f1)\" = \"" + IMG_SHA + "\"'"
+    if (!= (step "image_sha" check_sha) 0) { set bad (+ bad 1) }
+
+    let proof_check: string = "python3 -c 'import json;p=json.load(open(\"" +
+        OUT + "/PROOF.json\"));assert p[\"image_sha256\"]==\"" + IMG_SHA +
+        "\";assert p[\"sysdata_differences\"]==0;assert p[\"trailer_differences\"]==0;assert p[\"non_data_differences\"]==0;assert p[\"new_zones_gate_identical\"];assert p[\"unselected_zones_byte_identical_to_base\"];assert p[\"decoded_words_match_to_effective_window\"];assert p[\"counts\"][\"windows_total\"]==349;assert p[\"counts\"][\"windows_new\"]==221;assert p[\"counts\"][\"gate_only_zones\"]==650'"
+    if (!= (step "proof_counters" proof_check) 0) { set bad (+ bad 1) }
+    let simh_check: string = "python3 -c 'import json;s=json.load(open(\"" +
+        OUT + "/SIMH_SUMMARY.json\"));assert s[\"IMG_SHA\"]==\"" + IMG_SHA +
+        "\";assert s[\"harness_exit\"]==0;assert s[\"VERDICT\"]==\"PASS\";assert all(s[\"markers\"].values())'"
+    if (!= (step "simh_summary" simh_check) 0) { set bad (+ bad 1) }
+
+    if (!= (has (cat OUT "/SIMH.stdout.log") "All BESM-6 tests passed.") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (has (cat OUT "/SIMH.stdout.log") "PASS=9 FAIL=0") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (has (cat OUT "/SIMH.stdout.log") "DKS GATE PASS") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (has (cat OUT "/SIMH.stdout.log") "ALL SELECTED TESTS PASSED") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (has (cat OUT "/PROVENANCE.tsv") "gate-close-w2") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (has (cat OUT "/PROVENANCE.tsv") "data_slots_preserved") 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (has (cat OUT "/PROVENANCE.tsv") "GATE-ONLY (NO APPROVED NANO WINDOW)") 0) {
+        set bad (+ bad 1)
+    }
+    let sources_sha: string = "sha256sum " + OUT +
+        "/tools/build_complete_image.py " + OUT +
+        "/tools/verify_complete.py " + OUT +
+        "/tools/stage_simh.py " + OUT +
+        "/tools/run_simh_final.py " + OUT +
+        "/tools/finalize_summary.py " +
+        ND + "/tests/nano_all_complete_scenario.nano"
+    if (!= (step "source_sha" sources_sha) 0) { set bad (+ bad 1) }
+    (append (cat LOG "/SCENARIO.log")
+        (cat "SCENARIO exit=" (cat (int_to_string bad)
+            (cat " failed_steps=" (cat (int_to_string bad) "\n")))))
+    return bad
+}
+shadow main {
+    assert (== (array_length ["349", "221", "650"]) 3)
+}

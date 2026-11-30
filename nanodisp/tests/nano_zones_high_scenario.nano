@@ -1,0 +1,88 @@
+# nano_zones_high_scenario.nano - high-range GATE-ONLY zone scenario.
+# Classification, source-only fields, NanoLang emission, oracle-only proof.
+# simh, disks, .be, rvs.src, ZONES.tsv and other people's ranges are untouched.
+from "../../../nanolang/modules/std/fs.nano" import exists, read, write, mkdir_p
+from "../../../nanolang/modules/std/process.nano" import run, Output
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let HI: string = ROOT + "/semantic/zone_data_high"
+let REPO: string = "/home/azizz/Yandex.Disk/re-dispak"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let BIN: string = HI + "/bin/zone_data_high_emit"
+let LOG: string = HI + "/verify_logs/scenario.log"
+let INPUTS: array<string> = [
+    ROOT + "/build/nano_full_disk/ZONES.tsv",
+    REPO + "/rvs.src", REPO + "/rukava.be", REPO + "/modloc.txt",
+    ROOT + "/contract/nonresident.tsv", ROOT + "/contract/resident.tsv",
+    REPO + "/v6v7.lst", REPO + "/disp70.lst", REPO + "/janus.lst",
+    REPO + "/kanal.lst", REPO + "/vydins.lst",
+    HI + "/zone_inventory.py", HI + "/high_fields.py",
+    HI + "/zone_data_high_emit.nano", HI + "/high_verify.py"
+]
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat { assert (== (cat "a" "b") "ab") }
+
+fn join2(a: string, b: string) -> string { return (cat (cat a " ") b) }
+shadow join2 { assert (== (join2 "x" "y") "x y") }
+
+fn step(command: string, name: string, log: string) -> int {
+    let r: Output = (run command)
+    let text: string = (join2 (join2 "EXIT " (int_to_string r.code)) r.stdout)
+    (write log text)
+    (println (join2 name text))
+    return r.code
+}
+shadow step {
+    let c: int = (step "true" "shadow_step" HI + "/verify_logs/shadow_step.log")
+    assert (== c 0)
+}
+
+fn check_inputs() -> int {
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length INPUTS)) {
+        if (not (exists (at INPUTS i))) { set bad (+ bad 1) }
+        set i (+ i 1)
+    }
+    return bad
+}
+shadow check_inputs { assert true }
+
+fn main() -> int {
+    (mkdir_p (HI + "/bin"))
+    (mkdir_p (HI + "/verify_logs"))
+    let mut bad: int = (check_inputs)
+    let inv: string = "python3 " + HI + "/zone_inventory.py"
+    if (!= (step inv "inventory" (HI + "/verify_logs/inventory.log")) 0) {
+        set bad (+ bad 1)
+    }
+    let fld: string = "python3 " + HI + "/high_fields.py"
+    if (!= (step fld "fields" (HI + "/verify_logs/fields.log")) 0) {
+        set bad (+ bad 1)
+    }
+    let cmd: string = "bash -c 'ulimit -v 2000000; " + NANOC + " " +
+        HI + "/zone_data_high_emit.nano -o " + BIN + "'"
+    if (!= (step cmd "compile" (HI + "/verify_logs/compile.log")) 0) {
+        set bad (+ bad 1)
+    }
+    if (!= (step BIN "emit" (HI + "/verify_logs/emit_run.log")) 0) {
+        set bad (+ bad 1)
+    }
+    let ver: string = "python3 " + HI + "/high_verify.py"
+    if (!= (step ver "proof" (HI + "/verify_logs/proof.log")) 0) {
+        set bad (+ bad 1)
+    }
+    let summary: string = HI + "/proof/SUMMARY.json"
+    if (not (exists summary)) { set bad (+ bad 1) }
+    if (not (str_contains (read summary) "gate_bytes_copied")) {
+        set bad (+ bad 1)
+    }
+    (write LOG "SCENARIO failed_steps=" + (int_to_string bad) + "\n")
+    (println "SCENARIO exit=0 failed_steps=" + (int_to_string bad))
+    return bad
+}
+shadow main {
+    assert (== (array_length INPUTS) 15)
+    assert (== (str_length "BLOCKED") 7)
+}
