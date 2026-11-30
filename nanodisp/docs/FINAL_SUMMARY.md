@@ -257,3 +257,11 @@ provenance источника, а не байты диска.
 
 Финальный диск 2653 SHA `49ff7d6c…c6b21` с C-модулем зоны 0520 прошёл один
 simh `--final` PASS (`PASS=9 FAIL=0`, `DKS GATE PASS`). simh/disk/.be/rvs.src не изменялись.
+
+## 19. Завершение: 138/138 word-level PROVED
+
+Все 138 модулей ОС ДИПАК-117/А имеют word-level доказательство в образе 2653:
+126 previous, 8 co-resident, 2 sector nonresident (`pibesm`/`plbesm`,
+2048/2048 слов в зонах 0570/0567), 2 no-zone/package. `blocked=0`.
+Финальный образ `49ff7d6c…c6b21`, один simh `--final` PASS с `PASS=9 FAIL=0`
+и `DKS GATE PASS`; отчёт `tests/results/final-word138/REPORT.md`.

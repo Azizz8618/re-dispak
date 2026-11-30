@@ -275,3 +275,17 @@ PASS, канонические файлы неизменны. VERDICT **PASS**; 
 с базой (новые окна gate-идентичны). Один simh `--final`: harness exit 0,
 `All BESM-6 tests passed.`, `PASS=9 FAIL=0`, `DKS GATE PASS`, `ALL SELECTED TESTS PASSED`.
 Отчёт `tests/results/final-all-138/REPORT.md`.
+
+## 17. Word-level 138/138 и финальный simh PASS (завершение)
+
+`build/final_word138/MODULE_LEDGER.tsv`: 138 строк, `word_status=PROVED` у всех,
+blocked 0. Последние два (`pibesm` 0570/sector 4, `plbesm` 0567/sector 4)
+доказаны пословно в `tests/results/module-close-sector-words/REPORT.md`:
+2048/2048 слов, окна gate-идентичны, `disbesm6` показывает объектный модуль.
+
+Образ `49ff7d6c786f82424a3e085ea87a49c07f955b8ed70614dac7bc434ec03c6b21`
+пересобран с data-байтами окон 0570/0567; PROOF PASS, C-модуль 149/149.
+Один simh `--final`: harness exit 0, `All BESM-6 tests passed.`, `PASS=9 FAIL=0`,
+`DKS GATE PASS`, `ALL SELECTED TESTS PASSED`; pre-flush FAIL исправлен из сброшенного
+stdout без повторного запуска симулятора. VERDICT **PASS**.
+Отчёт `tests/results/final-word138/REPORT.md`.

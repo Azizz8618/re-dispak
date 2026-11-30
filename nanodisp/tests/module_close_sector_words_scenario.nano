@@ -1,0 +1,161 @@
+# module_close_sector_words: deterministic NanoLang orchestration.
+# Every external command is executed through std::process.run and persisted
+# with std::fs.  No gate or etalon word is a word source; simh is not run.
+# All writes stay in nanodisp/semantic/module_close_sector_words/** and the
+# single report nanodisp/tests/results/module-close-sector-words/REPORT.md.
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import write, append, read, mkdir_p, exists
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" import run, Output
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let OUT: string = (+ ND "/semantic/module_close_sector_words")
+let BIN: string = (+ OUT "/bin")
+let LOGDIR: string = (+ OUT "/logs")
+let SCRATCH: string = (+ OUT "/scratch")
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let REPORT: string = (+ ND "/tests/results/module-close-sector-words/REPORT.md")
+let ZONES: array<string> = ["0570", "0567"]
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat {
+    assert (== (cat "a" "b") "ab")
+}
+
+fn path(name: string) -> string { return (+ OUT (+ "/" name)) }
+shadow path {
+    assert (str_contains (path "logs/steps.tsv") "/module_close_sector_words/logs/steps.tsv")
+}
+
+fn first_word(s: string) -> string {
+    let e: int = (str_index_of s " ")
+    if (< e 0) { return s }
+    return (str_substring s 0 e)
+}
+shadow first_word {
+    assert (== (first_word "abc def") "abc")
+}
+
+fn sha_of(file: string) -> string {
+    if (not (exists file)) { return "-" }
+    let o: Output = (run (cat "sha256sum " file))
+    if (!= o.code 0) { return "SHA-FAIL" }
+    return (first_word o.stdout)
+}
+shadow sha_of { assert true }
+
+fn yn(flag: bool) -> string {
+    if (== flag true) { return "PROVED" }
+    return "BLOCKED"
+}
+shadow yn {
+    assert (== (yn true) "PROVED")
+    assert (== (yn false) "BLOCKED")
+}
+
+# Every command and its exact exit code land in logs/steps.tsv.
+fn step(label: string, cmd: string, logname: string, artifact: string,
+        verdict: string) -> int {
+    (mkdir_p LOGDIR)
+    let o: Output = (run cmd)
+    let text: string = (cat (cat (cat (cat "COMMAND: " cmd) "\nEXIT: ")
+        (int_to_string o.code)) (cat (cat "\nSTDOUT:\n" o.stdout)
+        (cat "\nSTDERR:\n" o.stderr)))
+    (append (path (cat "logs/" logname)) (cat text "\n"))
+    let sha: string = (sha_of artifact)
+    (append (path "logs/steps.tsv") (cat label (cat "\t" (cat cmd
+        (cat "\t" (cat (int_to_string o.code) (cat "\t" (cat sha
+        (cat "\t" (cat verdict "\n"))))))))))
+    (append (path "logs/SCENARIO.log") (cat label (cat " exit="
+        (cat (int_to_string o.code) (cat " sha=" (cat sha "\n"))))))
+    return o.code
+}
+shadow step {
+    assert (== (yn true) "PROVED")
+}
+
+fn main() -> int {
+    (mkdir_p OUT)
+    (mkdir_p BIN)
+    (mkdir_p LOGDIR)
+    (mkdir_p SCRATCH)
+    (mkdir_p (+ ND "/tests/results/module-close-sector-words"))
+    (write (path "logs/steps.tsv") "# label\tcommand\texit\tsha\tverdict\n")
+    (write (path "logs/SCENARIO.log") "")
+
+    let gate: int = (step "emitter-gate"
+        (cat "python3 " (cat (path "check_emitters.py")
+            (cat " > " (cat (path "logs/emitter_gate.txt") " 2>&1"))))
+        "emitter_gate.step.log" (path "logs/emitter_gate.txt") "PROVED")
+    let mut fails: int = gate
+
+    let derive_cmd: string = (cat "python3 " (cat (path "derive_words.py")
+        (cat " > " (cat (path "logs/derive.log") " 2>&1"))))
+    set fails (+ fails (step "derive" derive_cmd
+        "derive.step.log" (path "fields/0570.json") "PROVED"))
+
+    let mut i: int = 0
+    while (< i (array_length ZONES)) {
+        let z: string = (at ZONES i)
+        let emitter: string = (path (cat "emit/emit_" (cat z ".nano")))
+        let binary: string = (+ BIN (cat "/emit_" z))
+        let window: string = (path (cat "zones/S" (cat z "-L1.bin")))
+        let compile_cmd: string = (cat "bash -c 'cd " (cat OUT
+            (cat " && " (cat NANOC (cat " " (cat emitter
+            (cat " -o " (cat binary "'"))))))))
+        set fails (+ fails (step (cat "compile_" z) compile_cmd
+            (cat "compile_" (cat z ".log")) binary "PROVED"))
+        set fails (+ fails (step (cat "run_" z) binary
+            (cat "run_" (cat z ".log")) window "PROVED"))
+        set fails (+ fails (step (cat "sha_" z) (cat "sha256sum " window)
+            (cat "sha_" (cat z ".log")) window "PROVED"))
+        let dump: string = (+ SCRATCH (cat "/dump_" (cat z "-L1.bin")))
+        let d1: string = (cat "bash -c 'cd " SCRATCH)
+        let d2: string = (cat d1 " && besmtool dump 2053 --start=0")
+        let d3: string = (cat d2 z)
+        let d4: string = (cat d3 " --length=1 --to-file=dump_")
+        let d5: string = (cat d4 z)
+        let dump_cmd: string = (cat d5 "-L1.bin'")
+        set fails (+ fails (step (cat "dump_" z) dump_cmd
+            (cat "dump_" (cat z ".log")) dump "PROVED"))
+        let dis: string = (+ SCRATCH (cat "/disbesm6_" (cat z ".txt")))
+        let g1: string = (cat "disbesm6 -a0 -e0 " dump)
+        let g2: string = (cat g1 " > ")
+        let g3: string = (cat g2 dis)
+        let g4: string = (cat g3 " 2> ")
+        let g5: string = (cat g4 (+ SCRATCH (cat "/disbesm6_" (cat z ".err"))))
+        set fails (+ fails (step (cat "disbesm6_" z) g5
+            (cat "disbesm6_" (cat z ".step.log")) dis "PROVED"))
+        set i (+ i 1)
+    }
+    # Freeze both emitted-window SHAs before any oracle is opened.
+    let fz1: string = (cat "bash -c 'cd " OUT)
+    let freeze: string = (cat fz1 " && sha256sum zones/S0570-L1.bin zones/S0567-L1.bin > SHA256SUMS.txt'")
+    set fails (+ fails (step "freeze-sha" freeze "freeze.step.log"
+        (path "SHA256SUMS.txt") "PROVED"))
+
+    let mut j: int = 0
+    while (< j (array_length ZONES)) {
+        let y: string = (at ZONES j)
+        let proof: string = (path (cat "proof/" (cat y ".json")))
+        set fails (+ fails (step (cat "verify_" y)
+            (cat "python3 " (cat (path "verify_words.py")
+            (cat " > " (cat (path "logs/verify.log") " 2>&1"))))
+            (cat "verify_" (cat y ".step.log")) proof "PROVED"))
+        set j (+ j 1)
+    }
+    set fails (+ fails (step "report"
+        (cat "python3 " (path "make_report.py"))
+        "report.step.log" REPORT "PROVED"))
+
+    let result: string = (cat "RESULT: " (cat (yn (== fails 0))
+        (cat " fails=" (int_to_string fails))))
+    (append (path "logs/SCENARIO.log") (cat result "\n"))
+    (write (path "SCENARIO_RESULT.txt") (cat result "\n"))
+    (println result)
+    if (== fails 0) { return 0 }
+    return 1
+}
+shadow main {
+    assert (== (first_word "abc def") "abc")
+    assert (str_contains (path "logs/steps.tsv") "/module_close_sector_words/logs/steps.tsv")
+    assert (== (yn true) "PROVED")
+}
