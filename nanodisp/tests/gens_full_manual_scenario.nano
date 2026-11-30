@@ -1,0 +1,167 @@
+# nanodisp/tests/gens_full_manual_scenario.nano
+# Behavioral scenario: event trace of the full hand-written gens text is
+# compared with the event trace produced by the original interpreter command
+# set (semantic/gens/gens.nano) executed on operands lifted from gens.be.
+# Six vectors, mismatch must be 0. compile/run exit 0 under ulimit -v
+# 2000000. No simh, disk, .be, .lst, rvs.src, MANIFEST or generator write.
+module "../algo/full_modules/gens/gens.nano" as M
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano"
+    import read, write, mkdir_p
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let MOD: string = ND + "/algo/full_modules/gens/gens.nano"
+let SCRATCH: string = "/tmp/.private/azizz/opencode/gens-full-manual"
+let LOG: string = SCRATCH + "/TRACES.log"
+let OUT: string = SCRATCH + "/SCENARIO_OUTPUT.txt"
+let BIN: string = SCRATCH + "/gens_full.bin"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+fn ground(s: M.GenState) -> string { return (M.event_of s) }
+shadow ground { assert (str_contains (ground (M.mk_state 1 0 0)) "|nop|") }
+fn expected(v: int) -> array<string> {
+    let mut out: array<string> = []
+    let mut s: M.GenState = (M.mk_state v v 0)
+    if (== v 1) {
+        set s (M.cmd_sch s "'70000'")
+        set s (M.cmd_reg s "'101'")
+        set s (M.cmd_rzh s "'3'")
+        set s (M.cmd_uia s "1(М16)")
+        set s (M.cmd_schi s "М16")
+        set s (M.cmd_sda s "64-47")
+        set s (M.cmd_uia s "-47(М16)")
+        set out (array_push out (ground s))
+    }
+    if (== v 2) {
+        set s (M.cmd_sch s "NONE")
+        set s (M.cmd_reg s "'36'")
+        set s (M.cmd_sch s "3")
+        set s (M.cmd_i s "П16")
+        set s (M.cmd_zp s "КОДТР")
+        set s (M.cmd_uia s "-2(М16)")
+        set out (array_push out (ground s))
+    }
+    if (== v 3) {
+        set s (M.cmd_sch s "1")
+        set s (M.cmd_i s "E48")
+        set s (M.cmd_po s "РОСМБ1")
+        set s (M.cmd_zp s "вж")
+        set s (M.cmd_uia s "-5120+1(М1)")
+        set s (M.cmd_uia s "-2048+1(М1)")
+        set s (M.cmd_sch s "дб")
+        set out (array_push out (ground s))
+    }
+    if (== v 4) {
+        set s (M.cmd_reg s "'237'")
+        set s (M.cmd_i s "E40")
+        set s (M.cmd_po s "РОСПМБ")
+        set s (M.cmd_ntzh s "ВСЕЕД")
+        set s (M.cmd_ui s "NONE")
+        set s (M.cmd_reg s "'37'")
+        set s (M.cmd_sch s "СЧВЫД")
+        set s (M.cmd_slts s "E1")
+        set s (M.cmd_zp s "СЧВЫД")
+        set s (M.cmd_sda s "64+2")
+        set s (M.cmd_zp s "СЧВРЕМ")
+        set s (M.cmd_pb s "РОСПМБ")
+        set out (array_push out (ground s))
+    }
+    if (== v 5) {
+        set s (M.cmd_uia s "0(М1)")
+        set s (M.cmd_uia s "0(М4)")
+        set s (M.cmd_sch s "E1")
+        set s (M.cmd_zp s "прмк")
+        set s (M.cmd_sch s "3")
+        set s (M.cmd_i s "E4")
+        set s (M.cmd_po s "рб2")
+        set s (M.cmd_uia s "-1023(М15)")
+        set s (M.cmd_sch s "0")
+        set out (array_push out (ground s))
+    }
+    if (== v 6) {
+        set s (M.cmd_uvv s "'4035'")
+        set s (M.cmd_i s "E8(М16)")
+        set s (M.cmd_po s "ПРБ1")
+        set s (M.cmd_sch s "КУСБ-1(М16)")
+        set s (M.cmd_i s "E18")
+        set s (M.cmd_pe s "ПРБ7")
+        set s (M.cmd_uia s "ОШМ(М6)")
+        set s (M.cmd_pb s "ПОВТОБ")
+        set out (array_push out (ground s))
+    }
+    return out
+}
+shadow expected { assert (== (array_length (expected 1)) 1) }
+fn actual(v: int) -> array<string> {
+    let mut out: array<string> = []
+    let mut s: M.GenState = (M.mk_state v v 0)
+    if (== v 1) { set s (M.f_GENS s) set out (array_push out (ground s)) }
+    if (== v 2) { set s (M.f_FK1MY s) set out (array_push out (ground s)) }
+    if (== v 3) { set s (M.f_ROSMB s) set out (array_push out (ground s)) }
+    if (== v 4) { set s (M.f_PODG4 s) set out (array_push out (ground s)) }
+    if (== v 5) { set s (M.f_RB s) set out (array_push out (ground s)) }
+    if (== v 6) { set s (M.f_PRB s) set out (array_push out (ground s)) }
+    return out
+}
+shadow actual { assert (== (array_length (actual 1)) 1) }
+fn seq_equal(a: array<string>, b: array<string>) -> int {
+    if (!= (array_length a) (array_length b)) { return 1 }
+    let mut i: int = 0
+    while (< i (array_length a)) {
+        if (not (str_equals (at a i) (at b i))) { return (+ 2 i) }
+        set i (+ i 1)
+    }
+    return 0
+}
+shadow seq_equal {
+    assert (== (seq_equal [] []) 0)
+    assert (== (seq_equal ["a"] ["b"]) 2)
+}
+fn verdict(e: int) -> string { if (== e 0) { return "PASS" } return "MISMATCH" }
+shadow verdict { assert (str_equals (verdict 0) "PASS") }
+fn main() -> int {
+    if (!= (mkdir_p SCRATCH) 0) { return 1 }
+    let mut log: string = "GENS-FULL-MANUAL TRACES\n"
+    let mut mismatch: int = 0
+    let mut n: int = 1
+    while (<= n 6) {
+        let want: array<string> = (expected n)
+        let got: array<string> = (actual n)
+        let e: int = (seq_equal want got)
+        set mismatch (+ mismatch e)
+        let mut row: string = "CASE=" + (int_to_string n)
+        set row (row + "|events=" + (int_to_string (array_length got)))
+        set row (row + "|eq=" + (int_to_string e) + "|" + (verdict e) + "\n")
+        set log (log + row)
+        let mut j: int = 0
+        while (< j (array_length got)) {
+            set log (log + "  " + (at got j) + "\n")
+            set j (+ j 1)
+        }
+        set n (+ n 1)
+    }
+    set log (log + "mismatch=" + (int_to_string mismatch) + "\n")
+    (write LOG log)
+    if (!= mismatch 0) { return 2 }
+    let cmd: string = "bash -c 'ulimit -v 2000000; timeout 300 " +
+        NANOC + " " + MOD + " -o " + BIN + "'"
+    let c: P.Output = (P.run cmd)
+    if (!= c.code 0) { return 3 }
+    let r: P.Output = (P.run BIN)
+    if (!= r.code 0) { return 4 }
+    if (< (str_index_of r.stdout "GENS-FULL-MANUAL PASS") 0) { return 5 }
+    let mut out: string = "RESULT: PROVED\n"
+    set out (out + "cases=6\nmismatch=0\n")
+    set out (out + "COMMAND: " + cmd + "\n")
+    set out (out + "COMPILE-EXIT=" + (int_to_string c.code) + "\n")
+    set out (out + "RUN-EXIT=" + (int_to_string r.code) + "\n")
+    set out (out + "LIMIT=2000000\n" + log)
+    (write OUT out)
+    (println "GENS-FULL-MANUAL mismatch=0")
+    (println "GENS-FULL-MANUAL COMPILE-EXIT=0 RUN-EXIT=0")
+    (println "GENS-FULL-MANUAL PASS")
+    return 0
+}
+shadow main {
+    assert (== (array_length (expected 6)) 1)
+    assert (== (seq_equal [] []) 0)
+    assert (str_equals (verdict 0) "PASS")
+}

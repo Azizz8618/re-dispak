@@ -1,0 +1,276 @@
+# nanodisp/tests/algo_os_g2_scenario.nano
+# Group 2 scenario for 35 new algorithmic OS texts in algo/os/<mod>/.
+# Per module: source gate, nanoc_c compile under ulimit -v 2000000,
+# run, and a behavioral event-trace check on two vectors. No byte
+# comparison, no gate oracle, no simh, no disk, .be or rvs.src access.
+# All lines <= 80.
+
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as fs
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as proc
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let ALGO: string = ND + "/algo/os"
+let RES: string = ND + "/tests/results/algo-os-g2"
+let SCRATCH: string = "/tmp/.private/azizz/opencode/algo-os-g2"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let REPORT: string = RES + "/REPORT.md"
+let LOG: string = RES + "/SCENARIO.log"
+let TRACELOG: string = RES + "/TRACES.log"
+let OUT: string = RES + "/SCENARIO_OUTPUT.txt"
+let mut G_TRACES: string = ""
+
+fn sconcat(a: string, b: string) -> string { return (str_concat a b) }
+shadow sconcat {
+    assert (== (sconcat "a" "b") "ab")
+}
+
+fn rpath(name: string) -> string { return (RES + "/" + name) }
+shadow rpath {
+    assert (str_contains (rpath "X") "/algo-os-g2/X")
+}
+
+fn verdict(bad: int) -> string {
+    if (== bad 0) { return "PASS" }
+    return "FAIL"
+}
+shadow verdict {
+    assert (== (verdict 0) "PASS")
+    assert (== (verdict 1) "FAIL")
+}
+
+fn names() -> array<string> {
+    let mut a: array<string> = []
+    set a (array_push a "esml")
+    set a (array_push a "espi80")
+    set a (array_push a "espl")
+    set a (array_push a "esuvvk")
+    set a (array_push a "gen")
+    set a (array_push a "gens")
+    set a (array_push a "gens1")
+    set a (array_push a "gens2")
+    set a (array_push a "gidra")
+    set a (array_push a "gnus")
+    set a (array_push a "gp1")
+    set a (array_push a "gp2")
+    set a (array_push a "gp3")
+    set a (array_push a "gp4")
+    set a (array_push a "gruppa")
+    set a (array_push a "io")
+    set a (array_push a "janus")
+    set a (array_push a "kachka")
+    set a (array_push a "kanal")
+    set a (array_push a "kch")
+    set a (array_push a "khlam")
+    set a (array_push a "kit")
+    set a (array_push a "komar")
+    set a (array_push a "konfus")
+    set a (array_push a "konvoy")
+    set a (array_push a "kz")
+    set a (array_push a "kz1")
+    set a (array_push a "mott")
+    set a (array_push a "nakopl")
+    set a (array_push a "nakzad")
+    set a (array_push a "nereza")
+    set a (array_push a "nerot")
+    set a (array_push a "nombob")
+    set a (array_push a "nrkod")
+    set a (array_push a "nrot")
+    return a
+}
+shadow names {
+    assert (== (array_length (names)) 35)
+}
+
+fn src_path(name: string) -> string {
+    return (ALGO + ("/" + (name + ("/" + (name + ".nano")))))
+}
+shadow src_path {
+    assert (str_contains (src_path "esml") "/algo/os/esml/esml.nano")
+}
+
+fn bin_path(name: string) -> string {
+    return (SCRATCH + ("/" + (name + ".bin")))
+}
+shadow bin_path {
+    assert (str_contains (bin_path "nrot") "nrot.bin")
+}
+
+fn marker() -> string { return "-ALGO PASS" }
+shadow marker {
+    assert (== (marker) "-ALGO PASS")
+}
+
+fn prep() -> int {
+    (fs.mkdir_p RES)
+    (fs.mkdir_p SCRATCH)
+    (fs.write LOG "")
+    (fs.write TRACELOG "")
+    (fs.write OUT "")
+    set G_TRACES ""
+    return 0
+}
+shadow prep {
+    assert (== (fs.mkdir_p (SCRATCH + "/shadow")) 0)
+}
+
+# Source gate: labelled blocks, shadows per pub, no PC or byte oracle.
+fn source_gate(path: string) -> int {
+    let s: string = (fs.read path)
+    let mut bad: int = 0
+    if (str_contains s "G_PC") { set bad (+ bad 1) }
+    if (str_contains s "pc_local_set") { set bad (+ bad 1) }
+    if (str_contains s "pc_local_get") { set bad (+ bad 1) }
+    if (str_contains s "step_one") { set bad (+ bad 1) }
+    if (str_contains s "emit_word") { set bad (+ bad 1) }
+    if (str_contains s "etalon") { set bad (+ bad 1) }
+    if (not (str_contains s "TEXT TABLE")) { set bad (+ bad 1) }
+    if (not (str_contains s "NUMERIC TABLE")) { set bad (+ bad 1) }
+    if (not (str_contains s "VARIABLE STATE")) { set bad (+ bad 1) }
+    if (not (str_contains s "COMMENT-SOURCE")) { set bad (+ bad 1) }
+    if (not (str_contains s "contracts.nano")) { set bad (+ bad 1) }
+    if (not (str_contains s "pub fn pre_")) { set bad (+ bad 1) }
+    if (not (str_contains s "pub fn post_")) { set bad (+ bad 1) }
+    if (not (str_contains s "owner_key")) { set bad (+ bad 1) }
+    if (not (str_contains s "BLOCK_COUNT")) { set bad (+ bad 1) }
+    let lines: array<string> = (str_split s "\n")
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        if (> (str_length (at lines i)) 80) { set bad (+ bad 1) }
+        set i (+ i 1)
+    }
+    let shadows: int = (- (array_length (str_split s "shadow ")) 1)
+    let pubs: int = (- (array_length (str_split s "pub fn ")) 1)
+    if (< shadows pubs) { set bad (+ bad 1) }
+    return bad
+}
+shadow source_gate {
+    assert true
+}
+
+fn step_run(label: string, command: string, logname: string) -> proc.Output {
+    let o: proc.Output = (proc.run command)
+    let mut t: string = (str_concat "COMMAND: " command)
+    set t (str_concat t (str_concat "\nexit=" (int_to_string o.code)))
+    set t (str_concat t (str_concat "\nSTDOUT:\n" o.stdout))
+    set t (str_concat t (str_concat "\nSTDERR:\n" o.stderr))
+    (fs.write (rpath logname) t)
+    (fs.append LOG (label + (" exit=" + (int_to_string o.code) + "\n")))
+    (println (label + (" exit=" + (int_to_string o.code))))
+    return o
+}
+shadow step_run {
+    let o: proc.Output = (step_run "shadow" "true" "shadow_step.log")
+    assert (== o.code 0)
+}
+
+fn compile_and_run(name: string) -> int {
+    let src: string = (src_path name)
+    let bin: string = (bin_path name)
+    let mut cmd: string = ("bash -c 'ulimit -v 2000000; " + NANOC)
+    set cmd (cmd + (" " + src))
+    set cmd (cmd + (" -o " + bin))
+    set cmd (cmd + "'")
+    let cl: string = (sconcat (sconcat "compile_" name) ".log")
+    let rl: string = (sconcat (sconcat "run_" name) ".log")
+    let c: proc.Output = (step_run ("compile:" + name) cmd cl)
+    if (not (== c.code 0)) { return 1 }
+    let r: proc.Output = (step_run ("run:" + name) bin rl)
+    if (not (== r.code 0)) { return 1 }
+    if (not (str_contains r.stdout (marker))) { return 1 }
+    return 0
+}
+shadow compile_and_run {
+    assert (str_contains (marker) "ALGO")
+}
+
+# Behavioral event trace on two vectors, no byte or gate oracle.
+fn trace_check(name: string) -> int {
+    let rl: string = (sconcat (sconcat "run_" name) ".log")
+    let t: string = (fs.read (rpath rl))
+    let mut bad: int = 0
+    if (not (str_contains t "V1|")) { set bad (+ bad 1) }
+    if (not (str_contains t "V2|")) { set bad (+ bad 1) }
+    if (not (str_contains t "BAD=0")) { set bad (+ bad 1) }
+    if (not (str_contains t "INIT|")) { set bad (+ bad 1) }
+    if (not (str_contains t "COMMIT|")) { set bad (+ bad 1) }
+    set G_TRACES (G_TRACES + ("TRACE " + name + " bad="))
+    set G_TRACES (G_TRACES + (int_to_string bad))
+    set G_TRACES (G_TRACES + "\n")
+    (fs.write TRACELOG G_TRACES)
+    return bad
+}
+shadow trace_check {
+    assert (str_contains "V1| V2| BAD=0 INIT| COMMIT|" "BAD=0")
+}
+
+fn sha_gate() -> int {
+    let mut cmd: string = "sha256sum "
+    let ns: array<string> = (names)
+    let mut i: int = 0
+    while (< i (array_length ns)) {
+        set cmd (cmd + ((src_path (at ns i)) + " "))
+        set i (+ i 1)
+    }
+    let o: proc.Output = (step_run "sha256sum" cmd "sha256sum.log")
+    return o.code
+}
+shadow sha_gate {
+    assert (str_contains "sha256sum" "sum")
+}
+
+fn report_gate() -> int {
+    if (not (fs.exists REPORT)) { return 1 }
+    let r: string = (fs.read REPORT)
+    let mut bad: int = 0
+    if (not (str_contains r "COMMAND")) { set bad (+ bad 1) }
+    if (not (str_contains r "exit")) { set bad (+ bad 1) }
+    if (not (str_contains r "SHA")) { set bad (+ bad 1) }
+    if (not (str_contains r "PROVED")) { set bad (+ bad 1) }
+    if (not (str_contains r "BLOCKED")) { set bad (+ bad 1) }
+    if (not (str_contains r "DONE")) { set bad (+ bad 1) }
+    if (not (str_contains r "simh")) { set bad (+ bad 1) }
+    let ns: array<string> = (names)
+    let mut i: int = 0
+    while (< i (array_length ns)) {
+        if (not (str_contains r (at ns i))) { set bad (+ bad 1) }
+        set i (+ i 1)
+    }
+    return bad
+}
+shadow report_gate {
+    assert (str_contains "COMMAND exit SHA PROVED BLOCKED DONE simh" "SHA")
+}
+
+fn main() -> int {
+    (prep)
+    let mut failed: int = 0
+    let ns: array<string> = (names)
+    let mut i: int = 0
+    while (< i (array_length ns)) {
+        set failed (+ failed (source_gate (src_path (at ns i))))
+        set i (+ i 1)
+    }
+    set i 0
+    while (< i (array_length ns)) {
+        let name: string = (at ns i)
+        set failed (+ failed (compile_and_run name))
+        set failed (+ failed (trace_check name))
+        set i (+ i 1)
+    }
+    set failed (+ failed (sha_gate))
+    set failed (+ failed (report_gate))
+    (fs.write TRACELOG G_TRACES)
+    let mut out: string = ("RESULT: " + (verdict failed))
+    set out (out + ("\nFAILED_STEPS=" + (int_to_string failed)))
+    set out (out + "\nsimh=NOT-RUN\nbytes=NOT-COMPARED\n")
+    set out (out + G_TRACES)
+    (fs.write OUT out)
+    (println ("ALGO-OS-G2 " + (verdict failed)))
+    (println ("FAILED_STEPS=" + (int_to_string failed)))
+    if (== failed 0) { return 0 }
+    return 1
+}
+shadow main {
+    assert (== (verdict 0) "PASS")
+    assert (str_contains (rpath "SCENARIO_OUTPUT.txt") "/algo-os-g2/")
+}

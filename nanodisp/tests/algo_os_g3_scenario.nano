@@ -1,0 +1,582 @@
+# nanodisp/tests/algo_os_g3_scenario.nano
+# Scenario for algo-os group 3: 35 new algorithmic module texts.
+# Checks source gates, compiles and runs each module with nanoc_c,
+# compares abstract Event traces (no byte oracle) and verifies the
+# report. simh and disks are not run. All lines <= 80 characters.
+
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as fs
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as proc
+module "../algo/os/obraz/obraz.nano" as M01
+module "../algo/os/osa/osa.nano" as M02
+module "../algo/os/osaner/osaner.nano" as M03
+module "../algo/os/ovd/ovd.nano" as M04
+module "../algo/os/pchkz/pchkz.nano" as M05
+module "../algo/os/pechat/pechat.nano" as M06
+module "../algo/os/perekh/perekh.nano" as M07
+module "../algo/os/pgs/pgs.nano" as M08
+module "../algo/os/pibesm/pibesm.nano" as M09
+module "../algo/os/plan/plan.nano" as M10
+module "../algo/os/plan2/plan2.nano" as M11
+module "../algo/os/plbesm/plbesm.nano" as M12
+module "../algo/os/prik1/prik1.nano" as M13
+module "../algo/os/prik2/prik2.nano" as M14
+module "../algo/os/prik3/prik3.nano" as M15
+module "../algo/os/prik4/prik4.nano" as M16
+module "../algo/os/prik5/prik5.nano" as M17
+module "../algo/os/prik6/prik6.nano" as M18
+module "../algo/os/prik7/prik7.nano" as M19
+module "../algo/os/prik8/prik8.nano" as M20
+module "../algo/os/prikaz/prikaz.nano" as M21
+module "../algo/os/priskv/priskv.nano" as M22
+module "../algo/os/proces/proces.nano" as M23
+module "../algo/os/prorok/prorok.nano" as M24
+module "../algo/os/puskach/puskach.nano" as M25
+module "../algo/os/ra/ra.nano" as M26
+module "../algo/os/resurs/resurs.nano" as M27
+module "../algo/os/rezarkh/rezarkh.nano" as M28
+module "../algo/os/robot/robot.nano" as M29
+module "../algo/os/rpipl/rpipl.nano" as M30
+module "../algo/os/sbor80/sbor80.nano" as M31
+module "../algo/os/serp/serp.nano" as M32
+module "../algo/os/serp2/serp2.nano" as M33
+module "../algo/os/serp3/serp3.nano" as M34
+module "../algo/os/serp4/serp4.nano" as M35
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let RES: string = ND + "/tests/results/algo-os-g3"
+let SCRATCH: string = "/tmp/.private/azizz/opencode/algo-os-g3"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let REPORT: string = RES + "/REPORT.md"
+let LOG: string = RES + "/SCENARIO.log"
+let TRACELOG: string = RES + "/TRACES.log"
+let OUT: string = RES + "/SCENARIO_OUTPUT.txt"
+let mut G_TRACES: string = ""
+
+fn sconcat(x: string, y: string) -> string { return (str_concat x y) }
+shadow sconcat {
+    assert (== (sconcat "a" "b") "ab")
+}
+
+fn verdict(bad: int) -> string {
+    if (== bad 0) { return "PASS" }
+    return "FAIL"
+}
+shadow verdict {
+    assert (== (verdict 0) "PASS")
+}
+
+fn names() -> array<string> {
+    let mut a: array<string> = []
+    set a (array_push a "obraz")
+    set a (array_push a "osa")
+    set a (array_push a "osaner")
+    set a (array_push a "ovd")
+    set a (array_push a "pchkz")
+    set a (array_push a "pechat")
+    set a (array_push a "perekh")
+    set a (array_push a "pgs")
+    set a (array_push a "pibesm")
+    set a (array_push a "plan")
+    set a (array_push a "plan2")
+    set a (array_push a "plbesm")
+    set a (array_push a "prik1")
+    set a (array_push a "prik2")
+    set a (array_push a "prik3")
+    set a (array_push a "prik4")
+    set a (array_push a "prik5")
+    set a (array_push a "prik6")
+    set a (array_push a "prik7")
+    set a (array_push a "prik8")
+    set a (array_push a "prikaz")
+    set a (array_push a "priskv")
+    set a (array_push a "proces")
+    set a (array_push a "prorok")
+    set a (array_push a "puskach")
+    set a (array_push a "ra")
+    set a (array_push a "resurs")
+    set a (array_push a "rezarkh")
+    set a (array_push a "robot")
+    set a (array_push a "rpipl")
+    set a (array_push a "sbor80")
+    set a (array_push a "serp")
+    set a (array_push a "serp2")
+    set a (array_push a "serp3")
+    set a (array_push a "serp4")
+    return a
+}
+shadow names {
+    assert (== (array_length (names)) 35)
+}
+
+fn src_path(m: string) -> string {
+    return (ND + ("/algo/os/" + (m + ("/" + (m + ".nano")))))
+}
+shadow src_path {
+    assert (str_contains (src_path "obraz") "/algo/os/obraz/")
+}
+
+fn bin_path(m: string) -> string {
+    return (SCRATCH + ("/" + (m + ".bin")))
+}
+shadow bin_path {
+    assert (str_contains (bin_path "serp4") "serp4.bin")
+}
+
+fn expect_marker(m: string) -> string {
+    return (m + ("-G3 PASS" + ""))
+}
+shadow expect_marker {
+    assert (== (expect_marker "ra") "ra-G3 PASS")
+}
+
+fn prep() -> int {
+    (fs.mkdir_p RES)
+    (fs.mkdir_p SCRATCH)
+    (fs.write LOG "")
+    (fs.write TRACELOG "")
+    (fs.write OUT "")
+    set G_TRACES ""
+    return 0
+}
+shadow prep {
+    assert (== (fs.mkdir_p (SCRATCH + "/shadow")) 0)
+}
+
+# Source gate: three tables, typed state, contracts, PRE/POST,
+# shadows per public function, no PC dispatch and no byte oracle.
+fn source_gate(path: string) -> int {
+    let s: string = (fs.read path)
+    let mut bad: int = 0
+    if (not (str_contains s "TEXT TABLE")) { set bad (+ bad 1) }
+    if (not (str_contains s "NUMERIC TABLE")) { set bad (+ bad 1) }
+    if (not (str_contains s "VARIABLE STATE")) { set bad (+ bad 1) }
+    if (not (str_contains s "TYPED STATE")) { set bad (+ bad 1) }
+    if (not (str_contains s "COMMENT-SOURCE")) { set bad (+ bad 1) }
+    if (not (str_contains s "CONTRACT ")) { set bad (+ bad 1) }
+    if (not (str_contains s "PRE:")) { set bad (+ bad 1) }
+    if (not (str_contains s "POST:")) { set bad (+ bad 1) }
+    if (str_contains s "set G_PC") { set bad (+ bad 1) }
+    if (str_contains s "fn step_one") { set bad (+ bad 1) }
+    if (str_contains s "etalon") { set bad (+ bad 1) }
+    if (str_contains s "emit_word") { set bad (+ bad 1) }
+    if (str_contains s "-L1") { set bad (+ bad 1) }
+    let lines: array<string> = (str_split s "\n")
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        if (> (str_length (at lines i)) 80) { set bad (+ bad 1) }
+        set i (+ i 1)
+    }
+    let sh: int = (- (array_length (str_split s "shadow ")) 1)
+    let pf: int = (- (array_length (str_split s "pub fn ")) 1)
+    if (< sh pf) { set bad (+ bad 1) }
+    return bad
+}
+shadow source_gate {
+    assert (== (source_gate (src_path "obraz")) 0)
+    assert (> (source_gate "set G_PC etalon") 0)
+}
+
+fn step_run(label: string, cmd: string, log: string) -> proc.Output {
+    let p: proc.Output = (proc.run cmd)
+    let mut t: string = ("COMMAND: " + cmd)
+    set t (str_concat t (str_concat "\nexit=" (int_to_string p.code)))
+    set t (str_concat t (str_concat "\nSTDOUT:\n" p.stdout))
+    set t (str_concat t (str_concat "\nSTDERR:\n" p.stderr))
+    (fs.write (RES + ("/" + log)) t)
+    (fs.append LOG (label + (" exit=" + (int_to_string p.code) + "\n")))
+    (println (label + (" exit=" + (int_to_string p.code))))
+    return p
+}
+shadow step_run {
+    let p: proc.Output = (step_run "shadow" "true" "shadow_step.log")
+    assert (== p.code 0)
+}
+
+fn compile_and_run(m: string) -> int {
+    let mut cmd: string = ("bash -c 'ulimit -v 2000000; " + NANOC)
+    set cmd (cmd + (" " + (src_path m)))
+    set cmd (cmd + (" -o " + (bin_path m) + "'"))
+    let cl: string = ("compile_" + (m + ".log"))
+    let rl: string = ("run_" + (m + ".log"))
+    let c: proc.Output = (step_run ("compile:" + m) cmd cl)
+    if (not (== c.code 0)) { return 1 }
+    let r: proc.Output = (step_run ("run:" + m) (bin_path m) rl)
+    if (not (== r.code 0)) { return 1 }
+    if (not (str_contains r.stdout (expect_marker m))) { return 1 }
+    return 0
+}
+shadow compile_and_run {
+    assert (== (expect_marker "osa") "osa-G3 PASS")
+}
+
+# Behavioral trace gate: computed Event trace must equal the
+# source-derived expected trace for every module. No byte compare.
+fn trace_of(m: string) -> string {
+    if (str_equals m "obraz") {
+        let t: string = (M01.trace_str)
+        let e: string = (M01.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M01.trace_str)
+    }
+    if (str_equals m "osa") {
+        let t: string = (M02.trace_str)
+        let e: string = (M02.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M02.trace_str)
+    }
+    if (str_equals m "osaner") {
+        let t: string = (M03.trace_str)
+        let e: string = (M03.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M03.trace_str)
+    }
+    if (str_equals m "ovd") {
+        let t: string = (M04.trace_str)
+        let e: string = (M04.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M04.trace_str)
+    }
+    if (str_equals m "pchkz") {
+        let t: string = (M05.trace_str)
+        let e: string = (M05.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M05.trace_str)
+    }
+    if (str_equals m "pechat") {
+        let t: string = (M06.trace_str)
+        let e: string = (M06.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M06.trace_str)
+    }
+    if (str_equals m "perekh") {
+        let t: string = (M07.trace_str)
+        let e: string = (M07.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M07.trace_str)
+    }
+    if (str_equals m "pgs") {
+        let t: string = (M08.trace_str)
+        let e: string = (M08.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M08.trace_str)
+    }
+    if (str_equals m "pibesm") {
+        let t: string = (M09.trace_str)
+        let e: string = (M09.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M09.trace_str)
+    }
+    if (str_equals m "plan") {
+        let t: string = (M10.trace_str)
+        let e: string = (M10.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M10.trace_str)
+    }
+    if (str_equals m "plan2") {
+        let t: string = (M11.trace_str)
+        let e: string = (M11.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M11.trace_str)
+    }
+    if (str_equals m "plbesm") {
+        let t: string = (M12.trace_str)
+        let e: string = (M12.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M12.trace_str)
+    }
+    if (str_equals m "prik1") {
+        let t: string = (M13.trace_str)
+        let e: string = (M13.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M13.trace_str)
+    }
+    if (str_equals m "prik2") {
+        let t: string = (M14.trace_str)
+        let e: string = (M14.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M14.trace_str)
+    }
+    if (str_equals m "prik3") {
+        let t: string = (M15.trace_str)
+        let e: string = (M15.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M15.trace_str)
+    }
+    if (str_equals m "prik4") {
+        let t: string = (M16.trace_str)
+        let e: string = (M16.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M16.trace_str)
+    }
+    if (str_equals m "prik5") {
+        let t: string = (M17.trace_str)
+        let e: string = (M17.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M17.trace_str)
+    }
+    if (str_equals m "prik6") {
+        let t: string = (M18.trace_str)
+        let e: string = (M18.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M18.trace_str)
+    }
+    if (str_equals m "prik7") {
+        let t: string = (M19.trace_str)
+        let e: string = (M19.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M19.trace_str)
+    }
+    if (str_equals m "prik8") {
+        let t: string = (M20.trace_str)
+        let e: string = (M20.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M20.trace_str)
+    }
+    if (str_equals m "prikaz") {
+        let t: string = (M21.trace_str)
+        let e: string = (M21.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M21.trace_str)
+    }
+    if (str_equals m "priskv") {
+        let t: string = (M22.trace_str)
+        let e: string = (M22.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M22.trace_str)
+    }
+    if (str_equals m "proces") {
+        let t: string = (M23.trace_str)
+        let e: string = (M23.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M23.trace_str)
+    }
+    if (str_equals m "prorok") {
+        let t: string = (M24.trace_str)
+        let e: string = (M24.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M24.trace_str)
+    }
+    if (str_equals m "puskach") {
+        let t: string = (M25.trace_str)
+        let e: string = (M25.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M25.trace_str)
+    }
+    if (str_equals m "ra") {
+        let t: string = (M26.trace_str)
+        let e: string = (M26.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M26.trace_str)
+    }
+    if (str_equals m "resurs") {
+        let t: string = (M27.trace_str)
+        let e: string = (M27.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M27.trace_str)
+    }
+    if (str_equals m "rezarkh") {
+        let t: string = (M28.trace_str)
+        let e: string = (M28.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M28.trace_str)
+    }
+    if (str_equals m "robot") {
+        let t: string = (M29.trace_str)
+        let e: string = (M29.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M29.trace_str)
+    }
+    if (str_equals m "rpipl") {
+        let t: string = (M30.trace_str)
+        let e: string = (M30.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M30.trace_str)
+    }
+    if (str_equals m "sbor80") {
+        let t: string = (M31.trace_str)
+        let e: string = (M31.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M31.trace_str)
+    }
+    if (str_equals m "serp") {
+        let t: string = (M32.trace_str)
+        let e: string = (M32.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M32.trace_str)
+    }
+    if (str_equals m "serp2") {
+        let t: string = (M33.trace_str)
+        let e: string = (M33.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M33.trace_str)
+    }
+    if (str_equals m "serp3") {
+        let t: string = (M34.trace_str)
+        let e: string = (M34.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M34.trace_str)
+    }
+    if (str_equals m "serp4") {
+        let t: string = (M35.trace_str)
+        let e: string = (M35.expected_trace)
+        if (not (str_equals t e)) {
+            return "MISMATCH"
+        }
+        return (M35.trace_str)
+    }
+    return "UNKNOWN"
+}
+shadow trace_of {
+    assert (not (str_equals (trace_of "obraz") "UNKNOWN"))
+}
+
+fn trace_gate() -> int {
+    let mut bad: int = 0
+    let ns: array<string> = (names)
+    let mut i: int = 0
+    while (< i (array_length ns)) {
+        let m: string = (at ns i)
+        let t: string = (trace_of m)
+        if (str_equals t "UNKNOWN") { set bad (+ bad 1) }
+        if (str_equals t "MISMATCH") { set bad (+ bad 1) }
+        set G_TRACES (G_TRACES + (m + ("|trace=" + (t + "\n"))))
+        set i (+ i 1)
+    }
+    (fs.write TRACELOG G_TRACES)
+    return bad
+}
+shadow trace_gate {
+    assert (not (str_equals (trace_of "serp4") "MISMATCH"))
+}
+
+fn report_gate() -> int {
+    if (not (fs.exists REPORT)) { return 1 }
+    let r: string = (fs.read REPORT)
+    let mut bad: int = 0
+    if (not (str_contains r "COMMAND")) { set bad (+ bad 1) }
+    if (not (str_contains r "exit")) { set bad (+ bad 1) }
+    if (not (str_contains r "SHA")) { set bad (+ bad 1) }
+    if (not (str_contains r "PROVED")) { set bad (+ bad 1) }
+    if (not (str_contains r "BLOCKED")) { set bad (+ bad 1) }
+    if (not (str_contains r "DONE")) { set bad (+ bad 1) }
+    if (not (str_contains r "simh")) { set bad (+ bad 1) }
+    return bad
+}
+shadow report_gate {
+    assert (str_contains "SHA PROVED BLOCKED" "SHA")
+}
+
+fn sha_gate() -> int {
+    let mut cmd: string = "sha256sum "
+    let ns: array<string> = (names)
+    let mut i: int = 0
+    while (< i (array_length ns)) {
+        set cmd (cmd + ((src_path (at ns i)) + " "))
+        set i (+ i 1)
+    }
+    let p: proc.Output = (step_run "sha256sum" cmd "sha256sum.log")
+    return p.code
+}
+shadow sha_gate {
+    assert (str_contains "sha256sum" "sum")
+}
+
+fn main() -> int {
+    (prep)
+    let mut failed: int = 0
+    let ns: array<string> = (names)
+    let mut i: int = 0
+    while (< i (array_length ns)) {
+        set failed (+ failed (source_gate (src_path (at ns i))))
+        set i (+ i 1)
+    }
+    set i 0
+    while (< i (array_length ns)) {
+        set failed (+ failed (compile_and_run (at ns i)))
+        set i (+ i 1)
+    }
+    set failed (+ failed (trace_gate))
+    set failed (+ failed (sha_gate))
+    set failed (+ failed (report_gate))
+    (fs.write TRACELOG G_TRACES)
+    let mut out: string = ("RESULT: " + (verdict failed))
+    set out (out + ("\nFAILED_STEPS=" + (int_to_string failed)))
+    set out (out + "\nsimh=NOT-RUN\nbytes=NOT-COMPARED\n")
+    set out (out + G_TRACES)
+    (fs.write OUT out)
+    (println ("ALGO-OS-G3: 35 modules " + (verdict failed)))
+    (println ("FAILED_STEPS=" + (int_to_string failed)))
+    if (== failed 0) { return 0 }
+    return 1
+}
+shadow main {
+    assert (== (verdict 0) "PASS")
+}

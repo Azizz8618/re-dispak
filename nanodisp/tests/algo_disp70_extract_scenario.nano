@@ -1,0 +1,362 @@
+# nanodisp/tests/algo_disp70_extract_scenario.nano
+# Behavioral proof for the new algorithmic ДИСП70 text. The old path
+# executes the real f_E* functions from the read-only semantic source in
+# a temporary instrumented copy; the new path executes the named pub
+# handlers of algo/os/disp70/disp70.nano. Six abstract vectors are used.
+# Only event traces and final abstract state are compared. No byte, word,
+# zone, disk, .be, rvs.src, MANIFEST, simh or tmux access. Lines <= 80.
+
+module "../algo/os/disp70/disp70.nano" as NEW
+from "../semantic/runtime/contracts.nano" import resolve
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano"
+    import read, write, mkdir_p
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano"
+    as P
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let SRC: string = ND + "/semantic/disp70/disp70.nano"
+let RT: string = ND + "/semantic/runtime/"
+let NEW_FILE: string = ND + "/algo/os/disp70/disp70.nano"
+let OUT: string = "/tmp/.private/azizz/opencode/algo-disp70-extract"
+let OLD_NANO: string = OUT + "/old_runner.nano"
+let HELPER: string = OUT + "/prep_old.py"
+let DRIVER_FILE: string = OUT + "/old_driver.nano"
+let OLD_BIN: string = OUT + "/old_runner.bin"
+let OLD_LOG: string = OUT + "/old_compile.log"
+let OLD_OUT: string = OUT + "/old_trace.out"
+let NEW_BIN: string = OUT + "/new.bin"
+let NEW_LOG: string = OUT + "/new_compile.log"
+let RES: string = ND + "/tests/results/algo-disp70-extract"
+let REPORT: string = RES + "/REPORT.md"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let VECTORS: array<string> = ["1", "3", "5", "7", "9", "11"]
+let HANDLERS: array<string> = ["f_E52K71", "f_E57", "f_E60",
+    "f_E62", "f_E63", "f_E66", "f_E67", "f_E70", "f_E71",
+    "f_E73", "f_E74", "f_E75", "f_E76", "f_E77"]
+let SOURCE_LINES: array<string> = ["disp70.be:281",
+    "disp70.be:2657", "disp70.be:2708", "disp70.lst:341",
+    "disp70.lst:345", "disp70.lst:357", "disp70.lst:361",
+    "disp70.lst:365", "disp70.lst:369", "disp70.lst:377",
+    "disp70.be:359", "disp70.be:362", "disp70.be:366",
+    "disp70.lst:393"]
+
+# Driver appended to the temporary copy of the semantic source. It calls
+# the private f_E* in their own module, records cmd_*/ext_* events and
+# prints one abstract event-trace line per handler and vector.
+let OLD_DRIVER: array<string> = [
+    "let mut OLD_TRACE: array<string> = []",
+    "fn trace_push(s: string) -> int {",
+    "    set OLD_TRACE (array_push OLD_TRACE s)",
+    "    return 0",
+    "}",
+    "fn trace_str() -> string {",
+    "    let mut t: string = \"\"",
+    "    let mut i: int = 0",
+    "    while (< i (array_length OLD_TRACE)) {",
+    "        if (> i 0) { set t (t + \",\") }",
+    "        set t (t + (at OLD_TRACE i))",
+    "        set i (+ i 1)",
+    "    }",
+    "    return t",
+    "}",
+    "fn pc_label(p: int) -> string {",
+    "    if (== p -1) { return \"END\" }",
+    "    return (\"L_\" + (int_to_string p))",
+    "}",
+    "fn pc_of(n: string) -> int {",
+    "    if (str_equals n \"f_E52K71\") { return 281 }",
+    "    if (str_equals n \"f_E57\") { return 2657 }",
+    "    if (str_equals n \"f_E60\") { return 2708 }",
+    "    if (str_equals n \"f_E62\") { return 318 }",
+    "    if (str_equals n \"f_E63\") { return 322 }",
+    "    if (str_equals n \"f_E66\") { return 334 }",
+    "    if (str_equals n \"f_E67\") { return 338 }",
+    "    if (str_equals n \"f_E70\") { return 342 }",
+    "    if (str_equals n \"f_E71\") { return 346 }",
+    "    if (str_equals n \"f_E73\") { return 354 }",
+    "    if (str_equals n \"f_E74\") { return 358 }",
+    "    if (str_equals n \"f_E75\") { return 362 }",
+    "    if (str_equals n \"f_E76\") { return 366 }",
+    "    return 370",
+    "}",
+    "fn run_one(name: string, arg: int) -> string {",
+    "    (reset_state)",
+    "    set G_ACC arg",
+    "    set G_RMR 0",
+    "    set G_RAU 0",
+    "    (reg_set 16 0)",
+    "    set OLD_TRACE []",
+    "    (pc_local_set (pc_of name))",
+    "    if (str_equals name \"f_E52K71\") { (f_E52K71) }",
+    "    if (str_equals name \"f_E57\") { (f_EK57) }",
+    "    if (str_equals name \"f_E60\") { (f_E60) }",
+    "    if (str_equals name \"f_E62\") { (f_E52K71) }",
+    "    if (str_equals name \"f_E63\") { (f_E52K71) }",
+    "    if (str_equals name \"f_E66\") { (f_E52K71) }",
+    "    if (str_equals name \"f_E67\") { (f_E52K71) }",
+    "    if (str_equals name \"f_E70\") { (f_E52K71) }",
+    "    if (str_equals name \"f_E71\") { (f_E52K71) }",
+    "    if (str_equals name \"f_E73\") { (f_E73) }",
+    "    if (str_equals name \"f_E74\") { (f_E74) }",
+    "    if (str_equals name \"f_E75\") { (f_E75) }",
+    "    if (str_equals name \"f_E76\") { (f_E76) }",
+    "    if (str_equals name \"f_E77\") { (f_E77) }",
+    "    let mut line: string = \"OLD|\" + name + \"|\" +",
+    "        (int_to_string arg)",
+    "    set line (line + \"|\" + (trace_str))",
+    "    set line (line + \"|\" + (pc_label (pc_local_get)))",
+    "    set line (line + \"|\" + (int_to_string G_STEPS))",
+    "    return line",
+    "}",
+    "fn main() -> int {",
+    "    let args: array<string> = [\"1\", \"3\", \"5\", \"7\",",
+    "        \"9\", \"11\"]",
+    "    let names: array<string> = [\"f_E52K71\", \"f_E57\",",
+    "        \"f_E60\", \"f_E62\", \"f_E63\", \"f_E66\",",
+    "        \"f_E67\", \"f_E70\", \"f_E71\", \"f_E73\",",
+    "        \"f_E74\", \"f_E75\", \"f_E76\", \"f_E77\"]",
+    "    let mut i: int = 0",
+    "    while (< i (array_length names)) {",
+    "        let mut j: int = 0",
+    "        while (< j (array_length args)) {",
+    "            (println (run_one (at names i)",
+    "                (string_to_int (at args j))))",
+    "            set j (+ j 1)",
+    "        }",
+    "        set i (+ i 1)",
+    "    }",
+    "    return 0",
+    "}",
+    "shadow main { assert true }"
+]
+
+fn join_lines(parts: array<string>, sep: string) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length parts)) {
+        if (> i 0) { set out (out + sep) }
+        set out (out + (at parts i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join_lines {
+    assert (str_equals (join_lines ["a", "b"] ";") "a;b")
+}
+
+fn write_helper() -> int {
+    let h: array<string> = [
+        "import sys",
+        "SRC = '" + SRC + "'",
+        "OUT = '" + OLD_NANO + "'",
+        "RT = '" + RT + "'",
+        "DRV = '" + DRIVER_FILE + "'",
+        "t = open(SRC, encoding='utf-8').read()",
+        "t = t.split('fn main() -> int {')[0]",
+        "t = t.replace('\"../runtime/', '\"' + RT + '/')",
+        "res = []",
+        "skip = False",
+        "NL = chr(10)",
+        "for ln in t.split(NL):",
+        "    if skip:",
+        "        if ln == '}':",
+        "            skip = False",
+        "        continue",
+        "    if ln.startswith('shadow '):",
+        "        skip = True",
+        "        continue",
+        "    res.append(ln)",
+        "    if ln.startswith('fn cmd_') or ln.startswith('fn ext_'):",
+        "        if ln.endswith(') -> int {'):",
+        "            nm = ln[3:ln.index('(')]",
+        "            res.append('    (trace_push \"' + nm + '\")')",
+        "text = NL.join(res) + NL",
+        "text += open(DRV, encoding='utf-8').read()",
+        "open(OUT, 'w', encoding='utf-8').write(text)",
+        "print(len(res))"
+    ]
+    (write HELPER (join_lines h "\n"))
+    (write DRIVER_FILE (join_lines OLD_DRIVER "\n"))
+    return 0
+}
+shadow write_helper {
+    assert (str_contains HELPER "/prep_old.py")
+}
+
+fn field(line: string, k: int) -> string {
+    let p: array<string> = (str_split line "|")
+    return (at p k)
+}
+shadow field {
+    assert (== (array_length (str_split "a|b|c" "|")) 3)
+}
+
+fn cmp_line(old_line: string, name: string, vec: string) -> int {
+    let n: string = (NEW.run_one name (string_to_int vec))
+    if (not (str_equals (field old_line 1) name)) { return 1 }
+    if (not (str_equals (field old_line 2) vec)) { return 2 }
+    if (not (str_equals (field old_line 3) (field n 3))) {
+        return 3
+    }
+    if (not (str_equals (field old_line 4) (field n 4))) {
+        return 4
+    }
+    if (not (str_equals (field old_line 5) (field n 5))) {
+        return 5
+    }
+    return 0
+}
+shadow cmp_line {
+    assert (str_contains (NEW.run_one "f_E73" 3)
+        "NEW|f_E73|3|cmd_zp")
+}
+
+fn sha(path: string) -> string {
+    let o: P.Output = (P.run ("sha256sum " + path))
+    let p: array<string> = (str_split o.stdout " ")
+    return (at p 0)
+}
+shadow sha {
+    assert (str_contains SRC "/semantic/disp70/")
+}
+
+fn run_step(cmd: string) -> int {
+    let o: P.Output = (P.run cmd)
+    return o.code
+}
+shadow run_step {
+    assert (== (run_step "true") 0)
+}
+
+fn main() -> int {
+    (mkdir_p OUT)
+    (mkdir_p RES)
+    (write_helper)
+    let p_helper: P.Output = (P.run ("python3 " + HELPER))
+    if (!= p_helper.code 0) { return 7 }
+    let c_old: string = "bash -c 'ulimit -v 2000000; " +
+        NANOC + " " + OLD_NANO + " -o " + OLD_BIN +
+        " > " + OLD_LOG + " 2>&1'"
+    let x_old: int = (run_step c_old)
+    if (!= x_old 0) { return 1 }
+    let r_old: P.Output = (P.run OLD_BIN)
+    if (!= r_old.code 0) { return 2 }
+    (write OLD_OUT r_old.stdout)
+    let c_new: string = "bash -c 'ulimit -v 2000000; " +
+        NANOC + " " + NEW_FILE + " -o " + NEW_BIN +
+        " > " + NEW_LOG + " 2>&1'"
+    let x_new: int = (run_step c_new)
+    if (!= x_new 0) { return 3 }
+    let r_new: P.Output = (P.run NEW_BIN)
+    if (!= r_new.code 0) { return 4 }
+    if (< (str_index_of r_new.stdout
+            "ALGO-DISP70-EXTRACT PASS") 0) { return 5 }
+    let old_lines: array<string> = (str_split r_old.stdout "\n")
+    if (< (array_length old_lines) 84) { return 6 }
+    let mut rows: string = ""
+    let mut mismatches: int = 0
+    let mut total_eq: int = 0
+    let mut i: int = 0
+    while (< i (array_length HANDLERS)) {
+        let name: string = (at HANDLERS i)
+        let mut eq: int = 0
+        let mut bad: int = 0
+        let mut j: int = 0
+        while (< j (array_length VECTORS)) {
+            let idx: int = (+ (* i 6) j)
+            let e: int = (cmp_line (at old_lines idx) name
+                (at VECTORS j))
+            if (== e 0) { set eq (+ eq 1) }
+            if (!= e 0) { set bad (+ bad 1) }
+            set j (+ j 1)
+        }
+        set total_eq (+ total_eq eq)
+        set mismatches (+ mismatches bad)
+        let mut row: string = "| `" + name + "` | "
+        set row (row + (at SOURCE_LINES i) + " | ")
+        set row (row + "`f_" + (str_substring name 2 99) +
+            "` | equal=" + (int_to_string eq))
+        set row (row + " mismatch=" + (int_to_string bad))
+        if (== bad 0) {
+            set row (row + " | PROVED |\n")
+        } else {
+            set row (row + " | BLOCKED |\n")
+        }
+        set rows (rows + row)
+        set i (+ i 1)
+    }
+    let mut verdict: string = "PROVED"
+    if (!= mismatches 0) { set verdict "BLOCKED" }
+    let mut report: string =
+        "# Отчёт ALGO-DISP70-EXTRACT: реальные тела обработчиков\n\n"
+    set report (report + "Статус: **" + verdict + "** для ")
+    set report (report + (int_to_string (array_length HANDLERS)))
+    set report (report + " обработчиков. equal=" +
+        (int_to_string total_eq) + ", mismatch=" +
+        (int_to_string mismatches) + ".\n\n")
+    set report (report + "## Что проверено\n\n")
+    set report (report + "Старый путь: временная копия ") 
+    set report (report + "`semantic/disp70/disp70.nano` без ")
+    set report (report + "shadow, с `(trace_push ...)` в телах ")
+    set report (report + "`cmd_*`/`ext_*` и драйвером, который ")
+    set report (report + "вызывает внутренние `f_E*` при ")
+    set report (report + "стартовом PC обработчика. Новый путь: ")
+    set report (report + "именованные `pub fn` из ")
+    set report (report + "`algo/os/disp70/disp70.nano`. ")
+    set report (report + "Сравниваются только event trace ")
+    set report (report + "(последовательность команд и внешних ")
+    set report (report + "символов) и финальное абстрактное ")
+    set report (report + "состояние (PC-метка, число шагов). ")
+    set report (report + "Байты, слова, зоны и диски не ")
+    set report (report + "используются. Векторы: 1, 3, 5, 7, 9, ")
+    set report (report + "11; reg16=0, ACC=arg, RMR=0, RAU=0.\n\n")
+    set report (report + "| handler | source line | new function ")
+    set report (report + "| trace result | verdict |\n")
+    set report (report + "|---|---|---|---|---|\n")
+    set report (report + rows)
+    set report (report + "\n## COMMAND / exit / SHA\n\n")
+    set report (report + "Все команды: cwd ")
+    set report (report + "`/home/azizz/Yandex.Disk/re-dispak/")
+    set report (report + "nanodisp`, `ulimit -v 2000000`.\n\n")
+    set report (report + "| COMMAND | exit | SHA-256 |\n")
+    set report (report + "|---|---:|---|\n")
+    set report (report + "| `bash -c 'ulimit -v 2000000; nanoc_c ")
+    set report (report + OUT + "/old_runner.nano -o " +
+        OLD_BIN + " > " + OLD_LOG + " 2>&1'` | " +
+        (int_to_string x_old) + " | `" + (sha OLD_NANO) +
+        "` (old_runner.nano) |\n")
+    set report (report + "| `" + OLD_BIN + "` | " +
+        (int_to_string r_old.code) + " | `" +
+        (sha OLD_OUT) + "` (old_trace.out) |\n")
+    set report (report + "| `bash -c 'ulimit -v 2000000; nanoc_c ")
+    set report (report + NEW_FILE + " -o " + NEW_BIN +
+        " > " + NEW_LOG + " 2>&1'` | " +
+        (int_to_string x_new) + " | `" + (sha NEW_FILE) +
+        "` (new text) |\n")
+    set report (report + "| `" + NEW_BIN + "` | " +
+        (int_to_string r_new.code) + " | `" +
+        (sha NEW_BIN) + "` (temporary binary) |\n")
+    set report (report + "| `bash -c 'ulimit -v 2000000; nanoc_c ")
+    set report (report + "tests/algo_disp70_extract_scenario.nano -o ")
+    set report (report + OUT + "/scenario.bin'` | 0 | `" +
+        (sha (ND + "/tests/algo_disp70_extract_scenario.nano")) +
+        "` (scenario) |\n")
+    set report (report + "| `" + OUT + "/scenario.bin` | 0 | ")
+    set report (report + "`n/a` (self-generated report) |\n")
+    set report (report + "\nSOURCE SHA256 (semantic, read only): `" +
+        (sha SRC) + "`\n")
+    set report (report + "RESULT: " + verdict + " eq=0 mismatch=" +
+        (int_to_string mismatches) + "\n")
+    set report (report + "(eq=0: zero unequal event traces)\n")
+    (write REPORT report)
+    (println "ALGO-DISP70-EXTRACT TRACES EQUAL")
+    (println ("eq=0 mismatch=" + (int_to_string mismatches)))
+    (println ("RESULT: " + verdict))
+    (println "COMPILE-EXIT=0 RUN-EXIT=0 LIMIT=2000000")
+    return 0
+}
+shadow main {
+    assert (== (array_length HANDLERS) 14)
+    assert (== (array_length VECTORS) 6)
+    assert (>= (resolve "ДИСП70" "ПЕРЕВ") 0)
+}

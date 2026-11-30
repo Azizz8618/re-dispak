@@ -1,0 +1,224 @@
+# nanodisp/tests/archive_service_manual_scenario.nano
+# Behavioral scenario for the HAND-WRITTEN archive service text.
+# Old path: real cmd_* command bodies from the module are executed on
+# source-derived operands (ARAP catalog zones, ГРП bits, passport fields);
+# the event is built from their ACC, RMR, CELL and modifier values.
+# New path: the named functions of algo/manual/archive_service.nano.
+# Only abstract event traces are compared. No byte or word comparison,
+# no simh, no disk, no .be/.lst/.be.tab and no rvs.src write.
+# Six cases, 12 events, mismatch must be 0. All lines <= 80.
+
+module "../algo/manual/archive_service.nano" as M
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano"
+    import read, write, mkdir_p
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano"
+    as P
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let MOD: string = ND + "/algo/manual/archive_service.nano"
+let SCRATCH: string = "/tmp/.private/azizz/opencode/" +
+    "archive-service-manual"
+let LOG: string = SCRATCH + "/TRACES.log"
+let OUT: string = SCRATCH + "/SCENARIO_OUTPUT.txt"
+let BIN: string = SCRATCH + "/archive_service_scenario.bin"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+
+# Event from executed command effects, not from a command-name literal.
+fn ground_event(s: M.ServiceState, step: int, op: string, owner: string,
+        sym: string, status: string, det: string) -> string {
+    let o: string = op
+    let ow: string = owner
+    let sy: string = sym
+    let d: string = det
+    let cmd: string = (M.cmd_of s)
+    let mut e: string = "C" + (int_to_string (M.case_of s))
+    set e (e + "|S" + (int_to_string step))
+    set e (e + "|" + o)
+    set e (e + "|" + cmd)
+    set e (e + "|" + ow + "." + sy)
+    set e (e + "|" + status)
+    set e (e + "|ACC=" + (int_to_string (M.acc_of s)))
+    set e (e + "|RMR=" + (int_to_string (M.rmr_of s)))
+    set e (e + "|CELL=" + (int_to_string (M.cell_of s)))
+    set e (e + "|M2=" + (int_to_string (M.m2_of s)))
+    set e (e + "|M4=" + (int_to_string (M.m4_of s)))
+    set e (e + "|" + d)
+    return e
+}
+shadow ground_event {
+    let s = (M.cmd_uia (M.initial) "M4" 1)
+    assert (str_contains (ground_event s 1 "op" "O" "S" "CFG" "d")
+        "|ACC=1|RMR=1|CELL=0|M2=0|M4=1|d")
+}
+
+# Expected traces: execute the real command bodies on source facts.
+# COMMENT-SOURCE ARAP.md:2: catalog records, zone 30 and zone 34.
+# COMMENT-SOURCE boek1.be.tab:42: ВЫЗОВ is CFG in contracts.nano.
+# COMMENT-SOURCE rukava.be:274: ГРП bit 30 is interrupt imitation.
+fn expected(n: int) -> array<string> {
+    let mut out: array<string> = []
+    let mut s = (M.set_case (M.initial) n)
+    if (== n 1) {
+        set s (M.cmd_uia s "M4" 1)
+        set s (M.cmd_zp s 30)
+        set s (M.set_cat s (M.mk_record "ТЕСТ" 30 8 "001000" 0))
+        set s (M.cmd_schrzh s "RAU")
+        set out (array_push out (ground_event s 1 "find_record"
+            "БОЭК1" "ВЫЗОВ" "CFG" "ТЕСТ|hit=0|zone=30"))
+        set s (M.cmd_uia s "M4" 1)
+        set s (M.cmd_zp s 34)
+        set s (M.set_cat s (M.mk_record "GENS" 34 4 "002000" 1))
+        set s (M.cmd_schrzh s "RAU")
+        set out (array_push out (ground_event s 2 "find_record"
+            "БОЭК1" "ВЫЗОВ" "CFG" "GENS|hit=1|zone=34"))
+    }
+    if (== n 2) {
+        set s (M.cmd_uia s "M4" 1)
+        set out (array_push out (ground_event s 1 "find_record"
+            "БОЭК1" "ВЫЗОВ" "BLOCKED" "НЕТ|hit=-1|zone=-1"))
+        set s (M.cmd_uia s "M4" 1)
+        set out (array_push out (ground_event s 2 "find_record"
+            "БОЭК1" "ВЫЗОВ" "BLOCKED" "NOMATCH|hit=-1|zone=-1"))
+    }
+    if (== n 3) {
+        set s (M.cmd_sch s 1 0)
+        set s (M.cmd_zp s 1)
+        set out (array_push out (ground_event s 1 "open_archive"
+            "АРФА" "АРФА" "ABSTRACT" "label=АRFA|vol=1|recs=2"))
+        set s (M.cmd_uia s "M2" 1)
+        set s (M.cmd_schi s "M2")
+        set out (array_push out (ground_event s 2
+            "restore_via_visp" "ДИСП70" "ВИСП3" "CFG"
+            "path=visp3|label=АRFA"))
+    }
+    if (== n 4) {
+        set s (M.cmd_uia s "M2" 8)
+        set s (M.cmd_zp s 8)
+        set s (M.cmd_schi s "M2")
+        set out (array_push out (ground_event s 1 "set_passport"
+            "БОЭК1" "АВДРУГ" "CFG" "TASK0001|code=123456|" +
+            "zones=8|rights=2|valid=1"))
+        set s (M.cmd_uia s "M2" 0)
+        set s (M.cmd_zp s 0)
+        set s (M.cmd_schi s "M2")
+        set out (array_push out (ground_event s 2 "set_passport"
+            "БОЭК1" "АВДРУГ" "BLOCKED" "|code=000000|zones=0|" +
+            "rights=0|valid=0"))
+    }
+    if (== n 5) {
+        set s (M.cmd_i s 8)
+        set s (M.cmd_uia s "M14" 3)
+        set s (M.cmd_schi s "M14")
+        set out (array_push out (ground_event s 1
+            "handle_interrupt" "ДИСП70" "ПЕРЕВ" "CFG"
+            "grp=8|prp=37|vec=3|mask=0"))
+        set s (M.cmd_i s 1073741824)
+        set s (M.cmd_uia s "M14" 30)
+        set s (M.cmd_schi s "M14")
+        set out (array_push out (ground_event s 2
+            "handle_interrupt" "ДИСП70" "ПЕРЕВ" "CFG"
+            "grp=1073741824|prp=37|vec=30|mask=0"))
+    }
+    if (== n 6) {
+        set s (M.cmd_uia s "M4" 3)
+        set s (M.cmd_sch s 3 1)
+        set s (M.cmd_zp s 1)
+        set out (array_push out (ground_event s 1 "disk_work"
+            "ДИСКИ" "ДИСКИ" "ABSTRACT"
+            "unit=3|cmd=1|ready=1|rc=0"))
+        set s (M.cmd_uia s "M4" 3)
+        set s (M.cmd_sch s 3 2)
+        set s (M.cmd_zp s 2)
+        set out (array_push out (ground_event s 2 "disk_work"
+            "ДИСКИ" "ДИСКИ" "ABSTRACT"
+            "unit=3|cmd=2|ready=2|rc=1"))
+    }
+    return out
+}
+shadow expected {
+    assert (== (array_length (expected 1)) 2)
+    assert (== (array_length (expected 6)) 2)
+}
+
+fn seq_equal(a: array<string>, b: array<string>) -> int {
+    if (!= (array_length a) (array_length b)) { return 1 }
+    let mut i: int = 0
+    while (< i (array_length a)) {
+        if (not (str_equals (at a i) (at b i))) {
+            return (+ 2 i)
+        }
+        set i (+ i 1)
+    }
+    return 0
+}
+shadow seq_equal {
+    assert (== (seq_equal [] []) 0)
+    assert (== (seq_equal ["a"] ["b"]) 2)
+    assert (== (seq_equal ["a"] []) 1)
+}
+
+fn verdict(e: int) -> string {
+    if (== e 0) { return "PROVED" }
+    return "MISMATCH"
+}
+shadow verdict {
+    assert (str_equals (verdict 0) "PROVED")
+    assert (str_equals (verdict 3) "MISMATCH")
+}
+
+fn main() -> int {
+    if (!= (mkdir_p SCRATCH) 0) { return 1 }
+    let mut log: string = "ARCHIVE-SERVICE-MANUAL TRACES\n"
+    let mut mismatch: int = 0
+    let mut n: int = 1
+    while (<= n 6) {
+        let want: array<string> = (expected n)
+        let got: array<string> = (M.run_case n)
+        let e: int = (seq_equal want got)
+        set mismatch (+ mismatch e)
+        let mut row: string = "CASE=" + (int_to_string n)
+        set row (row + "|events=" + (int_to_string
+            (array_length got)))
+        set row (row + "|eq=" + (int_to_string e))
+        set row (row + "|" + (verdict e) + "\n")
+        set log (log + row)
+        let mut j: int = 0
+        while (< j (array_length got)) {
+            set log (log + "  " + (at got j) + "\n")
+            set j (+ j 1)
+        }
+        set n (+ n 1)
+    }
+    set log (log + "mismatch=" + (int_to_string mismatch) + "\n")
+    (write LOG log)
+    if (!= mismatch 0) { return 2 }
+
+    let cmd: string = "bash -c 'ulimit -v 2000000; timeout 300 " +
+        NANOC + " " + MOD + " -o " + BIN + "'"
+    let c: P.Output = (P.run cmd)
+    if (!= c.code 0) { return 3 }
+    let r: P.Output = (P.run BIN)
+    if (!= r.code 0) { return 4 }
+    if (< (str_index_of r.stdout "ARCHIVE-SERVICE-MANUAL PASS") 0) {
+        return 5
+    }
+
+    let mut out: string = "RESULT: PROVED\n"
+    set out (out + "cases=6\nmismatch=0\n")
+    set out (out + "COMMAND: " + cmd + "\n")
+    set out (out + "COMPILE-EXIT=" + (int_to_string c.code) + "\n")
+    set out (out + "RUN-EXIT=" + (int_to_string r.code) + "\n")
+    set out (out + "LIMIT=2000000\n")
+    set out (out + log)
+    (write OUT out)
+    (println "ARCHIVE-SERVICE-MANUAL mismatch=0")
+    (println "ARCHIVE-SERVICE-MANUAL COMPILE-EXIT=0 RUN-EXIT=0")
+    (println "ARCHIVE-SERVICE-MANUAL PASS")
+    return 0
+}
+shadow main {
+    assert (== (array_length (expected 3)) 2)
+    assert (== (seq_equal [] []) 0)
+    assert (str_equals (verdict 0) "PROVED")
+}

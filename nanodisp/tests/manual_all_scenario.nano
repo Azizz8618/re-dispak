@@ -1,0 +1,273 @@
+# nanodisp/tests/manual_all_scenario.nano
+# Unified driver for EVERY hand-written OS text in algo/manual/*.nano.
+# Sources are discovered with fs.glob at run time, so cluster_g*.nano is
+# included as soon as it appears. Each source is compiled by nanoc_c under
+# ulimit -v 2000000, its binary is run under the same limit, and the exit
+# codes plus source/binary SHA-256 are recorded. Existing
+# tests/<stem>_manual_scenario.nano drivers and
+# tests/results/<stem>-manual/REPORT.md files are exercised when present.
+# No simh, disk, .be, rvs.src, semantic, generator or text write.
+# Products: only scratch /tmp/.private/azizz/opencode/manual-all and REPORT.md.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano"
+    import read, write, mkdir_p, glob, exists, basename
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let MANUAL: string = ND + "/algo/manual"
+let TESTS: string = ND + "/tests"
+let RESULTS: string = ND + "/tests/results"
+let RES: string = RESULTS + "/manual-all"
+let REPORT: string = RES + "/REPORT.md"
+let SCRATCH: string = "/tmp/.private/azizz/opencode/manual-all"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let LIMIT: string = "2000000"
+
+fn stem(path: string) -> string {
+    let b: string = (basename path)
+    let p: int = (str_last_index_of b ".")
+    if (< p 0) { return b }
+    return (str_substring b 0 p)
+}
+shadow stem {
+    assert (str_equals (stem "/a/b/foo.nano") "foo")
+    assert (str_equals (stem "x.y.nano") "x.y")
+}
+
+fn hash_head(text: string) -> string { return (str_substring text 0 64) }
+shadow hash_head {
+    assert (str_equals (hash_head "abc") "abc")
+    assert (== (str_length (hash_head
+        "0123456789012345678901234567890123456789" +
+        "0123456789012345678901234extra")) 64)
+}
+
+fn sha_of(path: string) -> string {
+    let h: P.Output = (P.run ("sha256sum " + path))
+    if (!= h.code 0) { return "" }
+    return (hash_head h.stdout)
+}
+
+fn marker(out: string) -> string {
+    if (str_contains out "PASS") { return "PASS" }
+    if (str_contains out "mismatch=0") { return "mismatch=0" }
+    if (str_contains out "BAD=0") { return "BAD=0" }
+    return "none"
+}
+shadow marker {
+    assert (str_equals (marker "X PASS\n") "PASS")
+    assert (str_equals (marker "mismatch=0\n") "mismatch=0")
+    assert (str_equals (marker "BAD=0\n") "BAD=0")
+    assert (str_equals (marker "no marker") "none")
+}
+
+fn verdict(failed: int) -> string {
+    if (== failed 0) { return "PASS" }
+    return "FAIL"
+}
+shadow verdict {
+    assert (str_equals (verdict 0) "PASS")
+    assert (str_equals (verdict 1) "FAIL")
+}
+
+fn compile_cmd(src: string, bin: string) -> string {
+    return ("bash -c 'cd " + ND + "; ulimit -v " + LIMIT +
+        "; timeout 300 " + NANOC + " " + src + " -o " + bin + "'")
+}
+shadow compile_cmd {
+    assert (str_contains (compile_cmd "a.nano" "a.bin")
+        "ulimit -v 2000000")
+}
+
+fn run_cmd(bin: string) -> string {
+    return ("bash -c 'cd " + ND + "; ulimit -v " + LIMIT +
+        "; timeout 900 " + bin + "'")
+}
+shadow run_cmd {
+    assert (str_contains (run_cmd "x.bin") "timeout 900")
+}
+
+fn report_markers(text: string) -> int {
+    let mut bad: int = 0
+    if (and (not (str_contains text "COMMAND"))
+            (not (str_contains text "command"))) { set bad (+ bad 1) }
+    if (not (str_contains text "exit")) { set bad (+ bad 1) }
+    if (not (str_contains text "SHA")) { set bad (+ bad 1) }
+    return bad
+}
+shadow report_markers {
+    assert (== (report_markers "COMMAND exit SHA") 0)
+    assert (== (report_markers "commands exit SHA") 0)
+    assert (== (report_markers "none") 3)
+}
+
+fn ok_exit(bad: int) -> int {
+    if (== bad 0) { return 0 }
+    return 1
+}
+shadow ok_exit {
+    assert (== (ok_exit 0) 0)
+    assert (== (ok_exit 1) 1)
+}
+
+fn run_step(label: string, command: string, log: string) -> P.Output {
+    let o: P.Output = (P.run command)
+    let mut text: string = (str_concat "COMMAND: " command)
+    set text (str_concat text (str_concat "\nexit="
+        (int_to_string o.code)))
+    set text (str_concat text (str_concat "\nSTDOUT:\n" o.stdout))
+    set text (str_concat text (str_concat "\nSTDERR:\n" o.stderr))
+    set text (str_concat text "\n")
+    (write (str_concat SCRATCH (str_concat "/" log)) text)
+    (println (str_concat label (str_concat " exit="
+        (int_to_string o.code))))
+    return o
+}
+
+fn main() -> int {
+    if (!= (mkdir_p SCRATCH) 0) { return 1 }
+    if (!= (mkdir_p RES) 0) { return 2 }
+
+    let files: array<string> = (glob MANUAL "*.nano")
+    let total: int = (array_length files)
+    let mut failed: int = 0
+    let mut mod_pass: int = 0
+    let mut steps: int = 0
+    let mut rows: string = ""
+    let mut i: int = 0
+
+    # --- every discovered hand-written text: compile, run, hash ---
+    while (< i total) {
+        let src: string = (at files i)
+        let name: string = (stem src)
+        let bin: string = SCRATCH + "/" + name + ".bin"
+        let cmd: string = (compile_cmd src bin)
+        let rcmd: string = (run_cmd bin)
+        let src_sha: string = (sha_of src)
+        let c: P.Output = (run_step ("compile:" + name) cmd
+            ("compile_" + name + ".log"))
+        let mut bin_sha: string = ""
+        let mut run_exit: int = -1
+        let mut mark: string = "none"
+        let mut ok: int = 0
+        if (== c.code 0) {
+            set bin_sha (sha_of bin)
+            let r: P.Output = (run_step ("run:" + name) rcmd
+                ("run_" + name + ".log"))
+            set run_exit r.code
+            set mark (marker r.stdout)
+            if (== r.code 0) { set ok 1 }
+        }
+        set steps (+ steps 1)
+        if (== ok 1) {
+            set mod_pass (+ mod_pass 1)
+        } else {
+            set failed (+ failed 1)
+        }
+        set rows (rows + "| " + name + " | " + src + " | " + cmd +
+            " ; " + rcmd + " | " + (int_to_string c.code) + "/" +
+            (int_to_string run_exit) + " | " + src_sha + " / " +
+            bin_sha + " | " + (verdict (- 1 ok)) + " | mark=" + mark +
+            " |\n")
+        set i (+ i 1)
+    }
+
+    # --- existing -manual scenario drivers, if a source is present ---
+    set i 0
+    while (< i total) {
+        let name: string = (stem (at files i))
+        let scen: string = TESTS + "/" + name + "_manual_scenario.nano"
+        if (exists scen) {
+            let sbin: string = SCRATCH + "/" + name + "_scenario.bin"
+            let scmd: string = (compile_cmd scen sbin)
+            let srm: string = (run_cmd sbin)
+            let scen_sha: string = (sha_of scen)
+            let sc: P.Output = (run_step ("scenario-compile:" + name)
+                scmd ("scenario_compile_" + name + ".log"))
+            let mut srun_exit: int = -1
+            let mut sbin_sha: string = ""
+            let mut smark: string = "none"
+            let mut sok: int = 0
+            if (== sc.code 0) {
+                set sbin_sha (sha_of sbin)
+                let sr: P.Output = (run_step ("scenario-run:" + name)
+                    srm ("scenario_run_" + name + ".log"))
+                set srun_exit sr.code
+                set smark (marker sr.stdout)
+                if (== sr.code 0) { set sok 1 }
+            }
+            set steps (+ steps 1)
+            if (!= sok 1) { set failed (+ failed 1) }
+            set rows (rows + "| scenario:" + name + " | " + scen +
+                " | " + scmd + " ; " + srm + " | " +
+                (int_to_string sc.code) + "/" +
+                (int_to_string srun_exit) + " | " + scen_sha +
+                " / " + sbin_sha + " | " + (verdict (- 1 sok)) +
+                " | mark=" + smark + " |\n")
+        }
+        set i (+ i 1)
+    }
+
+    # --- existing -manual reports are read, hashed and marker-checked ---
+    set i 0
+    while (< i total) {
+        let name: string = (stem (at files i))
+        let hy: string = (str_replace name "_" "-")
+        let rep: string = RESULTS + "/" + hy + "-manual/REPORT.md"
+        if (exists rep) {
+            let txt: string = (read rep)
+            let bad: int = (report_markers txt)
+            let rsha: string = (sha_of rep)
+            set steps (+ steps 1)
+            if (!= bad 0) { set failed (+ failed 1) }
+            set rows (rows + "| report:" + name + " | " + rep +
+                " | sha256sum " + rep + " | " +
+                (int_to_string (ok_exit bad)) + " | " + rsha +
+                " / - | " + (verdict bad) + " |\n")
+        }
+        set i (+ i 1)
+    }
+
+    let mut rep: string = "# MANUAL-ALL: unified scenario for all "
+    set rep (rep + "hand-written OS texts\n\n")
+    set rep (rep + "VERDICT: " + (verdict failed) + "\n\n")
+    set rep (rep + "## Method\n")
+    set rep (rep + "Sources come from `fs.glob(\"" + MANUAL +
+        "\", \"*.nano\")` at run time, so `cluster_g*.nano` is included as "
+        + "it appears. Every source is compiled with `nanoc_c` under "
+        + "`ulimit -v 2000000`; a published binary means all shadow tests "
+        + "passed. The binary is then run under the same limit. Both exit "
+        + "codes and source/binary SHA-256 are recorded. Existing "
+        + "`tests/<stem>_manual_scenario.nano` drivers are compiled and "
+        + "run; existing `tests/results/<stem>-manual/REPORT.md` files are "
+        + "read, hashed and marker-checked. A run marker is informational: "
+        + "library-style texts without `main` emit no marker and still "
+        + "gate on exit codes only.\n\n")
+    set rep (rep + "Forbidden and untouched: the manual texts, disks, "
+        + "simh, `.be`/`.lst`, `rvs.src`, `semantic/**`, generators, "
+        + "`tools/**` and `MANIFEST*`. Products are confined to scratch "
+        + "`" + SCRATCH + "` and this report.\n\n")
+    set rep (rep + "## Steps: COMMAND / exit / SHA / VERDICT\n\n")
+    set rep (rep + "| step | path | COMMAND | exit (compile/run) | "
+        + "SHA-256 (source / binary) | VERDICT |\n")
+    set rep (rep + "|---|---|---|---|---|---|\n")
+    set rep (rep + rows)
+    set rep (rep + "\n## Summary\n")
+    set rep (rep + "MANUAL-ALL: " + (int_to_string mod_pass) + "/" +
+        (int_to_string total) + " PASS\n")
+    set rep (rep + "FAILED_STEPS=" + (int_to_string failed) + "\n")
+    set rep (rep + "STEPS=" + (int_to_string steps) + "\n")
+    set rep (rep + "simh=NOT-RUN\ndisks=NOT-TOUCHED\n")
+    (write REPORT rep)
+
+    (println ("MANUAL-ALL: " + (int_to_string mod_pass) + "/" +
+        (int_to_string total) + " PASS"))
+    (println ("FAILED_STEPS=" + (int_to_string failed)))
+    if (== failed 0) { return 0 }
+    return 1
+}
+shadow main {
+    assert (str_equals (verdict 0) "PASS")
+    assert (== (report_markers "COMMAND exit SHA") 0)
+    assert (str_equals (marker "no marker") "none")
+}

@@ -1,0 +1,1244 @@
+# nanodisp/algo/manual/disp70_extract.nano
+# Hand-written algorithmic text for the extract-code dispatch block of ДИСП70.
+# NO generator, NO codegen, NO PC dispatch, NO local PC register, NO address.
+#
+# Source hierarchy (read only):
+# 1) BOOK: docs/tyurin1985/tyurin1985-full.txt:1123-1127 - ОС is a hierarchy;
+#    :1262-1286 - block of extract-code processing; extract-codes.md:7 - the
+#    octal code notation ИР 050 = Э50.
+# 2) REFERENCE: ai/справочник_ДИСП70.md:5-13,19,204-220 - central resident,
+#    dispatcher of Э50-Э77, external ВЗУ/ХЛАМ list; ai/справочник_ВЗУ.md:5-6
+#    - ВЗУ owns physical Е50-Е77 work; ai/справочник_ХЛАМ.md:10-12,40 - ХЛАМ
+#    dispatches Э62-Э71; ai/карты/карта_ДИСП70.md:12 - central resident.
+# 3) ORIGINAL: disp70.be:265-371 (block header and handler table), disp70.lst
+#    :296-394 (symbol resolution), semantic/disp70/disp70.nano:5095-5460
+#    (f_E52K71, f_E73..f_E77) and :16397-16530 (f_EK57/f_E57A), :16704-16720
+#    (f_E60), :4719-4887 (ext_* stubs), semantic/runtime/contracts.nano
+#    :1104-1206 (resolve/call_ext, owner-qualified only).
+#
+# COMMENT-SOURCE disp70.be:265-371. The codes listed here are not "own"
+# ДИСП70 arithmetic: ДИСП70 is the central resident and forwards to ВЗУ/ХЛАМ.
+# Per ai/справочник_ДИСП70.md:205-220 the table lives at Э50->500(8)..Э77;
+# the project also keeps Э20-Э47 as the older resident range. This text models
+# only the transfer points of the block, never a byte or a disk word.
+
+# ---- TEXT TABLE ---------------------------------------------------------
+let OWN_KONFUS: string = "КОНФУС"
+let SYM_E52777: string = "Э52777"
+let OWN_BOEK1: string = "БОЭК1"
+let SYM_PEEKS: string = "ПЕЭКС"
+let OWN_HLAM: string = "ХЛАМ"
+let SYM_E62: string = "Э62"
+let SYM_E63: string = "Э63"
+let SYM_E66: string = "Э66"
+let SYM_E70: string = "Э70"
+let SYM_E71: string = "Э71"
+let OWN_VZU: string = "ВЗУ"
+let SYM_PRHE67: string = "ПРХЭ67"
+let SYM_EKP: string = "ЭКП"
+let SYM_EKS75: string = "ЭКС75"
+let SYM_EKKVM: string = "ЭККВМ"
+let CELL_CM: string = "СМ"
+let CELL_I16: string = "И16"
+let CELL_RK: string = "РК"
+let SRC_RAU: string = "РАУ"
+let REG_M13: string = "М13"
+let REG_M16: string = "М16"
+let DST_EK57: string = "ДИСП70.ЭК57"
+let DST_E60: string = "ДИСП70.Э60"
+let DST_EK57A: string = "ДИСП70.Э57А"
+let DST_EKVVD: string = "ДИСП70.ЭКВВД"
+let DST_TV40: string = "ДИСП70.ТВ40"
+let OUT_NONE: string = "NONE"
+let OUT_DISPATCH: string = "DISPATCH"
+let OUT_TRANSFER: string = "TRANSFER"
+let ST_CFG: string = "CFG"
+let ST_ABSTRACT: string = "ABSTRACT"
+let ST_BLOCKED: string = "BLOCKED"
+let EVT_ZP: string = "ZP"
+let EVT_SCHI: string = "SCHI"
+let EVT_UIA: string = "UIA"
+let EVT_SCHRZH: string = "SCHRZH"
+let EVT_EXT: string = "EXT"
+let EVT_BR: string = "BR"
+
+# ---- NUMERIC TABLE ------------------------------------------------------
+# Names, never addresses. The .be operand 1163/1164/1167 is CELL_CM/CELL_RK/
+# CELL_I16; the operand 31 is SRC_RAU; '2000' is FLAG_BLOCK.
+let CODE_NONE: int = 0
+let CODE_K71: int = 52
+let CODE_57: int = 57
+let CODE_60: int = 60
+let CODE_62: int = 62
+let CODE_63: int = 63
+let CODE_66: int = 66
+let CODE_67: int = 67
+let CODE_70: int = 70
+let CODE_71: int = 71
+let CODE_73: int = 73
+let CODE_74: int = 74
+let CODE_75: int = 75
+let CODE_76: int = 76
+let CODE_77: int = 77
+let FLAG_BLOCK: int = 1024
+let FLAG_NONE: int = 0
+let FLAG_TRANSFER: int = 1
+let ARG_ONE: int = 1
+let EXT_ABSTRACT: int = -1
+let DEST_UNRESOLVED: int = -1
+
+# ---- VARIABLE STATE -----------------------------------------------------
+pub struct ExtractState {
+    code: int,
+    arg: int,
+    m13: int,
+    m16: int,
+    m17: int,
+    rau: int,
+    acc: int,
+    flags: int,
+    outcome: string
+}
+
+let mut G_TRACE: array<string> = []
+let mut G_LAST_EXT: string = ""
+
+from "../../semantic/runtime/contracts.nano" import resolve, call_ext
+
+pub fn mk_extract(code: int, arg: int) -> ExtractState {
+    return ExtractState { code: code, arg: arg, m13: 0, m16: 0,
+        m17: 0, rau: 0, acc: arg, flags: FLAG_NONE, outcome: OUT_NONE }
+}
+shadow mk_extract {
+    let s: ExtractState = (mk_extract CODE_62 9)
+    assert (== s.code 62)
+    assert (== s.arg 9)
+    assert (== s.acc 9)
+    assert (== s.outcome OUT_NONE)
+}
+
+pub fn with_acc(s: ExtractState, v: int) -> ExtractState {
+    return ExtractState { code: s.code, arg: s.arg, m13: s.m13,
+        m16: s.m16, m17: s.m17, rau: s.rau, acc: v, flags: s.flags,
+        outcome: s.outcome }
+}
+shadow with_acc {
+    let s: ExtractState = (with_acc (mk_extract CODE_57 3) 77)
+    assert (== s.acc 77)
+    assert (== s.arg 3)
+}
+
+pub fn with_reg(s: ExtractState, name: string, v: int) -> ExtractState {
+    if (str_equals name REG_M13) {
+        return ExtractState { code: s.code, arg: s.arg, m13: v,
+            m16: s.m16, m17: s.m17, rau: s.rau, acc: s.acc,
+            flags: s.flags, outcome: s.outcome }
+    }
+    if (str_equals name REG_M16) {
+        return ExtractState { code: s.code, arg: s.arg, m13: s.m13,
+            m16: v, m17: s.m17, rau: s.rau, acc: s.acc,
+            flags: s.flags, outcome: s.outcome }
+    }
+    if (str_equals name "М17") {
+        return ExtractState { code: s.code, arg: s.arg, m13: s.m13,
+            m16: s.m16, m17: v, rau: s.rau, acc: s.acc,
+            flags: s.flags, outcome: s.outcome }
+    }
+    return ExtractState { code: s.code, arg: s.arg, m13: s.m13,
+        m16: s.m16, m17: s.m17, rau: v, acc: s.acc,
+        flags: s.flags, outcome: s.outcome }
+}
+shadow with_reg {
+    let s: ExtractState = (with_reg (mk_extract CODE_75 2) REG_M16 1024)
+    assert (== s.m16 1024)
+}
+
+pub fn with_flags(s: ExtractState, f: int, out: string) -> ExtractState {
+    return ExtractState { code: s.code, arg: s.arg, m13: s.m13,
+        m16: s.m16, m17: s.m17, rau: s.rau, acc: s.acc, flags: f,
+        outcome: out }
+}
+shadow with_flags {
+    let s: ExtractState = (with_flags (mk_extract CODE_77 5) 1 OUT_TRANSFER)
+    assert (== s.flags 1)
+    assert (== s.outcome OUT_TRANSFER)
+}
+
+# Typed command primitives. The original cmd_zp/cmd_schi/cmd_uia/cmd_schrzh
+# are replayed by value; no PC and no address is represented.
+pub fn cmd_zp(s: ExtractState, cell: string) -> ExtractState {
+    let r: ExtractState = (with_acc s s.acc)
+    if (str_equals cell CELL_CM) { return (with_arg_of r r.acc) }
+    return r
+}
+shadow cmd_zp {
+    let s: ExtractState = (cmd_zp (mk_extract CODE_62 11) CELL_CM)
+    assert (== s.arg 11)
+}
+
+fn with_arg_of(s: ExtractState, v: int) -> ExtractState {
+    return ExtractState { code: s.code, arg: v, m13: s.m13, m16: s.m16,
+        m17: s.m17, rau: s.rau, acc: s.acc, flags: s.flags,
+        outcome: s.outcome }
+}
+shadow with_arg_of {
+    let s: ExtractState = (with_arg_of (mk_extract CODE_62 1) 8)
+    assert (== s.arg 8)
+}
+
+pub fn cmd_schi(s: ExtractState, reg: string) -> ExtractState {
+    if (str_equals reg REG_M13) { return (with_acc s s.m13) }
+    if (str_equals reg REG_M16) { return (with_acc s s.m16) }
+    return (with_acc s s.m17)
+}
+shadow cmd_schi {
+    let a: ExtractState = (with_reg (mk_extract CODE_76 4) REG_M13 13)
+    let b: ExtractState = (cmd_schi a REG_M13)
+    assert (== b.acc 13)
+}
+
+pub fn cmd_uia(s: ExtractState, reg: string, v: int) -> ExtractState {
+    return (with_reg s reg v)
+}
+shadow cmd_uia {
+    let s: ExtractState = (cmd_uia (mk_extract CODE_75 1) REG_M16 1024)
+    assert (== s.m16 1024)
+}
+
+pub fn cmd_schrzh(s: ExtractState, src: string) -> ExtractState {
+    if (str_equals src SRC_RAU) { return (with_acc s s.rau) }
+    return s
+}
+shadow cmd_schrzh {
+    let a: ExtractState = (with_reg (mk_extract CODE_60 1) SRC_RAU 7)
+    assert (== (cmd_schrzh a SRC_RAU).acc 7)
+}
+
+# Owner-qualified external call. No numeric address is ever stored.
+pub fn ext_call(s: ExtractState, owner: string, sym: string,
+        arg: int) -> ExtractState {
+    let idx: int = (resolve owner sym)
+    let code: int = (call_ext owner sym arg)
+    let mut status: string = ST_BLOCKED
+    if (> idx DEST_UNRESOLVED) {
+        if (== code EXT_ABSTRACT) { set status ST_ABSTRACT }
+        else { set status ST_CFG }
+    }
+    set G_LAST_EXT ((EVT_EXT + "|" + owner + "." + sym) + "|" + status)
+    let f: int = (ior s.flags FLAG_TRANSFER)
+    return (with_flags s f OUT_TRANSFER)
+}
+shadow ext_call {
+    let s: ExtractState = (ext_call (mk_extract CODE_62 1)
+        OWN_HLAM SYM_E62 ARG_ONE)
+    assert (== s.flags FLAG_TRANSFER)
+    assert (== s.outcome OUT_TRANSFER)
+    assert (str_contains G_LAST_EXT "ХЛАМ.Э62")
+}
+
+fn ior(a: int, b: int) -> int {
+    if (and (== a 0) (== b 0)) { return 0 }
+    return (+ (- a (% a 2)) 1)
+}
+shadow ior {
+    assert (== (ior 0 0) 0)
+    assert (== (ior 0 1) 1)
+    assert (== (ior 2 1) 3)
+}
+
+# ---- event trace and invariants -----------------------------------------
+pub fn reset_trace() -> int {
+    set G_TRACE []
+    set G_LAST_EXT ""
+    return 0
+}
+shadow reset_trace {
+    assert (== (reset_trace) 0)
+    assert (== (trace_len) 0)
+}
+
+fn record(ev: string) -> int {
+    set G_TRACE (array_push G_TRACE ev)
+    return (array_length G_TRACE)
+}
+shadow record {
+    (reset_trace)
+    assert (== (record "A") 1)
+    assert (== (at G_TRACE 0) "A")
+}
+
+pub fn trace_len() -> int {
+    return (array_length G_TRACE)
+}
+shadow trace_len {
+    (reset_trace)
+    (record "A")
+    assert (== (trace_len) 1)
+}
+
+pub fn trace() -> array<string> {
+    return G_TRACE
+}
+shadow trace {
+    (reset_trace)
+    (record "B")
+    assert (== (array_length (trace)) 1)
+}
+
+fn note(be: int, lst: int, op: string) -> int {
+    let tag: string = ("be=" + (int_to_string be)) +
+        (",lst=" + (int_to_string lst))
+    return (record (tag + "|" + op))
+}
+shadow note {
+    (reset_trace)
+    assert (== (note 281 304 "ZP|СМ") 1)
+    assert (== (at G_TRACE 0) "be=281,lst=304|ZP|СМ")
+}
+
+pub fn code_known(c: int) -> int {
+    if (== c CODE_K71) { return 1 }
+    if (== c CODE_57) { return 1 }
+    if (== c CODE_60) { return 1 }
+    if (== c CODE_62) { return 1 }
+    if (== c CODE_63) { return 1 }
+    if (== c CODE_66) { return 1 }
+    if (== c CODE_67) { return 1 }
+    if (== c CODE_70) { return 1 }
+    if (== c CODE_71) { return 1 }
+    if (== c CODE_73) { return 1 }
+    if (== c CODE_74) { return 1 }
+    if (== c CODE_75) { return 1 }
+    if (== c CODE_76) { return 1 }
+    if (== c CODE_77) { return 1 }
+    return 0
+}
+shadow code_known {
+    assert (== (code_known CODE_K71) 1)
+    assert (== (code_known CODE_77) 1)
+    assert (== (code_known CODE_NONE) 0)
+}
+
+pub fn outcome_ok(v: string) -> int {
+    if (str_equals v OUT_NONE) { return 1 }
+    if (str_equals v OUT_DISPATCH) { return 1 }
+    if (str_equals v OUT_TRANSFER) { return 1 }
+    return 0
+}
+shadow outcome_ok {
+    assert (== (outcome_ok OUT_TRANSFER) 1)
+    assert (== (outcome_ok "UNKNOWN") 0)
+}
+
+pub fn state_ok(s: ExtractState) -> int {
+    if (not (== (code_known s.code) 1)) { return 0 }
+    if (< s.flags 0) { return 0 }
+    if (> s.flags 3) { return 0 }
+    if (< s.acc 0) { return 0 }
+    if (not (== (outcome_ok s.outcome) 1)) { return 0 }
+    return 1
+}
+shadow state_ok {
+    assert (== (state_ok (mk_extract CODE_62 7)) 1)
+    assert (== (state_ok (mk_extract CODE_NONE 7)) 0)
+}
+
+# ---- pre/postcondition per handler --------------------------------------
+pub fn pre_E52K71(s: ExtractState) -> int {
+    if (not (== (state_ok s) 1)) { return 0 }
+    if (not (== s.code CODE_K71)) { return 0 }
+    return 1
+}
+shadow pre_E52K71 {
+    assert (== (pre_E52K71 (mk_extract CODE_K71 1)) 1)
+    assert (== (pre_E52K71 (mk_extract CODE_57 1)) 0)
+}
+
+pub fn post_E52K71(b: ExtractState, a: ExtractState) -> int {
+    if (not (== (state_ok a) 1)) { return 0 }
+    if (not (== a.arg b.acc)) { return 0 }
+    if (not (== a.outcome OUT_TRANSFER)) { return 0 }
+    return 1
+}
+shadow post_E52K71 {
+    let b: ExtractState = (mk_extract CODE_K71 3)
+    let a: ExtractState = (ext_call b OWN_KONFUS SYM_E52777 ARG_ONE)
+    assert (== (post_E52K71 b a) 1)
+}
+
+pub fn pre_E57(s: ExtractState) -> int {
+    if (not (== (state_ok s) 1)) { return 0 }
+    if (not (== s.code CODE_57)) { return 0 }
+    return 1
+}
+shadow pre_E57 {
+    assert (== (pre_E57 (mk_extract CODE_57 1)) 1)
+    assert (== (pre_E57 (mk_extract CODE_60 1)) 0)
+}
+
+pub fn post_E57(b: ExtractState, a: ExtractState) -> int {
+    if (not (== (state_ok a) 1)) { return 0 }
+    if (not (== a.arg b.acc)) { return 0 }
+    if (not (== a.outcome OUT_DISPATCH)) { return 0 }
+    return 1
+}
+shadow post_E57 {
+    let b: ExtractState = (mk_extract CODE_57 5)
+    let a: ExtractState = (with_flags b 0 OUT_DISPATCH)
+    assert (== (post_E57 b a) 1)
+}
+
+pub fn pre_E60(s: ExtractState) -> int {
+    if (not (== (state_ok s) 1)) { return 0 }
+    if (not (== s.code CODE_60)) { return 0 }
+    return 1
+}
+shadow pre_E60 {
+    assert (== (pre_E60 (mk_extract CODE_60 1)) 1)
+    assert (== (pre_E60 (mk_extract CODE_62 1)) 0)
+}
+
+pub fn post_E60(b: ExtractState, a: ExtractState) -> int {
+    if (not (== (state_ok a) 1)) { return 0 }
+    if (not (== a.outcome OUT_TRANSFER)) { return 0 }
+    if (not (== a.acc b.rau)) { return 0 }
+    return 1
+}
+shadow post_E60 {
+    let b: ExtractState = (mk_extract CODE_60 6)
+    let a: ExtractState = (ext_call (cmd_schrzh b SRC_RAU)
+        OWN_BOEK1 SYM_PEEKS ARG_ONE)
+    assert (== (post_E60 b a) 1)
+}
+
+pub fn pre_E62(s: ExtractState) -> int {
+    if (not (== (state_ok s) 1)) { return 0 }
+    if (not (== s.code CODE_62)) { return 0 }
+    return 1
+}
+shadow pre_E62 {
+    assert (== (pre_E62 (mk_extract CODE_62 1)) 1)
+}
+
+pub fn post_E62(b: ExtractState, a: ExtractState) -> int {
+    if (not (== (state_ok a) 1)) { return 0 }
+    if (not (== a.arg b.acc)) { return 0 }
+    if (not (== a.outcome OUT_TRANSFER)) { return 0 }
+    return 1
+}
+shadow post_E62 {
+    let b: ExtractState = (mk_extract CODE_62 2)
+    let a: ExtractState = (ext_call b OWN_HLAM SYM_E62 ARG_ONE)
+    assert (== (post_E62 b a) 1)
+}
+
+pub fn pre_E63(s: ExtractState) -> int {
+    if (not (== (state_ok s) 1)) { return 0 }
+    if (not (== s.code CODE_63)) { return 0 }
+    return 1
+}
+shadow pre_E63 {
+    assert (== (pre_E63 (mk_extract CODE_63 1)) 1)
+}
+
+pub fn post_E63(b: ExtractState, a: ExtractState) -> int {
+    if (not (== (state_ok a) 1)) { return 0 }
+    if (not (== a.arg b.acc)) { return 0 }
+    if (not (== a.outcome OUT_TRANSFER)) { return 0 }
+    return 1
+}
+shadow post_E63 {
+    let b: ExtractState = (mk_extract CODE_63 2)
+    let a: ExtractState = (ext_call b OWN_HLAM SYM_E63 ARG_ONE)
+    assert (== (post_E63 b a) 1)
+}
+
+pub fn pre_E66(s: ExtractState) -> int {
+    if (not (== (state_ok s) 1)) { return 0 }
+    if (not (== s.code CODE_66)) { return 0 }
+    return 1
+}
+shadow pre_E66 {
+    assert (== (pre_E66 (mk_extract CODE_66 1)) 1)
+}
+
+pub fn post_E66(b: ExtractState, a: ExtractState) -> int {
+    if (not (== (state_ok a) 1)) { return 0 }
+    if (not (== a.arg b.acc)) { return 0 }
+    if (not (== a.outcome OUT_TRANSFER)) { return 0 }
+    return 1
+}
+shadow post_E66 {
+    let b: ExtractState = (mk_extract CODE_66 2)
+    let a: ExtractState = (ext_call b OWN_HLAM SYM_E66 ARG_ONE)
+    assert (== (post_E66 b a) 1)
+}
+
+pub fn pre_E67(s: ExtractState) -> int {
+    if (not (== (state_ok s) 1)) { return 0 }
+    if (not (== s.code CODE_67)) { return 0 }
+    return 1
+}
+shadow pre_E67 {
+    assert (== (pre_E67 (mk_extract CODE_67 1)) 1)
+}
+
+pub fn post_E67(b: ExtractState, a: ExtractState) -> int {
+    if (not (== (state_ok a) 1)) { return 0 }
+    if (not (== a.arg b.acc)) { return 0 }
+    if (not (== a.outcome OUT_TRANSFER)) { return 0 }
+    return 1
+}
+shadow post_E67 {
+    let b: ExtractState = (mk_extract CODE_67 2)
+    let a: ExtractState = (ext_call b OWN_VZU SYM_PRHE67 ARG_ONE)
+    assert (== (post_E67 b a) 1)
+}
+
+pub fn pre_E70(s: ExtractState) -> int {
+    if (not (== (state_ok s) 1)) { return 0 }
+    if (not (== s.code CODE_70)) { return 0 }
+    return 1
+}
+shadow pre_E70 {
+    assert (== (pre_E70 (mk_extract CODE_70 1)) 1)
+}
+
+pub fn post_E70(b: ExtractState, a: ExtractState) -> int {
+    if (not (== (state_ok a) 1)) { return 0 }
+    if (not (== a.arg b.acc)) { return 0 }
+    if (not (== a.outcome OUT_TRANSFER)) { return 0 }
+    return 1
+}
+shadow post_E70 {
+    let b: ExtractState = (mk_extract CODE_70 2)
+    let a: ExtractState = (ext_call b OWN_HLAM SYM_E70 ARG_ONE)
+    assert (== (post_E70 b a) 1)
+}
+
+pub fn pre_E71(s: ExtractState) -> int {
+    if (not (== (state_ok s) 1)) { return 0 }
+    if (not (== s.code CODE_71)) { return 0 }
+    return 1
+}
+shadow pre_E71 {
+    assert (== (pre_E71 (mk_extract CODE_71 1)) 1)
+}
+
+pub fn post_E71(b: ExtractState, a: ExtractState) -> int {
+    if (not (== (state_ok a) 1)) { return 0 }
+    if (not (== a.outcome OUT_TRANSFER)) { return 0 }
+    if (not (== a.acc b.m16)) { return 0 }
+    return 1
+}
+shadow post_E71 {
+    let b: ExtractState = (mk_extract CODE_71 2)
+    let a: ExtractState = (ext_call (cmd_schi b REG_M16)
+        OWN_HLAM SYM_E71 ARG_ONE)
+    assert (== (post_E71 b a) 1)
+}
+
+pub fn pre_E73(s: ExtractState) -> int {
+    if (not (== (state_ok s) 1)) { return 0 }
+    if (not (== s.code CODE_73)) { return 0 }
+    return 1
+}
+shadow pre_E73 {
+    assert (== (pre_E73 (mk_extract CODE_73 1)) 1)
+}
+
+pub fn post_E73(b: ExtractState, a: ExtractState) -> int {
+    if (not (== (state_ok a) 1)) { return 0 }
+    if (not (== a.arg b.acc)) { return 0 }
+    if (not (== a.outcome OUT_DISPATCH)) { return 0 }
+    return 1
+}
+shadow post_E73 {
+    let b: ExtractState = (mk_extract CODE_73 5)
+    let a: ExtractState = (with_flags b 0 OUT_DISPATCH)
+    assert (== (post_E73 b a) 1)
+}
+
+pub fn pre_E74(s: ExtractState) -> int {
+    if (not (== (state_ok s) 1)) { return 0 }
+    if (not (== s.code CODE_74)) { return 0 }
+    return 1
+}
+shadow pre_E74 {
+    assert (== (pre_E74 (mk_extract CODE_74 1)) 1)
+}
+
+pub fn post_E74(b: ExtractState, a: ExtractState) -> int {
+    if (not (== (state_ok a) 1)) { return 0 }
+    if (not (== a.arg b.acc)) { return 0 }
+    if (not (== a.outcome OUT_TRANSFER)) { return 0 }
+    return 1
+}
+shadow post_E74 {
+    let b: ExtractState = (mk_extract CODE_74 2)
+    let a: ExtractState = (ext_call b OWN_VZU SYM_EKP ARG_ONE)
+    assert (== (post_E74 b a) 1)
+}
+
+pub fn pre_E75(s: ExtractState) -> int {
+    if (not (== (state_ok s) 1)) { return 0 }
+    if (not (== s.code CODE_75)) { return 0 }
+    return 1
+}
+shadow pre_E75 {
+    assert (== (pre_E75 (mk_extract CODE_75 1)) 1)
+}
+
+pub fn post_E75(b: ExtractState, a: ExtractState) -> int {
+    if (not (== (state_ok a) 1)) { return 0 }
+    if (not (== a.arg b.arg)) { return 0 }
+    if (not (== a.m16 FLAG_BLOCK)) { return 0 }
+    if (not (== a.outcome OUT_TRANSFER)) { return 0 }
+    return 1
+}
+shadow post_E75 {
+    let b: ExtractState = (mk_extract CODE_75 2)
+    let a: ExtractState = (ext_call (cmd_uia b REG_M16 FLAG_BLOCK)
+        OWN_VZU SYM_EKS75 ARG_ONE)
+    assert (== (post_E75 b a) 1)
+}
+
+pub fn pre_E76(s: ExtractState) -> int {
+    if (not (== (state_ok s) 1)) { return 0 }
+    if (not (== s.code CODE_76)) { return 0 }
+    return 1
+}
+shadow pre_E76 {
+    assert (== (pre_E76 (mk_extract CODE_76 1)) 1)
+}
+
+pub fn post_E76(b: ExtractState, a: ExtractState) -> int {
+    if (not (== (state_ok a) 1)) { return 0 }
+    if (not (== a.acc b.m13)) { return 0 }
+    if (not (== a.arg a.acc)) { return 0 }
+    return 1
+}
+shadow post_E76 {
+    let b: ExtractState = (with_reg (mk_extract CODE_76 9) REG_M13 13)
+    let a: ExtractState = (cmd_zp (cmd_schi b REG_M13) CELL_CM)
+    assert (== (post_E76 b a) 1)
+}
+
+pub fn pre_E77(s: ExtractState) -> int {
+    if (not (== (state_ok s) 1)) { return 0 }
+    if (not (== s.code CODE_77)) { return 0 }
+    return 1
+}
+shadow pre_E77 {
+    assert (== (pre_E77 (mk_extract CODE_77 1)) 1)
+}
+
+pub fn post_E77(b: ExtractState, a: ExtractState) -> int {
+    if (not (== (state_ok a) 1)) { return 0 }
+    if (not (== a.arg b.acc)) { return 0 }
+    if (not (== a.outcome OUT_TRANSFER)) { return 0 }
+    return 1
+}
+shadow post_E77 {
+    let b: ExtractState = (mk_extract CODE_77 2)
+    let a: ExtractState = (ext_call b OWN_VZU SYM_EKKVM ARG_ONE)
+    assert (== (post_E77 b a) 1)
+}
+
+# ---- named handlers, bodies from disp70.be:281-371 ----------------------
+# COMMENT-SOURCE disp70.be:281,286; disp70.lst:304,307.
+pub fn E52K71(s0: ExtractState) -> ExtractState {
+    assert (== (pre_E52K71 s0) 1)
+    let s1: ExtractState = (cmd_zp s0 CELL_CM)
+    (note 281 304 (EVT_ZP + "|" + CELL_CM))
+    let s2: ExtractState = (ext_call s1 OWN_KONFUS SYM_E52777 ARG_ONE)
+    (note 286 307 G_LAST_EXT)
+    assert (== (post_E52K71 s0 s2) 1)
+    return s2
+}
+shadow E52K71 {
+    (reset_trace)
+    let s: ExtractState = (E52K71 (mk_extract CODE_K71 7))
+    assert (== (trace_len) 2)
+    assert (== s.outcome OUT_TRANSFER)
+    assert (== (expected_E52 0) (at G_TRACE 0))
+}
+
+# COMMENT-SOURCE disp70.be:306,307; disp70.lst:327,328. Transfer to ЭК57.
+pub fn E57(s0: ExtractState) -> ExtractState {
+    assert (== (pre_E57 s0) 1)
+    let s1: ExtractState = (cmd_zp s0 CELL_CM)
+    (note 306 327 (EVT_ZP + "|" + CELL_CM))
+    let s2: ExtractState = (with_flags s1 0 OUT_DISPATCH)
+    (note 307 328 (EVT_BR + "|" + DST_EK57))
+    assert (== (post_E57 s0 s2) 1)
+    return s2
+}
+shadow E57 {
+    (reset_trace)
+    let s: ExtractState = (E57 (mk_extract CODE_57 4))
+    assert (== (trace_len) 2)
+    assert (== s.outcome OUT_DISPATCH)
+    assert (== (expected_E57 0) (at G_TRACE 0))
+}
+
+# COMMENT-SOURCE disp70.be:310,311,2709,2713,2715;
+# disp70.lst:331,332,2839,2843,2845.
+pub fn E60(s0: ExtractState) -> ExtractState {
+    assert (== (pre_E60 s0) 1)
+    let s1: ExtractState = (cmd_schi s0 REG_M16)
+    (note 310 331 (EVT_SCHI + "|" + REG_M16))
+    let s2: ExtractState = (cmd_schrzh s1 SRC_RAU)
+    (note 2709 2839 (EVT_SCHRZH + "|" + SRC_RAU))
+    let s3: ExtractState = (ext_call s2 OWN_BOEK1 SYM_PEEKS ARG_ONE)
+    (note 2713 2843 G_LAST_EXT)
+    (note 2715 2845 (EVT_BR + "|" + DST_TV40))
+    assert (== (post_E60 s0 s3) 1)
+    return s3
+}
+shadow E60 {
+    (reset_trace)
+    let s: ExtractState = (E60 (mk_extract CODE_60 6))
+    assert (== (trace_len) 4)
+    assert (== s.outcome OUT_TRANSFER)
+    assert (== (expected_E60 0) (at G_TRACE 0))
+}
+
+# COMMENT-SOURCE disp70.be:318,319; disp70.lst:341,342. ВЗУ/ХЛАМ transfer.
+pub fn E62(s0: ExtractState) -> ExtractState {
+    assert (== (pre_E62 s0) 1)
+    let s1: ExtractState = (cmd_zp s0 CELL_CM)
+    (note 318 341 (EVT_ZP + "|" + CELL_CM))
+    let s2: ExtractState = (ext_call s1 OWN_HLAM SYM_E62 ARG_ONE)
+    (note 319 342 G_LAST_EXT)
+    assert (== (post_E62 s0 s2) 1)
+    return s2
+}
+shadow E62 {
+    (reset_trace)
+    let s: ExtractState = (E62 (mk_extract CODE_62 2))
+    assert (== (trace_len) 2)
+    assert (== s.outcome OUT_TRANSFER)
+    assert (== (expected_E62 0) (at G_TRACE 0))
+}
+
+# COMMENT-SOURCE disp70.be:322,323; disp70.lst:345,346.
+pub fn E63(s0: ExtractState) -> ExtractState {
+    assert (== (pre_E63 s0) 1)
+    let s1: ExtractState = (cmd_zp s0 CELL_CM)
+    (note 322 345 (EVT_ZP + "|" + CELL_CM))
+    let s2: ExtractState = (ext_call s1 OWN_HLAM SYM_E63 ARG_ONE)
+    (note 323 346 G_LAST_EXT)
+    assert (== (post_E63 s0 s2) 1)
+    return s2
+}
+shadow E63 {
+    (reset_trace)
+    let s: ExtractState = (E63 (mk_extract CODE_63 3))
+    assert (== (trace_len) 2)
+    assert (== (expected_E63 0) (at G_TRACE 0))
+}
+
+# COMMENT-SOURCE disp70.be:334,335; disp70.lst:357,358.
+pub fn E66(s0: ExtractState) -> ExtractState {
+    assert (== (pre_E66 s0) 1)
+    let s1: ExtractState = (cmd_zp s0 CELL_CM)
+    (note 334 357 (EVT_ZP + "|" + CELL_CM))
+    let s2: ExtractState = (ext_call s1 OWN_HLAM SYM_E66 ARG_ONE)
+    (note 335 358 G_LAST_EXT)
+    assert (== (post_E66 s0 s2) 1)
+    return s2
+}
+shadow E66 {
+    (reset_trace)
+    let s: ExtractState = (E66 (mk_extract CODE_66 4))
+    assert (== (trace_len) 2)
+    assert (== (expected_E66 0) (at G_TRACE 0))
+}
+
+# COMMENT-SOURCE disp70.be:338,339; disp70.lst:361,362. ВЗУ.ПРХЭ67.
+pub fn E67(s0: ExtractState) -> ExtractState {
+    assert (== (pre_E67 s0) 1)
+    let s1: ExtractState = (cmd_zp s0 CELL_CM)
+    (note 338 361 (EVT_ZP + "|" + CELL_CM))
+    let s2: ExtractState = (ext_call s1 OWN_VZU SYM_PRHE67 ARG_ONE)
+    (note 339 362 G_LAST_EXT)
+    assert (== (post_E67 s0 s2) 1)
+    return s2
+}
+shadow E67 {
+    (reset_trace)
+    let s: ExtractState = (E67 (mk_extract CODE_67 5))
+    assert (== (trace_len) 2)
+    assert (== (expected_E67 0) (at G_TRACE 0))
+}
+
+# COMMENT-SOURCE disp70.be:342,343; disp70.lst:365,366.
+pub fn E70(s0: ExtractState) -> ExtractState {
+    assert (== (pre_E70 s0) 1)
+    let s1: ExtractState = (cmd_zp s0 CELL_CM)
+    (note 342 365 (EVT_ZP + "|" + CELL_CM))
+    let s2: ExtractState = (ext_call s1 OWN_HLAM SYM_E70 ARG_ONE)
+    (note 343 366 G_LAST_EXT)
+    assert (== (post_E70 s0 s2) 1)
+    return s2
+}
+shadow E70 {
+    (reset_trace)
+    let s: ExtractState = (E70 (mk_extract CODE_70 6))
+    assert (== (trace_len) 2)
+    assert (== (expected_E70 0) (at G_TRACE 0))
+}
+
+# COMMENT-SOURCE disp70.be:346,347; disp70.lst:369,370.
+pub fn E71(s0: ExtractState) -> ExtractState {
+    assert (== (pre_E71 s0) 1)
+    let s1: ExtractState = (cmd_schi s0 REG_M16)
+    (note 346 369 (EVT_SCHI + "|" + REG_M16))
+    let s2: ExtractState = (ext_call s1 OWN_HLAM SYM_E71 ARG_ONE)
+    (note 347 370 G_LAST_EXT)
+    assert (== (post_E71 s0 s2) 1)
+    return s2
+}
+shadow E71 {
+    (reset_trace)
+    let s: ExtractState = (E71 (mk_extract CODE_71 7))
+    assert (== (trace_len) 2)
+    assert (== (expected_E71 0) (at G_TRACE 0))
+}
+
+# COMMENT-SOURCE disp70.be:354,355; disp70.lst:377,378.
+pub fn E73(s0: ExtractState) -> ExtractState {
+    assert (== (pre_E73 s0) 1)
+    let s1: ExtractState = (cmd_zp s0 CELL_CM)
+    (note 354 377 (EVT_ZP + "|" + CELL_CM))
+    let s2: ExtractState = (with_flags s1 0 OUT_DISPATCH)
+    (note 355 378 (EVT_BR + "|" + DST_EKVVD))
+    assert (== (post_E73 s0 s2) 1)
+    return s2
+}
+shadow E73 {
+    (reset_trace)
+    let s: ExtractState = (E73 (mk_extract CODE_73 8))
+    assert (== (trace_len) 2)
+    assert (== (expected_E73 0) (at G_TRACE 0))
+}
+
+# COMMENT-SOURCE disp70.be:358,359; disp70.lst:381,382. ВЗУ.ЭКП.
+pub fn E74(s0: ExtractState) -> ExtractState {
+    assert (== (pre_E74 s0) 1)
+    let s1: ExtractState = (cmd_zp s0 CELL_CM)
+    (note 358 381 (EVT_ZP + "|" + CELL_CM))
+    let s2: ExtractState = (ext_call s1 OWN_VZU SYM_EKP ARG_ONE)
+    (note 359 382 G_LAST_EXT)
+    assert (== (post_E74 s0 s2) 1)
+    return s2
+}
+shadow E74 {
+    (reset_trace)
+    let s: ExtractState = (E74 (mk_extract CODE_74 9))
+    assert (== (trace_len) 2)
+    assert (== (expected_E74 0) (at G_TRACE 0))
+}
+
+# COMMENT-SOURCE disp70.be:362,363; disp70.lst:385,386. ВЗУ.ЭКС75.
+pub fn E75(s0: ExtractState) -> ExtractState {
+    assert (== (pre_E75 s0) 1)
+    let s1: ExtractState = (cmd_uia s0 REG_M16 FLAG_BLOCK)
+    (note 362 385 (EVT_UIA + "|" + REG_M16 + "|BLOCK"))
+    let s2: ExtractState = (ext_call s1 OWN_VZU SYM_EKS75 ARG_ONE)
+    (note 363 386 G_LAST_EXT)
+    assert (== (post_E75 s0 s2) 1)
+    return s2
+}
+shadow E75 {
+    (reset_trace)
+    let s: ExtractState = (E75 (mk_extract CODE_75 10))
+    assert (== (trace_len) 2)
+    assert (== s.m16 FLAG_BLOCK)
+    assert (== (expected_E75 0) (at G_TRACE 0))
+}
+
+# COMMENT-SOURCE disp70.be:366,367; disp70.lst:389,390. СВС/М13 then СМ.
+pub fn E76(s0: ExtractState) -> ExtractState {
+    assert (== (pre_E76 s0) 1)
+    let s1: ExtractState = (cmd_schi s0 REG_M13)
+    (note 366 389 (EVT_SCHI + "|" + REG_M13))
+    let s2: ExtractState = (cmd_zp s1 CELL_CM)
+    (note 367 390 (EVT_ZP + "|" + CELL_CM))
+    assert (== (post_E76 s0 s2) 1)
+    return s2
+}
+shadow E76 {
+    (reset_trace)
+    let s: ExtractState = (E76 (mk_extract CODE_76 11))
+    assert (== (trace_len) 2)
+    assert (== (expected_E76 0) (at G_TRACE 0))
+}
+
+# COMMENT-SOURCE disp70.be:370,371; disp70.lst:393,394. ВЗУ.ЭККВМ.
+pub fn E77(s0: ExtractState) -> ExtractState {
+    assert (== (pre_E77 s0) 1)
+    let s1: ExtractState = (cmd_zp s0 CELL_CM)
+    (note 370 393 (EVT_ZP + "|" + CELL_CM))
+    let s2: ExtractState = (ext_call s1 OWN_VZU SYM_EKKVM ARG_ONE)
+    (note 371 394 G_LAST_EXT)
+    assert (== (post_E77 s0 s2) 1)
+    return s2
+}
+shadow E77 {
+    (reset_trace)
+    let s: ExtractState = (E77 (mk_extract CODE_77 12))
+    assert (== (trace_len) 2)
+    assert (== (expected_E77 0) (at G_TRACE 0))
+}
+
+# ---- expected traces: source-derived projection of the interpreter ------
+# Each event carries its .be line and its disp70.lst line. The anchor strings
+# are checked against semantic/disp70/disp70.nano by the scenario.
+fn ev0(be: int, lst: int, op: string) -> string {
+    return ("be=" + (int_to_string be)) + (",lst=" +
+        (int_to_string lst) + ("|" + op))
+}
+shadow ev0 {
+    assert (== (ev0 281 304 "ZP|СМ") "be=281,lst=304|ZP|СМ")
+}
+
+fn ext_expected(op: string) -> string {
+    return op + "|" + ST_BLOCKED
+}
+shadow ext_expected {
+    assert (== (ext_expected "EXT|ХЛАМ.Э62")
+        "EXT|ХЛАМ.Э62|BLOCKED")
+}
+
+pub fn expected_E52(i: int) -> string {
+    if (== i 0) { return (ev0 281 304 (EVT_ZP + "|" + CELL_CM)) }
+    return (ev0 286 307 (ext_expected "EXT|КОНФУС.Э52777"))
+}
+shadow expected_E52 {
+    assert (str_contains (expected_E52 0) "be=281")
+    assert (str_contains (expected_E52 1) "Э52777")
+}
+
+pub fn expected_E57(i: int) -> string {
+    if (== i 0) { return (ev0 306 327 (EVT_ZP + "|" + CELL_CM)) }
+    return (ev0 307 328 (EVT_BR + "|" + DST_EK57))
+}
+shadow expected_E57 {
+    assert (str_contains (expected_E57 1) "ЭК57")
+}
+
+pub fn expected_E60(i: int) -> string {
+    if (== i 0) { return (ev0 310 331 (EVT_SCHI + "|" + REG_M16)) }
+    if (== i 1) { return (ev0 2709 2839 (EVT_SCHRZH + "|" + SRC_RAU)) }
+    if (== i 2) { return (ev0 2713 2843
+        (ext_expected "EXT|БОЭК1.ПЕЭКС")) }
+    return (ev0 2715 2845 (EVT_BR + "|" + DST_TV40))
+}
+shadow expected_E60 {
+    let mut a: array<string> = []
+    set a (array_push a (expected_E60 0))
+    set a (array_push a (expected_E60 1))
+    set a (array_push a (expected_E60 2))
+    set a (array_push a (expected_E60 3))
+    assert (== (array_length a) 4)
+}
+
+pub fn expected_E62(i: int) -> string {
+    if (== i 0) { return (ev0 318 341 (EVT_ZP + "|" + CELL_CM)) }
+    return (ev0 319 342 (ext_expected "EXT|ХЛАМ.Э62"))
+}
+shadow expected_E62 {
+    assert (str_contains (expected_E62 1) "ХЛАМ.Э62")
+}
+
+pub fn expected_E63(i: int) -> string {
+    if (== i 0) { return (ev0 322 345 (EVT_ZP + "|" + CELL_CM)) }
+    return (ev0 323 346 (ext_expected "EXT|ХЛАМ.Э63"))
+}
+shadow expected_E63 {
+    assert (str_contains (expected_E63 1) "ХЛАМ.Э63")
+}
+
+pub fn expected_E66(i: int) -> string {
+    if (== i 0) { return (ev0 334 357 (EVT_ZP + "|" + CELL_CM)) }
+    return (ev0 335 358 (ext_expected "EXT|ХЛАМ.Э66"))
+}
+shadow expected_E66 {
+    assert (str_contains (expected_E66 1) "ХЛАМ.Э66")
+}
+
+pub fn expected_E67(i: int) -> string {
+    if (== i 0) { return (ev0 338 361 (EVT_ZP + "|" + CELL_CM)) }
+    return (ev0 339 362 (ext_expected "EXT|ВЗУ.ПРХЭ67"))
+}
+shadow expected_E67 {
+    assert (str_contains (expected_E67 1) "ВЗУ.ПРХЭ67")
+}
+
+pub fn expected_E70(i: int) -> string {
+    if (== i 0) { return (ev0 342 365 (EVT_ZP + "|" + CELL_CM)) }
+    return (ev0 343 366 (ext_expected "EXT|ХЛАМ.Э70"))
+}
+shadow expected_E70 {
+    assert (str_contains (expected_E70 1) "ХЛАМ.Э70")
+}
+
+pub fn expected_E71(i: int) -> string {
+    if (== i 0) { return (ev0 346 369 (EVT_SCHI + "|" + REG_M16)) }
+    return (ev0 347 370 (ext_expected "EXT|ХЛАМ.Э71"))
+}
+shadow expected_E71 {
+    assert (str_contains (expected_E71 1) "ХЛАМ.Э71")
+}
+
+pub fn expected_E73(i: int) -> string {
+    if (== i 0) { return (ev0 354 377 (EVT_ZP + "|" + CELL_CM)) }
+    return (ev0 355 378 (EVT_BR + "|" + DST_EKVVD))
+}
+shadow expected_E73 {
+    assert (str_contains (expected_E73 1) "ЭКВВД")
+}
+
+pub fn expected_E74(i: int) -> string {
+    if (== i 0) { return (ev0 358 381 (EVT_ZP + "|" + CELL_CM)) }
+    return (ev0 359 382 (ext_expected "EXT|ВЗУ.ЭКП"))
+}
+shadow expected_E74 {
+    assert (str_contains (expected_E74 1) "ВЗУ.ЭКП")
+}
+
+pub fn expected_E75(i: int) -> string {
+    if (== i 0) { return (ev0 362 385
+        (EVT_UIA + "|" + REG_M16 + "|BLOCK")) }
+    return (ev0 363 386 (ext_expected "EXT|ВЗУ.ЭКС75"))
+}
+shadow expected_E75 {
+    assert (str_contains (expected_E75 1) "ЭКС75")
+}
+
+pub fn expected_E76(i: int) -> string {
+    if (== i 0) { return (ev0 366 389 (EVT_SCHI + "|" + REG_M13)) }
+    return (ev0 367 390 (EVT_ZP + "|" + CELL_CM))
+}
+shadow expected_E76 {
+    assert (str_contains (expected_E76 0) "М13")
+}
+
+pub fn expected_E77(i: int) -> string {
+    if (== i 0) { return (ev0 370 393 (EVT_ZP + "|" + CELL_CM)) }
+    return (ev0 371 394 (ext_expected "EXT|ВЗУ.ЭККВМ"))
+}
+shadow expected_E77 {
+    assert (str_contains (expected_E77 1) "ЭККВМ")
+}
+
+# ---- six behavioral vectors ---------------------------------------------
+pub fn vector_codes() -> array<int> {
+    return [CODE_K71, CODE_57, CODE_60, CODE_62, CODE_75, CODE_77]
+}
+shadow vector_codes {
+    assert (== (array_length (vector_codes)) 6)
+    assert (== (at (vector_codes) 5) CODE_77)
+}
+
+pub fn run_vector(code: int, arg: int) -> array<string> {
+    (reset_trace)
+    let s: ExtractState = (mk_extract code arg)
+    if (== code CODE_K71) {
+        (E52K71 s)
+        return (trace)
+    }
+    if (== code CODE_57) {
+        (E57 s)
+        return (trace)
+    }
+    if (== code CODE_60) {
+        (E60 s)
+        return (trace)
+    }
+    if (== code CODE_62) {
+        (E62 s)
+        return (trace)
+    }
+    if (== code CODE_63) {
+        (E63 s)
+        return (trace)
+    }
+    if (== code CODE_66) {
+        (E66 s)
+        return (trace)
+    }
+    if (== code CODE_67) {
+        (E67 s)
+        return (trace)
+    }
+    if (== code CODE_70) {
+        (E70 s)
+        return (trace)
+    }
+    if (== code CODE_71) {
+        (E71 s)
+        return (trace)
+    }
+    if (== code CODE_73) {
+        (E73 s)
+        return (trace)
+    }
+    if (== code CODE_74) {
+        (E74 s)
+        return (trace)
+    }
+    if (== code CODE_75) {
+        (E75 s)
+        return (trace)
+    }
+    if (== code CODE_76) {
+        (E76 s)
+        return (trace)
+    }
+    if (== code CODE_77) {
+        (E77 s)
+        return (trace)
+    }
+    return (trace)
+}
+shadow run_vector {
+    assert (== (array_length (run_vector CODE_62 5)) 2)
+    assert (== (at (trace) 1) (expected_E62 1))
+}
+
+pub fn expected_vector(code: int) -> array<string> {
+    let mut a: array<string> = []
+    if (== code CODE_K71) {
+        set a (array_push a (expected_E52 0))
+        set a (array_push a (expected_E52 1))
+        return a
+    }
+    if (== code CODE_57) {
+        set a (array_push a (expected_E57 0))
+        set a (array_push a (expected_E57 1))
+        return a
+    }
+    if (== code CODE_60) {
+        set a (array_push a (expected_E60 0))
+        set a (array_push a (expected_E60 1))
+        set a (array_push a (expected_E60 2))
+        set a (array_push a (expected_E60 3))
+        return a
+    }
+    if (== code CODE_62) {
+        set a (array_push a (expected_E62 0))
+        set a (array_push a (expected_E62 1))
+        return a
+    }
+    if (== code CODE_63) {
+        set a (array_push a (expected_E63 0))
+        set a (array_push a (expected_E63 1))
+        return a
+    }
+    if (== code CODE_66) {
+        set a (array_push a (expected_E66 0))
+        set a (array_push a (expected_E66 1))
+        return a
+    }
+    if (== code CODE_67) {
+        set a (array_push a (expected_E67 0))
+        set a (array_push a (expected_E67 1))
+        return a
+    }
+    if (== code CODE_70) {
+        set a (array_push a (expected_E70 0))
+        set a (array_push a (expected_E70 1))
+        return a
+    }
+    if (== code CODE_71) {
+        set a (array_push a (expected_E71 0))
+        set a (array_push a (expected_E71 1))
+        return a
+    }
+    if (== code CODE_73) {
+        set a (array_push a (expected_E73 0))
+        set a (array_push a (expected_E73 1))
+        return a
+    }
+    if (== code CODE_74) {
+        set a (array_push a (expected_E74 0))
+        set a (array_push a (expected_E74 1))
+        return a
+    }
+    if (== code CODE_75) {
+        set a (array_push a (expected_E75 0))
+        set a (array_push a (expected_E75 1))
+        return a
+    }
+    if (== code CODE_76) {
+        set a (array_push a (expected_E76 0))
+        set a (array_push a (expected_E76 1))
+        return a
+    }
+    set a (array_push a (expected_E77 0))
+    set a (array_push a (expected_E77 1))
+    return a
+}
+shadow expected_vector {
+    assert (== (array_length (expected_vector CODE_60)) 4)
+    assert (== (array_length (expected_vector CODE_77)) 2)
+}
+
+# Abstract event comparator. No byte, no gate, no memory shard.
+pub fn mismatch(a: array<string>, b: array<string>) -> int {
+    if (not (== (array_length a) (array_length b))) { return 1 }
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length a)) {
+        if (not (str_equals (at a i) (at b i))) { set bad (+ bad 1) }
+        set i (+ i 1)
+    }
+    return bad
+}
+shadow mismatch {
+    assert (== (mismatch ["a"] ["a"]) 0)
+    assert (== (mismatch ["a"] ["b"]) 1)
+    assert (== (mismatch ["a"] []) 1)
+}
+
+pub fn mismatch_all() -> int {
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length (vector_codes))) {
+        let code: int = (at (vector_codes) i)
+        let actual: array<string> = (run_vector code (+ i 1))
+        let expected: array<string> = (expected_vector code)
+        set bad (+ bad (mismatch expected actual))
+        set i (+ i 1)
+    }
+    return bad
+}
+shadow mismatch_all {
+    assert (== (mismatch_all) 0)
+}
+
+pub fn all_anchors() -> array<string> {
+    return ["B281", "L304", "B286", "L307", "B306", "L327",
+        "B307", "L328", "B310", "L331", "B2709",
+        "B2713", "L2843", "B2715", "L2845", "L341",
+        "L342", "B362", "B363", "L386",
+        "L393", "B371", "L394"]
+}
+shadow all_anchors {
+    assert (== (array_length (all_anchors)) 23)
+}
+
+pub fn main() -> int {
+    let bad: int = (mismatch_all)
+    (println ("DISP70-EXTRACT-MANUAL mismatch=" + (int_to_string bad)))
+    (println ("tokens=" + (int_to_string (array_length (all_anchors)))))
+    if (== bad 0) { return 0 }
+    return 1
+}
+shadow main {
+    assert (== (mismatch_all) 0)
+    assert (== (array_length (vector_codes)) 6)
+}

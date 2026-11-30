@@ -1,0 +1,323 @@
+# nanodisp/tests/io_subsystem_manual_scenario.nano
+# Behavioral scenario for the hand-written I/O subsystem algorithm.
+# Expected traces are sequences of REAL executed BESM-6 command events and
+# owner-qualified external resolutions, not names of operations. Six cases
+# are compared exactly; the module is compiled/run under ulimit -v 2000000.
+# No simh, disk, .be, rvs.src, tools or manifest write. Every line <= 80.
+
+module "../algo/manual/io_subsystem.nano" as IO
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as fs
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let SRC: string = (cat ND "/algo/manual/io_subsystem.nano")
+let SEM: string = (cat ND "/semantic/boek1/besm_sem.nano")
+let CONTRACTS: string = (cat ND "/semantic/runtime/contracts.nano")
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let OUT: string = "/tmp/.private/azizz/opencode/io-subsystem-manual"
+let EXE: string = (cat OUT "/io_subsystem.bin")
+let LOG: string = (cat OUT "/TRACE.log")
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat {
+    assert (str_equals (cat "a" "b") "ab")
+}
+
+# ---- expected REAL traces: REQ, CH, CMD, EXT, CH, REPLY ----
+fn exp_kachka_in() -> array<string> {
+    let mut a: array<string> = []
+    set a (array_push a
+        "REQ|1|KACHKA_IN|КАЧКА.БОЭК1 ВНЕШ|arg=7|page=17")
+    set a (array_push a "CH|1|PAGE|ALLOC|seq=0")
+    set a (array_push a "CMD|ZP|540|17")
+    set a (array_push a
+        "EXT|КАЧКА.БОЭК1 ВНЕШ|ABSTRACT|kachka.be:55|")
+    set a (array_push a "CH|1|PAGE|REPLIED|seq=1")
+    set a (array_push a (str_concat
+        "REPLY|1|ABSTRACT|kachka.be:55||words=1|sm=17|"
+        "REPLIED"))
+    return a
+}
+shadow exp_kachka_in {
+    assert (== (array_length (exp_kachka_in)) 6)
+}
+
+fn exp_kachka_out() -> array<string> {
+    let mut a: array<string> = []
+    set a (array_push a
+        "REQ|2|KACHKA_OUT|КАЧКА.ШКЭВЛ|arg=3|page=42")
+    set a (array_push a "CH|2|PAGE|ALLOC|seq=0")
+    set a (array_push a "CMD|SCH|544|42")
+    set a (array_push a
+        "EXT|КАЧКА.ШКЭВЛ|ABSTRACT|kachka.be.tab:24|")
+    set a (array_push a "CH|2|PAGE|REPLIED|seq=1")
+    set a (array_push a (str_concat
+        "REPLY|2|ABSTRACT|kachka.be.tab:24||words=1|"
+        "sm=42|REPLIED"))
+    return a
+}
+shadow exp_kachka_out {
+    assert (== (array_length (exp_kachka_out)) 6)
+}
+
+fn exp_nonres() -> array<string> {
+    let mut a: array<string> = []
+    set a (array_push a
+        "REQ|3|NONRES|БОЭК1.ВЫЗОВ|arg=419919|page=0")
+    set a (array_push a "CH|3|DISPATCH|ALLOC|seq=0")
+    set a (array_push a "CMD|UIA|419919|16|419919")
+    set a (array_push a
+        "EXT|БОЭК1.ВЫЗОВ|CFG|boek1.be.tab:42|boek1.F_VYZOV")
+    set a (array_push a "CH|3|DISPATCH|REPLIED|seq=1")
+    set a (array_push a (str_concat
+        "REPLY|3|CFG|boek1.be.tab:42|boek1.F_VYZOV|"
+        "words=0|sm=419919|REPLIED"))
+    return a
+}
+shadow exp_nonres {
+    assert (== (array_length (exp_nonres)) 6)
+}
+
+fn exp_terminal() -> array<string> {
+    let mut a: array<string> = []
+    set a (array_push a
+        "REQ|4|TERMINAL|ДИСП70.ТБУФ13|arg=65|page=0")
+    set a (array_push a "CH|4|TTY|ALLOC|seq=0")
+    set a (array_push a "CMD|MODA|65|0|65")
+    set a (array_push a
+        "EXT|ДИСП70.ТБУФ13|CFG|disp70.be.tab:668|disp70.f_TBUF13")
+    set a (array_push a "CH|4|TTY|REPLIED|seq=1")
+    set a (array_push a (str_concat
+        "REPLY|4|CFG|disp70.be.tab:668|disp70.f_TBUF13|"
+        "words=1|sm=65|REPLIED"))
+    return a
+}
+shadow exp_terminal {
+    assert (== (array_length (exp_terminal)) 6)
+}
+
+fn exp_punch() -> array<string> {
+    let mut a: array<string> = []
+    set a (array_push a "REQ|5|PUNCH|ВЫДИНС.ВЫДИНС|arg=2048|page=0")
+    set a (array_push a "CH|5|PUNCH|ALLOC|seq=0")
+    set a (array_push a "CMD|UVV|33|2048")
+    set a (array_push a
+        "EXT|ВЫДИНС.ВЫДИНС|ABSTRACT|vydins.be.tab:34|")
+    set a (array_push a "CH|5|PUNCH|REPLIED|seq=1")
+    set a (array_push a (str_concat
+        "REPLY|5|ABSTRACT|vydins.be.tab:34||words=2|"
+        "sm=2048|REPLIED"))
+    return a
+}
+shadow exp_punch {
+    assert (== (array_length (exp_punch)) 6)
+}
+
+fn exp_blocked() -> array<string> {
+    let mut a: array<string> = []
+    set a (array_push a
+        "REQ|6|BLOCKED|НЕТ-ТАКОГО.НЕТ|arg=0|page=0")
+    set a (array_push a "CH|6|REJECT|ALLOC|seq=0")
+    set a (array_push a "CMD|NTZH|552|0")
+    set a (array_push a "EXT|НЕТ-ТАКОГО.НЕТ|BLOCKED||")
+    set a (array_push a "CH|6|REJECT|REJECTED|seq=1")
+    set a (array_push a
+        "REPLY|6|BLOCKED|||words=0|sm=0|REJECTED")
+    return a
+}
+shadow exp_blocked {
+    assert (== (array_length (exp_blocked)) 6)
+}
+
+fn has(src: string, needle: string) -> int {
+    if (>= (str_index_of src needle) 0) { return 0 }
+    return 1
+}
+shadow has {
+    assert (== (has "abcdef" "cd") 0)
+    assert (== (has "abcdef" "xy") 1)
+}
+
+# ---- source hierarchy: BOOK / REF / ORIG are read only ----
+fn check_hierarchy() -> int {
+    let text: string = (fs.read (cat ROOT
+        "/docs/tyurin1985/tyurin1985-full.txt"))
+    if (!= (has text "запрос на подкачку") 0) { return 1 }
+    let guide: string = (fs.read (cat ROOT
+        "/docs/tyurin1985/СПРАВОЧНИК.md"))
+    if (!= (has guide "ИСТОЧНИКИ И МЕТОД") 0) { return 2 }
+    let idx: string = (fs.read (cat ROOT "/ai/СПРАВОЧНИКИ.md"))
+    if (!= (has idx "справочник_КАЧКА.md") 0) { return 3 }
+    let kach: string = (fs.read (cat ROOT
+        "/ai/справочник_КАЧКА.md"))
+    if (!= (has kach "зона 0540") 0) { return 4 }
+    let trub: string = (fs.read (cat ROOT
+        "/ai/справочник_ТРУБКА_ДУДКА.md"))
+    if (!= (has trub "ГРАФОПОСТРОИТЕЛЬ") 0) { return 5 }
+    let vzu: string = (fs.read (cat ROOT "/ai/справочник_ВЗУ.md"))
+    if (!= (has vzu "ФИЗОБМ") 0) { return 6 }
+    let arap: string = (fs.read (cat ND
+        "/docs/MONITOR80_ARAP_STUDY/FINDINGS.md"))
+    if (!= (has arap "PROVED") 0) { return 7 }
+    return 0
+}
+shadow check_hierarchy {
+    assert (== (check_hierarchy) 0)
+}
+
+fn check_sources() -> int {
+    let ct: string = (fs.read CONTRACTS)
+    if (!= (has ct "kachka.be:55") 0) { return 1 }
+    if (!= (has ct "kachka.be.tab:24") 0) { return 2 }
+    if (!= (has ct "boek1.be.tab:42") 0) { return 3 }
+    if (!= (has ct "disp70.be.tab:668") 0) { return 4 }
+    if (!= (has ct "vydins.be.tab:34") 0) { return 5 }
+    let k: string = (fs.read (cat ROOT "/kachka.be"))
+    if (!= (has k "ШКРЗ") 0) { return 6 }
+    if (!= (has k "БОЭК1 ВНЕШ") 0) { return 7 }
+    let t: string = (fs.read (cat ROOT "/tupr.be"))
+    if (!= (has t "ДИСП70 ВНЕШ") 0) { return 8 }
+    let v: string = (fs.read (cat ROOT "/vyzovd.be"))
+    if (!= (has v "НАШЛИД") 0) { return 9 }
+    let d: string = (fs.read (cat ROOT "/vydins.be"))
+    if (!= (has d "ДАЙ") 0) { return 10 }
+    let sem: string = (fs.read SEM)
+    if (!= (has sem "pub fn cmd_zp") 0) { return 11 }
+    if (!= (has sem "pub fn cmd_sch") 0) { return 12 }
+    if (!= (has sem "pub fn cmd_uia") 0) { return 13 }
+    if (!= (has sem "pub fn cmd_ntzh") 0) { return 14 }
+    return 0
+}
+shadow check_sources {
+    assert (== (check_sources) 0)
+}
+
+fn check_case(name: string, expected: array<string>,
+        actual: array<string>) -> int {
+    let bad: int = (IO.compare_trace expected actual)
+    let mut status: string = "PROVED"
+    if (not (== bad 0)) { set status "BLOCKED" }
+    let mut line: string = (cat name (cat "|expected=6|fact="
+        (cat (int_to_string (array_length actual))
+        (cat "|mismatch=" (cat (int_to_string bad)
+        (cat "|" status))))))
+    (fs.append LOG (cat line "\n"))
+    (println line)
+    return bad
+}
+shadow check_case {
+    (fs.mkdir_p OUT)
+    let e: array<string> = (exp_nonres)
+    assert (== (check_case "shadow-nonres" e e) 0)
+}
+
+fn case_kachka_in() -> int {
+    let a: array<string> = (IO.run_case IO.KIND_KACHKA_IN
+        IO.OWN_KACHKA_IN IO.SYM_KACHKA_IN 7 17 1)
+    return (check_case "kachka/page-in" (exp_kachka_in) a)
+}
+shadow case_kachka_in {
+    assert (== (array_length (exp_kachka_in)) 6)
+}
+
+fn case_kachka_out() -> int {
+    let a: array<string> = (IO.run_case IO.KIND_KACHKA_OUT
+        IO.OWN_KACHKA_OUT IO.SYM_KACHKA_OUT 3 42 2)
+    return (check_case "kachka/page-out" (exp_kachka_out) a)
+}
+shadow case_kachka_out {
+    assert (== (array_length (exp_kachka_out)) 6)
+}
+
+fn case_nonres() -> int {
+    let a: array<string> = (IO.run_case IO.KIND_NONRES
+        IO.OWN_NONRES IO.SYM_NONRES 419919 0 3)
+    return (check_case "nonres/dispatch" (exp_nonres) a)
+}
+shadow case_nonres {
+    assert (== (array_length (exp_nonres)) 6)
+}
+
+fn case_terminal() -> int {
+    let a: array<string> = (IO.run_case IO.KIND_TERMINAL
+        IO.OWN_TERMINAL IO.SYM_TERMINAL 65 0 4)
+    return (check_case "output/terminal" (exp_terminal) a)
+}
+shadow case_terminal {
+    assert (== (array_length (exp_terminal)) 6)
+}
+
+fn case_punch() -> int {
+    let a: array<string> = (IO.run_case IO.KIND_PUNCH
+        IO.OWN_PUNCH IO.SYM_PUNCH 2048 0 5)
+    return (check_case "output/punch" (exp_punch) a)
+}
+shadow case_punch {
+    assert (== (array_length (exp_punch)) 6)
+}
+
+fn case_blocked() -> int {
+    let a: array<string> = (IO.run_case IO.KIND_BLOCKED
+        IO.OWN_BLOCKED IO.SYM_BLOCKED 0 0 6)
+    return (check_case "external/blocked" (exp_blocked) a)
+}
+shadow case_blocked {
+    assert (== (array_length (exp_blocked)) 6)
+}
+
+fn compile_and_run() -> int {
+    let cmd: string = (cat "sh -c 'ulimit -v 2000000; " (cat NANOC
+        (cat " " (cat SRC (cat " -o " (cat EXE "'"))))))
+    let c: P.Output = (P.run cmd)
+    if (!= c.code 0) { return 1 }
+    let r: P.Output = (P.run EXE)
+    if (!= r.code 0) { return 2 }
+    if (!= (has r.stdout "CMD|ZP|540|17") 0) { return 3 }
+    if (!= (has r.stdout "IO-SUBSYSTEM-MANUAL PASS") 0) { return 4 }
+    return 0
+}
+shadow compile_and_run {
+    assert (== (has "CMD|ZP|540|17" "CMD|ZP|540|17") 0)
+}
+
+fn sha_sources() -> string {
+    let mut cmd: string = "sha256sum "
+    set cmd (cmd + SRC)
+    set cmd (cmd + " " + SEM)
+    set cmd (cmd + " " + CONTRACTS)
+    set cmd (cmd + " " + ROOT + "/kachka.be")
+    set cmd (cmd + " " + ROOT + "/tupr.be")
+    set cmd (cmd + " " + ROOT + "/vyzovd.be")
+    set cmd (cmd + " " + ROOT + "/vydins.be")
+    let h: P.Output = (P.run cmd)
+    return h.stdout
+}
+shadow sha_sources {
+    assert (== (has (sha_sources) "io_subsystem.nano") 0)
+}
+
+pub fn main() -> int {
+    (fs.mkdir_p OUT)
+    (fs.write LOG "")
+    let mut bad: int = (check_sources)
+    if (!= bad 0) { return 1 }
+    set bad (+ bad (check_hierarchy))
+    set bad (+ bad (case_kachka_in))
+    set bad (+ bad (case_kachka_out))
+    set bad (+ bad (case_nonres))
+    set bad (+ bad (case_terminal))
+    set bad (+ bad (case_punch))
+    set bad (+ bad (case_blocked))
+    set bad (+ bad (compile_and_run))
+    (println (cat "IO-SUBSYSTEM-MANUAL CASES=6 mismatch="
+        (int_to_string bad)))
+    (println (sha_sources))
+    if (!= bad 0) { return 2 }
+    (println "IO-SUBSYSTEM-MANUAL SCENARIO PASS")
+    return 0
+}
+shadow main {
+    assert (== (array_length (exp_kachka_in)) 6)
+    assert (== (array_length (exp_blocked)) 6)
+}

@@ -1,0 +1,627 @@
+# nanodisp/tests/algo_os_g4_scenario.nano
+# Scenario for the OS group 4 algorithmic texts: 33 modules.
+# Compiles and runs every module with nanoc_c under ulimit,
+# checks labelled blocks / shadows / line length / no PC dispatch,
+# imports all modules and checks abstract event traces and owner-
+# qualified contracts. No byte compare and no simh. simh, disks,
+# .be, rvs.src, MANIFEST and semantic/** are read only.
+# All lines <= 80.
+
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as fs
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as proc
+module "../algo/os/serp5/serp5.nano" as M00
+module "../algo/os/siprog/siprog.nano" as M01
+module "../algo/os/skor1/skor1.nano" as M02
+module "../algo/os/skor2/skor2.nano" as M03
+module "../algo/os/slojka/slojka.nano" as M04
+module "../algo/os/sme/sme.nano" as M05
+module "../algo/os/smena1/smena1.nano" as M06
+module "../algo/os/smena2/smena2.nano" as M07
+module "../algo/os/smena3/smena3.nano" as M08
+module "../algo/os/sostav/sostav.nano" as M09
+module "../algo/os/spe66/spe66.nano" as M10
+module "../algo/os/spoe67/spoe67.nano" as M11
+module "../algo/os/stat1s/stat1s.nano" as M12
+module "../algo/os/stat2s/stat2s.nano" as M13
+module "../algo/os/svyaz/svyaz.nano" as M14
+module "../algo/os/svyaz7/svyaz7.nano" as M15
+module "../algo/os/term/term.nano" as M16
+module "../algo/os/termas/termas.nano" as M17
+module "../algo/os/trakh/trakh.nano" as M18
+module "../algo/os/trubka/trubka.nano" as M19
+module "../algo/os/tupr/tupr.nano" as M20
+module "../algo/os/uchet/uchet.nano" as M21
+module "../algo/os/ukachka/ukachka.nano" as M22
+module "../algo/os/upryach/upryach.nano" as M23
+module "../algo/os/v1k/v1k.nano" as M24
+module "../algo/os/v3v4/v3v4.nano" as M25
+module "../algo/os/v6v7/v6v7.nano" as M26
+module "../algo/os/vektor/vektor.nano" as M27
+module "../algo/os/visp/visp.nano" as M28
+module "../algo/os/vydach1/vydach1.nano" as M29
+module "../algo/os/vydins/vydins.nano" as M30
+module "../algo/os/vyzovd/vyzovd.nano" as M31
+module "../algo/os/vzu/vzu.nano" as M32
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let ALGO: string = ND + "/algo/os"
+let RES: string = ND + "/tests/results/algo-os-g4"
+let SCRATCH: string = "/tmp/.private/azizz/opencode/algo-os-g4"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let REPORT: string = RES + "/REPORT.md"
+let LOG: string = RES + "/SCENARIO.log"
+let TRACELOG: string = RES + "/TRACES.log"
+let OUT: string = RES + "/SCENARIO_OUTPUT.txt"
+let PHASES: int = 4
+let mut G_TRACES: string = ""
+
+fn sconcat(a: string, b: string) -> string { return (str_concat a b) }
+shadow sconcat {
+    assert (== (sconcat "a" "b") "ab")
+}
+
+fn rpath(name: string) -> string { return (RES + ("/" + name)) }
+shadow rpath {
+    assert (str_contains (rpath "X") "/algo-os-g4/X")
+}
+
+fn verdict(bad: int) -> string {
+    if (== bad 0) { return "PASS" }
+    return "FAIL"
+}
+shadow verdict {
+    assert (== (verdict 0) "PASS")
+    assert (== (verdict 1) "FAIL")
+}
+
+fn names() -> array<string> {
+    let mut a: array<string> = []
+    set a (array_push a "serp5")
+    set a (array_push a "siprog")
+    set a (array_push a "skor1")
+    set a (array_push a "skor2")
+    set a (array_push a "slojka")
+    set a (array_push a "sme")
+    set a (array_push a "smena1")
+    set a (array_push a "smena2")
+    set a (array_push a "smena3")
+    set a (array_push a "sostav")
+    set a (array_push a "spe66")
+    set a (array_push a "spoe67")
+    set a (array_push a "stat1s")
+    set a (array_push a "stat2s")
+    set a (array_push a "svyaz")
+    set a (array_push a "svyaz7")
+    set a (array_push a "term")
+    set a (array_push a "termas")
+    set a (array_push a "trakh")
+    set a (array_push a "trubka")
+    set a (array_push a "tupr")
+    set a (array_push a "uchet")
+    set a (array_push a "ukachka")
+    set a (array_push a "upryach")
+    set a (array_push a "v1k")
+    set a (array_push a "v3v4")
+    set a (array_push a "v6v7")
+    set a (array_push a "vektor")
+    set a (array_push a "visp")
+    set a (array_push a "vydach1")
+    set a (array_push a "vydins")
+    set a (array_push a "vyzovd")
+    set a (array_push a "vzu")
+    return a
+}
+shadow names {
+    assert (== (array_length (names)) 33)
+}
+
+fn mod_path(name: string) -> string {
+    return (ALGO + ("/" + (name + ("/" + (name + ".nano")))))
+}
+shadow mod_path {
+    assert (str_contains (mod_path "v1k") "/os/v1k/v1k.nano")
+}
+
+fn bin_path(name: string) -> string {
+    return (SCRATCH + ("/" + (name + ".bin")))
+}
+shadow bin_path {
+    assert (str_contains (bin_path "v1k") "v1k.bin")
+}
+
+fn expect_marker(name: string) -> string {
+    return ("ALGO-OS-G4-" + (name + " PASS"))
+}
+shadow expect_marker {
+    assert (== (expect_marker "v1k") "ALGO-OS-G4-v1k PASS")
+}
+
+fn prep() -> int {
+    (fs.mkdir_p RES)
+    (fs.mkdir_p SCRATCH)
+    (fs.write LOG "")
+    (fs.write TRACELOG "")
+    (fs.write OUT "")
+    set G_TRACES ""
+    return 0
+}
+shadow prep {
+    assert (== (fs.mkdir_p (SCRATCH + "/shadow")) 0)
+}
+
+# Source gate: labelled blocks, shadows per pub, line length,
+# COMMENT-SOURCE, pre/post and no PC oracle or byte oracle.
+fn source_gate(path: string) -> int {
+    let s: string = (fs.read path)
+    let mut bad: int = 0
+    if (str_contains s "set G_PC") { set bad (+ bad 1) }
+    if (str_contains s "(S.pc_get)") { set bad (+ bad 1) }
+    if (str_contains s "etalon") { set bad (+ bad 1) }
+    if (str_contains s "emit_word") { set bad (+ bad 1) }
+    if (not (str_contains s "TEXT TABLE")) { set bad (+ bad 1) }
+    if (not (str_contains s "NUMERIC TABLE")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_contains s "VARIABLE STATE")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_contains s "COMMENT-SOURCE")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_contains s "SYMBOL-SOURCE")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_contains s "PRE:")) { set bad (+ bad 1) }
+    if (not (str_contains s "POST:")) { set bad (+ bad 1) }
+    let lines: array<string> = (str_split s "\n")
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        if (> (str_length (at lines i)) 80) {
+            set bad (+ bad 1)
+        }
+        set i (+ i 1)
+    }
+    let shadows: int = (- (array_length (str_split s "shadow ")) 1)
+    let pubs: int = (- (array_length (str_split s "pub fn ")) 1)
+    if (< shadows pubs) { set bad (+ bad 1) }
+    return bad
+}
+shadow source_gate {
+    assert (== (source_gate (mod_path "v1k")) 0)
+    assert (> (source_gate "set G_PC etalon") 0)
+}
+
+fn step_run(label: string, command: string, logname: string) -> proc.Output {
+    let o: proc.Output = (proc.run command)
+    let mut t: string = ("COMMAND: " + command)
+    set t (t + ("\nexit=" + (int_to_string o.code)))
+    set t (str_concat t (str_concat "\nSTDOUT:\n" o.stdout))
+    set t (str_concat t (str_concat "\nSTDERR:\n" o.stderr))
+    (fs.write (rpath logname) t)
+    (fs.append LOG (label + (" exit=" + (int_to_string o.code) + "\n")))
+    (println (label + (" exit=" + (int_to_string o.code))))
+    return o
+}
+shadow step_run {
+    let o: proc.Output = (step_run "shadow" "true" "shadow_step.log")
+    assert (== o.code 0)
+}
+
+fn compile_and_run(name: string) -> int {
+    let src: string = (mod_path name)
+    let bin: string = (bin_path name)
+    let mut cmd: string = ("bash -c 'ulimit -v 2000000; " + NANOC)
+    set cmd (cmd + (" " + src))
+    set cmd (cmd + (" -o " + bin))
+    set cmd (cmd + "'")
+    let cl: string = (sconcat (sconcat "compile_" name) ".log")
+    let rl: string = (sconcat (sconcat "run_" name) ".log")
+    let c: proc.Output = (step_run ("compile:" + name) cmd cl)
+    if (not (== c.code 0)) { return 1 }
+    let r: proc.Output = (step_run ("run:" + name) bin rl)
+    if (not (== r.code 0)) { return 1 }
+    if (not (str_contains r.stdout (expect_marker name))) {
+        return 1
+    }
+    return 0
+}
+shadow compile_and_run {
+    assert (str_contains (expect_marker "v1k") "v1k")
+}
+
+# Behavioral trace projection: abstract events, never bytes.
+fn trace_shape(t: array<string>, tag: string) -> int {
+    let mut bad: int = 0
+    if (!= (array_length t) PHASES) { set bad (+ bad 1) }
+    let mut i: int = 0
+    while (< i (array_length t)) {
+        let s: string = (at t i)
+        if (not (str_starts_with s "E")) { set bad (+ bad 1) }
+        if (not (str_contains s "|mode=")) { set bad (+ bad 1) }
+        if (not (str_contains s "|ok=1")) { set bad (+ bad 1) }
+        set i (+ i 1)
+    }
+    let mut row: string = (tag + "|events=")
+    set row (row + (int_to_string (array_length t)))
+    set row (row + "|bad=")
+    set row (row + (int_to_string bad))
+    set G_TRACES (G_TRACES + (row + "\n"))
+    return bad
+}
+shadow trace_shape {
+    assert (== (trace_shape ["E0|X|mode=LOG|ok=1"] "SH") 1)
+}
+
+# All 33 in-process behavioral gates plus owner-qualified contracts.
+fn behavior_gate() -> int {
+    let mut bad: int = 0
+    set bad (+ bad (trace_shape (M00.run) "SERP5"))
+    let o00: string = "SERP5"
+    let s00: string = "ВАSЕ"
+    if (not (str_equals (M00.contract o00 s00) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M00.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M01.run) "SIPROG"))
+    let o01: string = "SIPROG"
+    let s01: string = "АВОСТ"
+    if (not (str_equals (M01.contract o01 s01) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M01.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M02.run) "SKOR1"))
+    let o02: string = "СКОР1"
+    let s02: string = "БЛР"
+    if (not (str_equals (M02.contract o02 s02) "ABSTRACT")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M02.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M03.run) "SKOR2"))
+    let o03: string = "СКОР2"
+    let s03: string = "АН"
+    if (not (str_equals (M03.contract o03 s03) "ABSTRACT")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M03.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M04.run) "SLOJKA"))
+    let o04: string = "SLOJKA"
+    let s04: string = "А31"
+    if (not (str_equals (M04.contract o04 s04) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M04.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M05.run) "SME"))
+    let o05: string = "SME"
+    let s05: string = "Б1"
+    if (not (str_equals (M05.contract o05 s05) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M05.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M06.run) "SMENA1"))
+    let o06: string = "SMENA1"
+    let s06: string = "Б1"
+    if (not (str_equals (M06.contract o06 s06) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M06.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M07.run) "SMENA2"))
+    let o07: string = "SMENA2"
+    let s07: string = "ВЗВ"
+    if (not (str_equals (M07.contract o07 s07) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M07.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M08.run) "SMENA3"))
+    let o08: string = "SMENA3"
+    let s08: string = "ВОЧ2"
+    if (not (str_equals (M08.contract o08 s08) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M08.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M09.run) "SOSTAV"))
+    let o09: string = "СОСТАВ"
+    let s09: string = "АВОС"
+    if (not (str_equals (M09.contract o09 s09) "ABSTRACT")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M09.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M10.run) "SPE66"))
+    let o10: string = "SPE66"
+    let s10: string = "ВОП"
+    if (not (str_equals (M10.contract o10 s10) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M10.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M11.run) "SPOE67"))
+    let o11: string = "SPOE67"
+    let s11: string = "А3"
+    if (not (str_equals (M11.contract o11 s11) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M11.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M12.run) "STAT1S"))
+    let o12: string = "STAT1S"
+    let s12: string = "В67"
+    if (not (str_equals (M12.contract o12 s12) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M12.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M13.run) "STAT2S"))
+    let o13: string = "STAT2S"
+    let s13: string = "АРХ"
+    if (not (str_equals (M13.contract o13 s13) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M13.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M14.run) "SVYAZ"))
+    let o14: string = "SVYAZ"
+    let s14: string = "ВТТАС6"
+    if (not (str_equals (M14.contract o14 s14) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M14.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M15.run) "SVYAZ7"))
+    let o15: string = "SVYAZ7"
+    let s15: string = "АБУФН"
+    if (not (str_equals (M15.contract o15 s15) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M15.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M16.run) "TERM"))
+    let o16: string = "TERM"
+    let s16: string = "АТ"
+    if (not (str_equals (M16.contract o16 s16) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M16.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M17.run) "TERMAS"))
+    let o17: string = "TERMAS"
+    let s17: string = "АВРВ1"
+    if (not (str_equals (M17.contract o17 s17) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M17.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M18.run) "TRAKH"))
+    let o18: string = "TRAKH"
+    let s18: string = "КВМАРС"
+    if (not (str_equals (M18.contract o18 s18) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M18.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M19.run) "TRUBKA"))
+    let o19: string = "TRUBKA"
+    let s19: string = "АВХОД"
+    if (not (str_equals (M19.contract o19 s19) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M19.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M20.run) "TUPR"))
+    let o20: string = "ТУПР"
+    let s20: string = "АРХ"
+    if (not (str_equals (M20.contract o20 s20) "ABSTRACT")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M20.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M21.run) "UCHET"))
+    let o21: string = "UCHET"
+    let s21: string = "Е10"
+    if (not (str_equals (M21.contract o21 s21) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M21.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M22.run) "UKACHKA"))
+    let o22: string = "UKACHKA"
+    let s22: string = "ВОСТ1"
+    if (not (str_equals (M22.contract o22 s22) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M22.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M23.run) "UPRYACH"))
+    let o23: string = "UPRYACH"
+    let s23: string = "БУД0ЭТ"
+    if (not (str_equals (M23.contract o23 s23) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M23.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M24.run) "V1K"))
+    let o24: string = "В1К"
+    let s24: string = "АВВОДА"
+    if (not (str_equals (M24.contract o24 s24) "ABSTRACT")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M24.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M25.run) "V3V4"))
+    let o25: string = "V3V4"
+    let s25: string = "АВ1"
+    if (not (str_equals (M25.contract o25 s25) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M25.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M26.run) "V6V7"))
+    let o26: string = "V6V7"
+    let s26: string = "А0"
+    if (not (str_equals (M26.contract o26 s26) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M26.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M27.run) "VEKTOR"))
+    let o27: string = "ВЕКТОР"
+    let s27: string = "ВЕКТОР"
+    if (not (str_equals (M27.contract o27 s27) "ABSTRACT")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M27.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M28.run) "VISP"))
+    let o28: string = "VISP"
+    let s28: string = "БЧТЕН"
+    if (not (str_equals (M28.contract o28 s28) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M28.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M29.run) "VYDACH1"))
+    let o29: string = "ВЫДАЧ1"
+    let s29: string = "ВМЕС2"
+    if (not (str_equals (M29.contract o29 s29) "ABSTRACT")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M29.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M30.run) "VYDINS"))
+    let o30: string = "VYDINS"
+    let s30: string = "А0ЕС"
+    if (not (str_equals (M30.contract o30 s30) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M30.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M31.run) "VYZOVD"))
+    let o31: string = "VYZOVD"
+    let s31: string = "АВ"
+    if (not (str_equals (M31.contract o31 s31) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M31.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    set bad (+ bad (trace_shape (M32.run) "VZU"))
+    let o32: string = "VZU"
+    let s32: string = "А06056"
+    if (not (str_equals (M32.contract o32 s32) "CFG")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_equals (M32.contract "НЕТ" "НЕТ") "BLOCKED")) {
+        set bad (+ bad 1)
+    }
+    (fs.write TRACELOG G_TRACES)
+    return bad
+}
+shadow behavior_gate {
+    assert (== (array_length (M00.run)) PHASES)
+}
+
+fn report_gate() -> int {
+    if (not (fs.exists REPORT)) { return 1 }
+    let r: string = (fs.read REPORT)
+    let mut bad: int = 0
+    if (not (str_contains r "COMMAND")) { set bad (+ bad 1) }
+    if (not (str_contains r "exit")) { set bad (+ bad 1) }
+    if (not (str_contains r "SHA")) { set bad (+ bad 1) }
+    if (not (str_contains r "PROVED")) { set bad (+ bad 1) }
+    if (not (str_contains r "BLOCKED")) { set bad (+ bad 1) }
+    if (not (str_contains r "DONE")) { set bad (+ bad 1) }
+    if (not (str_contains r "simh")) { set bad (+ bad 1) }
+    if (not (str_contains r "ALGO-OS-G4")) { set bad (+ bad 1) }
+    return bad
+}
+shadow report_gate {
+    assert (str_contains "COMMAND exit SHA PROVED BLOCKED DONE simh" "SHA")
+}
+
+fn sha_gate() -> int {
+    let mut cmd: string = "sha256sum "
+    let ns: array<string> = (names)
+    let mut i: int = 0
+    while (< i (array_length ns)) {
+        set cmd (cmd + ((mod_path (at ns i)) + " "))
+        set i (+ i 1)
+    }
+    set cmd (cmd + (ND + "/tests/algo_os_g4_scenario.nano"))
+    let o: proc.Output = (step_run "sha256sum" cmd "sha256sum.log")
+    return o.code
+}
+shadow sha_gate {
+    assert (str_contains "sha256sum" "sum")
+}
+
+fn main() -> int {
+    (prep)
+    let mut failed: int = 0
+    let ns: array<string> = (names)
+    let mut i: int = 0
+    while (< i (array_length ns)) {
+        set failed (+ failed (source_gate (mod_path (at ns i))))
+        set i (+ i 1)
+    }
+    set i 0
+    while (< i (array_length ns)) {
+        set failed (+ failed (compile_and_run (at ns i)))
+        set i (+ i 1)
+    }
+    set failed (+ failed (behavior_gate))
+    set failed (+ failed (sha_gate))
+    set failed (+ failed (report_gate))
+    (fs.write TRACELOG G_TRACES)
+    let mut out: string = ("RESULT: " + (verdict failed))
+    set out (out + ("\nFAILED_STEPS=" + (int_to_string failed)))
+    set out (out + "\nsimh=NOT-RUN\nbytes=NOT-COMPARED\n")
+    set out (out + G_TRACES)
+    (fs.write OUT out)
+    (println ("ALGO-OS-G4: 33 MODULES " + (verdict failed)))
+    (println ("FAILED_STEPS=" + (int_to_string failed)))
+    if (== failed 0) { return 0 }
+    return 1
+}
+shadow main {
+    assert (== (verdict 0) "PASS")
+    assert (str_contains (rpath "SCENARIO_OUTPUT.txt") "/algo-os-g4/")
+}

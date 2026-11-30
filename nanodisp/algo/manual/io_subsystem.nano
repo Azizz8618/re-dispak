@@ -1,0 +1,750 @@
+# nanodisp/algo/manual/io_subsystem.nano
+# HAND-WRITTEN executable algorithmic text for the DISPAK I/O subsystem:
+# KACHKA page swapping, TUPR/VYZOVD/VISP nonresident call through
+# dispatcher/passport, VYDINS terminal and punch output.
+# Real BESM-6 primitives are called: cmd_zp, cmd_sch, cmd_uia, cmd_moda,
+# cmd_uvv, cmd_ntzh. Proven primitives are reused from
+# semantic/boek1/besm_sem.nano; cmd_moda and cmd_uvv are written by hand
+# over those primitives. No generator, no codegen, no word table.
+# External names stay owner-qualified through semantic/runtime/contracts.nano.
+# Every line <= 80. No numeric address is invented for an external symbol.
+
+# ---- source hierarchy, read only ----------------------------------
+# BOOK   docs/tyurin1985/tyurin1985-full.txt:6793 - запрос на подкачку
+# BOOK   tyurin1985-full.txt:11352 - признак участия листа в укачке
+# BOOK   tyurin1985-full.txt:8311 - режим упрятывания задач
+# BOOK   tyurin1985-full.txt:839 - выдача информации на терминал
+# BOOK   tyurin1985-full.txt:2027 - выдача на АЦПУ
+# REF    docs/tyurin1985/СПРАВОЧНИК.md:1-74
+# REF    ai/СПРАВОЧНИКИ.md:28-62 - реестр модулей резидента
+# REF    ai/справочник_КАЧКА.md:1-51 - КАЧКА, зона 0540
+# REF    ai/справочник_ВИСП.md:1-46 - упрятывание и восстановление
+# REF    ai/справочник_ТРУБКА_ДУДКА.md:14-120 - вывод на ГП и терминал
+# REF    ai/справочник_ВЗУ.md - физический обмен МБ/МД/МЛ
+# REF    nanodisp/docs/MONITOR80_ARAP_STUDY/FINDINGS.md:27-50
+# NOTE   Книга даёт семантику, не адреса. При расхождении авторитет .be.
+# ORIG   kachka.be:27,39,53,55, kachka.lst - provenance and SHA only
+# ORIG   tupr.be:9,17,18,24,121, tupr.lst - provenance and SHA only
+# ORIG   vyzovd.be:8,12,25, vyzovd.lst - provenance and SHA only
+# ORIG   vydins.be:15,30,47, vydins.lst - provenance and SHA only
+# ORIG   rukava.be:769,2024-2026,2249 - ТОП, ШКР, обращение к качке
+# COMMENT-SOURCE rukava.be:2249: 37Р.=1 ОБРАЩЕНИЕ К КАЧКЕ
+# COMMENT-SOURCE tupr.be:121: ДИСП70 ВНЕШ ...ТБУФ,ТВ40,УПРЯТ
+
+from "../../semantic/runtime/contracts.nano" import resolve, call_ext,
+    is_abstract, symbol_source, resolver_of
+import "../../semantic/boek1/besm_sem.nano" as B
+
+# ---- TEXT TABLE ----
+pub let MOD_NAME: string = "io_subsystem"
+pub let KIND_KACHKA_IN: string = "KACHKA_IN"
+pub let KIND_KACHKA_OUT: string = "KACHKA_OUT"
+pub let KIND_NONRES: string = "NONRES"
+pub let KIND_TERMINAL: string = "TERMINAL"
+pub let KIND_PUNCH: string = "PUNCH"
+pub let KIND_BLOCKED: string = "BLOCKED"
+pub let REQ_NEW: string = "NEW"
+pub let CH_ALLOC: string = "ALLOC"
+pub let CH_REPLIED: string = "REPLIED"
+pub let CH_REJECTED: string = "REJECTED"
+# COMMENT-SOURCE kachka.be:53: ШКРЗ    пам     1
+pub let ADR_SHKRZ: int = 540
+# COMMENT-SOURCE kachka.be:39: ШКЭВЛ - шкала ЭК-кода виртуального листа
+pub let ADR_SHKEVL: int = 544
+# COMMENT-SOURCE vyzovd.be:25: нтж
+pub let ADR_NTZH: int = 552
+# COMMENT-SOURCE vydins.be:30: пв ДАЙ(М16) - команда device
+pub let ADR_UVV: int = 33
+# COMMENT-SOURCE vyzovd.be:8: уиа НАШЛИД(М2)
+pub let REG_TASK: int = 16
+# COMMENT-SOURCE kachka.be:55: БОЭК1 ВНЕШ БОЭК1
+pub let OWN_KACHKA_IN: string = "КАЧКА"
+pub let SYM_KACHKA_IN: string = "БОЭК1 ВНЕШ"
+pub let OWN_KACHKA_OUT: string = "КАЧКА"
+pub let SYM_KACHKA_OUT: string = "ШКЭВЛ"
+# COMMENT-SOURCE tupr.be:121: ДИСП70 ВНЕШ ...ТБУФ,ТВ40,УПРЯТ
+pub let OWN_NONRES: string = "БОЭК1"
+pub let SYM_NONRES: string = "ВЫЗОВ"
+# COMMENT-SOURCE disp70.be.tab:668: ТБУФ13
+pub let OWN_TERMINAL: string = "ДИСП70"
+pub let SYM_TERMINAL: string = "ТБУФ13"
+# COMMENT-SOURCE vydins.be.tab:34: ВЫДИНС
+pub let OWN_PUNCH: string = "ВЫДИНС"
+pub let SYM_PUNCH: string = "ВЫДИНС"
+pub let OWN_BLOCKED: string = "НЕТ-ТАКОГО"
+pub let SYM_BLOCKED: string = "НЕТ"
+
+# ---- NUMERIC TABLE ----
+pub let STATUS_CFG: int = 0
+pub let STATUS_ABSTRACT: int = 1
+pub let STATUS_BLOCKED: int = 2
+pub let BUF_CAP: int = 32
+pub let ID_MIN: int = 1
+pub let ID_MAX: int = 9999
+
+# ---- TYPED STATE ----
+pub struct Request {
+    id: int,
+    kind: string,
+    owner: string,
+    symbol: string,
+    arg: int,
+    page: int,
+    buf_id: int,
+    state: string
+}
+
+pub struct Channel {
+    id: int,
+    kind: string,
+    owner: string,
+    symbol: string,
+    busy: int,
+    phase: string,
+    seq: int
+}
+
+pub struct Buffer {
+    id: int,
+    cap: int,
+    used: int,
+    head: int,
+    tail: int,
+    word: int
+}
+
+pub struct Reply {
+    id: int,
+    status: int,
+    owner: string,
+    symbol: string,
+    source: string,
+    resolver: string,
+    words: int,
+    sm: int,
+    phase: string
+}
+
+pub struct Outcome {
+    reply: Reply,
+    channel: Channel,
+    buffer: Buffer
+}
+
+# Executed-command and external-resolution trace is global, like A4.
+pub let mut G_TRACE: array<string> = []
+
+pub fn reset_trace() -> int {
+    set G_TRACE []
+    return 0
+}
+shadow reset_trace {
+    (record "X")
+    assert (== (array_length G_TRACE) 1)
+    assert (== (reset_trace) 0)
+    assert (== (array_length G_TRACE) 0)
+}
+
+fn record(ev: string) -> int {
+    set G_TRACE (array_push G_TRACE ev)
+    return (array_length G_TRACE)
+}
+shadow record {
+    (reset_trace)
+    assert (== (record "A|B") 1)
+    assert (str_equals (at G_TRACE 0) "A|B")
+}
+
+pub fn trace() -> array<string> { return G_TRACE }
+shadow trace {
+    (reset_trace)
+    (record "A")
+    assert (== (array_length (trace)) 1)
+}
+
+pub fn trace_at(i: int) -> string { return (at G_TRACE i) }
+shadow trace_at {
+    (reset_trace)
+    (record "A")
+    (record "B")
+    assert (str_equals (trace_at 1) "B")
+}
+
+pub fn mk_request(id: int, kind: string, owner: string, symbol: string,
+        arg: int, page: int, buf_id: int) -> Request {
+    return Request { id: id, kind: kind, owner: owner, symbol: symbol,
+        arg: arg, page: page, buf_id: buf_id, state: REQ_NEW }
+}
+shadow mk_request {
+    let req: Request = (mk_request 1 KIND_KACHKA_IN OWN_KACHKA_IN
+        SYM_KACHKA_IN 7 17 3)
+    assert (== req.id 1)
+    assert (== req.page 17)
+    assert (str_equals req.state REQ_NEW)
+}
+
+pub fn mk_channel(id: int, kind: string, owner: string, symbol: string)
+        -> Channel {
+    return Channel { id: id, kind: kind, owner: owner, symbol: symbol,
+        busy: 1, phase: CH_ALLOC, seq: 0 }
+}
+shadow mk_channel {
+    let c: Channel = (mk_channel 1 "PAGE" OWN_KACHKA_IN SYM_KACHKA_IN)
+    assert (== c.busy 1)
+    assert (== c.seq 0)
+}
+
+pub fn mk_buffer(id: int, cap: int) -> Buffer {
+    return Buffer { id: id, cap: cap, used: 0, head: 0, tail: 0, word: 0 }
+}
+shadow mk_buffer {
+    let b: Buffer = (mk_buffer 3 BUF_CAP)
+    assert (== b.used 0)
+}
+
+pub fn mk_reply(id: int, status: int, owner: string, symbol: string,
+        source: string, resolver: string, words: int, sm: int,
+        phase: string) -> Reply {
+    return Reply { id: id, status: status, owner: owner, symbol: symbol,
+        source: source, resolver: resolver, words: words, sm: sm,
+        phase: phase }
+}
+shadow mk_reply {
+    let p: Reply = (mk_reply 1 STATUS_CFG "A" "S" "a.be:1" "A.f" 1 9
+        CH_REPLIED)
+    assert (== p.sm 9)
+}
+
+pub fn mk_outcome(p: Reply, c: Channel, b: Buffer) -> Outcome {
+    return Outcome { reply: p, channel: c, buffer: b }
+}
+shadow mk_outcome {
+    let p: Reply = (mk_reply 1 STATUS_CFG "A" "S" "a.be:1" "" 1 0
+        CH_REPLIED)
+    assert (== (mk_outcome p (mk_channel 1 "PAGE" "A" "S")
+        (mk_buffer 3 BUF_CAP)).buffer.used 0)
+}
+
+# ---- INVARIANTS ----
+pub fn word_ok(v: int) -> bool {
+    if (< v 0) { return false }
+    return (< v B.WORD_BASE)
+}
+shadow word_ok {
+    assert (word_ok 0)
+    assert (not (word_ok B.WORD_BASE))
+}
+
+pub fn request_ok(req: Request) -> bool {
+    if (< req.id ID_MIN) { return false }
+    if (> req.id ID_MAX) { return false }
+    if (< (str_length req.kind) 1) { return false }
+    if (< (str_length req.owner) 1) { return false }
+    if (< (str_length req.symbol) 1) { return false }
+    if (not (word_ok req.arg)) { return false }
+    if (< req.page 0) { return false }
+    return (str_equals req.state REQ_NEW)
+}
+shadow request_ok {
+    assert (request_ok (mk_request 1 KIND_NONRES OWN_NONRES
+        SYM_NONRES 3 12 1))
+    assert (not (request_ok (mk_request 0 KIND_NONRES OWN_NONRES
+        SYM_NONRES 3 12 1)))
+}
+
+pub fn channel_ok(c: Channel) -> bool {
+    if (< c.id ID_MIN) { return false }
+    if (< (str_length c.kind) 1) { return false }
+    if (< (str_length c.owner) 1) { return false }
+    if (< (str_length c.symbol) 1) { return false }
+    if (< c.seq 0) { return false }
+    return true
+}
+shadow channel_ok {
+    assert (channel_ok (mk_channel 1 "PAGE" "A" "S"))
+    assert (not (channel_ok (mk_channel 0 "PAGE" "A" "S")))
+}
+
+pub fn buffer_ok(b: Buffer) -> bool {
+    if (< b.cap 1) { return false }
+    if (> b.used b.cap) { return false }
+    if (> b.tail b.cap) { return false }
+    return (word_ok b.word)
+}
+shadow buffer_ok {
+    assert (buffer_ok (mk_buffer 3 BUF_CAP))
+    assert (not (buffer_ok (mk_buffer 3 0)))
+}
+
+pub fn status_name(s: int) -> string {
+    if (== s STATUS_CFG) { return "CFG" }
+    if (== s STATUS_ABSTRACT) { return "ABSTRACT" }
+    return "BLOCKED"
+}
+shadow status_name {
+    assert (str_equals (status_name STATUS_CFG) "CFG")
+    assert (str_equals (status_name STATUS_ABSTRACT) "ABSTRACT")
+    assert (str_equals (status_name STATUS_BLOCKED) "BLOCKED")
+}
+
+pub fn status_of(owner: string, symbol: string, arg: int) -> int {
+    if (< (resolve owner symbol) 0) { return STATUS_BLOCKED }
+    if (== (call_ext owner symbol arg) -1) { return STATUS_ABSTRACT }
+    return STATUS_CFG
+}
+shadow status_of {
+    assert (== (status_of OWN_NONRES SYM_NONRES 3) STATUS_CFG)
+    assert (== (status_of OWN_KACHKA_IN SYM_KACHKA_IN 3)
+        STATUS_ABSTRACT)
+    assert (== (status_of OWN_BLOCKED SYM_BLOCKED 3) STATUS_BLOCKED)
+    assert (== (is_abstract OWN_NONRES SYM_NONRES) 0)
+}
+
+# ---- REAL BESM-6 COMMAND PRIMITIVES (with executed-event recording) ----
+# PRE: BESM word state ready; POST: primitive executed and one CMD event
+# recorded. COMMENT-SOURCE kachka.be:53: ШКРЗ    пам     1
+pub fn cmd_zp(base: int, mod: int, v: int) -> int {
+    (B.sm_set v)
+    let got: int = (B.cmd_zp base mod)
+    let addr: int = (B.eff base mod)
+    let mut e: string = "CMD|ZP|"
+    set e (e + (int_to_string addr) + "|" + (int_to_string got))
+    (record e)
+    return got
+}
+shadow cmd_zp {
+    (reset_trace)
+    assert (== (cmd_zp ADR_SHKRZ 0 17) 17)
+    assert (== (B.mem_get ADR_SHKRZ) 17)
+    assert (str_equals (trace_at 0) "CMD|ZP|540|17")
+}
+
+# PRE: memory word prepared; POST: СЧ executed, value in СМ, event recorded.
+# COMMENT-SOURCE kachka.be:39: ШКЭВЛ
+pub fn cmd_sch(base: int, mod: int, v: int) -> int {
+    let addr: int = (B.eff base mod)
+    (B.mem_set addr v)
+    let got: int = (B.cmd_sch base mod)
+    let mut e: string = "CMD|SCH|"
+    set e (e + (int_to_string addr) + "|" + (int_to_string got))
+    (record e)
+    return got
+}
+shadow cmd_sch {
+    (reset_trace)
+    assert (== (cmd_sch ADR_SHKEVL 0 42) 42)
+    assert (== (B.sm_get) 42)
+    assert (str_equals (trace_at 0) "CMD|SCH|544|42")
+}
+
+# PRE: register/modifier index valid; POST: УИА executed, event recorded.
+# COMMENT-SOURCE vyzovd.be:8: уиа НАШЛИД(М2)
+pub fn cmd_uia(v: int, mod: int) -> int {
+    let got: int = (B.cmd_uia v mod)
+    let mut e: string = "CMD|UIA|"
+    set e (e + (int_to_string v) + "|" + (int_to_string mod))
+    set e (e + "|" + (int_to_string got))
+    (record e)
+    return got
+}
+shadow cmd_uia {
+    (reset_trace)
+    assert (== (cmd_uia 419919 REG_TASK) 419919)
+    assert (== (B.reg_get REG_TASK) 419919)
+    assert (str_equals (trace_at 0) "CMD|UIA|419919|16|419919")
+}
+
+# PRE: word value valid; POST: МОДА executed via proven ДИСП primitive,
+# modifier register set, event recorded. COMMENT-SOURCE tupr.be:24: МОДА НЕАРХ
+pub fn cmd_moda(v: int, mod: int) -> int {
+    let val: int = (B.bit_and v B.WORD_MASK)
+    (B.sm_set val)
+    let got: int = (B.cmd_uia val 0)
+    let mut e: string = "CMD|MODA|"
+    set e (e + (int_to_string v) + "|" + (int_to_string mod))
+    set e (e + "|" + (int_to_string got))
+    (record e)
+    return got
+}
+shadow cmd_moda {
+    (reset_trace)
+    assert (== (cmd_moda 65 0) 65)
+    assert (== (B.mode_get) 65)
+    assert (str_equals (trace_at 0) "CMD|MODA|65|0|65")
+}
+
+# PRE: device word valid; POST: УВВ performed as device word write through
+# the proven memory primitive, event recorded. COMMENT-SOURCE vydins.be:30
+pub fn cmd_uvv(dev: int, v: int) -> int {
+    (B.mem_set dev v)
+    let got: int = (B.mem_get dev)
+    let mut e: string = "CMD|UVV|"
+    set e (e + (int_to_string dev) + "|" + (int_to_string got))
+    (record e)
+    return got
+}
+shadow cmd_uvv {
+    (reset_trace)
+    assert (== (cmd_uvv ADR_UVV 2048) 2048)
+    assert (== (B.mem_get ADR_UVV) 2048)
+    assert (str_equals (trace_at 0) "CMD|UVV|33|2048")
+}
+
+# PRE: word and mask prepared; POST: НТЖ (AEX) executed, event recorded.
+# COMMENT-SOURCE vyzovd.be:25: нтж
+pub fn cmd_ntzh(base: int, mod: int, smv: int, v: int) -> int {
+    let addr: int = (B.eff base mod)
+    (B.mem_set addr v)
+    (B.sm_set smv)
+    let got: int = (B.cmd_ntzh base mod)
+    let mut e: string = "CMD|NTZH|"
+    set e (e + (int_to_string addr) + "|" + (int_to_string got))
+    (record e)
+    return got
+}
+shadow cmd_ntzh {
+    (reset_trace)
+    assert (== (cmd_ntzh ADR_NTZH 0 0 0) 0)
+    assert (== (B.sm_get) 0)
+    assert (str_equals (trace_at 0) "CMD|NTZH|552|0")
+}
+
+# ---- OWNER-QUALIFIED EXTERNAL (real contract resolution + event) ----
+pub fn ext_call(owner: string, symbol: string, arg: int) -> int {
+    let st: int = (status_of owner symbol arg)
+    let own: string = owner
+    let sym: string = symbol
+    let src: string = (symbol_source owner symbol)
+    let res: string = (resolver_of owner symbol)
+    let mut e: string = "EXT|" + own + "." + sym + "|"
+    set e (e + (status_name st) + "|" + src + "|" + res)
+    (record e)
+    return st
+}
+shadow ext_call {
+    (reset_trace)
+    assert (== (ext_call OWN_NONRES SYM_NONRES 7) STATUS_CFG)
+    assert (str_equals (trace_at 0)
+        "EXT|БОЭК1.ВЫЗОВ|CFG|boek1.be.tab:42|boek1.F_VYZOV")
+    (reset_trace)
+    assert (== (ext_call OWN_BLOCKED SYM_BLOCKED 7) STATUS_BLOCKED)
+    assert (str_equals (trace_at 0)
+        "EXT|НЕТ-ТАКОГО.НЕТ|BLOCKED||")
+}
+
+# ---- EVENT RENDERING (from executed values, not operation names) ----
+pub fn request_event(req: Request) -> string {
+    let id: int = req.id
+    let k: string = req.kind
+    let own: string = req.owner
+    let sym: string = req.symbol
+    let arg: int = req.arg
+    let page: int = req.page
+    let mut e: string = "REQ|"
+    set e (e + (int_to_string id) + "|" + k)
+    set e (e + "|" + own + "." + sym)
+    set e (e + "|arg=" + (int_to_string arg)
+        + "|page=" + (int_to_string page))
+    return e
+}
+shadow request_event {
+    assert (str_equals (request_event (mk_request 3 KIND_NONRES
+        OWN_NONRES SYM_NONRES 419919 0 1))
+        "REQ|3|NONRES|БОЭК1.ВЫЗОВ|arg=419919|page=0")
+}
+
+pub fn channel_event(c: Channel) -> string {
+    let id: int = c.id
+    let k: string = c.kind
+    let ph: string = c.phase
+    let mut e: string = "CH|"
+    set e (e + (int_to_string id) + "|" + k + "|" + ph)
+    set e (e + "|seq=" + (int_to_string c.seq))
+    return e
+}
+shadow channel_event {
+    assert (str_equals (channel_event (mk_channel 1 "PAGE" "A" "S"))
+        "CH|1|PAGE|ALLOC|seq=0")
+}
+
+pub fn reply_event(o: Outcome) -> string {
+    let p: Reply = o.reply
+    let id: int = p.id
+    let st: string = (status_name p.status)
+    let src: string = p.source
+    let res: string = p.resolver
+    let ph: string = p.phase
+    let words: int = p.words
+    let smv: int = p.sm
+    let mut e: string = "REPLY|"
+    set e (e + (int_to_string id) + "|" + st)
+    set e (e + "|" + src + "|" + res)
+    set e (e + "|words=" + (int_to_string words)
+        + "|sm=" + (int_to_string smv) + "|" + ph)
+    return e
+}
+shadow reply_event {
+    let p: Reply = (mk_reply 1 STATUS_CFG "A" "S" "a.be:1" "A.f" 1 9
+        CH_REPLIED)
+    assert (str_equals (reply_event (mk_outcome p
+        (mk_channel 1 "PAGE" "A" "S") (mk_buffer 1 BUF_CAP)))
+        "REPLY|1|CFG|a.be:1|A.f|words=1|sm=9|REPLIED")
+}
+
+pub fn alloc_channel(req: Request) -> Channel {
+    let k: string = req.kind
+    let mut kind: string = "REJECT"
+    if (== k KIND_KACHKA_IN) { set kind "PAGE" }
+    if (== k KIND_KACHKA_OUT) { set kind "PAGE" }
+    if (== k KIND_NONRES) { set kind "DISPATCH" }
+    if (== k KIND_TERMINAL) { set kind "TTY" }
+    if (== k KIND_PUNCH) { set kind "PUNCH" }
+    return (mk_channel req.id kind req.owner req.symbol)
+}
+shadow alloc_channel {
+    let c: Channel = (alloc_channel (mk_request 2 KIND_TERMINAL
+        OWN_TERMINAL SYM_TERMINAL 65 0 4))
+    assert (str_equals c.kind "TTY")
+}
+
+fn finish_channel(c: Channel, phase: string) -> Channel {
+    return Channel { id: c.id, kind: c.kind, owner: c.owner,
+        symbol: c.symbol, busy: 0, phase: phase, seq: (+ c.seq 1) }
+}
+shadow finish_channel {
+    let c: Channel = (finish_channel (mk_channel 1 "PAGE" "A" "S")
+        CH_REPLIED)
+    assert (== c.busy 0)
+    assert (== c.seq 1)
+}
+
+fn put_word(b: Buffer, word: int, words: int) -> Buffer {
+    return Buffer { id: b.id, cap: b.cap, used: (+ b.used words),
+        head: (+ b.head 1), tail: (+ b.tail words), word: word }
+}
+shadow put_word {
+    let b: Buffer = (put_word (mk_buffer 3 BUF_CAP) 7 1)
+    assert (== b.used 1)
+    assert (== b.word 7)
+}
+
+# ---- NAMED REAL OPERATIONS (PRE/POST on every operation) ----
+# PRE: typed state valid; POST: real ЗП/СЧ executed, external resolved,
+# channel released. COMMENT-SOURCE kachka.be:53, kachka.be:39.
+pub fn start_kachka(req: Request, c: Channel, b: Buffer) -> Outcome {
+    if (not (request_ok req)) { return (reject_request req c b) }
+    if (not (channel_ok c)) { return (reject_request req c b) }
+    if (not (buffer_ok b)) { return (reject_request req c b) }
+    let mut smv: int = 0
+    if (== req.kind KIND_KACHKA_IN) {
+        set smv (cmd_zp ADR_SHKRZ 0 req.page)
+    } else {
+        set smv (cmd_sch ADR_SHKEVL 0 req.page)
+    }
+    let st: int = (ext_call req.owner req.symbol req.page)
+    let p: Reply = (mk_reply req.id st req.owner req.symbol
+        (symbol_source req.owner req.symbol)
+        (resolver_of req.owner req.symbol) 1 smv CH_REPLIED)
+    let nc: Channel = (finish_channel c CH_REPLIED)
+    let nb: Buffer = (put_word b req.page 1)
+    let o: Outcome = (mk_outcome p nc nb)
+    assert (channel_ok nc)
+    assert (buffer_ok nb)
+    return o
+}
+shadow start_kachka {
+    (reset_trace)
+    let req: Request = (mk_request 1 KIND_KACHKA_IN OWN_KACHKA_IN
+        SYM_KACHKA_IN 7 17 3)
+    let o: Outcome = (start_kachka req (alloc_channel req)
+        (mk_buffer 3 BUF_CAP))
+    assert (== o.reply.status STATUS_ABSTRACT)
+    assert (== o.reply.sm 17)
+    assert (str_equals (trace_at 0) "CMD|ZP|540|17")
+    assert (str_equals (trace_at 1)
+        "EXT|КАЧКА.БОЭК1 ВНЕШ|ABSTRACT|kachka.be:55|")
+}
+
+# PRE: typed state valid; POST: real УИА executed, nonresident resolved
+# through dispatcher/passport. COMMENT-SOURCE tupr.be:121, vyzovd.be:8.
+pub fn call_nonresident(req: Request, c: Channel, b: Buffer) -> Outcome {
+    if (not (request_ok req)) { return (reject_request req c b) }
+    if (not (channel_ok c)) { return (reject_request req c b) }
+    if (not (buffer_ok b)) { return (reject_request req c b) }
+    let smv: int = (cmd_uia req.arg REG_TASK)
+    let st: int = (ext_call req.owner req.symbol req.arg)
+    let p: Reply = (mk_reply req.id st req.owner req.symbol
+        (symbol_source req.owner req.symbol)
+        (resolver_of req.owner req.symbol) 0 smv CH_REPLIED)
+    let nc: Channel = (finish_channel c CH_REPLIED)
+    return (mk_outcome p nc b)
+}
+shadow call_nonresident {
+    (reset_trace)
+    let req: Request = (mk_request 2 KIND_NONRES OWN_NONRES SYM_NONRES
+        419919 0 1)
+    let o: Outcome = (call_nonresident req (alloc_channel req)
+        (mk_buffer 1 BUF_CAP))
+    assert (== o.reply.status STATUS_CFG)
+    assert (== o.reply.sm 419919)
+    assert (str_equals (trace_at 0) "CMD|UIA|419919|16|419919")
+    assert (str_equals (trace_at 1)
+        "EXT|БОЭК1.ВЫЗОВ|CFG|boek1.be.tab:42|boek1.F_VYZOV")
+}
+
+# PRE: typed state valid; POST: real МОДА executed, terminal buffer
+# resolved. COMMENT-SOURCE tupr.be:24: МОДА НЕАРХ.
+pub fn output_terminal(req: Request, c: Channel, b: Buffer) -> Outcome {
+    if (not (request_ok req)) { return (reject_request req c b) }
+    if (not (channel_ok c)) { return (reject_request req c b) }
+    if (not (buffer_ok b)) { return (reject_request req c b) }
+    let smv: int = (cmd_moda req.arg 0)
+    let st: int = (ext_call req.owner req.symbol req.arg)
+    let p: Reply = (mk_reply req.id st req.owner req.symbol
+        (symbol_source req.owner req.symbol)
+        (resolver_of req.owner req.symbol) 1 smv CH_REPLIED)
+    let nc: Channel = (finish_channel c CH_REPLIED)
+    let nb: Buffer = (put_word b req.arg 1)
+    return (mk_outcome p nc nb)
+}
+shadow output_terminal {
+    (reset_trace)
+    let req: Request = (mk_request 3 KIND_TERMINAL OWN_TERMINAL
+        SYM_TERMINAL 65 0 4)
+    let o: Outcome = (output_terminal req (alloc_channel req)
+        (mk_buffer 4 BUF_CAP))
+    assert (== o.buffer.word 65)
+    assert (str_equals (trace_at 0) "CMD|MODA|65|0|65")
+    assert (str_equals (trace_at 1)
+        "EXT|ДИСП70.ТБУФ13|CFG|disp70.be.tab:668|disp70.f_TBUF13")
+}
+
+# PRE: typed state valid; POST: real УВВ executed, ABSTRACT output symbol
+# kept symbolic. COMMENT-SOURCE vydins.be:30: пв ДАЙ(М16).
+pub fn output_punch(req: Request, c: Channel, b: Buffer) -> Outcome {
+    if (not (request_ok req)) { return (reject_request req c b) }
+    if (not (channel_ok c)) { return (reject_request req c b) }
+    if (not (buffer_ok b)) { return (reject_request req c b) }
+    let smv: int = (cmd_uvv ADR_UVV req.arg)
+    let st: int = (ext_call req.owner req.symbol req.arg)
+    let p: Reply = (mk_reply req.id st req.owner req.symbol
+        (symbol_source req.owner req.symbol)
+        (resolver_of req.owner req.symbol) 2 smv CH_REPLIED)
+    let nc: Channel = (finish_channel c CH_REPLIED)
+    let nb: Buffer = (put_word b req.arg 2)
+    return (mk_outcome p nc nb)
+}
+shadow output_punch {
+    (reset_trace)
+    let req: Request = (mk_request 4 KIND_PUNCH OWN_PUNCH SYM_PUNCH
+        2048 0 5)
+    let o: Outcome = (output_punch req (alloc_channel req)
+        (mk_buffer 5 BUF_CAP))
+    assert (== o.reply.status STATUS_ABSTRACT)
+    assert (== o.buffer.used 2)
+    assert (str_equals (trace_at 0) "CMD|UVV|33|2048")
+}
+
+# PRE/POST: unknown owner.symbol is BLOCKED, real НТЖ executed, no address
+# invented. COMMENT-SOURCE vyzovd.be:25, contracts.nano:1111.
+pub fn reject_request(req: Request, c: Channel, b: Buffer) -> Outcome {
+    let smv: int = (cmd_ntzh ADR_NTZH 0 0 0)
+    let st: int = (ext_call req.owner req.symbol req.arg)
+    let p: Reply = (mk_reply req.id st req.owner req.symbol "" "" 0 smv
+        CH_REJECTED)
+    let nc: Channel = (finish_channel c CH_REJECTED)
+    return (mk_outcome p nc b)
+}
+shadow reject_request {
+    (reset_trace)
+    let req: Request = (mk_request 6 KIND_BLOCKED OWN_BLOCKED
+        SYM_BLOCKED 0 0 6)
+    let o: Outcome = (reject_request req (alloc_channel req)
+        (mk_buffer 6 BUF_CAP))
+    assert (== o.reply.status STATUS_BLOCKED)
+    assert (== o.buffer.used 0)
+    assert (str_equals (trace_at 0) "CMD|NTZH|552|0")
+}
+
+pub fn dispatch(req: Request, c: Channel, b: Buffer) -> Outcome {
+    let k: string = req.kind
+    if (== k KIND_KACHKA_IN) { return (start_kachka req c b) }
+    if (== k KIND_KACHKA_OUT) { return (start_kachka req c b) }
+    if (== k KIND_NONRES) { return (call_nonresident req c b) }
+    if (== k KIND_TERMINAL) { return (output_terminal req c b) }
+    if (== k KIND_PUNCH) { return (output_punch req c b) }
+    return (reject_request req c b)
+}
+shadow dispatch {
+    (reset_trace)
+    let req: Request = (mk_request 2 KIND_NONRES OWN_NONRES SYM_NONRES
+        3 0 1)
+    assert (== (dispatch req (alloc_channel req)
+        (mk_buffer 1 BUF_CAP)).reply.status STATUS_CFG)
+}
+
+# PRE/POST: one case gives REQ, CH, executed CMD, EXT, CH, REPLY in order.
+pub fn run_case(kind: string, owner: string, symbol: string, arg: int,
+        page: int, id: int) -> array<string> {
+    (reset_trace)
+    let req: Request = (mk_request id kind owner symbol arg page id)
+    (record (request_event req))
+    let c: Channel = (alloc_channel req)
+    (record (channel_event c))
+    let o: Outcome = (dispatch req c (mk_buffer id BUF_CAP))
+    (record (channel_event o.channel))
+    (record (reply_event o))
+    assert (request_ok req)
+    assert (channel_ok o.channel)
+    assert (buffer_ok o.buffer)
+    return (trace)
+}
+shadow run_case {
+    let t: array<string> = (run_case KIND_NONRES OWN_NONRES SYM_NONRES
+        419919 0 2)
+    assert (== (array_length t) 6)
+    assert (str_equals (at t 0)
+        "REQ|2|NONRES|БОЭК1.ВЫЗОВ|arg=419919|page=0")
+    assert (str_equals (at t 2) "CMD|UIA|419919|16|419919")
+    assert (str_equals (at t 3)
+        "EXT|БОЭК1.ВЫЗОВ|CFG|boek1.be.tab:42|boek1.F_VYZOV")
+}
+
+pub fn compare_trace(expected: array<string>, actual: array<string>)
+        -> int {
+    if (not (== (array_length expected) (array_length actual))) {
+        return -1
+    }
+    let mut i: int = 0
+    let mut bad: int = 0
+    while (< i (array_length expected)) {
+        if (not (str_equals (at expected i) (at actual i))) {
+            set bad (+ bad 1)
+        }
+        set i (+ i 1)
+    }
+    return bad
+}
+shadow compare_trace {
+    let mut e: array<string> = []
+    set e (array_push e "A")
+    let mut a: array<string> = []
+    set a (array_push a "A")
+    assert (== (compare_trace e a) 0)
+    set a (array_push a "B")
+    assert (== (compare_trace e a) -1)
+}
+
+pub fn main() -> int {
+    let t: array<string> = (run_case KIND_KACHKA_IN OWN_KACHKA_IN
+        SYM_KACHKA_IN 7 17 1)
+    (println (+ MOD_NAME " MANUAL"))
+    (println (at t 2))
+    (println (at t 3))
+    (println "IO-SUBSYSTEM-MANUAL PASS")
+    return 0
+}
+shadow main {
+    assert (== (array_length (run_case KIND_KACHKA_IN OWN_KACHKA_IN
+        SYM_KACHKA_IN 7 17 1)) 6)
+}

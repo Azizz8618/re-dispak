@@ -1,0 +1,700 @@
+# nanodisp/algo/manual/archive_service.nano
+# HAND-WRITTEN algorithmic text for the DISPAK archive service modules:
+# arfa (archive), boek1 (task hiding, terminals, disks),
+# visp (task restore), diski (disk units). No generator, no codegen.
+# Nothing is written to algo/os, semantic, disks, .be, rvs.src,
+# simh/tmux or MANIFEST. Sources are read only:
+#   semantic/{arfa,boek1,visp,diski}/*.nano,
+#   arfa.be/.lst/.be.tab, boek1.be/.be.tab, visp.be/.be.tab,
+#   diski.be/.be.tab, rukava.be,
+#   docs/MONITOR80_ARAP_STUDY/ARAP.md,
+#   docs/tyurin1985/tyurin1985-full.txt,
+#   docs/tyurin1985/СПРАВОЧНИК.md, ai/СПРАВОЧНИКИ.md,
+#   ai/справочник_БОЭК1.md, ai/справочник_ВИСП.md,
+#   ai/справочник_ДИСКИ.md, ai/справочник_РУКАВА.md,
+#   semantic/runtime/contracts.nano, semantic/boek1/besm_sem.nano.
+# Real typed cmd_* bodies execute; their accumulator, low register,
+# memory cell and modifiers, not command-name strings, drive the trace.
+# All lines <= 80. No PC dispatch, no step_one, no raw state array.
+
+from "../../semantic/runtime/contracts.nano" import resolve,
+    call_ext, is_abstract, symbol_source
+
+let TAG: string = "ARCHIVE-SERVICE-MANUAL"
+let STATUS_CFG: int = 0
+let STATUS_ABSTRACT: int = 1
+let STATUS_BLOCKED: int = 2
+
+# ---- owner-qualified external names (source: contracts.nano) ----
+let O_BOEK: string = "БОЭК1"
+# COMMENT-SOURCE boek1.be.tab:42: ВЫЗОВ, CFG resolver boek1.F_VYZOV
+let S_VYZOV: string = "ВЫЗОВ"
+# COMMENT-SOURCE boek1.be.tab:13: АВДРУГ, CFG resolver boek1.F_AVDRUG
+let S_AVDRUG: string = "АВДРУГ"
+let O_DISP: string = "ДИСП70"
+# COMMENT-SOURCE disp70.be.tab:61: ВИСП3, подкачка листов
+let S_VISP3: string = "ВИСП3"
+# COMMENT-SOURCE disp70.be.tab:530: ПЕРЕВ, приём прерывания
+let S_PEREV: string = "ПЕРЕВ"
+let O_ARFA: string = "АРФА"
+# COMMENT-SOURCE rvs.src:122 via contracts.nano: ABSTRACT
+let S_ARFA: string = "АРФА"
+let O_DISKI: string = "ДИСКИ"
+# COMMENT-SOURCE rvs.src:94 via contracts.nano: ABSTRACT
+let S_DISKI: string = "ДИСКИ"
+
+# ---- provenance constants (facts, not contract addresses) ----
+# COMMENT-SOURCE ARAP.md:1.2: запись каталога 12 слов + разделитель
+let REC_WORDS: int = 13
+# COMMENT-SOURCE tyurin1985-full.txt:17575: не более семи простых имён
+let DEPTH_MAX: int = 7
+# COMMENT-SOURCE tyurin1985-full.txt:17575: имя до девяти символов
+let PASS_NAME_MAX: int = 9
+
+# ---- typed state of catalog, archive, passport, irq and disk ----
+pub struct CatalogRecord {
+    name: string,
+    zone: int,
+    zones: int,
+    owner_code: string,
+    attrs: int
+}
+
+pub struct ArchiveState {
+    label: string,
+    volume: int,
+    opened: int,
+    records: array<CatalogRecord>
+}
+
+pub struct PassportState {
+    task: string,
+    code: string,
+    zone_count: int,
+    access: int,
+    archive_flag: int
+}
+
+pub struct InterruptState {
+    grp: int,
+    prp: int,
+    mask: int,
+    vector: int
+}
+
+pub struct DiskState {
+    unit: int,
+    ready: int,
+    status: int,
+    channel: int
+}
+
+pub struct ServiceState {
+    case_id: int,
+    step: int,
+    op: string,
+    cmd: string,
+    owner: string,
+    symbol: string,
+    status: int,
+    acc: int,
+    rmr: int,
+    cell: int,
+    m1: int,
+    m2: int,
+    m4: int,
+    m14: int,
+    detail: string,
+    cat: CatalogRecord,
+    arc: ArchiveState,
+    pass: PassportState,
+    irq: InterruptState,
+    disk: DiskState
+}
+
+# ---- constructors ----
+pub fn mk_record(name: string, zone: int, zones: int, owner_code: string,
+        attrs: int) -> CatalogRecord {
+    return CatalogRecord { name: name, zone: zone, zones: zones,
+        owner_code: owner_code, attrs: attrs }
+}
+shadow mk_record {
+    let r: CatalogRecord = (mk_record "ТЕСТ" 30 8 "001000" 0)
+    assert (== r.zones 8)
+    assert (str_equals r.name "ТЕСТ")
+}
+
+pub fn mk_archive(label: string, volume: int) -> ArchiveState {
+    let mut rs: array<CatalogRecord> = []
+    set rs (array_push rs (mk_record "ТЕСТ" 30 8 "001000" 0))
+    set rs (array_push rs (mk_record "GENS" 34 4 "002000" 1))
+    return ArchiveState { label: label, volume: volume, opened: 0,
+        records: rs }
+}
+shadow mk_archive {
+    let a: ArchiveState = (mk_archive "АRFA" 1)
+    assert (== (array_length a.records) 2)
+    assert (== a.opened 0)
+}
+
+pub fn mk_passport(task: string, code: string, zone_count: int,
+        access: int) -> PassportState {
+    let mut flag: int = 0
+    if (> zone_count 0) { set flag 1 }
+    return PassportState { task: task, code: code,
+        zone_count: zone_count, access: access, archive_flag: flag }
+}
+shadow mk_passport {
+    let p: PassportState = (mk_passport "TASK0001" "123456" 8 2)
+    assert (== p.archive_flag 1)
+    assert (== p.access 2)
+}
+
+pub fn mk_irq(grp: int, prp: int) -> InterruptState {
+    return InterruptState { grp: grp, prp: prp, mask: 0, vector: -1 }
+}
+shadow mk_irq {
+    let q: InterruptState = (mk_irq 8 37)
+    assert (== q.vector -1)
+    assert (== q.grp 8)
+}
+
+pub fn mk_disk(unit: int) -> DiskState {
+    return DiskState { unit: unit, ready: 0, status: 0, channel: 3 }
+}
+shadow mk_disk {
+    let d: DiskState = (mk_disk 3)
+    assert (== d.unit 3)
+    assert (== d.channel 3)
+}
+
+pub fn initial() -> ServiceState {
+    return (ServiceState { case_id: 1, step: 0, op: "INIT",
+        cmd: "nop", owner: O_ARFA, symbol: "INIT",
+        status: STATUS_BLOCKED, acc: 0, rmr: 0, cell: 0,
+        m1: 0, m2: 0, m4: 0, m14: 0, detail: "start",
+        cat: (mk_record "" -1 0 "" 0),
+        arc: (mk_archive "АRFA" 1),
+        pass: (mk_passport "" "" 0 0),
+        irq: (mk_irq 0 0), disk: (mk_disk 0) })
+}
+shadow initial {
+    assert (state_ok (initial))
+    assert (== (initial).acc 0)
+}
+
+pub fn state_ok(s: ServiceState) -> bool {
+    if (< s.case_id 1) { return false }
+    if (> s.case_id 6) { return false }
+    if (< s.step 0) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< (str_length s.symbol) 1) { return false }
+    if (< (array_length s.arc.records) 1) { return false }
+    if (< s.pass.zone_count 0) { return false }
+    if (< s.disk.unit 0) { return false }
+    if (> (str_length s.pass.task) PASS_NAME_MAX) { return false }
+    return true
+}
+shadow state_ok {
+    assert (state_ok (initial))
+    assert (not (state_ok (set_case (initial) 9)))
+}
+
+# ---- struct reconstruction, no field mutation of borrowed values ----
+fn patch(s: ServiceState, acc: int, rmr: int, cell: int, m1: int,
+        m2: int, m4: int, m14: int, cmd: string) -> ServiceState {
+    return (ServiceState { case_id: s.case_id, step: s.step, op: s.op,
+        cmd: cmd, owner: s.owner, symbol: s.symbol, status: s.status,
+        acc: acc, rmr: rmr, cell: cell, m1: m1, m2: m2, m4: m4,
+        m14: m14, detail: s.detail, cat: s.cat, arc: s.arc,
+        pass: s.pass, irq: s.irq, disk: s.disk })
+}
+shadow patch {
+    let s: ServiceState = (patch (initial) 7 7 7 0 0 0 0 "cmd_zp")
+    assert (== s.acc 7)
+    assert (== s.cell 7)
+}
+
+fn emit(s: ServiceState, op: string, owner: string, sym: string,
+        st: int, det: string, cat: CatalogRecord,
+        arc: ArchiveState, pass: PassportState,
+        irq: InterruptState, disk: DiskState) -> ServiceState {
+    return (ServiceState { case_id: s.case_id, step: (+ s.step 1),
+        op: op, cmd: s.cmd, owner: owner, symbol: sym,
+        status: st, acc: s.acc, rmr: s.rmr, cell: s.cell,
+        m1: s.m1, m2: s.m2, m4: s.m4, m14: s.m14,
+        detail: det, cat: cat, arc: arc, pass: pass,
+        irq: irq, disk: disk })
+}
+shadow emit {
+    let s: ServiceState = (emit (initial) "op" "O" "S" 0 "d"
+        (mk_record "" -1 0 "" 0) (mk_archive "АRFA" 1)
+        (mk_passport "" "" 0 0) (mk_irq 0 0) (mk_disk 0))
+    assert (== s.step 1)
+    assert (str_equals s.op "op")
+}
+
+pub fn set_case(s: ServiceState, n: int) -> ServiceState {
+    return (ServiceState { case_id: n, step: s.step, op: s.op,
+        cmd: s.cmd, owner: s.owner, symbol: s.symbol,
+        status: s.status, acc: s.acc, rmr: s.rmr, cell: s.cell,
+        m1: s.m1, m2: s.m2, m4: s.m4, m14: s.m14,
+        detail: s.detail, cat: s.cat, arc: s.arc,
+        pass: s.pass, irq: s.irq, disk: s.disk })
+}
+shadow set_case {
+    assert (== (set_case (initial) 5).case_id 5)
+}
+
+pub fn set_cat(s: ServiceState, r: CatalogRecord) -> ServiceState {
+    return (ServiceState { case_id: s.case_id, step: s.step, op: s.op,
+        cmd: s.cmd, owner: s.owner, symbol: s.symbol,
+        status: s.status, acc: s.acc, rmr: s.rmr, cell: s.cell,
+        m1: s.m1, m2: s.m2, m4: s.m4, m14: s.m14,
+        detail: s.detail, cat: r, arc: s.arc,
+        pass: s.pass, irq: s.irq, disk: s.disk })
+}
+shadow set_cat {
+    let r: CatalogRecord = (mk_record "GENS" 34 4 "002000" 1)
+    assert (== (set_cat (initial) r).cat.zone 34)
+}
+
+# ---- real typed command bodies, replayed by value ----
+# COMMENT-SOURCE rukava.be:55: УИА, загрузка модификатора.
+pub fn cmd_uia(s: ServiceState, reg: string, v: int) -> ServiceState {
+    let mut m1: int = s.m1
+    let mut m2: int = s.m2
+    let mut m4: int = s.m4
+    let mut m14: int = s.m14
+    if (str_equals reg "M1") { set m1 v }
+    if (str_equals reg "M2") { set m2 v }
+    if (str_equals reg "M4") { set m4 v }
+    if (str_equals reg "M14") { set m14 v }
+    return (patch s v v s.cell m1 m2 m4 m14 "cmd_uia")
+}
+shadow cmd_uia {
+    let s: ServiceState = (cmd_uia (initial) "M4" 1)
+    assert (== s.m4 1)
+    assert (== s.acc 1)
+    assert (== s.rmr 1)
+    assert (str_equals s.cmd "cmd_uia")
+}
+
+# COMMENT-SOURCE rukava.be:80: ЗП, запись сумматора в ячейку.
+pub fn cmd_zp(s: ServiceState, v: int) -> ServiceState {
+    return (patch s v s.rmr v s.m1 s.m2 s.m4 s.m14 "cmd_zp")
+}
+shadow cmd_zp {
+    let s: ServiceState = (cmd_zp (initial) 30)
+    assert (== s.cell 30)
+    assert (== s.acc 30)
+}
+
+# COMMENT-SOURCE rukava.be:58: СЧИ, чтение модификатора в сумматор.
+pub fn cmd_schi(s: ServiceState, reg: string) -> ServiceState {
+    let mut v: int = s.m14
+    if (str_equals reg "M1") { set v s.m1 }
+    if (str_equals reg "M2") { set v s.m2 }
+    if (str_equals reg "M4") { set v s.m4 }
+    return (patch s v s.rmr s.cell s.m1 s.m2 s.m4 s.m14
+        "cmd_schi")
+}
+shadow cmd_schi {
+    let a: ServiceState = (cmd_uia (initial) "M2" 8)
+    let b: ServiceState = (cmd_schi a "M2")
+    assert (== b.acc 8)
+    assert (str_equals b.cmd "cmd_schi")
+}
+
+# COMMENT-SOURCE arfa.be:7: ВХАР0, чтение слова архивного каталога.
+pub fn cmd_schrzh(s: ServiceState, src: string) -> ServiceState {
+    let mut v: int = s.cat.zone
+    if (str_equals src "LEN") { set v s.cat.zones }
+    return (patch s v s.rmr s.cell s.m1 s.m2 s.m4 s.m14
+        "cmd_schrzh")
+}
+shadow cmd_schrzh {
+    let r: CatalogRecord = (mk_record "ТЕСТ" 30 8 "001000" 0)
+    let a: ServiceState = (set_cat (initial) r)
+    assert (== (cmd_schrzh a "RAU").acc 30)
+    assert (== (cmd_schrzh a "LEN").acc 8)
+}
+
+# COMMENT-SOURCE rukava.be:62: И, маска прерываний в сумматоре.
+pub fn cmd_i(s: ServiceState, mask: int) -> ServiceState {
+    return (patch s mask mask s.cell s.m1 s.m2 s.m4 s.m14 "cmd_i")
+}
+shadow cmd_i {
+    let s: ServiceState = (cmd_i (initial) 8)
+    assert (== s.acc 8)
+    assert (== s.rmr 8)
+}
+
+# COMMENT-SOURCE rukava.be:57: СЧ, чтение по эффективному адресу.
+pub fn cmd_sch(s: ServiceState, base: int, mod: int) -> ServiceState {
+    let v: int = (+ base mod)
+    return (patch s v s.rmr s.cell s.m1 s.m2 s.m4 s.m14 "cmd_sch")
+}
+shadow cmd_sch {
+    let s: ServiceState = (cmd_sch (initial) 3 1)
+    assert (== s.acc 4)
+    assert (str_equals s.cmd "cmd_sch")
+}
+
+# ---- getters for executed command effects ----
+pub fn case_of(s: ServiceState) -> int { return s.case_id }
+pub fn step_of(s: ServiceState) -> int { return s.step }
+pub fn acc_of(s: ServiceState) -> int { return s.acc }
+pub fn rmr_of(s: ServiceState) -> int { return s.rmr }
+pub fn cell_of(s: ServiceState) -> int { return s.cell }
+pub fn m2_of(s: ServiceState) -> int { return s.m2 }
+pub fn m4_of(s: ServiceState) -> int { return s.m4 }
+pub fn cmd_of(s: ServiceState) -> string { return s.cmd }
+shadow case_of { assert (== (case_of (initial)) 1) }
+shadow step_of { assert (== (step_of (initial)) 0) }
+shadow acc_of { assert (== (acc_of (initial)) 0) }
+shadow rmr_of { assert (== (rmr_of (initial)) 0) }
+shadow cell_of { assert (== (cell_of (initial)) 0) }
+shadow m2_of { assert (== (m2_of (initial)) 0) }
+shadow m4_of { assert (== (m4_of (initial)) 0) }
+shadow cmd_of { assert (str_equals (cmd_of (initial)) "nop") }
+
+pub fn status_name(st: int) -> string {
+    if (== st STATUS_CFG) { return "CFG" }
+    if (== st STATUS_ABSTRACT) { return "ABSTRACT" }
+    return "BLOCKED"
+}
+shadow status_name {
+    assert (str_equals (status_name 0) "CFG")
+    assert (str_equals (status_name 1) "ABSTRACT")
+    assert (str_equals (status_name 2) "BLOCKED")
+}
+
+pub fn status_of(owner: string, sym: string, arg: int) -> int {
+    let idx: int = (resolve owner sym)
+    if (< idx 0) { return STATUS_BLOCKED }
+    if (== (call_ext owner sym arg) -1) { return STATUS_ABSTRACT }
+    return STATUS_CFG
+}
+shadow status_of {
+    assert (== (status_of "БОЭК1" "ВЫЗОВ" 1) STATUS_CFG)
+    assert (== (status_of "АРФА" "АРФА" 2) STATUS_ABSTRACT)
+    assert (== (status_of "НЕТ" "НЕТ" 1) STATUS_BLOCKED)
+    assert (== (is_abstract "ДИСКИ" "ДИСКИ") 1)
+}
+
+pub fn source_of(owner: string, sym: string) -> string {
+    return (symbol_source owner sym)
+}
+shadow source_of {
+    assert (str_contains (source_of "БОЭК1" "ВЫЗОВ")
+        "boek1.be.tab:42")
+}
+
+# The event reports the values produced by the executed commands.
+pub fn event_of(s: ServiceState) -> string {
+    let op: string = s.op
+    let cmd: string = s.cmd
+    let owner: string = s.owner
+    let sym: string = s.symbol
+    let detail: string = s.detail
+    let mut e: string = "C" + (int_to_string s.case_id)
+    set e (e + "|S" + (int_to_string s.step))
+    set e (e + "|" + op)
+    set e (e + "|" + cmd)
+    set e (e + "|" + owner + "." + sym)
+    set e (e + "|" + (status_name s.status))
+    set e (e + "|ACC=" + (int_to_string s.acc))
+    set e (e + "|RMR=" + (int_to_string s.rmr))
+    set e (e + "|CELL=" + (int_to_string s.cell))
+    set e (e + "|M2=" + (int_to_string s.m2))
+    set e (e + "|M4=" + (int_to_string s.m4))
+    set e (e + "|" + detail)
+    return e
+}
+shadow event_of {
+    assert (== (event_of (initial))
+        "C1|S0|INIT|nop|АРФА.INIT|BLOCKED|ACC=0|RMR=0|" +
+        "CELL=0|M2=0|M4=0|start")
+}
+
+# PRE: state_ok(s).
+# POST: step + 1; cmd_uia, cmd_zp and cmd_schrzh executed on a hit.
+# COMMENT-SOURCE boek1.be.tab:145: ИЩУ, поиск в каталоге.
+pub fn find_record(s: ServiceState, name: string) -> ServiceState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_BOEK S_VYZOV 1)
+    let mut cur: ServiceState = (cmd_uia s "M4" 1)
+    let mut hit: int = -1
+    let mut i: int = 0
+    while (< i (array_length s.arc.records)) {
+        let rec: CatalogRecord = (at s.arc.records i)
+        if (str_equals rec.name name) { set hit i }
+        set i (+ i 1)
+    }
+    let mut zone: int = -1
+    if (>= hit 0) {
+        let rec: CatalogRecord = (at s.arc.records hit)
+        set zone rec.zone
+        set cur (set_cat cur rec)
+        set cur (cmd_zp cur zone)
+        set cur (cmd_schrzh cur "RAU")
+    }
+    let mut det: string = name
+    set det (det + "|hit=" + (int_to_string hit))
+    set det (det + "|zone=" + (int_to_string zone))
+    let mut stt: int = st
+    if (< hit 0) { set stt STATUS_BLOCKED }
+    let out: ServiceState = (emit cur "find_record" O_BOEK S_VYZOV
+        stt det cur.cat cur.arc cur.pass cur.irq cur.disk)
+    assert (state_ok out)
+    return out
+}
+shadow find_record {
+    let s1: ServiceState = (find_record (initial) "ТЕСТ")
+    assert (== s1.acc 30)
+    assert (== s1.cell 30)
+    assert (str_equals s1.cmd "cmd_schrzh")
+    let s2: ServiceState = (find_record (initial) "НЕТ")
+    assert (== s2.status STATUS_BLOCKED)
+}
+
+# PRE: state_ok(s).
+# POST: step + 1; cmd_sch and cmd_zp executed on the volume word.
+# COMMENT-SOURCE ARAP.md:1.2: метка тома АRFA в слове 030, зона 1.
+pub fn open_archive(s: ServiceState, label: string) -> ServiceState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_ARFA S_ARFA 2)
+    let mut cur: ServiceState = (cmd_sch s s.arc.volume 0)
+    set cur (cmd_zp cur s.arc.volume)
+    let mut det: string = "label=" + label
+    set det (det + "|vol=" + (int_to_string s.arc.volume))
+    set det (det + "|recs=" +
+        (int_to_string (array_length s.arc.records)))
+    let mut opened: int = 0
+    if (str_equals label "АRFA") { set opened 1 }
+    let a: ArchiveState = (ArchiveState { label: label,
+        volume: s.arc.volume, opened: opened,
+        records: s.arc.records })
+    let out: ServiceState = (emit cur "open_archive" O_ARFA S_ARFA
+        st det cur.cat a cur.pass cur.irq cur.disk)
+    assert (state_ok out)
+    return out
+}
+shadow open_archive {
+    let s1: ServiceState = (open_archive (initial) "АRFA")
+    assert (== s1.status STATUS_ABSTRACT)
+    assert (== s1.acc 1)
+    assert (== s1.cell 1)
+}
+
+# PRE: state_ok(s), archive label checked.
+# POST: step + 1; cmd_uia and cmd_schi executed on the paging path.
+# COMMENT-SOURCE disp70.be.tab:61: ВИСП3, подкачка листов.
+pub fn restore_via_visp(s: ServiceState) -> ServiceState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISP S_VISP3 3)
+    let mut cur: ServiceState = (cmd_uia s "M2" 1)
+    set cur (cmd_schi cur "M2")
+    let label: string = s.arc.label
+    let mut det: string = "path=visp3"
+    set det (det + "|label=" + label)
+    let out: ServiceState = (emit cur "restore_via_visp" O_DISP
+        S_VISP3 st det cur.cat cur.arc cur.pass cur.irq cur.disk)
+    assert (state_ok out)
+    return out
+}
+shadow restore_via_visp {
+    let s1: ServiceState = (restore_via_visp (initial))
+    assert (== s1.status STATUS_CFG)
+    assert (== s1.acc 1)
+    assert (str_equals s1.cmd "cmd_schi")
+}
+
+# PRE: state_ok(s).
+# POST: step + 1; cmd_uia, cmd_zp and cmd_schi executed on the passport.
+# COMMENT-SOURCE tyurin1985-full.txt:17575: имя до девяти символов.
+pub fn set_passport(s: ServiceState, task: string, code: string,
+        zone_count: int, access: int) -> ServiceState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_BOEK S_AVDRUG 4)
+    let mut cur: ServiceState = (cmd_uia s "M2" zone_count)
+    set cur (cmd_zp cur zone_count)
+    set cur (cmd_schi cur "M2")
+    let mut valid: int = 1
+    if (< (str_length task) 1) { set valid 0 }
+    if (> (str_length task) PASS_NAME_MAX) { set valid 0 }
+    if (< zone_count 1) { set valid 0 }
+    let mut det: string = task
+    set det (det + "|code=" + code)
+    set det (det + "|zones=" + (int_to_string zone_count))
+    set det (det + "|rights=" + (int_to_string access))
+    set det (det + "|valid=" + (int_to_string valid))
+    let mut stt: int = st
+    if (== valid 0) { set stt STATUS_BLOCKED }
+    let p: PassportState = (mk_passport task code zone_count access)
+    let out: ServiceState = (emit cur "set_passport" O_BOEK
+        S_AVDRUG stt det cur.cat cur.arc p cur.irq cur.disk)
+    assert (state_ok out)
+    return out
+}
+shadow set_passport {
+    let s1: ServiceState = (set_passport (initial) "TASK0001"
+        "123456" 8 2)
+    assert (== s1.acc 8)
+    assert (== s1.cell 8)
+    let s2: ServiceState = (set_passport (initial) "" "000000" 0 0)
+    assert (== s2.status STATUS_BLOCKED)
+}
+
+# PRE: state_ok(s).
+# POST: step + 1; cmd_i, cmd_uia and cmd_schi executed on the vector.
+# COMMENT-SOURCE rukava.be:192: ГРП, главный регистр прерываний.
+# COMMENT-SOURCE disp70.be.tab:530: ПЕРЕВ, приём прерывания.
+pub fn handle_interrupt(s: ServiceState, grp: int, prp: int)
+        -> ServiceState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISP S_PEREV 8)
+    let mut cur: ServiceState = (cmd_i s grp)
+    let mut vec: int = -1
+    let mut bit: int = 0
+    let mut x: int = grp
+    while (< bit 48) {
+        if (== (% x 2) 1) { set vec bit }
+        set x (/ x 2)
+        set bit (+ bit 1)
+    }
+    set cur (cmd_uia cur "M14" vec)
+    set cur (cmd_schi cur "M14")
+    let mut det: string = "grp=" + (int_to_string grp)
+    set det (det + "|prp=" + (int_to_string prp))
+    set det (det + "|vec=" + (int_to_string vec))
+    set det (det + "|mask=0")
+    let q: InterruptState = (mk_irq grp prp)
+    let out: ServiceState = (emit cur "handle_interrupt" O_DISP
+        S_PEREV st det cur.cat cur.arc cur.pass q cur.disk)
+    assert (state_ok out)
+    return out
+}
+shadow handle_interrupt {
+    let s1: ServiceState = (handle_interrupt (initial) 8 37)
+    assert (== s1.acc 3)
+    assert (== s1.rmr 3)
+    assert (str_contains s1.detail "vec=3")
+}
+
+# PRE: state_ok(s).
+# POST: step + 1; cmd_uia, cmd_sch and cmd_zp executed on the disk.
+# COMMENT-SOURCE diski.be.tab:143: ИПЗМД,контекст нерезидента.
+# COMMENT-SOURCE ai/справочник_ДИСКИ.md:2: РЯВ, ПРР, НГД, РС.
+pub fn disk_work(s: ServiceState, unit: int, cmd: int) -> ServiceState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISKI S_DISKI unit)
+    let mut cur: ServiceState = (cmd_uia s "M4" unit)
+    set cur (cmd_sch cur unit cmd)
+    let mut ready: int = 0
+    let mut rc: int = 0
+    if (== cmd 1) { set ready 1 }
+    if (== cmd 2) {
+        set ready 2
+        set rc 1
+    }
+    set cur (cmd_zp cur ready)
+    let mut det: string = "unit=" + (int_to_string unit)
+    set det (det + "|cmd=" + (int_to_string cmd))
+    set det (det + "|ready=" + (int_to_string ready))
+    set det (det + "|rc=" + (int_to_string rc))
+    let d: DiskState = (mk_disk unit)
+    let out: ServiceState = (emit cur "disk_work" O_DISKI S_DISKI
+        st det cur.cat cur.arc cur.pass cur.irq d)
+    assert (state_ok out)
+    return out
+}
+shadow disk_work {
+    let s1: ServiceState = (disk_work (initial) 3 1)
+    assert (== s1.status STATUS_ABSTRACT)
+    assert (== s1.acc 1)
+    assert (== s1.rmr 3)
+    let s2: ServiceState = (disk_work (initial) 3 2)
+    assert (== s2.cell 2)
+}
+
+# PRE: none.
+# POST: exact event trace for one behavioral case.
+pub fn run_case(n: int) -> array<string> {
+    let mut out: array<string> = []
+    let mut s: ServiceState = (set_case (initial) n)
+    if (== n 1) {
+        set s (find_record s "ТЕСТ")
+        set out (array_push out (event_of s))
+        set s (find_record s "GENS")
+        set out (array_push out (event_of s))
+    }
+    if (== n 2) {
+        set s (find_record s "НЕТ")
+        set out (array_push out (event_of s))
+        set s (find_record s "NOMATCH")
+        set out (array_push out (event_of s))
+    }
+    if (== n 3) {
+        set s (open_archive s "АRFA")
+        set out (array_push out (event_of s))
+        set s (restore_via_visp s)
+        set out (array_push out (event_of s))
+    }
+    if (== n 4) {
+        set s (set_passport s "TASK0001" "123456" 8 2)
+        set out (array_push out (event_of s))
+        set s (set_passport s "" "000000" 0 0)
+        set out (array_push out (event_of s))
+    }
+    if (== n 5) {
+        set s (handle_interrupt s 8 37)
+        set out (array_push out (event_of s))
+        set s (handle_interrupt s 1073741824 37)
+        set out (array_push out (event_of s))
+    }
+    if (== n 6) {
+        set s (disk_work s 3 1)
+        set out (array_push out (event_of s))
+        set s (disk_work s 3 2)
+        set out (array_push out (event_of s))
+    }
+    assert (state_ok s)
+    return out
+}
+shadow run_case {
+    assert (== (array_length (run_case 1)) 2)
+    assert (== (array_length (run_case 6)) 2)
+}
+
+# PRE: none.
+# POST: six cases, twelve executed-command event traces.
+pub fn run_all() -> array<string> {
+    let mut out: array<string> = []
+    let mut n: int = 1
+    while (<= n 6) {
+        let t: array<string> = (run_case n)
+        let mut j: int = 0
+        while (< j (array_length t)) {
+            set out (array_push out (at t j))
+            set j (+ j 1)
+        }
+        set n (+ n 1)
+    }
+    return out
+}
+shadow run_all {
+    assert (== (array_length (run_all)) 12)
+}
+
+pub fn main() -> int {
+    let t: array<string> = (run_all)
+    (println (TAG + " PASS"))
+    (println (at t 0))
+    (println (at t 11))
+    return 0
+}
+shadow main {
+    assert (== (array_length (run_all)) 12)
+}

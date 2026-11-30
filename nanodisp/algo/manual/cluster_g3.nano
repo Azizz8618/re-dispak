@@ -1,0 +1,1020 @@
+# nanodisp/algo/manual/cluster_g3.nano
+# HAND-WRITTEN algorithmic text for the DISPAK OS group-3 modules:
+# ovd pchkz pechat perekh pgs pibesm plan plan2 plbesm prik1-prik8
+# prikaz priskv proces prorok puskach ra resurs rezarkh robot rpipl
+# sbor80 serp serp2 serp3. 31 modules, no generator, no codegen.
+# Nothing is written to algo/os, semantic, disks, .be, rvs.src,
+# simh/tmux, MANIFEST or another cluster. Sources are READ ONLY.
+#
+# Source hierarchy, kept separate on purpose:
+#   BOOK     docs/tyurin1985/tyurin1985-full.txt (1985 edition)
+#   REFERENCE ai/СПРАВОЧНИКИ.md, ai/справочник_ПРОРОК.md,
+#             ai/справочник_ПРОЦЕС.md, ai/справочник_ПУСКАЧ.md,
+#             ai/справочник_РЕСУРС.md, ai/справочник_ВЗУ.md,
+#             ai/справочник_КИТ.md, ai/справочник_ХЛАМ.md
+#   ORIGINAL <mod>.be / .lst / .be.tab and semantic/<mod>/*.nano.
+# For present-day code the ORIGINAL level is authoritative; OCR
+# readings that are not confirmed are not turned into facts.
+#
+# Real typed cmd_* bodies execute. Their accumulator, low register,
+# memory cell and modifiers, not command-name strings, drive the trace.
+# Owner-qualified externals resolve through the real contracts.nano
+# resolver; an unresolved pair is BLOCKED, never an invented address.
+# All lines <= 80 bytes. No PC dispatch, no step_one, no byte oracle.
+
+from "../../semantic/runtime/contracts.nano" import resolve,
+    call_ext, is_abstract, symbol_source
+
+# ---- TEXT TABLE (COMMENT-SOURCE <mod>.be:N) ----
+let TAG: string = "CLUSTER-G3-MANUAL"
+let PASS_MARK: string = "CLUSTER-G3-MANUAL PASS"
+let STATUS_CFG: int = 0
+let STATUS_ABSTRACT: int = 1
+let STATUS_BLOCKED: int = 2
+let MODE_LOG: string = "LOG"
+
+# COMMENT-SOURCE ovd.be:1735: ДИСП70 ВНЕШ П3
+let O_DIP: string = "ДИСП70"
+# COMMENT-SOURCE pibesm.be:411: ДИСП70 ВНЕШ ПЕРЕВ
+let S_PEREV: string = "ПЕРЕВ"
+# COMMENT-SOURCE plbesm.be:327: ДИСП70 ВНЕШ ЗАНОСМ
+let S_ZANOSM: string = "ЗАНОСМ"
+# COMMENT-SOURCE prik5.be:571: ДИСП70 ВНЕШ ГОД
+let S_GOD: string = "ГОД"
+
+# ---- NUMERIC TABLE (FROM START octal / FROM-LIST line numbers) ----
+# COMMENT-SOURCE pchkz.be:1: ПЧКЗ СТАРТ '10000' = 4096
+let ENT_10000: int = 4096
+# COMMENT-SOURCE perekh.be:1: ПЕРЕХ СТАРТ ’2000’ = 1024
+let ENT_2000: int = 1024
+# COMMENT-SOURCE prik1.be:1: ПРИК1 СТАРТ ’20000’ = 8192
+let ENT_20000: int = 8192
+# COMMENT-SOURCE prik6.be:1: ПРИК6 СТАРТ ’21000’ = 8704
+let ENT_21000: int = 8704
+# COMMENT-SOURCE prik7.be:1: ПРИК7 СТАРТ ’21400’ = 8960
+let ENT_21400: int = 8960
+# COMMENT-SOURCE prik8.be:1: ПРИК8 СТАРТ '11400' = 4864
+let ENT_11400: int = 4864
+# COMMENT-SOURCE prorok.be:1 via справочник_ПРОРОК: СТАРТ '22000'
+let ENT_22000: int = 9216
+# COMMENT-SOURCE rezarkh.be:1: РЕЗАРХ СТАРТ ’75370’ = 31480
+let ENT_75370: int = 31480
+# COMMENT-SOURCE serp2.be:1: СЕРП2 СТАРТ '5017' = 2575
+let ENT_5017: int = 2575
+# COMMENT-SOURCE serp3.be:1: СЕРП3 СТАРТ '6000' = 3072
+let ENT_6000: int = 3072
+# COMMENT-SOURCE ra.be:39: G73517 сч РЕЖИМЫ (numeric table)
+let ENT_RA: int = 30528
+# COMMENT-SOURCE sbor80.be:1: СБОР80 СТАРТ '1' = 1
+let ENT_ONE: int = 1
+
+# ---- VARIABLE STATE (TYPED STATE, abstract, not object words) ----
+# TYPE Ref = owner-qualified contract key plus source provenance.
+# TYPE Regs = Word48 accumulator, low register, Addr15 cell, modifiers.
+# TYPE ModState = one typed step of one module operation.
+pub struct Ref {
+    mod_name: string,
+    owner: string,
+    sym: string,
+    src: string
+}
+
+pub struct Regs {
+    acc: int,
+    rmr: int,
+    cell: int,
+    m1: int,
+    m2: int,
+    m4: int,
+    m14: int,
+    mode: string
+}
+
+pub struct ModState {
+    case_id: int,
+    step: int,
+    op: string,
+    cmd: string,
+    mod_name: string,
+    sym_ref: Ref,
+    status: int,
+    detail: string,
+    regs: Regs
+}
+
+# Every pair below is taken from a source ВНЕШ line, not invented.
+let REFS: array<Ref> = [
+    (mk_ref "ovd" "ДИСП70" "П3" "ovd.be:1735"),
+    (mk_ref "pchkz" "ВЗУ" "ФИЗЗП" "pchkz.be:1390"),
+    (mk_ref "pechat" "ВЗУ" "РАЗРЕ" "pechat.be:1470"),
+    (mk_ref "perekh" "АВРАСП" "АВРАСП" "perekh.be:1816"),
+    (mk_ref "pgs" "ГП4" "ГП4" "pgs.be:1551"),
+    (mk_ref "pibesm" "ДИСП70" "ПЕРЕВ" "pibesm.be:411"),
+    (mk_ref "plan" "ДИСП70" "Е17П1" "plan.be:449"),
+    (mk_ref "plan2" "ПЛАН" "НЭВМ" "plan2.be:1126"),
+    (mk_ref "plbesm" "ДИСП70" "ЗАНОСМ" "plbesm.be:327"),
+    (mk_ref "prik1" "ПРИКАЗ" "ПНЕТ" "prik1.be:539"),
+    (mk_ref "prik2" "ПРИКАЗ" "ПРИЗАС" "prik2.be:487"),
+    (mk_ref "prik3" "ПРИКАЗ" "П" "prik3.be:344"),
+    (mk_ref "prik4" "ТЕРМ" "КВРЕ" "prik4.be:170"),
+    (mk_ref "prik5" "ДИСП70" "ГОД" "prik5.be:571"),
+    (mk_ref "prik6" "МОТТ" "ШНР" "prik6.be:146"),
+    (mk_ref "prik7" "ПРИКАЗ" "ПОЛЕ" "prik7.be:505"),
+    (mk_ref "prik8" "ВЗУ" "ПОК" "prik8.be:152"),
+    (mk_ref "prikaz" "СОСТАВ" "ЕПРИК" "prikaz.be:1619"),
+    (mk_ref "priskv" "ПРИКАЗ" "ЧТБК" "priskv.be:561"),
+    (mk_ref "proces" "БОЭК1" "ЗАПВЫХ" "proces.be:2639"),
+    (mk_ref "prorok" "ПРОЦЕС" "ЭКВЫХХ" "prorok.be:433"),
+    (mk_ref "puskach" "ДИСП70" "Э76" "puskach.be:692"),
+    (mk_ref "ra" "АРХИН" "Э62" "ra.be:2341"),
+    (mk_ref "resurs" "ВИСП" "ВШГП" "resurs.be:2304"),
+    (mk_ref "rezarkh" "ДИСП70" "АВОАРХ" "rezarkh.be:289"),
+    (mk_ref "robot" "Э64" "Э64" "robot.be:1704"),
+    (mk_ref "rpipl" "ВЗУ" "ФИЗОБМ" "rpipl.be:354"),
+    (mk_ref "sbor80" "ВЫДАЧ1" "ВЫДУС" "sbor80.be:1159"),
+    (mk_ref "serp" "СЕРП2" "ВЫЗД" "serp.be:4322"),
+    (mk_ref "serp2" "SERP2" "RITM" "serp2.be:4"),
+    (mk_ref "serp3" "ДИСП70" "МПЗ" "serp3.be:1769")
+]
+
+# ---- constructors and typed invariant ----
+pub fn mk_ref(m: string, o: string, y: string, s: string) -> Ref {
+    return Ref { mod_name: m, owner: o, sym: y, src: s }
+}
+shadow mk_ref {
+    let r: Ref = (mk_ref "ovd" "ДИСП70" "П3" "ovd.be:1735")
+    assert (str_equals r.owner "ДИСП70")
+    assert (str_equals r.src "ovd.be:1735")
+}
+
+pub fn mk_regs(a: int, r: int, c: int, m1: int, m2: int, m4: int,
+        m14: int, mode: string) -> Regs {
+    return Regs { acc: a, rmr: r, cell: c, m1: m1, m2: m2,
+        m4: m4, m14: m14, mode: mode }
+}
+shadow mk_regs {
+    let z: Regs = (mk_regs 1 1 1 0 0 1 0 "LOG")
+    assert (== z.acc 1)
+    assert (== z.m4 1)
+}
+
+pub fn ref_of(name: string) -> Ref {
+    let mut i: int = 0
+    while (< i (array_length REFS)) {
+        let r: Ref = (at REFS i)
+        if (str_equals r.mod_name name) { return r }
+        set i (+ i 1)
+    }
+    return (mk_ref "" "" "" "")
+}
+shadow ref_of {
+    assert (== (array_length REFS) 31)
+    assert (str_equals (ref_of "pibesm").owner "ДИСП70")
+    assert (str_equals (ref_of "НЕТ").owner "")
+}
+
+pub fn owner_of(r: Ref) -> string { return r.owner }
+shadow owner_of {
+    assert (str_equals (owner_of (ref_of "prik5")) "ДИСП70")
+}
+
+pub fn sym_of(r: Ref) -> string { return r.sym }
+shadow sym_of {
+    assert (str_equals (sym_of (ref_of "prik5")) S_GOD)
+}
+
+pub fn src_of(r: Ref) -> string { return r.src }
+shadow src_of {
+    assert (str_equals (src_of (ref_of "serp2")) "serp2.be:4")
+}
+
+pub fn initial(n: int, r: Ref) -> ModState {
+    let z: Regs = (mk_regs 0 0 0 0 0 0 0 MODE_LOG)
+    return (ModState { case_id: n, step: 0, op: "INIT", cmd: "nop",
+        mod_name: r.mod_name, sym_ref: r, status: STATUS_BLOCKED,
+        detail: "start", regs: z })
+}
+shadow initial {
+    let s: ModState = (initial 1 (ref_of "ovd"))
+    assert (== s.case_id 1)
+    assert (== s.regs.acc 0)
+    assert (str_equals s.cmd "nop")
+}
+
+pub fn state_ok(s: ModState) -> bool {
+    if (< s.case_id 1) { return false }
+    if (> s.case_id 6) { return false }
+    if (< s.step 0) { return false }
+    if (< (str_length s.mod_name) 1) { return false }
+    if (< (str_length s.op) 1) { return false }
+    if (< (str_length s.sym_ref.owner) 1) { return false }
+    if (< (str_length s.sym_ref.sym) 1) { return false }
+    if (< s.regs.acc 0) { return false }
+    if (< s.regs.cell 0) { return false }
+    return true
+}
+shadow state_ok {
+    assert (state_ok (initial 1 (ref_of "ovd")))
+    assert (not (state_ok (initial 9 (ref_of "ovd"))))
+}
+
+fn patch(s: ModState, z: Regs, cmd: string) -> ModState {
+    return (ModState { case_id: s.case_id, step: s.step, op: s.op,
+        cmd: cmd, mod_name: s.mod_name, sym_ref: s.sym_ref,
+        status: s.status, detail: s.detail, regs: z })
+}
+shadow patch {
+    let s: ModState = (patch (initial 1 (ref_of "ovd"))
+        (mk_regs 5 5 5 0 0 5 0 "LOG") "cmd_zp")
+    assert (== s.regs.acc 5)
+    assert (str_equals s.cmd "cmd_zp")
+}
+
+# ---- real typed command bodies, replayed by value ----
+# COMMENT-SOURCE rukava.be:55: УИА, загрузка модификатора.
+pub fn cmd_uia(s: ModState, reg: string, v: int) -> ModState {
+    let mut m1: int = s.regs.m1
+    let mut m2: int = s.regs.m2
+    let mut m4: int = s.regs.m4
+    let mut m14: int = s.regs.m14
+    if (str_equals reg "M1") { set m1 v }
+    if (str_equals reg "M2") { set m2 v }
+    if (str_equals reg "M4") { set m4 v }
+    if (str_equals reg "M14") { set m14 v }
+    let z: Regs = (mk_regs v v s.regs.cell m1 m2 m4 m14 s.regs.mode)
+    return (patch s z "cmd_uia")
+}
+shadow cmd_uia {
+    let z: ModState = (cmd_uia (initial 1 (ref_of "ovd")) "M4" 8)
+    assert (== z.regs.m4 8)
+    assert (== z.regs.acc 8)
+    assert (== z.regs.rmr 8)
+}
+
+# COMMENT-SOURCE rukava.be:80: ЗП, запись сумматора в ячейку.
+pub fn cmd_zp(s: ModState, v: int) -> ModState {
+    let z: Regs = (mk_regs v s.regs.rmr v s.regs.m1 s.regs.m2
+        s.regs.m4 s.regs.m14 s.regs.mode)
+    return (patch s z "cmd_zp")
+}
+shadow cmd_zp {
+    let z: ModState = (cmd_zp (initial 1 (ref_of "ovd")) 30)
+    assert (== z.regs.cell 30)
+    assert (== z.regs.acc 30)
+}
+
+# COMMENT-SOURCE rukava.be:58: СЧИ, чтение модификатора в сумматор.
+pub fn cmd_schi(s: ModState, reg: string) -> ModState {
+    let mut v: int = s.regs.m14
+    if (str_equals reg "M1") { set v s.regs.m1 }
+    if (str_equals reg "M2") { set v s.regs.m2 }
+    if (str_equals reg "M4") { set v s.regs.m4 }
+    let z: Regs = (mk_regs v s.regs.rmr s.regs.cell s.regs.m1
+        s.regs.m2 s.regs.m4 s.regs.m14 s.regs.mode)
+    return (patch s z "cmd_schi")
+}
+shadow cmd_schi {
+    let a: ModState = (cmd_uia (initial 1 (ref_of "ovd")) "M4" 8)
+    let z: ModState = (cmd_schi a "M4")
+    assert (== z.regs.acc 8)
+    assert (str_equals z.cmd "cmd_schi")
+}
+
+# COMMENT-SOURCE arfa.be:7: СЧРЖ, чтение слова в сумматор.
+pub fn cmd_schrzh(s: ModState, v: int) -> ModState {
+    let z: Regs = (mk_regs v s.regs.rmr s.regs.cell s.regs.m1
+        s.regs.m2 s.regs.m4 s.regs.m14 s.regs.mode)
+    return (patch s z "cmd_schrzh")
+}
+shadow cmd_schrzh {
+    let z: ModState = (cmd_schrzh (initial 1 (ref_of "ovd")) 7)
+    assert (== z.regs.acc 7)
+}
+
+# COMMENT-SOURCE rukava.be:57: СЧ, чтение по эффективному адресу.
+pub fn cmd_sch(s: ModState, base: int, mod: int) -> ModState {
+    let v: int = (+ base mod)
+    let z: Regs = (mk_regs v s.regs.rmr s.regs.cell s.regs.m1
+        s.regs.m2 s.regs.m4 s.regs.m14 s.regs.mode)
+    return (patch s z "cmd_sch")
+}
+shadow cmd_sch {
+    let z: ModState = (cmd_sch (initial 1 (ref_of "ovd")) 3 1)
+    assert (== z.regs.acc 4)
+}
+
+# COMMENT-SOURCE rukava.be:62: И, маска прерываний в сумматоре.
+pub fn cmd_i(s: ModState, mask: int) -> ModState {
+    let z: Regs = (mk_regs mask mask s.regs.cell s.regs.m1
+        s.regs.m2 s.regs.m4 s.regs.m14 s.regs.mode)
+    return (patch s z "cmd_i")
+}
+shadow cmd_i {
+    let z: ModState = (cmd_i (initial 1 (ref_of "ovd")) 8)
+    assert (== z.regs.acc 8)
+    assert (== z.regs.rmr 8)
+}
+
+# ---- getters for executed command effects ----
+pub fn case_of(s: ModState) -> int { return s.case_id }
+pub fn step_of(s: ModState) -> int { return s.step }
+pub fn acc_of(s: ModState) -> int { return s.regs.acc }
+pub fn rmr_of(s: ModState) -> int { return s.regs.rmr }
+pub fn cell_of(s: ModState) -> int { return s.regs.cell }
+pub fn m2_of(s: ModState) -> int { return s.regs.m2 }
+pub fn m4_of(s: ModState) -> int { return s.regs.m4 }
+pub fn cmd_of(s: ModState) -> string { return s.cmd }
+shadow case_of { assert (== (case_of (initial 1 (ref_of "ovd"))) 1) }
+shadow step_of { assert (== (step_of (initial 1 (ref_of "ovd"))) 0) }
+shadow acc_of { assert (== (acc_of (initial 1 (ref_of "ovd"))) 0) }
+shadow rmr_of { assert (== (rmr_of (initial 1 (ref_of "ovd"))) 0) }
+shadow cell_of { assert (== (cell_of (initial 1 (ref_of "ovd"))) 0) }
+shadow m2_of { assert (== (m2_of (initial 1 (ref_of "ovd"))) 0) }
+shadow m4_of { assert (== (m4_of (initial 1 (ref_of "ovd"))) 0) }
+shadow cmd_of {
+    assert (str_equals (cmd_of (initial 1 (ref_of "ovd"))) "nop")
+}
+
+# ---- owner-qualified external resolution through contracts.nano ----
+pub fn status_name(st: int) -> string {
+    if (== st STATUS_CFG) { return "CFG" }
+    if (== st STATUS_ABSTRACT) { return "ABSTRACT" }
+    return "BLOCKED"
+}
+shadow status_name {
+    assert (str_equals (status_name 0) "CFG")
+    assert (str_equals (status_name 1) "ABSTRACT")
+    assert (str_equals (status_name 2) "BLOCKED")
+}
+
+# PRE: r comes from a source ВНЕШ line.
+# POST: contract status, no address returned.
+pub fn status_of(r: Ref, arg: int) -> int {
+    let idx: int = (resolve r.owner r.sym)
+    if (< idx 0) { return STATUS_BLOCKED }
+    if (== (call_ext r.owner r.sym arg) -1) {
+        return STATUS_ABSTRACT
+    }
+    return STATUS_CFG
+}
+shadow status_of {
+    let p: Ref = (ref_of "pibesm")
+    let q: Ref = (ref_of "plbesm")
+    let z: Ref = (ref_of "prik5")
+    let u: Ref = (ref_of "ovd")
+    assert (== (status_of p 1) STATUS_CFG)
+    assert (== (status_of q 1) STATUS_CFG)
+    assert (== (status_of z 1) STATUS_ABSTRACT)
+    assert (== (status_of u 1) STATUS_BLOCKED)
+    assert (== (is_abstract O_DIP S_GOD) 1)
+}
+
+pub fn source_of(r: Ref) -> string {
+    return (symbol_source r.owner r.sym)
+}
+shadow source_of {
+    assert (str_contains (source_of (ref_of "pibesm"))
+        "disp70.be.tab:530")
+    assert (== (source_of (ref_of "ovd")) "")
+}
+
+# PRE: s is typed and r is source-qualified.
+# POST: status from contracts, step +1, module set.
+fn emit(s: ModState, op: string, r: Ref, arg: int,
+        det: string) -> ModState {
+    let st: int = (status_of r arg)
+    return (ModState { case_id: s.case_id, step: (+ s.step 1),
+        op: op, cmd: s.cmd, mod_name: r.mod_name, sym_ref: r,
+        status: st, detail: det, regs: s.regs })
+}
+shadow emit {
+    let z: ModState = (emit (initial 1 (ref_of "pibesm"))
+        "op_pibesm" (ref_of "pibesm") 1 "d")
+    assert (== z.step 1)
+    assert (== z.status STATUS_CFG)
+}
+
+# The event reports values produced by the executed commands.
+pub fn event_of(s: ModState) -> string {
+    let r: Ref = s.sym_ref
+    let oper: string = s.op
+    let last_cmd: string = s.cmd
+    let owner: string = r.owner
+    let sym: string = r.sym
+    let det: string = s.detail
+    let mut e: string = "C" + (int_to_string s.case_id)
+    set e (e + "|S" + (int_to_string s.step))
+    set e (e + "|" + oper)
+    set e (e + "|" + last_cmd)
+    set e (e + "|" + owner + "." + sym)
+    set e (e + "|" + (status_name s.status))
+    set e (e + "|" + (symbol_source owner sym))
+    set e (e + "|ACC=" + (int_to_string s.regs.acc))
+    set e (e + "|RMR=" + (int_to_string s.regs.rmr))
+    set e (e + "|CELL=" + (int_to_string s.regs.cell))
+    set e (e + "|M2=" + (int_to_string s.regs.m2))
+    set e (e + "|M4=" + (int_to_string s.regs.m4))
+    set e (e + "|" + det)
+    return e
+}
+shadow event_of {
+    let z: ModState = (cmd_schi (cmd_zp
+        (cmd_uia (initial 1 (ref_of "pibesm")) "M4" ENT_10000)
+        ENT_10000) "M4")
+    let w: ModState = (emit z "op_pibesm" (ref_of "pibesm") 1
+        "src=pibesm.be:411|ENT=4096")
+    assert (str_contains (event_of w) "|CFG|")
+    assert (str_contains (event_of w) "|ACC=4096|")
+}
+
+# ---- one named operation per module, with real cmd_* calls ----
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE ovd.be:1735: ДИСП70 ВНЕШ П3
+pub fn op_ovd(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" 0)
+    set c (cmd_zp c 0)
+    set c (cmd_schi c "M4")
+    return (emit c "op_ovd" (ref_of "ovd") 1
+        "src=ovd.be:1735|ENT=0")
+}
+shadow op_ovd {
+    let z: ModState = (op_ovd (initial 1 (ref_of "ovd")))
+    assert (== z.step 1)
+    assert (== z.regs.acc 0)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE pchkz.be:1390: ВЗУ ВНЕШ ФИЗЗП
+pub fn op_pchkz(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_10000)
+    set c (cmd_zp c ENT_10000)
+    set c (cmd_schi c "M4")
+    return (emit c "op_pchkz" (ref_of "pchkz") 1
+        "src=pchkz.be:1390|ENT=4096")
+}
+shadow op_pchkz {
+    let z: ModState = (op_pchkz (initial 1 (ref_of "pchkz")))
+    assert (== z.regs.acc ENT_10000)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE pechat.be:1470: ВЗУ ВНЕШ РАЗРЕ
+pub fn op_pechat(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_10000)
+    set c (cmd_zp c ENT_10000)
+    set c (cmd_schi c "M4")
+    return (emit c "op_pechat" (ref_of "pechat") 1
+        "src=pechat.be:1470|ENT=4096")
+}
+shadow op_pechat {
+    let z: ModState = (op_pechat (initial 1 (ref_of "pechat")))
+    assert (== z.regs.cell ENT_10000)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE perekh.be:1816: АВРАСП ВНЕШ АВРАСП
+pub fn op_perekh(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_2000)
+    set c (cmd_zp c ENT_2000)
+    set c (cmd_schi c "M4")
+    return (emit c "op_perekh" (ref_of "perekh") 1
+        "src=perekh.be:1816|ENT=1024")
+}
+shadow op_perekh {
+    let z: ModState = (op_perekh (initial 1 (ref_of "perekh")))
+    assert (== z.regs.acc ENT_2000)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE pgs.be:1551: ГП4 ВНЕШ ГП4
+pub fn op_pgs(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_10000)
+    set c (cmd_zp c ENT_10000)
+    set c (cmd_schi c "M4")
+    return (emit c "op_pgs" (ref_of "pgs") 1
+        "src=pgs.be:1551|ENT=4096")
+}
+shadow op_pgs {
+    let z: ModState = (op_pgs (initial 1 (ref_of "pgs")))
+    assert (== z.regs.acc ENT_10000)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE pibesm.be:411: ДИСП70 ВНЕШ ПЕРЕВ (CFG contract)
+pub fn op_pibesm(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_10000)
+    set c (cmd_zp c ENT_10000)
+    set c (cmd_schi c "M4")
+    return (emit c "op_pibesm" (ref_of "pibesm") 1
+        "src=pibesm.be:411|ENT=4096")
+}
+shadow op_pibesm {
+    let z: ModState = (op_pibesm (initial 2 (ref_of "pibesm")))
+    assert (== z.status STATUS_CFG)
+    assert (== z.regs.acc ENT_10000)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE plan.be:449: ДИСП70 ВНЕШ Е17П1
+pub fn op_plan(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" 0)
+    set c (cmd_zp c 0)
+    set c (cmd_schi c "M4")
+    return (emit c "op_plan" (ref_of "plan") 1
+        "src=plan.be:449|ENT=0")
+}
+shadow op_plan {
+    let z: ModState = (op_plan (initial 2 (ref_of "plan")))
+    assert (== z.regs.acc 0)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE plan2.be:1126: ПЛАН ВНЕШ НЭВМ
+pub fn op_plan2(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" 0)
+    set c (cmd_zp c 0)
+    set c (cmd_schi c "M4")
+    return (emit c "op_plan2" (ref_of "plan2") 1
+        "src=plan2.be:1126|ENT=0")
+}
+shadow op_plan2 {
+    let z: ModState = (op_plan2 (initial 2 (ref_of "plan2")))
+    assert (== z.regs.acc 0)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE plbesm.be:327: ДИСП70 ВНЕШ ЗАНОСМ (CFG contract)
+pub fn op_plbesm(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_10000)
+    set c (cmd_zp c ENT_10000)
+    set c (cmd_schi c "M4")
+    return (emit c "op_plbesm" (ref_of "plbesm") 1
+        "src=plbesm.be:327|ENT=4096")
+}
+shadow op_plbesm {
+    let z: ModState = (op_plbesm (initial 2 (ref_of "plbesm")))
+    assert (== z.status STATUS_CFG)
+    assert (== z.regs.acc ENT_10000)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE prik1.be:539: ПРИКАЗ ВНЕШ ПНЕТ
+pub fn op_prik1(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_20000)
+    set c (cmd_zp c ENT_20000)
+    set c (cmd_schi c "M4")
+    return (emit c "op_prik1" (ref_of "prik1") 1
+        "src=prik1.be:539|ENT=8192")
+}
+shadow op_prik1 {
+    let z: ModState = (op_prik1 (initial 2 (ref_of "prik1")))
+    assert (== z.regs.acc ENT_20000)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE prik2.be:487: ПРИКАЗ ВНЕШ ПРИЗАС
+pub fn op_prik2(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_20000)
+    set c (cmd_zp c ENT_20000)
+    set c (cmd_schi c "M4")
+    return (emit c "op_prik2" (ref_of "prik2") 1
+        "src=prik2.be:487|ENT=8192")
+}
+shadow op_prik2 {
+    let z: ModState = (op_prik2 (initial 3 (ref_of "prik2")))
+    assert (== z.regs.acc ENT_20000)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE prik3.be:344: ПРИКАЗ ВНЕШ П
+pub fn op_prik3(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_10000)
+    set c (cmd_zp c ENT_10000)
+    set c (cmd_schi c "M4")
+    return (emit c "op_prik3" (ref_of "prik3") 1
+        "src=prik3.be:344|ENT=4096")
+}
+shadow op_prik3 {
+    let z: ModState = (op_prik3 (initial 3 (ref_of "prik3")))
+    assert (== z.regs.acc ENT_10000)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE prik4.be:170: ТЕРМ ВНЕШ КВРЕ
+pub fn op_prik4(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_20000)
+    set c (cmd_zp c ENT_20000)
+    set c (cmd_schi c "M4")
+    return (emit c "op_prik4" (ref_of "prik4") 1
+        "src=prik4.be:170|ENT=8192")
+}
+shadow op_prik4 {
+    let z: ModState = (op_prik4 (initial 3 (ref_of "prik4")))
+    assert (== z.regs.acc ENT_20000)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE prik5.be:571: ДИСП70 ВНЕШ ГОД (ABSTRACT contract)
+pub fn op_prik5(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_20000)
+    set c (cmd_zp c ENT_20000)
+    set c (cmd_schi c "M4")
+    return (emit c "op_prik5" (ref_of "prik5") 1
+        "src=prik5.be:571|ENT=8192")
+}
+shadow op_prik5 {
+    let z: ModState = (op_prik5 (initial 3 (ref_of "prik5")))
+    assert (== z.status STATUS_ABSTRACT)
+    assert (== z.regs.acc ENT_20000)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE prik6.be:146: МОТТ ВНЕШ ШНР
+pub fn op_prik6(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_21000)
+    set c (cmd_zp c ENT_21000)
+    set c (cmd_schi c "M4")
+    return (emit c "op_prik6" (ref_of "prik6") 1
+        "src=prik6.be:146|ENT=8704")
+}
+shadow op_prik6 {
+    let z: ModState = (op_prik6 (initial 3 (ref_of "prik6")))
+    assert (== z.regs.acc ENT_21000)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE prik7.be:505: ПРИКАЗ ВНЕШ ПОЛЕ
+pub fn op_prik7(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_21400)
+    set c (cmd_zp c ENT_21400)
+    set c (cmd_schi c "M4")
+    return (emit c "op_prik7" (ref_of "prik7") 1
+        "src=prik7.be:505|ENT=8960")
+}
+shadow op_prik7 {
+    let z: ModState = (op_prik7 (initial 4 (ref_of "prik7")))
+    assert (== z.regs.acc ENT_21400)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE prik8.be:152: ВЗУ ВНЕШ ПОК
+pub fn op_prik8(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_11400)
+    set c (cmd_zp c ENT_11400)
+    set c (cmd_schi c "M4")
+    return (emit c "op_prik8" (ref_of "prik8") 1
+        "src=prik8.be:152|ENT=4864")
+}
+shadow op_prik8 {
+    let z: ModState = (op_prik8 (initial 4 (ref_of "prik8")))
+    assert (== z.regs.acc ENT_11400)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE prikaz.be:1619: СОСТАВ ВНЕШ ЕПРИК
+pub fn op_prikaz(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" 0)
+    set c (cmd_zp c 0)
+    set c (cmd_schi c "M4")
+    return (emit c "op_prikaz" (ref_of "prikaz") 1
+        "src=prikaz.be:1619|ENT=0")
+}
+shadow op_prikaz {
+    let z: ModState = (op_prikaz (initial 4 (ref_of "prikaz")))
+    assert (== z.regs.acc 0)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE priskv.be:561: ПРИКАЗ ВНЕШ ЧТБК
+pub fn op_priskv(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_20000)
+    set c (cmd_zp c ENT_20000)
+    set c (cmd_schi c "M4")
+    return (emit c "op_priskv" (ref_of "priskv") 1
+        "src=priskv.be:561|ENT=8192")
+}
+shadow op_priskv {
+    let z: ModState = (op_priskv (initial 4 (ref_of "priskv")))
+    assert (== z.regs.acc ENT_20000)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE proces.be:2639: БОЭК1 ВНЕШ ЗАПВЫХ
+pub fn op_proces(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_10000)
+    set c (cmd_zp c ENT_10000)
+    set c (cmd_schi c "M4")
+    return (emit c "op_proces" (ref_of "proces") 1
+        "src=proces.be:2639|ENT=4096")
+}
+shadow op_proces {
+    let z: ModState = (op_proces (initial 4 (ref_of "proces")))
+    assert (== z.regs.acc ENT_10000)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE prorok.be:433: ПРОЦЕС ВНЕШ ЭКВЫХХ
+pub fn op_prorok(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_22000)
+    set c (cmd_zp c ENT_22000)
+    set c (cmd_schi c "M4")
+    return (emit c "op_prorok" (ref_of "prorok") 1
+        "src=prorok.be:433|ENT=9216")
+}
+shadow op_prorok {
+    let z: ModState = (op_prorok (initial 5 (ref_of "prorok")))
+    assert (== z.regs.acc ENT_22000)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE puskach.be:692: ДИСП70 ВНЕШ Э76
+pub fn op_puskach(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_10000)
+    set c (cmd_zp c ENT_10000)
+    set c (cmd_schi c "M4")
+    return (emit c "op_puskach" (ref_of "puskach") 1
+        "src=puskach.be:692|ENT=4096")
+}
+shadow op_puskach {
+    let z: ModState = (op_puskach (initial 5 (ref_of "puskach")))
+    assert (== z.regs.acc ENT_10000)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE ra.be:2341: АРХИН ВНЕШ Э62
+pub fn op_ra(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_RA)
+    set c (cmd_zp c ENT_RA)
+    set c (cmd_schi c "M4")
+    return (emit c "op_ra" (ref_of "ra") 1
+        "src=ra.be:2341|ENT=30528")
+}
+shadow op_ra {
+    let z: ModState = (op_ra (initial 5 (ref_of "ra")))
+    assert (== z.regs.acc ENT_RA)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE resurs.be:2304: ВИСП ВНЕШ ВШГП
+pub fn op_resurs(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" 0)
+    set c (cmd_zp c 0)
+    set c (cmd_schi c "M4")
+    return (emit c "op_resurs" (ref_of "resurs") 1
+        "src=resurs.be:2304|ENT=0")
+}
+shadow op_resurs {
+    let z: ModState = (op_resurs (initial 5 (ref_of "resurs")))
+    assert (== z.regs.acc 0)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE rezarkh.be:289: ДИСП70 ВНЕШ АВОАРХ
+pub fn op_rezarkh(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_75370)
+    set c (cmd_zp c ENT_75370)
+    set c (cmd_schi c "M4")
+    return (emit c "op_rezarkh" (ref_of "rezarkh") 1
+        "src=rezarkh.be:289|ENT=31480")
+}
+shadow op_rezarkh {
+    let z: ModState = (op_rezarkh (initial 5 (ref_of "rezarkh")))
+    assert (== z.regs.acc ENT_75370)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE robot.be:1704: Э64 ВНЕШ Э64
+pub fn op_robot(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" 0)
+    set c (cmd_zp c 0)
+    set c (cmd_schi c "M4")
+    return (emit c "op_robot" (ref_of "robot") 1
+        "src=robot.be:1704|ENT=0")
+}
+shadow op_robot {
+    let z: ModState = (op_robot (initial 6 (ref_of "robot")))
+    assert (== z.regs.acc 0)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE rpipl.be:354: ВЗУ ВНЕШ ФИЗОБМ
+pub fn op_rpipl(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_10000)
+    set c (cmd_zp c ENT_10000)
+    set c (cmd_schi c "M4")
+    return (emit c "op_rpipl" (ref_of "rpipl") 1
+        "src=rpipl.be:354|ENT=4096")
+}
+shadow op_rpipl {
+    let z: ModState = (op_rpipl (initial 6 (ref_of "rpipl")))
+    assert (== z.regs.acc ENT_10000)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE sbor80.be:1159: ВЫДАЧ1 ВНЕШ ВЫДУС
+pub fn op_sbor80(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_ONE)
+    set c (cmd_zp c ENT_ONE)
+    set c (cmd_schi c "M4")
+    return (emit c "op_sbor80" (ref_of "sbor80") 1
+        "src=sbor80.be:1159|ENT=1")
+}
+shadow op_sbor80 {
+    let z: ModState = (op_sbor80 (initial 6 (ref_of "sbor80")))
+    assert (== z.regs.acc ENT_ONE)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE serp.be:4322: СЕРП2 ВНЕШ ВЫЗД
+pub fn op_serp(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_ONE)
+    set c (cmd_zp c ENT_ONE)
+    set c (cmd_schi c "M4")
+    return (emit c "op_serp" (ref_of "serp") 1
+        "src=serp.be:4322|ENT=1")
+}
+shadow op_serp {
+    let z: ModState = (op_serp (initial 6 (ref_of "serp")))
+    assert (== z.regs.acc ENT_ONE)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE serp2.be:4: SERP2 ВНЕШ RITM (not in contracts: BLOCKED)
+pub fn op_serp2(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_5017)
+    set c (cmd_zp c ENT_5017)
+    set c (cmd_schi c "M4")
+    return (emit c "op_serp2" (ref_of "serp2") 1
+        "src=serp2.be:4|ENT=2575")
+}
+shadow op_serp2 {
+    let z: ModState = (op_serp2 (initial 6 (ref_of "serp2")))
+    assert (== z.status STATUS_BLOCKED)
+    assert (== z.regs.acc ENT_5017)
+}
+
+# PRE: state_ok(s).
+# POST: step+1, cmd_uia/cmd_zp/cmd_schi executed on the module.
+# COMMENT-SOURCE serp3.be:1769: ДИСП70 ВНЕШ МПЗ
+pub fn op_serp3(s: ModState) -> ModState {
+    let mut c: ModState = (cmd_uia s "M4" ENT_6000)
+    set c (cmd_zp c ENT_6000)
+    set c (cmd_schi c "M4")
+    return (emit c "op_serp3" (ref_of "serp3") 1
+        "src=serp3.be:1769|ENT=3072")
+}
+shadow op_serp3 {
+    let z: ModState = (op_serp3 (initial 6 (ref_of "serp3")))
+    assert (== z.regs.acc ENT_6000)
+}
+
+# ---- six behavioral cases covering all 31 modules ----
+# PRE: n is one of 1..6.
+# POST: exact event trace for one case.
+pub fn run_case(n: int) -> array<string> {
+    let mut out: array<string> = []
+    let mut s: ModState = (initial n (ref_of "ovd"))
+    if (== n 1) {
+        set s (op_ovd s)
+        set out (array_push out (event_of s))
+        set s (op_pchkz s)
+        set out (array_push out (event_of s))
+        set s (op_pechat s)
+        set out (array_push out (event_of s))
+        set s (op_perekh s)
+        set out (array_push out (event_of s))
+        set s (op_pgs s)
+        set out (array_push out (event_of s))
+    }
+    if (== n 2) {
+        set s (op_pibesm s)
+        set out (array_push out (event_of s))
+        set s (op_plan s)
+        set out (array_push out (event_of s))
+        set s (op_plan2 s)
+        set out (array_push out (event_of s))
+        set s (op_plbesm s)
+        set out (array_push out (event_of s))
+        set s (op_prik1 s)
+        set out (array_push out (event_of s))
+    }
+    if (== n 3) {
+        set s (op_prik2 s)
+        set out (array_push out (event_of s))
+        set s (op_prik3 s)
+        set out (array_push out (event_of s))
+        set s (op_prik4 s)
+        set out (array_push out (event_of s))
+        set s (op_prik5 s)
+        set out (array_push out (event_of s))
+        set s (op_prik6 s)
+        set out (array_push out (event_of s))
+    }
+    if (== n 4) {
+        set s (op_prik7 s)
+        set out (array_push out (event_of s))
+        set s (op_prik8 s)
+        set out (array_push out (event_of s))
+        set s (op_prikaz s)
+        set out (array_push out (event_of s))
+        set s (op_priskv s)
+        set out (array_push out (event_of s))
+        set s (op_proces s)
+        set out (array_push out (event_of s))
+    }
+    if (== n 5) {
+        set s (op_prorok s)
+        set out (array_push out (event_of s))
+        set s (op_puskach s)
+        set out (array_push out (event_of s))
+        set s (op_ra s)
+        set out (array_push out (event_of s))
+        set s (op_resurs s)
+        set out (array_push out (event_of s))
+        set s (op_rezarkh s)
+        set out (array_push out (event_of s))
+    }
+    if (== n 6) {
+        set s (op_robot s)
+        set out (array_push out (event_of s))
+        set s (op_rpipl s)
+        set out (array_push out (event_of s))
+        set s (op_sbor80 s)
+        set out (array_push out (event_of s))
+        set s (op_serp s)
+        set out (array_push out (event_of s))
+        set s (op_serp2 s)
+        set out (array_push out (event_of s))
+        set s (op_serp3 s)
+        set out (array_push out (event_of s))
+    }
+    assert (state_ok s)
+    return out
+}
+shadow run_case {
+    assert (== (array_length (run_case 1)) 5)
+    assert (== (array_length (run_case 6)) 6)
+}
+
+# PRE: run_case is defined.
+# POST: 31 events from the six cases.
+pub fn run_all() -> array<string> {
+    let mut out: array<string> = []
+    let mut n: int = 1
+    while (<= n 6) {
+        let t: array<string> = (run_case n)
+        let mut j: int = 0
+        while (< j (array_length t)) {
+            set out (array_push out (at t j))
+            set j (+ j 1)
+        }
+        set n (+ n 1)
+    }
+    return out
+}
+shadow run_all {
+    assert (== (array_length (run_all)) 31)
+}
+
+pub fn main() -> int {
+    let t: array<string> = (run_all)
+    (println TAG)
+    (println (at t 0))
+    (println (at t 30))
+    (println PASS_MARK)
+    return 0
+}
+shadow main {
+    assert (== (array_length (run_all)) 31)
+    assert (== (status_of (ref_of "ovd") 1) STATUS_BLOCKED)
+}

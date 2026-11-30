@@ -1,0 +1,144 @@
+# nanodisp/tests/disp70_extract_manual_scenario.nano
+# Behavioral scenario for the hand-written ДИСП70 extract-dispatch text.
+# It compares abstract event traces only: manual text vs. the source-derived
+# projection of semantic/disp70/disp70.nano. No byte, gate, disk, simh, .be,
+# rvs.src or MANIFEST write. All reads are read-only. All lines <= 80.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import read
+from "../algo/manual/disp70_extract.nano" import mismatch_all, mismatch
+from "../algo/manual/disp70_extract.nano" import run_vector, expected_vector
+from "../algo/manual/disp70_extract.nano" import vector_codes, all_anchors
+
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/"
+let SRC: string = ROOT + "semantic/disp70/disp70.nano"
+let MANUAL: string = ROOT + "algo/manual/disp70_extract.nano"
+let PASS: string = "PASS"
+let BLOCKED: string = "BLOCKED"
+
+fn anchor_ok(src: string, token: string) -> int {
+    if (== (str_length token) 0) { return 0 }
+    let kind: string = (str_substring token 0 1)
+    let digits: string = (str_substring token 1
+        (- (str_length token) 1))
+    if (str_equals kind "B") {
+        if (str_contains src ("disp70.be:" + digits)) { return 1 }
+        return 0
+    }
+    if (str_equals kind "L") {
+        if (str_contains src ("FROM-LST " + digits)) { return 1 }
+    }
+    return 0
+}
+shadow anchor_ok {
+    let src: string = "# COMMENT-SOURCE disp70.be:281: X\n" +
+        "# SYMBOL-RESOLVED Y FROM-LST 304\n"
+    assert (== (anchor_ok src "B281") 1)
+    assert (== (anchor_ok src "L304") 1)
+    assert (== (anchor_ok src "B999") 0)
+}
+
+fn bad_anchors(src: string) -> int {
+    let tokens: array<string> = (all_anchors)
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length tokens)) {
+        if (== (anchor_ok src (at tokens i)) 0) { set bad (+ bad 1) }
+        set i (+ i 1)
+    }
+    return bad
+}
+shadow bad_anchors {
+    let src: string = "disp70.be:281\ndisp70.be:286\ndisp70.be:306\n" +
+        "disp70.be:307\ndisp70.be:310\ndisp70.be:2709\n" +
+        "disp70.be:2713\ndisp70.be:2715\ndisp70.be:362\n" +
+        "disp70.be:363\ndisp70.be:371\nFROM-LST 304\n" +
+        "FROM-LST 307\nFROM-LST 327\nFROM-LST 328\n" +
+        "FROM-LST 331\nFROM-LST 2843\nFROM-LST 2845\n" +
+        "FROM-LST 341\nFROM-LST 342\nFROM-LST 386\n" +
+        "FROM-LST 393\nFROM-LST 394\n"
+    assert (== (bad_anchors src) 0)
+    assert (> (bad_anchors "") 0)
+}
+
+fn max_line_len(s: string) -> int {
+    let mut cur: int = 0
+    let mut top: int = 0
+    let mut i: int = 0
+    while (< i (str_length s)) {
+        let c: int = (char_at s i)
+        if (== c 10) {
+            if (> cur top) { set top cur }
+            set cur 0
+        } else {
+            if (or (< c 128) (> c 191)) { set cur (+ cur 1) }
+        }
+        set i (+ i 1)
+    }
+    if (> cur top) { set top cur }
+    return top
+}
+shadow max_line_len {
+    assert (== (max_line_len "abc\nde") 3)
+    assert (== (max_line_len "") 0)
+}
+
+fn manual_gate_bad(text: string) -> int {
+    let mut bad: int = 0
+    if (> (max_line_len text) 80) { set bad (+ bad 1) }
+    if (str_contains text "pc_local_set") { set bad (+ bad 1) }
+    if (str_contains text "while (== (S.pc_get)") { set bad (+ bad 1) }
+    if (str_contains text "set G_PC") { set bad (+ bad 1) }
+    if (not (str_contains text "pub fn E52K71")) { set bad (+ bad 1) }
+    if (not (str_contains text "pub fn E77")) { set bad (+ bad 1) }
+    return bad
+}
+shadow manual_gate_bad {
+    assert (== (manual_gate_bad "pub fn E52K71()\npub fn E77()\n") 0)
+    assert (== (manual_gate_bad "pc_local_set\n") 3)
+}
+
+fn vector_report() -> int {
+    let codes: array<int> = (vector_codes)
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length codes)) {
+        let code: int = (at codes i)
+        let actual: array<string> = (run_vector code (+ i 1))
+        let expected: array<string> = (expected_vector code)
+        let diff: int = (mismatch expected actual)
+        set bad (+ bad diff)
+        (println ("VECTOR|" + (int_to_string code) + "|mismatch=" +
+            (int_to_string diff) + "|events=" +
+            (int_to_string (array_length actual))))
+        set i (+ i 1)
+    }
+    return bad
+}
+shadow vector_report {
+    let codes: array<int> = (vector_codes)
+    assert (== (array_length codes) 6)
+}
+
+fn main() -> int {
+    let src: string = (read SRC)
+    let text: string = (read MANUAL)
+    let bad_src: int = (bad_anchors src)
+    let bad_text: int = (manual_gate_bad text)
+    let bad_trace: int = (vector_report)
+    let all_bad: int = (+ (+ bad_src bad_text) bad_trace)
+    (println ("ANCHORS=" + (int_to_string (array_length (all_anchors)))))
+    (println ("ANCHOR_BAD=" + (int_to_string bad_src)))
+    (println ("GATE_BAD=" + (int_to_string bad_text)))
+    (println ("mismatch=" + (int_to_string (mismatch_all))))
+    (println ("MAX_LINE=" + (int_to_string (max_line_len text))))
+    if (== all_bad 0) {
+        (println ("RESULT: " + PASS + "; oracle=" + BLOCKED))
+        return 0
+    }
+    (println ("RESULT: FAIL; oracle=" + BLOCKED))
+    return 1
+}
+shadow main {
+    assert (== (mismatch_all) 0)
+    assert (== (array_length (vector_codes)) 6)
+}

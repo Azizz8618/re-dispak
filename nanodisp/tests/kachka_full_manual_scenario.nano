@@ -1,0 +1,183 @@
+# nanodisp/tests/kachka_full_manual_scenario.nano
+# Behavioral scenario for the HAND-WRITTEN full KACHKA transcription.
+# Old path: real cmd_* directive bodies from the module execute on
+# source-derived facts (kachka.be.tab addresses, kachka.lst words,
+# contracts.nano statuses). The event is built from their ACC, RMR,
+# CELL, modifiers and ext_count.
+# New path: the 31 named procedures of
+# algo/full_modules/kachka/kachka.nano through M.run_case.
+# Six vectors, 31 events, mismatch must be 0. All lines <= 80.
+# No byte/word comparison, no simh, no disk, no .be/.lst/.be.tab
+# and no rvs.src write.
+
+module "../algo/full_modules/kachka/kachka.nano" as M
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano"
+    import read, write, mkdir_p
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano"
+    as P
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let MOD: string = ND + "/algo/full_modules/kachka/kachka.nano"
+let SCRATCH: string = "/tmp/.private/azizz/opencode/" +
+    "kachka-full-manual"
+let LOG: string = SCRATCH + "/TRACES.log"
+let OUT: string = SCRATCH + "/SCENARIO_OUTPUT.txt"
+let BIN: string = SCRATCH + "/kachka_scenario.bin"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let OWNER: string = "КАЧКА"
+
+# COMMENT-SOURCE rvs.src:91: КАЧКА ABSTRACT in contracts.nano.
+# COMMENT-SOURCE kachka.be.tab:24: ШКЭВЛ ABSTRACT in contracts.nano.
+# All other kachka names are data cells, not registered calls, and
+# resolve() returns -1, so the honest contract status is BLOCKED.
+fn expected_status(idx: int) -> int {
+    if (== idx 2) { return 1 }
+    if (== idx 23) { return 1 }
+    return 2
+}
+shadow expected_status {
+    assert (== (expected_status 2) 1)
+    assert (== (expected_status 23) 1)
+    assert (== (expected_status 1) 2)
+}
+
+# Detail from source facts, formatted independently of the module.
+fn ground_detail(idx: int) -> string {
+    let c: M.Cell = (M.cell_at idx)
+    let sym: string = c.sym
+    let addr: string = c.addr_oct
+    let kind: string = c.kind
+    let word: string = c.word_oct
+    let note: string = c.note
+    let mut d: string = sym
+    set d (d + "|" + addr + "|" + kind)
+    set d (d + "|word=" + word)
+    set d (d + "|be=" + (int_to_string c.be_line))
+    set d (d + "|note=" + note)
+    return d
+}
+shadow ground_detail {
+    assert (str_contains (ground_detail 1) "72026|KOND")
+    assert (str_contains (ground_detail 21) "72103|PAM")
+}
+
+# Expected traces: execute the real command bodies on source facts.
+# COMMENT-SOURCE kachka.be.tab:1-31: index, address, label and kind.
+fn expected(n: int) -> array<string> {
+    let mut out: array<string> = []
+    let mut s = (M.set_case (M.initial) n)
+    let idxs: array<int> = (M.case_indices n)
+    let mut i: int = 0
+    while (< i (array_length idxs)) {
+        let idx: int = (at idxs i)
+        let c: M.Cell = (M.cell_at idx)
+        let kind: string = c.kind
+        let sym: string = c.sym
+        let fname: string = c.fn_name
+        if (str_equals kind "START") {
+            set s (M.cmd_start s c.addr)
+            set s (M.cmd_vnesh s OWNER "БОЭК1 ВНЕШ")
+            set s (M.cmd_vhod s 29)
+            set s (M.cmd_finish s)
+        } else {
+            if (str_equals kind "PAM") { set s (M.cmd_pam s c) }
+            else { set s (M.cmd_kond s c) }
+        }
+        set s (M.ground_emit s fname sym
+            (expected_status idx) (ground_detail idx))
+        set out (array_push out (M.event_of s))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow expected {
+    assert (== (array_length (expected 1)) 2)
+    assert (== (array_length (expected 6)) 8)
+}
+
+fn seq_equal(a: array<string>, b: array<string>) -> int {
+    if (!= (array_length a) (array_length b)) { return 1 }
+    let mut i: int = 0
+    while (< i (array_length a)) {
+        if (not (str_equals (at a i) (at b i))) {
+            return (+ 2 i)
+        }
+        set i (+ i 1)
+    }
+    return 0
+}
+shadow seq_equal {
+    assert (== (seq_equal [] []) 0)
+    assert (== (seq_equal ["a"] ["b"]) 2)
+    assert (== (seq_equal ["a"] []) 1)
+}
+
+fn verdict(e: int) -> string {
+    if (== e 0) { return "PROVED" }
+    return "MISMATCH"
+}
+shadow verdict {
+    assert (str_equals (verdict 0) "PROVED")
+    assert (str_equals (verdict 3) "MISMATCH")
+}
+
+fn main() -> int {
+    if (!= (mkdir_p SCRATCH) 0) { return 1 }
+    let mut log: string = "KACHKA-FULL-MANUAL TRACES\n"
+    let mut mismatch: int = 0
+    let mut total: int = 0
+    let mut n: int = 1
+    while (<= n 6) {
+        let want: array<string> = (expected n)
+        let got: array<string> = (M.run_case n)
+        let e: int = (seq_equal want got)
+        set mismatch (+ mismatch e)
+        set total (+ total (array_length got))
+        let mut row: string = "CASE=" + (int_to_string n)
+        set row (row + "|events=" + (int_to_string
+            (array_length got)))
+        set row (row + "|eq=" + (int_to_string e))
+        set row (row + "|" + (verdict e) + "\n")
+        set log (log + row)
+        let mut j: int = 0
+        while (< j (array_length got)) {
+            set log (log + "  " + (at got j) + "\n")
+            set j (+ j 1)
+        }
+        set n (+ n 1)
+    }
+    set log (log + "events=" + (int_to_string total) + "\n")
+    set log (log + "mismatch=" + (int_to_string mismatch) + "\n")
+    (write LOG log)
+    if (!= mismatch 0) { return 2 }
+
+    let cmd: string = "bash -c 'ulimit -v 2000000; timeout 300 " +
+        NANOC + " " + MOD + " -o " + BIN + "'"
+    let c: P.Output = (P.run cmd)
+    if (!= c.code 0) { return 3 }
+    let r: P.Output = (P.run BIN)
+    if (!= r.code 0) { return 4 }
+    if (< (str_index_of r.stdout "KACHKA-FULL-MANUAL PASS") 0) {
+        return 5
+    }
+
+    let mut out: string = "RESULT: PROVED\n"
+    set out (out + "cases=6\nevents=" + (int_to_string total))
+    set out (out + "\nmismatch=0\n")
+    set out (out + "COMMAND: " + cmd + "\n")
+    set out (out + "COMPILE-EXIT=" + (int_to_string c.code) + "\n")
+    set out (out + "RUN-EXIT=" + (int_to_string r.code) + "\n")
+    set out (out + "LIMIT=2000000\n")
+    set out (out + log)
+    (write OUT out)
+    (println "KACHKA-FULL-MANUAL mismatch=0")
+    (println "KACHKA-FULL-MANUAL COMPILE-EXIT=0 RUN-EXIT=0")
+    (println "KACHKA-FULL-MANUAL PASS")
+    return 0
+}
+shadow main {
+    assert (== (array_length (expected 3)) 6)
+    assert (== (seq_equal [] []) 0)
+    assert (str_equals (verdict 0) "PROVED")
+}

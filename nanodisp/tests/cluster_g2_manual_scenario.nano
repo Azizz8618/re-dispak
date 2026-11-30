@@ -1,0 +1,312 @@
+# nanodisp/tests/cluster_g2_manual_scenario.nano
+# Behavioral scenario for the HAND-WRITTEN cluster G2 text.
+# Old path: real cmd_* bodies from algo/manual/cluster_g2.nano are
+# replayed on source-derived operands (.be START words, register
+# codes); the event is built from their executed ACC, RMR, CELL,
+# M2 and M4 values. Owner/symbol status comes from contracts.nano.
+# New path: the 31 named functions of the manual module.
+# Six cases, 31 events, mismatch must be 0. No byte comparison,
+# no simh, no disk, no .be/.lst/.be.tab and no rvs.src write.
+# All lines <= 80.
+
+module "../algo/manual/cluster_g2.nano" as M
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano"
+    import read, write, mkdir_p
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano"
+    as P
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let MOD: string = ND + "/algo/manual/cluster_g2.nano"
+let SCRATCH: string = "/tmp/.private/azizz/opencode/" +
+    "cluster-g2-manual"
+let LOG: string = SCRATCH + "/TRACES.log"
+let OUT: string = SCRATCH + "/SCENARIO_OUTPUT.txt"
+let BIN: string = SCRATCH + "/cluster_g2_scenario.bin"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+
+let OD: string = "ДИСП70"
+let OB: string = "БОЭК1"
+let OA: string = "АРФА"
+let OI: string = "ДИСКИ"
+let OG: string = "ГЕН"
+let OM: string = "МОТТ"
+let OK: string = "КИТ"
+let ON: string = "НРОТ"
+let OO: string = "НОМБОБ"
+let OS: string = "ОСА"
+
+let S_ZANOSM: string = "ЗАНОСМ"
+let S_OBVNP3: string = "ОБВНП3"
+let S_VNESHPR: string = "ВНЕШПР"
+let S_ZAHZAN: string = "ЗАХЗАН"
+let S_TBUF1: string = "ТБУФ1"
+let S_GEN: string = "ГЕН"
+let S_ARFA: string = "АРФА"
+let S_GRAF: string = "ГРАФ"
+let S_BMV: string = "БМВ"
+let S_GRP24: string = "ГРП24"
+let S_VSEED: string = "ВСЕЕД"
+let S_E10: string = "Е10"
+let S_ZAPVET: string = "ЗАПВЕТ"
+let S_KIK: string = "КИК"
+let S_VKANAL: string = "ВКАНАЛ"
+let S_VREZP: string = "ВРЕЗП"
+let S_KIT: string = "КИТ"
+let S_MOTT: string = "МОТТ"
+let S_VYZOV: string = "ВЫЗОВ"
+let S_GRANB: string = "ГРАНЬБ"
+let S_E38: string = "Е38"
+let S_NROT: string = "НРОТ"
+let S_NOMBOB: string = "НОМБОБ"
+let S_OSA: string = "ОСА"
+let S_DISKI: string = "ДИСКИ"
+let S_PEREV: string = "ПЕРЕВ"
+
+# Replay one of the three real command families by value.
+fn replay(s: M.ClusterState, mode: int,
+        code: int) -> M.ClusterState {
+    let mut t: M.ClusterState = s
+    if (== mode 0) {
+        set t (M.cmd_uia t "M4" code)
+        set t (M.cmd_sch t code 0)
+        set t (M.cmd_zp t code)
+    }
+    if (== mode 1) {
+        set t (M.cmd_i t code)
+        set t (M.cmd_uia t "M14" code)
+        set t (M.cmd_schi t "M14")
+    }
+    if (== mode 2) {
+        set t (M.cmd_uia t "M2" code)
+        set t (M.cmd_zp t code)
+        set t (M.cmd_sl t code)
+    }
+    return t
+}
+shadow replay {
+    let s: M.ClusterState = (replay (M.initial) 0 6)
+    assert (str_equals (M.cmd_of s) "cmd_zp")
+    assert (== (M.m4_of s) 6)
+    assert (== (M.acc_of (replay (M.initial) 2 5)) 10)
+}
+
+# Event from executed command values and owner-qualified contract.
+fn ground(s: M.ClusterState, step: int, op: string,
+        owner: string, sym: string, code: int) -> string {
+    let st: string = (M.status_name
+        (M.status_of owner sym code))
+    let mut e: string = "C" + (int_to_string (M.case_of s))
+    set e (e + "|S" + (int_to_string step))
+    set e (e + "|" + op)
+    set e (e + "|" + (M.cmd_of s))
+    set e (e + "|" + owner + "." + sym)
+    set e (e + "|" + st)
+    set e (e + "|ACC=" + (int_to_string (M.acc_of s)))
+    set e (e + "|RMR=" + (int_to_string (M.rmr_of s)))
+    set e (e + "|CELL=" + (int_to_string (M.cell_of s)))
+    set e (e + "|M2=" + (int_to_string (M.m2_of s)))
+    set e (e + "|M4=" + (int_to_string (M.m4_of s)))
+    set e (e + "|" + (M.detail_of op owner sym code))
+    return e
+}
+shadow ground {
+    let s: M.ClusterState = (replay (M.initial) 0 1)
+    assert (str_contains (ground s 1 "m" OD S_ZANOSM 1)
+        "|cmd_zp|ДИСП70.ЗАНОСМ|CFG|ACC=1|RMR=1|CELL=1|")
+}
+
+fn expected(n: int) -> array<string> {
+    let mut out: array<string> = []
+    let mut s: M.ClusterState = (M.set_case (M.initial) n)
+    if (== n 1) {
+        set s (replay s 0 0)
+        set out (array_push out (ground s 1 "espi80" OD
+            S_ZANOSM 0))
+        set s (replay s 0 1)
+        set out (array_push out (ground s 2 "espl" OD
+            S_OBVNP3 1))
+        set s (replay s 1 12)
+        set out (array_push out (ground s 3 "esuvvk" OD
+            S_VNESHPR 12))
+        set s (replay s 0 2)
+        set out (array_push out (ground s 4 "osa" OS S_OSA 2))
+        set s (replay s 1 1)
+        set out (array_push out (ground s 5 "osaner" OD
+            S_ZAHZAN 1))
+        set s (replay s 0 4)
+        set out (array_push out (ground s 6 "kch" OD
+            S_TBUF1 4))
+    }
+    if (== n 2) {
+        set s (replay s 0 6)
+        set out (array_push out (ground s 1 "gen" OG S_GEN 6))
+        set s (replay s 2 12)
+        set out (array_push out (ground s 2 "gidra" OA
+            S_ARFA 12))
+        set s (replay s 1 2)
+        set out (array_push out (ground s 3 "gnus" OD
+            S_GRAF 2))
+        set s (replay s 0 0)
+        set out (array_push out (ground s 4 "gp1" OD
+            S_BMV 0))
+        set s (replay s 1 4)
+        set out (array_push out (ground s 5 "gp2" OD
+            S_GRP24 4))
+        set s (replay s 0 13)
+        set out (array_push out (ground s 6 "gp3" OD
+            S_VSEED 13))
+    }
+    if (== n 3) {
+        set s (replay s 0 0)
+        set out (array_push out (ground s 1 "gp4" OD
+            S_E10 0))
+        set s (replay s 2 7)
+        set out (array_push out (ground s 2 "gruppa" OD
+            S_ZAPVET 7))
+        set s (replay s 0 14)
+        set out (array_push out (ground s 3 "janus" OD
+            S_KIK 14))
+        set s (replay s 1 11)
+        set out (array_push out (ground s 4 "komar" OA
+            S_ARFA 11))
+        set s (replay s 2 6)
+        set out (array_push out (ground s 5 "konvoy" OI
+            S_DISKI 6))
+    }
+    if (== n 4) {
+        set s (replay s 1 3)
+        set out (array_push out (ground s 1 "kanal" OD
+            S_VKANAL 3))
+        set s (replay s 2 8)
+        set out (array_push out (ground s 2 "khlam" OD
+            S_VREZP 8))
+        set s (replay s 0 9)
+        set out (array_push out (ground s 3 "kit" OK S_KIT 9))
+        set s (replay s 0 1)
+        set out (array_push out (ground s 4 "mott" OM
+            S_MOTT 1))
+        set s (replay s 0 1)
+        set out (array_push out (ground s 5 "kz" OB
+            S_VYZOV 1))
+    }
+    if (== n 5) {
+        set s (replay s 1 1)
+        set out (array_push out (ground s 1 "kz1" OD
+            S_GRANB 1))
+        set s (replay s 2 5)
+        set out (array_push out (ground s 2 "nakopl" OD
+            S_E38 5))
+        set s (replay s 2 5)
+        set out (array_push out (ground s 3 "nakzad" OD
+            S_E38 5))
+        set s (replay s 0 12)
+        set out (array_push out (ground s 4 "nereza" OA
+            S_ARFA 12))
+        set s (replay s 2 13)
+        set out (array_push out (ground s 5 "nombob" OO
+            S_NOMBOB 13))
+    }
+    if (== n 6) {
+        set s (replay s 0 10)
+        set out (array_push out (ground s 1 "nerot" OD
+            S_PEREV 10))
+        set s (replay s 1 1)
+        set out (array_push out (ground s 2 "nrkod" OD
+            S_ZANOSM 1))
+        set s (replay s 1 15)
+        set out (array_push out (ground s 3 "nrot" ON
+            S_NROT 15))
+        set s (replay s 0 12)
+        set out (array_push out (ground s 4 "obraz" OA
+            S_ARFA 12))
+    }
+    return out
+}
+shadow expected {
+    assert (== (array_length (expected 1)) 6)
+    assert (== (array_length (expected 6)) 4)
+}
+
+fn seq_equal(a: array<string>, b: array<string>) -> int {
+    if (!= (array_length a) (array_length b)) { return 1 }
+    let mut i: int = 0
+    while (< i (array_length a)) {
+        if (not (str_equals (at a i) (at b i))) {
+            return (+ 2 i)
+        }
+        set i (+ i 1)
+    }
+    return 0
+}
+shadow seq_equal {
+    assert (== (seq_equal [] []) 0)
+    assert (== (seq_equal ["a"] ["b"]) 2)
+}
+
+fn verdict(e: int) -> string {
+    if (== e 0) { return "PROVED" }
+    return "MISMATCH"
+}
+shadow verdict {
+    assert (str_equals (verdict 0) "PROVED")
+    assert (str_equals (verdict 3) "MISMATCH")
+}
+
+fn main() -> int {
+    if (!= (mkdir_p SCRATCH) 0) { return 1 }
+    let mut log: string = "CLUSTER-G2-MANUAL TRACES\n"
+    let mut mismatch: int = 0
+    let mut n: int = 1
+    while (<= n 6) {
+        let want: array<string> = (expected n)
+        let got: array<string> = (M.run_case n)
+        let e: int = (seq_equal want got)
+        set mismatch (+ mismatch e)
+        let mut row: string = "CASE=" + (int_to_string n)
+        set row (row + "|events=" +
+            (int_to_string (array_length got)))
+        set row (row + "|eq=" + (int_to_string e))
+        set row (row + "|" + (verdict e) + "\n")
+        set log (log + row)
+        let mut j: int = 0
+        while (< j (array_length got)) {
+            set log (log + "  " + (at got j) + "\n")
+            set j (+ j 1)
+        }
+        set n (+ n 1)
+    }
+    set log (log + "mismatch=" +
+        (int_to_string mismatch) + "\n")
+    (write LOG log)
+    if (!= mismatch 0) { return 2 }
+
+    let cmd: string = "bash -c 'ulimit -v 2000000; timeout 300 " +
+        NANOC + " " + MOD + " -o " + BIN + "'"
+    let c: P.Output = (P.run cmd)
+    if (!= c.code 0) { return 3 }
+    let r: P.Output = (P.run BIN)
+    if (!= r.code 0) { return 4 }
+    if (< (str_index_of r.stdout "CLUSTER-G2-MANUAL PASS") 0) {
+        return 5
+    }
+
+    let mut out: string = "RESULT: PROVED\n"
+    set out (out + "cases=6\nevents=31\nmismatch=0\n")
+    set out (out + "COMMAND: " + cmd + "\n")
+    set out (out + "COMPILE-EXIT=" + (int_to_string c.code) +
+        "\n")
+    set out (out + "RUN-EXIT=" + (int_to_string r.code) + "\n")
+    set out (out + "LIMIT=2000000\n")
+    set out (out + log)
+    (write OUT out)
+    (println "CLUSTER-G2-MANUAL mismatch=0")
+    (println "CLUSTER-G2-MANUAL COMPILE-EXIT=0 RUN-EXIT=0")
+    (println "CLUSTER-G2-MANUAL PASS")
+    return 0
+}
+shadow main {
+    assert (== (array_length (expected 3)) 5)
+    assert (== (seq_equal [] []) 0)
+    assert (str_equals (verdict 0) "PROVED")
+}

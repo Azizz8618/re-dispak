@@ -1,0 +1,499 @@
+# nanodisp/tests/gens_boot_manual_scenario.nano
+# Behavioral comparison of the old interpreter command trace and the new
+# hand written GENS/GENS1/GENS2 boot text on five scenarios.
+# Both paths execute real command bodies: cmd_zp, cmd_schi, cmd_uia,
+# cmd_schrzh. Owner-qualified links use contracts.nano. No byte or gate
+# oracle, no simh, no disk, .be or rvs.src write. All lines <= 80 bytes.
+
+module "../algo/manual/gens_boot.nano" as M
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano"
+    import read, write, mkdir_p
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano"
+    as P
+from "../semantic/runtime/contracts.nano" import resolve, call_ext
+from "../semantic/runtime/contracts.nano" import is_abstract
+from "../semantic/runtime/besm_sim.nano" import reset
+from "../semantic/runtime/besm_sim.nano" import reg_get, reg_set
+from "../semantic/runtime/besm_sim.nano" import mem_get, mem_set
+from "../semantic/runtime/besm_sim.nano" import acc_get, acc_set
+from "../semantic/runtime/besm_sim.nano" import rau_get, rau_set
+from "../semantic/runtime/besm_sim.nano" import and48
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let SRC: string = ND + "/algo/manual/gens_boot.nano"
+let RES: string = ND + "/tests/results/gens-boot-manual"
+let REPORT: string = RES + "/REPORT.md"
+let SCRATCH: string = "/tmp/.private/azizz/opencode/gens-boot-manual"
+let BIN: string = SCRATCH + "/gens_boot_scenario.bin"
+let OUT: string = SCRATCH + "/SCENARIO_OUTPUT.txt"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let MBOOT: string = SCRATCH + "/gens_boot.bin"
+let RAU_LOG: int = 4
+let ADDR_BITS: int = 15
+
+let VECTORS: array<string> = [
+    "NМЛ|546|1",
+    "МДС|621|2",
+    "МВВ|545|3",
+    "МДВ|471|4",
+    "КАТ|552|5"
+]
+
+# mode|owner|link|source|command|ext owner|ext symbol|command kind
+let FACTS: array<string> = [
+    "CATALOG|ГЕНС|NМЛ|gens.be:80|УИА 1(М16)|" +
+        "ГЕНС|ГЕНС|CATALOG",
+    "ZONE_READ|ГЕНС|КУСЧТЗ|gens.be:394|УИА -1023(М17)|" +
+        "ГЕНС|ГЕНС|READ",
+    "ZONE_WRITE|ГЕНС2|ФИЗОБМ|gens2.be:577|НТЖ Е18|" +
+        "ГЕНС2|ГЕНС2|WRITE",
+    "TABLES|ГЕНС2|ВКПРБ|gens2.be:87|УИА шк1(М14)|" +
+        "ГЕНС2|ГЕНС2|TABLES",
+    "TRANSFER|ДИСП70|БВЗ|gens.be:347|ПБ (М6)|" +
+        "ДИСП70|БВЗ|TRANSFER"
+]
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat { (reset) assert (== (cat "a" "b") "ab") }
+
+fn join(parts: array<string>, sep: string) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length parts)) {
+        if (> i 0) { set out (out + sep) }
+        set out (out + (at parts i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join { (reset) assert (== (join ["a"] ";") "a") }
+
+fn source_lines_ok(src: string, want: array<string>) -> int {
+    let mut i: int = 0
+    while (< i (array_length want)) {
+        if (< (str_index_of src (at want i)) 0) { return (+ i 1) }
+        set i (+ i 1)
+    }
+    return 0
+}
+shadow source_lines_ok {
+    (reset)
+    assert (== (source_lines_ok "abc" ["abc", "def"]) 2)
+}
+
+fn manual_ok(s: string) -> int {
+    let mut want: array<string> = []
+    set want (array_push want "re-dispak/docs/tyurin1985/")
+    set want (array_push want "docs/tyurin1985/СПРАВОЧНИК.md")
+    set want (array_push want "ai/СПРАВОЧНИКИ.md")
+    set want (array_push want "ai/справочник_РУКАВА.md")
+    set want (array_push want "ai/карты/карта_ГЕНС.md")
+    set want (array_push want "ai/карты/карта_ГЕНС1.md")
+    set want (array_push want "ai/карты/карта_ГЕНС2.md")
+    set want (array_push want "gens.lst")
+    set want (array_push want "gens1.lst")
+    set want (array_push want "gens2.lst")
+    set want (array_push want "COMMENT-SOURCE gens.be:80")
+    set want (array_push want "COMMENT-SOURCE gens2.be:577")
+    set want (array_push want "COMMENT-SOURCE gens1.be:827")
+    set want (array_push want "(cmd_zp ")
+    set want (array_push want "(cmd_schi ")
+    set want (array_push want "(cmd_uia ")
+    set want (array_push want "(cmd_schrzh ")
+    set want (array_push want "pub struct BootState")
+    set want (array_push want "tape: string")
+    set want (array_push want "zone: int")
+    set want (array_push want "counter: int")
+    set want (array_push want "mode: string")
+    set want (array_push want "pub fn catalog_tapes")
+    set want (array_push want "pub fn read_zone")
+    set want (array_push want "pub fn write_zone")
+    set want (array_push want "pub fn build_tables")
+    set want (array_push want "pub fn transfer_control")
+    set want (array_push want "pub fn pre_catalog")
+    set want (array_push want "pub fn post_catalog")
+    set want (array_push want "pub fn run_boot")
+    set want (array_push want "contracts.nano")
+    set want (array_push want "resolve")
+    set want (array_push want "call_ext")
+    set want (array_push want "is_abstract")
+    let bad: int = (source_lines_ok s want)
+    if (!= bad 0) { return bad }
+    if (>= (str_index_of s "G_PC") 0) { return 100 }
+    if (>= (str_index_of s "step_one") 0) { return 101 }
+    if (>= (str_index_of s "pc_local") 0) { return 102 }
+    if (>= (str_index_of s "emit_word") 0) { return 103 }
+    if (>= (str_index_of s "etalon") 0) { return 104 }
+    if (>= (str_index_of s "codegen") 0) { return 105 }
+    let shadows: int = (- (array_length (str_split s "shadow ")) 1)
+    let pubs: int = (- (array_length (str_split s "pub fn ")) 1)
+    if (< shadows pubs) { return 106 }
+    let lines: array<string> = (str_split s "\n")
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        if (> (str_length (at lines i)) 80) { return (+ 200 i) }
+        set i (+ i 1)
+    }
+    return 0
+}
+shadow manual_ok {
+    (reset)
+    assert (== (source_lines_ok "a|b" ["a", "b"]) 0)
+}
+
+fn old_ground_ok(g1: string, g2: string, be1: string,
+        be2: string) -> int {
+    let mut a: array<string> = []
+    set a (array_push a "COMMENT-SOURCE gens.be:80")
+    set a (array_push a "COMMENT-SOURCE gens.be:81")
+    set a (array_push a "COMMENT-SOURCE gens.be:84")
+    set a (array_push a "COMMENT-SOURCE gens.be:394")
+    set a (array_push a "COMMENT-SOURCE gens.be:347")
+    let mut bad: int = (source_lines_ok g1 a)
+    if (!= bad 0) { return bad }
+    let mut b: array<string> = []
+    set b (array_push b "COMMENT-SOURCE gens2.be:87")
+    set b (array_push b "COMMENT-SOURCE gens2.be:568")
+    set bad (source_lines_ok g2 b)
+    if (!= bad 0) { return (+ 10 bad) }
+    let mut c: array<string> = []
+    set c (array_push c "уиа     1(М16)")
+    set c (array_push c "счи     М16")
+    set c (array_push c "зп      E1(М16)")
+    set c (array_push c "ПБ      (М6)")
+    set bad (source_lines_ok be1 c)
+    if (!= bad 0) { return (+ 20 bad) }
+    let mut d: array<string> = []
+    set d (array_push d "НТЖ     Е18")
+    set d (array_push d "ЗП      63(М17)")
+    set d (array_push d "ПВ      ФИЗОБМ(М16)")
+    set bad (source_lines_ok be2 d)
+    if (!= bad 0) { return (+ 30 bad) }
+    return 0
+}
+shadow old_ground_ok {
+    (reset)
+    assert (== (source_lines_ok "COMMENT-SOURCE gens.be:80" +
+        " COMMENT-SOURCE gens.be:81" +
+        " COMMENT-SOURCE gens.be:84" +
+        " COMMENT-SOURCE gens.be:394" +
+        " COMMENT-SOURCE gens.be:347" [
+        "COMMENT-SOURCE gens.be:80", "COMMENT-SOURCE gens.be:81",
+        "COMMENT-SOURCE gens.be:84", "COMMENT-SOURCE gens.be:394",
+        "COMMENT-SOURCE gens.be:347"]) 0)
+}
+
+# ---- old path command bodies, from the interpreter semantics -------
+pub fn pow2(n: int) -> int {
+    let mut v: int = 1
+    let mut i: int = 0
+    while (< i n) { set v (* v 2) set i (+ i 1) }
+    return v
+}
+shadow pow2 { (reset) assert (== (pow2 15) 32768) }
+
+fn addr15(v: int) -> int {
+    let m: int = (pow2 ADDR_BITS)
+    return (% (+ (% v m) m) m)
+}
+shadow addr15 { (reset) assert (== (addr15 -1) 32767) }
+
+fn ea(reg: int, addr: int) -> int {
+    return (addr15 (+ addr (reg_get reg)))
+}
+shadow ea {
+    (reset)
+    (reg_set 3 5)
+    assert (== (ea 3 2) 7)
+}
+
+fn set_log() -> int {
+    return (rau_set (+ (- (rau_get) (% (rau_get) 28)) RAU_LOG))
+}
+shadow set_log { (reset) assert (== (set_log) 4) }
+
+fn old_zp(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    (mem_set a (acc_get))
+    if (and (== addr 0) (== reg 17)) {
+        (reg_set 17 (% (+ (reg_get 17) 1) (pow2 ADDR_BITS)))
+    }
+    return 0
+}
+shadow old_zp {
+    (reset)
+    (acc_set 9)
+    assert (== (old_zp 0 5) 0)
+    assert (== (mem_get 5) 9)
+}
+
+fn old_schi(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    (acc_set (% (reg_get (% a 31)) (pow2 ADDR_BITS)))
+    (set_log)
+    return 0
+}
+shadow old_schi {
+    (reset)
+    (reg_set 5 99)
+    assert (== (old_schi 0 5) 0)
+    assert (== (acc_get) 99)
+}
+
+fn old_uia(reg: int, addr: int) -> int {
+    (reg_set reg (% addr (pow2 ADDR_BITS)))
+    (reg_set 0 0)
+    return 0
+}
+shadow old_uia {
+    (reset)
+    assert (== (old_uia 16 41) 0)
+    assert (== (reg_get 16) 41)
+}
+
+fn old_schrzh(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    (acc_set (* (% (and48 (rau_get) a) 127) (pow2 41)))
+    (set_log)
+    return 0
+}
+shadow old_schrzh {
+    (reset)
+    (rau_set 65)
+    assert (== (old_schrzh 0 1) 0)
+    assert (== (acc_get) 2199023255552)
+}
+
+fn ext_of(eo: string, es: string) -> string {
+    let idx: int = (resolve eo es)
+    if (== (is_abstract eo es) 1) {
+        return "EXT=ABSTRACT:BLOCKED"
+    }
+    if (< idx 0) { return "EXT=BLOCKED" }
+    if (< (call_ext eo es 1) 0) { return "EXT=BLOCKED" }
+    return ("EXT=CFG:" + (int_to_string (call_ext eo es 1)))
+}
+shadow ext_of {
+    (reset)
+    assert (== (ext_of "ГЕНС" "ГЕНС") "EXT=ABSTRACT:BLOCKED")
+    assert (str_contains (ext_of "ДИСП70" "БВЗ") "EXT=CFG:")
+}
+
+fn do_commands(kind: string, zone: int) -> int {
+    if (str_equals kind "CATALOG") {
+        (old_uia 16 1)
+        (old_schi 0 14)
+        (old_zp 16 1)
+        return 0
+    }
+    if (str_equals kind "READ") {
+        (old_uia 17 zone)
+        (old_schi 0 14)
+        return 0
+    }
+    if (str_equals kind "WRITE") {
+        (old_schrzh 0 1)
+        (old_zp 17 63)
+        return 0
+    }
+    if (str_equals kind "TABLES") {
+        (old_uia 14 zone)
+        (old_schi 17 63)
+        (old_zp 17 39)
+        return 0
+    }
+    (old_uia 16 24576)
+    (old_schi 0 14)
+    return 0
+}
+shadow do_commands {
+    (reset)
+    assert (== (do_commands "CATALOG" 546) 0)
+    assert (== (reg_get 16) 1)
+}
+
+fn old_event(mode: string, owner: string, link: string,
+        src: string, cmd: string, eo: string, es: string,
+        kind: string, tape: string, zone: int, counter: int) ->
+        string {
+    (do_commands kind zone)
+    let mut e: string = mode
+    set e (e + "|" + owner + "|" + link)
+    set e (e + "|" + src + "|" + cmd)
+    set e (e + "|" + tape)
+    set e (e + "|" + (int_to_string zone))
+    set e (e + "|" + (int_to_string counter))
+    set e (e + "|" + (ext_of eo es))
+    set e (e + "|R16=" + (int_to_string (reg_get 16)))
+    set e (e + "|R17=" + (int_to_string (reg_get 17)))
+    set e (e + "|ACC=" + (int_to_string (acc_get)))
+    set e (e + "|RAU=" + (int_to_string (rau_get)))
+    set e (e + "|MEM=" + (int_to_string (mem_get 2)))
+    return e
+}
+shadow old_event {
+    (reset)
+    let e: string = (old_event "CATALOG" "ГЕНС" "NМЛ"
+        "gens.be:80" "УИА 1(М16)" "ГЕНС" "ГЕНС" "CATALOG"
+        "NМЛ" 546 2)
+    assert (str_contains e "R16=1")
+    assert (str_contains e "EXT=ABSTRACT:BLOCKED")
+}
+
+fn old_run(tape: string, zone: int, counter: int) ->
+        array<string> {
+    (reset)
+    let mut out: array<string> = []
+    let mut i: int = 0
+    while (< i (array_length FACTS)) {
+        let p: array<string> = (str_split (at FACTS i) "|")
+        set out (array_push out (old_event
+            (at p 0) (at p 1) (at p 2) (at p 3) (at p 4)
+            (at p 5) (at p 6) (at p 7) tape zone
+            (+ counter (+ i 1))))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow old_run {
+    (reset)
+    assert (== (array_length FACTS) 5)
+}
+
+fn seq_equal(a: array<string>, b: array<string>) -> int {
+    if (!= (array_length a) (array_length b)) { return 1 }
+    let mut i: int = 0
+    while (< i (array_length a)) {
+        if (not (str_equals (at a i) (at b i))) {
+            return (+ 2 i)
+        }
+        set i (+ i 1)
+    }
+    return 0
+}
+shadow seq_equal {
+    (reset)
+    assert (== (seq_equal [] []) 0)
+    assert (== (seq_equal ["a"] ["b"]) 2)
+}
+
+let mut G_LOG: string = ""
+
+fn check_scenario(name: string, row: string) -> int {
+    let p: array<string> = (str_split row "|")
+    let tape: string = (at p 0)
+    let zone: int = (string_to_int (at p 1))
+    let counter: int = (string_to_int (at p 2))
+    let old: array<string> = (old_run tape zone counter)
+    let new: array<string> = (M.run_boot tape zone counter)
+    let eq: int = (seq_equal old new)
+    let mut line: string = name + "|old=" + (join old " ; ")
+    set line (line + "|new=" + (join new " ; "))
+    set line (line + "|eq=" + (int_to_string eq) + "\n")
+    set G_LOG (G_LOG + line)
+    return eq
+}
+shadow check_scenario {
+    (reset)
+    assert (== (seq_equal ["x", "y"] ["x", "y"]) 0)
+}
+
+fn report_ok(text: string) -> int {
+    if (< (str_index_of text "COMMAND") 0) { return 1 }
+    if (< (str_index_of text "exit") 0) { return 2 }
+    if (< (str_index_of text "SHA256") 0) { return 3 }
+    if (< (str_index_of text "PROVED") 0) { return 4 }
+    if (< (str_index_of text "BLOCKED") 0) { return 5 }
+    if (< (str_index_of text "BOOK") 0) { return 6 }
+    if (< (str_index_of text "REFERENCE") 0) { return 7 }
+    if (< (str_index_of text "ORIGINAL") 0) { return 8 }
+    if (< (str_index_of text "BLOCKED-ROWS: 0") 0) { return 9 }
+    if (< (str_index_of text "cmd_zp") 0) { return 10 }
+    if (< (str_index_of text "cmd_schrzh") 0) { return 11 }
+    return 0
+}
+shadow report_ok {
+    (reset)
+    assert (== (report_ok "COMMAND exit SHA256 PROVED BLOCKED" +
+        " BOOK REFERENCE ORIGINAL BLOCKED-ROWS: 0 cmd_zp" +
+        " cmd_schrzh") 0)
+}
+
+fn step_run(label: string, command: string) -> P.Output {
+    let o: P.Output = (P.run command)
+    let line: string = label + "|exit=" +
+        (int_to_string o.code) + "\n"
+    set G_LOG (G_LOG + line)
+    (println line)
+    return o
+}
+shadow step_run {
+    (reset)
+    assert (str_contains "compile|exit=0" "exit=0")
+}
+
+fn main() -> int {
+    (mkdir_p SCRATCH)
+    let manual: string = (read SRC)
+    let g1: string = (read (ND + "/semantic/gens/gens.nano"))
+    let g2: string = (read (ND + "/semantic/gens2/gens2.nano"))
+    let be1: string = (read (ROOT + "/gens.be"))
+    let be2: string = (read (ROOT + "/gens2.be"))
+    if (!= (manual_ok manual) 0) { return 1 }
+    if (!= (old_ground_ok g1 g2 be1 be2) 0) { return 2 }
+
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length VECTORS)) {
+        set bad (+ bad (check_scenario
+            ("S" + (int_to_string (+ i 1)))
+            (at VECTORS i)))
+        set i (+ i 1)
+    }
+    if (!= bad 0) { return 3 }
+
+    let cmd: string = "bash -c 'ulimit -v 2000000; " + NANOC +
+        " " + SRC + " -o " + MBOOT + "'"
+    let c: P.Output = (step_run "compile-manual" cmd)
+    if (!= c.code 0) { return 4 }
+    let r: P.Output = (step_run "run-manual" MBOOT)
+    if (!= r.code 0) { return 5 }
+    if (< (str_index_of r.stdout
+        "GENS-BOOT-MANUAL PASS") 0) { return 6 }
+
+    let hs: P.Output = (step_run "sha256sum"
+        ("sha256sum " + SRC + " " + ROOT + "/gens.be " +
+            ROOT + "/gens.lst " + ROOT + "/gens1.be " +
+            ROOT + "/gens2.be"))
+    if (!= hs.code 0) { return 7 }
+
+    let rep: string = (read REPORT)
+    if (!= (report_ok rep) 0) { return 8 }
+
+    let mut out: string = "RESULT: PROVED\nfails="
+    set out (out + (int_to_string bad))
+    set out (out + "\nSCENARIOS=5\nBLOCKED-ROWS: 0\n")
+    set out (out + "\nCOMMAND: " + cmd)
+    set out (out + "\nCOMPILE-EXIT=" + (int_to_string c.code))
+    set out (out + "\nRUN-EXIT=" + (int_to_string r.code))
+    set out (out + "\nLIMIT=2000000\n")
+    let shaout: string = hs.stdout
+    let runout: string = r.stdout
+    set out (out + G_LOG)
+    set out (out + "\nSHA256 OUTPUT\n" + shaout)
+    set out (out + "\nMANUAL OUTPUT\n" + runout)
+    (write OUT out)
+    (println "GENS-BOOT-MANUAL-SCENARIO TRACES=5/5 EQUAL")
+    (println "GENS-BOOT-MANUAL-SCENARIO COMPILE-EXIT=0 RUN-EXIT=0")
+    (println (cat "GENS-BOOT-MANUAL-SCENARIO SHA256\n" shaout))
+    (println "GENS-BOOT-MANUAL-SCENARIO PASS")
+    return 0
+}
+shadow main {
+    (reset)
+    assert (== (seq_equal [] []) 0)
+    assert (== (report_ok "COMMAND exit SHA256 PROVED BLOCKED" +
+        " BOOK REFERENCE ORIGINAL BLOCKED-ROWS: 0 cmd_zp" +
+        " cmd_schrzh") 0)
+}

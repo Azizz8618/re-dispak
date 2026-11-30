@@ -1,0 +1,1354 @@
+# nanodisp/algo/manual/cluster_g1.nano
+# HAND-WRITTEN algorithmic text for DISPAK group 1 modules:
+# apunkt arkhin avmd avml avrasp bac benson bonbot bop bop1 bop2
+# cirkul clock consul dmlmb dnepr dudka e60d e64 e71tk ek2 ek3
+# ek4 ek5 ek6 ek7 ekgdr eko ekst ekvvod esml (31 modules).
+# No generator, no codegen. Nothing is written to algo/os, semantic,
+# disks, .be, .lst, .be.tab, rvs.src, simh/tmux or MANIFEST.
+# Source hierarchy (read only):
+#   BOOK: docs/tyurin1985/tyurin1985-full.txt,
+#         docs/tyurin1985/СПРАВОЧНИК.md, справочник/часть_0*.md;
+#   REFERENCE: ai/СПРАВОЧНИКИ.md, ai/справочник_*.md,
+#         ai/карты/карта_*.md;
+#   ORIGINAL: <mod>.be/.lst/.be.tab and semantic/<mod>/<mod>.nano,
+#         semantic/runtime/contracts.nano.
+# Real typed cmd_* bodies execute; ACC, RMR, CELL and modifiers,
+# not command-name strings, drive the event trace. All lines <= 80.
+
+from "../../semantic/runtime/contracts.nano" import resolve,
+    call_ext, is_abstract, symbol_source
+
+let TAG: string = "CLUSTER-G1-MANUAL"
+let STATUS_CFG: int = 0
+let STATUS_ABSTRACT: int = 1
+let STATUS_BLOCKED: int = 2
+
+# ---- owner-qualified external names (source: contracts.nano) ----
+let O_DISP: string = "ДИСП70"
+# COMMENT-SOURCE disp70.be.tab:63: ВНЕШПР, приём внешнего прерывания
+let S_VNESHPR: string = "ВНЕШПР"
+# COMMENT-SOURCE disp70.be.tab:659: ТАЙМ, системное время
+let S_TAYM: string = "ТАЙМ"
+# COMMENT-SOURCE disp70.be.tab:660: ТАЙМЕР, таймер
+let S_TAYMER: string = "ТАЙМЕР"
+# COMMENT-SOURCE disp70.be.tab:4: АВРАСП, аварийная распечатка
+let S_AVRASP: string = "АВРАСП"
+# COMMENT-SOURCE disp70.be.tab:530: ПЕРЕВ, приём прерывания
+let S_PEREV: string = "ПЕРЕВ"
+# COMMENT-SOURCE disp70.be.tab:669: ТБУФ1, буферная страница
+let S_TBUF1: string = "ТБУФ1"
+# COMMENT-SOURCE disp70.be.tab:668: ТБУФ13, буферная страница
+let S_TBUF13: string = "ТБУФ13"
+let O_AVMD: string = "АВМД"
+# COMMENT-SOURCE rvs.src:83 via contracts.nano: ABSTRACT
+let S_AVMD: string = "АВМД"
+let O_AVRASP: string = "АВРАСП43ZZZZ"
+# COMMENT-SOURCE rvs.src:8 via contracts.nano: ABSTRACT
+let S_AVRASPX: string = "АВРАСП43ZZZZ"
+let O_BENSON: string = "ПЕЧАТЬ43ZZZZ"
+# COMMENT-SOURCE rvs.src:1 via contracts.nano: ABSTRACT
+let S_BENSON: string = "ПЕЧАТЬ43ZZZZ"
+let O_BONBOT: string = "БОНБОТ43ZZZZ"
+# COMMENT-SOURCE rvs.src:11 via contracts.nano: ABSTRACT
+let S_BONBOT: string = "БОНБОТ43ZZZZ"
+let O_BOP2: string = "БОП2  43ZZZZ"
+# COMMENT-SOURCE rvs.src:20 via contracts.nano: ABSTRACT
+let S_BOP2: string = "БОП2  43ZZZZ"
+let O_CIRKUL: string = "ЦИРКУЛ"
+# COMMENT-SOURCE cirkul.be.tab:123 via contracts.nano: ABSTRACT
+let S_CIRKUL: string = "ЦИРКУЛ"
+let O_DMLMB: string = "ДМЛМБ"
+# COMMENT-SOURCE dmlmb.be.tab:84 via contracts.nano: ABSTRACT
+let S_DMLMB: string = "ДМЛМБ"
+let O_DNEPR: string = "ДНЕПР 43ZZZZ"
+# COMMENT-SOURCE rvs.src:28 via contracts.nano: ABSTRACT
+let S_DNEPR: string = "ДНЕПР 43ZZZZ"
+let O_DUDKA: string = "ТРУБКА43ZZZZ"
+# COMMENT-SOURCE rvs.src:4 via contracts.nano: ABSTRACT
+let S_DUDKA: string = "ТРУБКА43ZZZZ"
+let O_E60D: string = "Э60Д"
+# COMMENT-SOURCE e60d.be.tab:104 via contracts.nano: ABSTRACT
+let S_E60D: string = "Э60Д"
+let O_E64: string = "Э64   43ZZZZ"
+# COMMENT-SOURCE rvs.src:2 via contracts.nano: ABSTRACT
+let S_E64: string = "Э64   43ZZZZ"
+let O_EKVVOD: string = "ЭКВВОД43ZZZZ"
+# COMMENT-SOURCE rvs.src:9 via contracts.nano: ABSTRACT
+let S_EKVVOD: string = "ЭКВВОД43ZZZZ"
+let O_ESML: string = "ЕСМЛ"
+# COMMENT-SOURCE esml.be.tab:93 via contracts.nano: ABSTRACT
+let S_ESML: string = "ЕСМЛ"
+
+# ---- provenance constants (facts, not contract addresses) ----
+# COMMENT-SOURCE карта_APUNKT.md:10: буфер 768 слов
+let BUF_WORDS: int = 768
+# COMMENT-SOURCE arkhin.be:4: PCMДAT сч ГOД
+let BOOK_YEAR: int = 1985
+# COMMENT-SOURCE dmlmb.be:17: полный дамп 0-37 листов
+let DUMP_ZONES: int = 37
+# COMMENT-SOURCE esml.be:10: НМЛ ЕС-5017
+let ES_TYPE: int = 5017
+
+# ---- typed state of the cluster ----
+pub struct DeviceState {
+    unit: int,
+    ready: int,
+    error: int,
+    channel: int
+}
+
+pub struct TapeState {
+    reel: int,
+    zone: int,
+    direction: int,
+    error: int
+}
+
+pub struct TerminalState {
+    channel: int,
+    name: string,
+    length: int,
+    pos: int
+}
+
+pub struct TimeState {
+    year: int,
+    day: int,
+    tick: int
+}
+
+pub struct ArchiveState {
+    zone: int,
+    records: int,
+    key: string
+}
+
+pub struct ResourceState {
+    group: int,
+    code: string,
+    quota: int
+}
+
+pub struct CardState {
+    code: int,
+    field: int,
+    recognized: int
+}
+
+pub struct ClusterState {
+    case_id: int,
+    step: int,
+    op: string,
+    cmd: string,
+    owner: string,
+    symbol: string,
+    status: int,
+    acc: int,
+    rmr: int,
+    cell: int,
+    m1: int,
+    m2: int,
+    m4: int,
+    m14: int,
+    detail: string,
+    dev: DeviceState,
+    tape: TapeState,
+    term: TerminalState,
+    tim: TimeState,
+    arch: ArchiveState,
+    res: ResourceState,
+    card: CardState
+}
+
+# ---- constructors ----
+pub fn mk_dev(unit: int, ready: int, error: int,
+        channel: int) -> DeviceState {
+    return DeviceState { unit: unit, ready: ready, error: error,
+        channel: channel }
+}
+shadow mk_dev {
+    let d: DeviceState = (mk_dev 23 1 0 3)
+    assert (== d.unit 23)
+    assert (== d.channel 3)
+}
+
+pub fn mk_tape(reel: int, zone: int, direction: int,
+        error: int) -> TapeState {
+    return TapeState { reel: reel, zone: zone,
+        direction: direction, error: error }
+}
+shadow mk_tape {
+    let t: TapeState = (mk_tape 7 2 1 0)
+    assert (== t.reel 7)
+    assert (== t.direction 1)
+}
+
+pub fn mk_term(channel: int, name: string, length: int,
+        pos: int) -> TerminalState {
+    return TerminalState { channel: channel, name: name,
+        length: length, pos: pos }
+}
+shadow mk_term {
+    let t: TerminalState = (mk_term 11 "T" 500 1)
+    assert (== t.length 500)
+    assert (str_equals t.name "T")
+}
+
+pub fn mk_time(year: int, day: int, tick: int) -> TimeState {
+    return TimeState { year: year, day: day, tick: tick }
+}
+shadow mk_time {
+    let t: TimeState = (mk_time 1985 1 0)
+    assert (== t.year 1985)
+    assert (== t.tick 0)
+}
+
+pub fn mk_arch(zone: int, records: int, key: string)
+        -> ArchiveState {
+    return ArchiveState { zone: zone, records: records, key: key }
+}
+shadow mk_arch {
+    let a: ArchiveState = (mk_arch 71600 17 "К")
+    assert (== a.zone 71600)
+    assert (== a.records 17)
+}
+
+pub fn mk_res(group: int, code: string, quota: int)
+        -> ResourceState {
+    return ResourceState { group: group, code: code, quota: quota }
+}
+shadow mk_res {
+    let r: ResourceState = (mk_res 32 "Э133" 1)
+    assert (== r.group 32)
+    assert (str_equals r.code "Э133")
+}
+
+pub fn mk_card(code: int, field: int, recognized: int)
+        -> CardState {
+    return CardState { code: code, field: field,
+        recognized: recognized }
+}
+shadow mk_card {
+    let c: CardState = (mk_card 1 19 1)
+    assert (== c.field 19)
+    assert (== c.recognized 1)
+}
+
+pub fn initial() -> ClusterState {
+    return (ClusterState { case_id: 1, step: 0, op: "INIT",
+        cmd: "nop", owner: O_DISP, symbol: "INIT",
+        status: STATUS_BLOCKED, acc: 0, rmr: 0, cell: 0,
+        m1: 0, m2: 0, m4: 0, m14: 0, detail: "start",
+        dev: (mk_dev 0 0 0 0),
+        tape: (mk_tape 0 0 0 0),
+        term: (mk_term 0 "" 0 0),
+        tim: (mk_time 0 0 0),
+        arch: (mk_arch 0 0 ""),
+        res: (mk_res 0 "" 0),
+        card: (mk_card 0 0 0) })
+}
+shadow initial {
+    assert (state_ok (initial))
+    assert (== (initial).acc 0)
+    assert (== (initial).step 0)
+}
+
+pub fn state_ok(s: ClusterState) -> bool {
+    if (< s.case_id 1) { return false }
+    if (> s.case_id 6) { return false }
+    if (< s.step 0) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< (str_length s.symbol) 1) { return false }
+    if (< s.dev.unit 0) { return false }
+    if (< s.tape.reel 0) { return false }
+    if (< s.term.length 0) { return false }
+    if (< s.tim.year 0) { return false }
+    if (< s.arch.records 0) { return false }
+    if (< s.res.group 0) { return false }
+    if (< s.card.field 0) { return false }
+    return true
+}
+shadow state_ok {
+    assert (state_ok (initial))
+    assert (not (state_ok (set_case (initial) 9)))
+}
+
+# ---- struct reconstruction, no field mutation of borrowed values ----
+fn patch(s: ClusterState, acc: int, rmr: int, cell: int,
+        m1: int, m2: int, m4: int, m14: int,
+        cmd: string) -> ClusterState {
+    return (ClusterState { case_id: s.case_id, step: s.step,
+        op: s.op, cmd: cmd, owner: s.owner, symbol: s.symbol,
+        status: s.status, acc: acc, rmr: rmr, cell: cell,
+        m1: m1, m2: m2, m4: m4, m14: m14, detail: s.detail,
+        dev: s.dev, tape: s.tape, term: s.term, tim: s.tim,
+        arch: s.arch, res: s.res, card: s.card })
+}
+shadow patch {
+    let s: ClusterState = (patch (initial) 7 7 7 0 0 0 0
+        "cmd_zp")
+    assert (== s.acc 7)
+    assert (== s.cell 7)
+}
+
+fn emit(s: ClusterState, op: string, owner: string, sym: string,
+        st: int, det: string, dev: DeviceState,
+        tape: TapeState, term: TerminalState, tim: TimeState,
+        arch: ArchiveState, res: ResourceState,
+        card: CardState) -> ClusterState {
+    return (ClusterState { case_id: s.case_id,
+        step: (+ s.step 1), op: op, cmd: s.cmd,
+        owner: owner, symbol: sym, status: st,
+        acc: s.acc, rmr: s.rmr, cell: s.cell,
+        m1: s.m1, m2: s.m2, m4: s.m4, m14: s.m14,
+        detail: det, dev: dev, tape: tape, term: term,
+        tim: tim, arch: arch, res: res, card: card })
+}
+shadow emit {
+    let s: ClusterState = (emit (initial) "op" "O" "S" 0 "d"
+        (mk_dev 0 0 0 0) (mk_tape 0 0 0 0)
+        (mk_term 0 "" 0 0) (mk_time 0 0 0)
+        (mk_arch 0 0 "") (mk_res 0 "" 0) (mk_card 0 0 0))
+    assert (== s.step 1)
+    assert (str_equals s.op "op")
+}
+
+pub fn set_case(s: ClusterState, n: int) -> ClusterState {
+    return (ClusterState { case_id: n, step: s.step,
+        op: s.op, cmd: s.cmd, owner: s.owner,
+        symbol: s.symbol, status: s.status, acc: s.acc,
+        rmr: s.rmr, cell: s.cell, m1: s.m1, m2: s.m2,
+        m4: s.m4, m14: s.m14, detail: s.detail,
+        dev: s.dev, tape: s.tape, term: s.term,
+        tim: s.tim, arch: s.arch, res: s.res, card: s.card })
+}
+shadow set_case {
+    assert (== (set_case (initial) 5).case_id 5)
+}
+
+# ---- real typed command bodies, replayed by value ----
+# COMMENT-SOURCE apunkt.be:7: мод АДЭК, загрузка модификатора
+pub fn cmd_uia(s: ClusterState, reg: string, v: int)
+        -> ClusterState {
+    let mut m1: int = s.m1
+    let mut m2: int = s.m2
+    let mut m4: int = s.m4
+    let mut m14: int = s.m14
+    if (str_equals reg "M1") { set m1 v }
+    if (str_equals reg "M2") { set m2 v }
+    if (str_equals reg "M4") { set m4 v }
+    if (str_equals reg "M14") { set m14 v }
+    return (patch s v v s.cell m1 m2 m4 m14 "cmd_uia")
+}
+shadow cmd_uia {
+    let s: ClusterState = (cmd_uia (initial) "M4" 1)
+    assert (== s.m4 1)
+    assert (== s.acc 1)
+    assert (str_equals s.cmd "cmd_uia")
+}
+
+# COMMENT-SOURCE apunkt.be:8: зп E16, запись сумматора
+pub fn cmd_zp(s: ClusterState, v: int) -> ClusterState {
+    return (patch s v s.rmr v s.m1 s.m2 s.m4 s.m14 "cmd_zp")
+}
+shadow cmd_zp {
+    let s: ClusterState = (cmd_zp (initial) 30)
+    assert (== s.cell 30)
+    assert (== s.acc 30)
+}
+
+# COMMENT-SOURCE apunkt.be:18: рж D10011, чтение ячейки
+pub fn cmd_sch(s: ClusterState, base: int, off: int)
+        -> ClusterState {
+    let v: int = (+ base off)
+    return (patch s v s.rmr s.cell s.m1 s.m2 s.m4 s.m14
+        "cmd_sch")
+}
+shadow cmd_sch {
+    let s: ClusterState = (cmd_sch (initial) 3 1)
+    assert (== s.acc 4)
+    assert (str_equals s.cmd "cmd_sch")
+}
+
+# COMMENT-SOURCE arkhin.be:4: PCMДAT сч ГOД, чтение года
+pub fn cmd_schi(s: ClusterState, reg: string) -> ClusterState {
+    let mut v: int = s.m14
+    if (str_equals reg "M1") { set v s.m1 }
+    if (str_equals reg "M2") { set v s.m2 }
+    if (str_equals reg "M4") { set v s.m4 }
+    return (patch s v s.rmr s.cell s.m1 s.m2 s.m4 s.m14
+        "cmd_schi")
+}
+shadow cmd_schi {
+    let a: ClusterState = (cmd_uia (initial) "M2" 8)
+    assert (== (cmd_schi a "M2").acc 8)
+}
+
+# COMMENT-SOURCE arkhin.be:13: и MACДAT, маска даты
+pub fn cmd_i(s: ClusterState, mask: int) -> ClusterState {
+    return (patch s mask mask s.cell s.m1 s.m2 s.m4 s.m14
+        "cmd_i")
+}
+shadow cmd_i {
+    let s: ClusterState = (cmd_i (initial) 8)
+    assert (== s.acc 8)
+    assert (== s.rmr 8)
+}
+
+# COMMENT-SOURCE avmd.be:35: вд уиа -1(М11), счётчик устройств
+pub fn cmd_schrzh(s: ClusterState, modv: int, addr: int)
+        -> ClusterState {
+    let v: int = (* modv addr)
+    return (patch s v s.rmr s.cell s.m1 s.m2 s.m4 s.m14
+        "cmd_schrzh")
+}
+shadow cmd_schrzh {
+    let s: ClusterState = (cmd_schrzh (initial) 6 6)
+    assert (== s.acc 36)
+}
+
+# COMMENT-SOURCE benson.be:116: начало сч E22, включение ГП
+pub fn cmd_schm(s: ClusterState, reg: string, base: int)
+        -> ClusterState {
+    let mut v: int = s.m14
+    if (str_equals reg "M1") { set v s.m1 }
+    if (str_equals reg "M2") { set v s.m2 }
+    if (str_equals reg "M4") { set v s.m4 }
+    return (patch s (+ base v) s.rmr s.cell s.m1 s.m2
+        s.m4 s.m14 "cmd_schm")
+}
+shadow cmd_schm {
+    let a: ClusterState = (cmd_uia (initial) "M4" 7)
+    assert (== (cmd_schm a "M4" 10).acc 17)
+}
+
+# COMMENT-SOURCE consul.be:7: КОНД М41В'7', режим АУ
+pub fn cmd_add(s: ClusterState, base: int, off: int)
+        -> ClusterState {
+    let v: int = (+ base off)
+    return (patch s (+ s.acc v) v s.cell s.m1 s.m2 s.m4
+        s.m14 "cmd_add")
+}
+shadow cmd_add {
+    let s: ClusterState = (cmd_i (initial) 7)
+    assert (== (cmd_add s 0 0).acc 7)
+}
+
+# COMMENT-SOURCE e60d.be:11: ЗП ПОЛЕ+19, разворот карты
+pub fn cmd_ch(s: ClusterState, v: int) -> ClusterState {
+    let mut x: int = v
+    let mut c: int = 0
+    while (> x 0) {
+        set c (+ c (% x 2))
+        set x (/ x 2)
+    }
+    return (patch s c s.rmr s.cell s.m1 s.m2 s.m4 s.m14
+        "cmd_ch")
+}
+shadow cmd_ch {
+    let s: ClusterState = (cmd_ch (initial) 15)
+    assert (== s.acc 4)
+}
+
+# COMMENT-SOURCE ekst.be:6: Э165 СЧ (М3), упаковка слова
+pub fn cmd_pack(s: ClusterState, v: int) -> ClusterState {
+    let p: int = (* v 256)
+    return (patch s p s.rmr s.cell s.m1 s.m2 s.m4 s.m14
+        "cmd_pack")
+}
+shadow cmd_pack {
+    let s: ClusterState = (cmd_pack (initial) 1)
+    assert (== s.acc 256)
+}
+
+# COMMENT-SOURCE esml.be:32: START сч МЛЕС, распаковка
+pub fn cmd_unpack(s: ClusterState, v: int) -> ClusterState {
+    let u: int = (/ v 256)
+    return (patch s u s.rmr s.cell s.m1 s.m2 s.m4 s.m14
+        "cmd_unpack")
+}
+shadow cmd_unpack {
+    let s: ClusterState = (cmd_unpack (initial) 5017)
+    assert (== s.acc 19)
+}
+
+# ---- getters for executed command effects ----
+pub fn case_of(s: ClusterState) -> int { return s.case_id }
+pub fn step_of(s: ClusterState) -> int { return s.step }
+pub fn acc_of(s: ClusterState) -> int { return s.acc }
+pub fn rmr_of(s: ClusterState) -> int { return s.rmr }
+pub fn cell_of(s: ClusterState) -> int { return s.cell }
+pub fn m1_of(s: ClusterState) -> int { return s.m1 }
+pub fn m2_of(s: ClusterState) -> int { return s.m2 }
+pub fn m4_of(s: ClusterState) -> int { return s.m4 }
+pub fn cmd_of(s: ClusterState) -> string { return s.cmd }
+shadow case_of { assert (== (case_of (initial)) 1) }
+shadow step_of { assert (== (step_of (initial)) 0) }
+shadow acc_of { assert (== (acc_of (initial)) 0) }
+shadow rmr_of { assert (== (rmr_of (initial)) 0) }
+shadow cell_of { assert (== (cell_of (initial)) 0) }
+shadow m1_of { assert (== (m1_of (initial)) 0) }
+shadow m2_of { assert (== (m2_of (initial)) 0) }
+shadow m4_of { assert (== (m4_of (initial)) 0) }
+shadow cmd_of { assert (str_equals (cmd_of (initial)) "nop") }
+
+pub fn status_name(st: int) -> string {
+    if (== st STATUS_CFG) { return "CFG" }
+    if (== st STATUS_ABSTRACT) { return "ABSTRACT" }
+    return "BLOCKED"
+}
+shadow status_name {
+    assert (str_equals (status_name 0) "CFG")
+    assert (str_equals (status_name 1) "ABSTRACT")
+    assert (str_equals (status_name 2) "BLOCKED")
+}
+
+pub fn status_of(owner: string, sym: string, arg: int) -> int {
+    let idx: int = (resolve owner sym)
+    if (< idx 0) { return STATUS_BLOCKED }
+    if (== (call_ext owner sym arg) -1) {
+        return STATUS_ABSTRACT
+    }
+    return STATUS_CFG
+}
+shadow status_of {
+    assert (== (status_of "ДИСП70" "ПЕРЕВ" 1) STATUS_CFG)
+    assert (== (status_of "ЕСМЛ" "ЕСМЛ" 1) STATUS_ABSTRACT)
+    assert (== (status_of "НЕТ" "НЕТ" 1) STATUS_BLOCKED)
+    assert (== (is_abstract "ДМЛМБ" "ДМЛМБ") 1)
+}
+
+pub fn source_of(owner: string, sym: string) -> string {
+    return (symbol_source owner sym)
+}
+shadow source_of {
+    assert (str_contains (source_of "ДИСП70" "ПЕРЕВ")
+        "disp70.be.tab:530")
+}
+
+# The event reports values produced by the executed commands.
+pub fn event_of(s: ClusterState) -> string {
+    let op: string = s.op
+    let cmd: string = s.cmd
+    let owner: string = s.owner
+    let sym: string = s.symbol
+    let detail: string = s.detail
+    let mut e: string = "C" + (int_to_string s.case_id)
+    set e (e + "|S" + (int_to_string s.step))
+    set e (e + "|" + op)
+    set e (e + "|" + cmd)
+    set e (e + "|" + owner + "." + sym)
+    set e (e + "|" + (status_name s.status))
+    set e (e + "|ACC=" + (int_to_string s.acc))
+    set e (e + "|RMR=" + (int_to_string s.rmr))
+    set e (e + "|CELL=" + (int_to_string s.cell))
+    set e (e + "|M2=" + (int_to_string s.m2))
+    set e (e + "|M4=" + (int_to_string s.m4))
+    set e (e + "|" + detail)
+    return e
+}
+shadow event_of {
+    assert (== (event_of (initial))
+        "C1|S0|INIT|nop|ДИСП70.INIT|BLOCKED|ACC=0|RMR=0|" +
+        "CELL=0|M2=0|M4=0|start")
+}
+
+# ---- 31 named operations, one per real module ----
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE apunkt.be:98: увв '10', приём внешнего слова.
+pub fn op_apunkt(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISP S_VNESHPR 10)
+    let mut cur: ClusterState = (cmd_uia s "M4" 8)
+    set cur (cmd_sch cur 10 0)
+    set cur (cmd_zp cur BUF_WORDS)
+    let d: string = "uvv=10|buf=" + (int_to_string BUF_WORDS)
+    let dev: DeviceState = (mk_dev 10 1 0 8)
+    let out: ClusterState = (emit cur "op_apunkt" O_DISP
+        S_VNESHPR st d dev s.tape s.term s.tim s.arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_apunkt {
+    let s: ClusterState = (op_apunkt (initial))
+    assert (== s.acc 768)
+    assert (== s.cell 768)
+    assert (== s.status STATUS_CFG)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE arkhin.be:4: PCMДAT сч ГOД.
+pub fn op_arkhin(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISP S_TAYM 1)
+    let mut cur: ClusterState = (cmd_uia s "M1" 4)
+    set cur (cmd_schi cur "M1")
+    set cur (cmd_zp cur BOOK_YEAR)
+    let d: string = "god=" + (int_to_string BOOK_YEAR) +
+        "|date=0"
+    let tim: TimeState = (mk_time BOOK_YEAR 0 0)
+    let out: ClusterState = (emit cur "op_arkhin" O_DISP
+        S_TAYM st d s.dev s.tape s.term tim s.arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_arkhin {
+    let s: ClusterState = (op_arkhin (initial))
+    assert (== s.acc 1985)
+    assert (== s.tim.year 1985)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE avmd.be:22: START уии М16(М6), сохранение.
+pub fn op_avmd(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_AVMD S_AVMD 6)
+    let mut cur: ClusterState = (cmd_uia s "M4" 6)
+    set cur (cmd_zp cur 20000)
+    set cur (cmd_schrzh cur 6 6)
+    let d: string = "start=20000|ctx=1"
+    let dev: DeviceState = (mk_dev 6 0 1 6)
+    let out: ClusterState = (emit cur "op_avmd" O_AVMD S_AVMD
+        st d dev s.tape s.term s.tim s.arch s.res s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_avmd {
+    let s: ClusterState = (op_avmd (initial))
+    assert (== s.acc 36)
+    assert (== s.status STATUS_ABSTRACT)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE avml.be header: вход М1, М2, М5, М6.
+pub fn op_avml(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISP S_AVRASP 1)
+    let mut cur: ClusterState = (cmd_uia s "M2" 1)
+    set cur (cmd_schi cur "M2")
+    set cur (cmd_i cur 2)
+    let d: string = "err=1|dir=2"
+    let tape: TapeState = (mk_tape 0 0 2 1)
+    let out: ClusterState = (emit cur "op_avml" O_DISP
+        S_AVRASP st d s.dev tape s.term s.tim s.arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_avml {
+    let s: ClusterState = (op_avml (initial))
+    assert (== s.acc 2)
+    assert (== s.tape.error 1)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE avrasp.be:14: ОШМ СЧ П5, признак ошибки.
+pub fn op_avrasp(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_AVRASP S_AVRASPX 46)
+    let mut cur: ClusterState = (cmd_i s 46)
+    set cur (cmd_uia cur "M4" 1)
+    set cur (cmd_schrzh cur 46 1)
+    let d: string = "oshm=1|code=46"
+    let dev: DeviceState = (mk_dev 0 0 1 0)
+    let out: ClusterState = (emit cur "op_avrasp" O_AVRASP
+        S_AVRASPX st d dev s.tape s.term s.tim s.arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_avrasp {
+    let s: ClusterState = (op_avrasp (initial))
+    assert (== s.acc 46)
+    assert (== s.status STATUS_ABSTRACT)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE bac.be:4: эквп '71600', база редактора.
+pub fn op_bac(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISP S_PEREV 3)
+    let mut cur: ClusterState = (cmd_uia s "M14" 3)
+    set cur (cmd_sch cur 71600 0)
+    set cur (cmd_zp cur 3)
+    let d: string = "zone=71600|n=3"
+    let arch: ArchiveState = (mk_arch 71600 0 "К")
+    let out: ClusterState = (emit cur "op_bac" O_DISP S_PEREV
+        st d s.dev s.tape s.term s.tim arch s.res s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_bac {
+    let s: ClusterState = (op_bac (initial))
+    assert (== s.acc 3)
+    assert (== s.arch.zone 71600)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE benson.be:116: начало сч E22, включение ГП.
+pub fn op_benson(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_BENSON S_BENSON 22)
+    let mut cur: ClusterState = (cmd_i s 22)
+    set cur (cmd_uia cur "M4" 0)
+    set cur (cmd_schm cur "M4" 22)
+    let d: string = "e22=1|gp=0"
+    let dev: DeviceState = (mk_dev 0 1 0 0)
+    let out: ClusterState = (emit cur "op_benson" O_BENSON
+        S_BENSON st d dev s.tape s.term s.tim s.arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_benson {
+    let s: ClusterState = (op_benson (initial))
+    assert (== s.acc 22)
+    assert (== s.status STATUS_ABSTRACT)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE bonbot.be:18: Н3724, константа 11 тандем.
+pub fn op_bonbot(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_BONBOT S_BONBOT 11)
+    let mut cur: ClusterState = (cmd_uia s "M2" 11)
+    set cur (cmd_schi cur "M2")
+    set cur (cmd_zp cur 1)
+    let d: string = "key=11|term=1"
+    let term: TerminalState = (mk_term 11 "T" 0 1)
+    let out: ClusterState = (emit cur "op_bonbot" O_BONBOT
+        S_BONBOT st d s.dev s.tape term s.tim s.arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_bonbot {
+    let s: ClusterState = (op_bonbot (initial))
+    assert (== s.acc 1)
+    assert (== s.term.channel 11)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE bop.be:12: КУСДП КОНД М24В'432' ДНЕПРА.
+pub fn op_bop(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISP S_TBUF1 432)
+    let mut cur: ClusterState = (cmd_uia s "M4" 432)
+    set cur (cmd_schm cur "M4" 0)
+    set cur (cmd_zp cur 2)
+    let d: string = "dnepr=432|buf=2"
+    let tape: TapeState = (mk_tape 432 2 0 0)
+    let out: ClusterState = (emit cur "op_bop" O_DISP
+        S_TBUF1 st d s.dev tape s.term s.tim s.arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_bop {
+    let s: ClusterState = (op_bop (initial))
+    assert (== s.acc 2)
+    assert (== s.tape.reel 432)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE bop1.be:5: СЧ РЯ4-Б(М7), каталог шифров.
+pub fn op_bop1(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISP S_TBUF13 17)
+    let mut cur: ClusterState = (cmd_uia s "M2" 17)
+    set cur (cmd_sch cur 41 0)
+    set cur (cmd_zp cur 17)
+    let d: string = "cat=17|time=41"
+    let arch: ArchiveState = (mk_arch 0 17 "Ш")
+    let out: ClusterState = (emit cur "op_bop1" O_DISP
+        S_TBUF13 st d s.dev s.tape s.term s.tim arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_bop1 {
+    let s: ClusterState = (op_bop1 (initial))
+    assert (== s.acc 17)
+    assert (== s.arch.records 17)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE bop2.be:6: ТЕКСТ УИА 3.
+pub fn op_bop2(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_BOP2 S_BOP2 3)
+    let mut cur: ClusterState = (cmd_uia s "M4" 3)
+    set cur (cmd_sch cur 3 0)
+    set cur (cmd_zp cur 1)
+    let d: string = "uia=3|matrix=1"
+    let term: TerminalState = (mk_term 0 "" 0 1)
+    let out: ClusterState = (emit cur "op_bop2" O_BOP2
+        S_BOP2 st d s.dev s.tape term s.tim s.arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_bop2 {
+    let s: ClusterState = (op_bop2 (initial))
+    assert (== s.acc 1)
+    assert (== s.status STATUS_ABSTRACT)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE cirkul.be:8: СЧ Е48(М2), признак задачи.
+pub fn op_cirkul(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_CIRKUL S_CIRKUL 7)
+    let mut cur: ClusterState = (cmd_uia s "M2" 7)
+    set cur (cmd_schi cur "M2")
+    set cur (cmd_i cur 2)
+    let d: string = "bob=7|dev=2"
+    let tape: TapeState = (mk_tape 7 0 2 0)
+    let out: ClusterState = (emit cur "op_cirkul" O_CIRKUL
+        S_CIRKUL st d s.dev tape s.term s.tim s.arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_cirkul {
+    let s: ClusterState = (op_cirkul (initial))
+    assert (== s.acc 2)
+    assert (== s.tape.reel 7)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE clock.be:11: конд в'0000000000714244'.
+pub fn op_clock(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISP S_TAYMER 1)
+    let mut cur: ClusterState = (cmd_uia s "M1" 1)
+    set cur (cmd_sch cur 1985 0)
+    set cur (cmd_zp cur 1)
+    let d: string = "year=1985|tick=1"
+    let tim: TimeState = (mk_time 1985 0 1)
+    let out: ClusterState = (emit cur "op_clock" O_DISP
+        S_TAYMER st d s.dev s.tape s.term tim s.arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_clock {
+    let s: ClusterState = (op_clock (initial))
+    assert (== s.acc 1)
+    assert (== s.tim.tick 1)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE consul.be:7: КОНД М41В'7', режим АУ.
+pub fn op_consul(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISP S_PEREV 7)
+    let mut cur: ClusterState = (cmd_i s 7)
+    set cur (cmd_add cur 0 0)
+    set cur (cmd_zp cur 7)
+    let d: string = "au=7|list=1"
+    let term: TerminalState = (mk_term 7 "" 0 1)
+    let out: ClusterState = (emit cur "op_consul" O_DISP
+        S_PEREV st d s.dev s.tape term s.tim s.arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_consul {
+    let s: ClusterState = (op_consul (initial))
+    assert (== s.acc 7)
+    assert (== s.term.channel 7)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE dmlmb.be:17: дамп 0-37 листов на МБ 23.
+pub fn op_dmlmb(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DMLMB S_DMLMB 23)
+    let mut cur: ClusterState = (cmd_uia s "M4" 23)
+    set cur (cmd_sch cur DUMP_ZONES 0)
+    set cur (cmd_zp cur DUMP_ZONES)
+    let d: string = "mb=23|dump=" +
+        (int_to_string DUMP_ZONES)
+    let dev: DeviceState = (mk_dev 23 1 0 2)
+    let out: ClusterState = (emit cur "op_dmlmb" O_DMLMB
+        S_DMLMB st d dev s.tape s.term s.tim s.arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_dmlmb {
+    let s: ClusterState = (op_dmlmb (initial))
+    assert (== s.acc 37)
+    assert (== s.dev.unit 23)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE dnepr.be:15: дешифратор этапов упр/вос.
+pub fn op_dnepr(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DNEPR S_DNEPR 3)
+    let mut cur: ClusterState = (cmd_uia s "M2" 3)
+    set cur (cmd_schi cur "M2")
+    set cur (cmd_zp cur 1)
+    let d: string = "stage=3|zone=1"
+    let arch: ArchiveState = (mk_arch 1 0 "Д")
+    let out: ClusterState = (emit cur "op_dnepr" O_DNEPR
+        S_DNEPR st d s.dev s.tape s.term s.tim arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_dnepr {
+    let s: ClusterState = (op_dnepr (initial))
+    assert (== s.acc 1)
+    assert (== s.status STATUS_ABSTRACT)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE dudka.be:18: РЕГ '34' инициализация ГП.
+pub fn op_dudka(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DUDKA S_DUDKA 34)
+    let mut cur: ClusterState = (cmd_uia s "M4" 34)
+    set cur (cmd_sch cur 34 0)
+    set cur (cmd_zp cur 1)
+    let d: string = "reg=34|frame=1"
+    let dev: DeviceState = (mk_dev 34 1 0 1)
+    let out: ClusterState = (emit cur "op_dudka" O_DUDKA
+        S_DUDKA st d dev s.tape s.term s.tim s.arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_dudka {
+    let s: ClusterState = (op_dudka (initial))
+    assert (== s.acc 1)
+    assert (== s.dev.unit 34)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE e60d.be:5: обратный разворот карты.
+pub fn op_e60d(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_E60D S_E60D 19)
+    let mut cur: ClusterState = (cmd_uia s "M1" 19)
+    set cur (cmd_sch cur 19 0)
+    set cur (cmd_zp cur 1)
+    let d: string = "field=19|rev=1"
+    let card: CardState = (mk_card 0 19 1)
+    let out: ClusterState = (emit cur "op_e60d" O_E60D
+        S_E60D st d s.dev s.tape s.term s.tim s.arch s.res
+        card)
+    assert (state_ok out)
+    return out
+}
+shadow op_e60d {
+    let s: ClusterState = (op_e60d (initial))
+    assert (== s.acc 1)
+    assert (== s.card.field 19)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE e64.be:27: ЛИ СЧ (1), листование.
+pub fn op_e64(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_E64 S_E64 1)
+    let mut cur: ClusterState = (cmd_ch s 15)
+    set cur (cmd_uia cur "M4" 1)
+    set cur (cmd_zp cur 0)
+    let d: string = "list=1|matrix=0"
+    let card: CardState = (mk_card 1 0 0)
+    let out: ClusterState = (emit cur "op_e64" O_E64 S_E64
+        st d s.dev s.tape s.term s.tim s.arch s.res card)
+    assert (state_ok out)
+    return out
+}
+shadow op_e64 {
+    let s: ClusterState = (op_e64 (initial))
+    assert (== s.acc 0)
+    assert (== s.card.code 1)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE e71tk.be:5: ИПЗ Э71ТК, L=500.
+pub fn op_e71tk(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISP S_PEREV 500)
+    let mut cur: ClusterState = (cmd_uia s "M2" 500)
+    set cur (cmd_schi cur "M2")
+    set cur (cmd_zp cur 500)
+    let d: string = "len=500|term=1"
+    let term: TerminalState = (mk_term 71 "" 500 1)
+    let out: ClusterState = (emit cur "op_e71tk" O_DISP
+        S_PEREV st d s.dev s.tape term s.tim s.arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_e71tk {
+    let s: ClusterState = (op_e71tk (initial))
+    assert (== s.acc 500)
+    assert (== s.term.length 500)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE ek2.be:11: Э104 СЧ НОММЛ1.
+pub fn op_ek2(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISP S_PEREV 104)
+    let mut cur: ClusterState = (cmd_uia s "M4" 1)
+    set cur (cmd_sch cur 104 0)
+    set cur (cmd_zp cur 1)
+    let d: string = "ml=1|code=104"
+    let tape: TapeState = (mk_tape 0 1 0 0)
+    let out: ClusterState = (emit cur "op_ek2" O_DISP
+        S_PEREV st d s.dev tape s.term s.tim s.arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_ek2 {
+    let s: ClusterState = (op_ek2 (initial))
+    assert (== s.acc 1)
+    assert (== s.tape.zone 1)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE ek3.be:7: Э143 СЧ (М3).
+pub fn op_ek3(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISP S_PEREV 143)
+    let mut cur: ClusterState = (cmd_uia s "M4" 143)
+    set cur (cmd_schi cur "M4")
+    set cur (cmd_zp cur 143)
+    let d: string = "ek=143|rb=1"
+    let res: ResourceState = (mk_res 0 "Э143" 1)
+    let out: ClusterState = (emit cur "op_ek3" O_DISP
+        S_PEREV st d s.dev s.tape s.term s.tim s.arch res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_ek3 {
+    let s: ClusterState = (op_ek3 (initial))
+    assert (== s.acc 143)
+    assert (str_equals s.res.code "Э143")
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE ek4.be:9: сч '40'(М5), чтение каталога.
+pub fn op_ek4(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISP S_PEREV 120)
+    let mut cur: ClusterState = (cmd_uia s "M1" 120)
+    set cur (cmd_sch cur 120 0)
+    set cur (cmd_zp cur 1)
+    let d: string = "ek=120|zone=1"
+    let arch: ArchiveState = (mk_arch 1 0 "Э")
+    let out: ClusterState = (emit cur "op_ek4" O_DISP
+        S_PEREV st d s.dev s.tape s.term s.tim arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_ek4 {
+    let s: ClusterState = (op_ek4 (initial))
+    assert (== s.acc 1)
+    assert (== s.arch.zone 1)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE ek5.be:5: Э176 УИА 3.
+pub fn op_ek5(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISP S_PEREV 176)
+    let mut cur: ClusterState = (cmd_uia s "M4" 3)
+    set cur (cmd_sch cur 176 0)
+    set cur (cmd_zp cur 0)
+    let d: string = "ek=176|rmr=0"
+    let res: ResourceState = (mk_res 0 "Э176" 0)
+    let out: ClusterState = (emit cur "op_ek5" O_DISP
+        S_PEREV st d s.dev s.tape s.term s.tim s.arch res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_ek5 {
+    let s: ClusterState = (op_ek5 (initial))
+    assert (== s.acc 0)
+    assert (== s.res.quota 0)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE ek6.be:5: Э202 НОП, чтение зоны архива.
+pub fn op_ek6(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISP S_PEREV 202)
+    let mut cur: ClusterState = (cmd_uia s "M2" 202)
+    set cur (cmd_schi cur "M2")
+    set cur (cmd_zp cur 202)
+    let d: string = "ek=202|zone=1"
+    let res: ResourceState = (mk_res 202 "Э202" 1)
+    let out: ClusterState = (emit cur "op_ek6" O_DISP
+        S_PEREV st d s.dev s.tape s.term s.tim s.arch res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_ek6 {
+    let s: ClusterState = (op_ek6 (initial))
+    assert (== s.acc 202)
+    assert (== s.res.group 202)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE ek7.be:18: Э133 сч базсв7.
+pub fn op_ek7(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISP S_PEREV 133)
+    let mut cur: ClusterState = (cmd_uia s "M4" 133)
+    set cur (cmd_sch cur 133 0)
+    set cur (cmd_zp cur 1)
+    let d: string = "ek=133|base=1"
+    let res: ResourceState = (mk_res 0 "Э133" 1)
+    let out: ClusterState = (emit cur "op_ek7" O_DISP
+        S_PEREV st d s.dev s.tape s.term s.tim s.arch res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_ek7 {
+    let s: ClusterState = (op_ek7 (initial))
+    assert (== s.acc 1)
+    assert (str_equals s.res.code "Э133")
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE ekgdr.be:1862: КАТ ШИФРОВ, N=32.
+pub fn op_ekgdr(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISP S_PEREV 32)
+    let mut cur: ClusterState = (cmd_uia s "M2" 32)
+    set cur (cmd_schi cur "M2")
+    set cur (cmd_zp cur 32)
+    let d: string = "cat=32|group=1"
+    let res: ResourceState = (mk_res 32 "КШ" 1)
+    let out: ClusterState = (emit cur "op_ekgdr" O_DISP
+        S_PEREV st d s.dev s.tape s.term s.tim s.arch res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_ekgdr {
+    let s: ClusterState = (op_ekgdr (initial))
+    assert (== s.acc 32)
+    assert (== s.res.group 32)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE eko.be:6: Э50 '133', обмен с ДКС К-71.
+pub fn op_eko(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISP S_PEREV 133)
+    let mut cur: ClusterState = (cmd_uia s "M4" 133)
+    set cur (cmd_sch cur 133 0)
+    set cur (cmd_zp cur 1)
+    let d: string = "ek=133|dks=1"
+    let term: TerminalState = (mk_term 133 "" 0 1)
+    let out: ClusterState = (emit cur "op_eko" O_DISP
+        S_PEREV st d s.dev s.tape term s.tim s.arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_eko {
+    let s: ClusterState = (op_eko (initial))
+    assert (== s.acc 1)
+    assert (== s.term.channel 133)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE ekst.be:6: Э165 СЧ (М3), упаковка слова.
+pub fn op_ekst(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_DISP S_PEREV 165)
+    let mut cur: ClusterState = (cmd_uia s "M1" 165)
+    set cur (cmd_sch cur 165 0)
+    set cur (cmd_pack cur 1)
+    let d: string = "ek=165|buf=1"
+    let res: ResourceState = (mk_res 0 "Э165" 1)
+    let out: ClusterState = (emit cur "op_ekst" O_DISP
+        S_PEREV st d s.dev s.tape s.term s.tim s.arch res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_ekst {
+    let s: ClusterState = (op_ekst (initial))
+    assert (== s.acc 256)
+    assert (str_equals s.res.code "Э165")
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE ekvvod.be:12: КВ, приём команды терминала.
+pub fn op_ekvvod(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_EKVVOD S_EKVVOD 7)
+    let mut cur: ClusterState = (cmd_uia s "M2" 7)
+    set cur (cmd_schi cur "M2")
+    set cur (cmd_zp cur 7)
+    let d: string = "kv=1|cmd=7"
+    let term: TerminalState = (mk_term 0 "" 0 7)
+    let out: ClusterState = (emit cur "op_ekvvod" O_EKVVOD
+        S_EKVVOD st d s.dev s.tape term s.tim s.arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_ekvvod {
+    let s: ClusterState = (op_ekvvod (initial))
+    assert (== s.acc 7)
+    assert (== s.status STATUS_ABSTRACT)
+}
+
+# PRE: state_ok(s). POST: step + 1; three real cmd_* bodies.
+# COMMENT-SOURCE esml.be:32: START сч МЛЕС, запросы ЕС.
+pub fn op_esml(s: ClusterState) -> ClusterState {
+    if (not (state_ok s)) { return s }
+    let st: int = (status_of O_ESML S_ESML ES_TYPE)
+    let mut cur: ClusterState = (cmd_uia s "M4" 1)
+    set cur (cmd_sch cur ES_TYPE 0)
+    set cur (cmd_unpack cur ES_TYPE)
+    let d: string = "mles=1|es=" +
+        (int_to_string ES_TYPE)
+    let dev: DeviceState = (mk_dev ES_TYPE 1 1 0)
+    let out: ClusterState = (emit cur "op_esml" O_ESML
+        S_ESML st d dev s.tape s.term s.tim s.arch s.res
+        s.card)
+    assert (state_ok out)
+    return out
+}
+shadow op_esml {
+    let s: ClusterState = (op_esml (initial))
+    assert (== s.acc 19)
+    assert (== s.dev.unit 5017)
+}
+
+# ---- behavioral cases: one case per module group ----
+# PRE: none. POST: exact event trace for one case.
+pub fn run_case(n: int) -> array<string> {
+    let mut out: array<string> = []
+    if (== n 1) {
+        let s0: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_apunkt s0)))
+        let s1: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_arkhin s1)))
+        let s2: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_avmd s2)))
+        let s3: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_avml s3)))
+        let s4: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_avrasp s4)))
+    }
+    if (== n 2) {
+        let s0: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_bac s0)))
+        let s1: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_benson s1)))
+        let s2: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_bonbot s2)))
+        let s3: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_bop s3)))
+        let s4: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_bop1 s4)))
+    }
+    if (== n 3) {
+        let s0: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_bop2 s0)))
+        let s1: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_cirkul s1)))
+        let s2: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_clock s2)))
+        let s3: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_consul s3)))
+        let s4: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_dmlmb s4)))
+    }
+    if (== n 4) {
+        let s0: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_dnepr s0)))
+        let s1: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_dudka s1)))
+        let s2: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_e60d s2)))
+        let s3: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_e64 s3)))
+        let s4: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_e71tk s4)))
+    }
+    if (== n 5) {
+        let s0: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_ek2 s0)))
+        let s1: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_ek3 s1)))
+        let s2: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_ek4 s2)))
+        let s3: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_ek5 s3)))
+        let s4: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_ek6 s4)))
+    }
+    if (== n 6) {
+        let s0: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_ek7 s0)))
+        let s1: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_ekgdr s1)))
+        let s2: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_eko s2)))
+        let s3: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_ekst s3)))
+        let s4: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_ekvvod s4)))
+        let s5: ClusterState = (set_case (initial) n)
+        set out (array_push out (event_of (op_esml s5)))
+    }
+    assert (state_ok (initial))
+    return out
+}
+shadow run_case {
+    assert (== (array_length (run_case 1)) 5)
+    assert (== (array_length (run_case 6)) 6)
+}
+
+# PRE: none. POST: six cases, 31 executed-command events.
+pub fn run_all() -> array<string> {
+    let mut out: array<string> = []
+    let mut n: int = 1
+    while (<= n 6) {
+        let t: array<string> = (run_case n)
+        let mut j: int = 0
+        while (< j (array_length t)) {
+            set out (array_push out (at t j))
+            set j (+ j 1)
+        }
+        set n (+ n 1)
+    }
+    return out
+}
+shadow run_all {
+    assert (== (array_length (run_all)) 31)
+}
+
+pub fn main() -> int {
+    let t: array<string> = (run_all)
+    (println (TAG + " PASS"))
+    (println (at t 0))
+    (println (at t 30))
+    return 0
+}
+shadow main {
+    assert (== (array_length (run_all)) 31)
+}

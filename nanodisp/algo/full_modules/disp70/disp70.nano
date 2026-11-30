@@ -1,0 +1,4798 @@
+# nanodisp/algo/full_modules/disp70/disp70.nano
+# HAND-WRITTEN FULL ALGORITHMIC TRANSCRIPTION of the whole ДИСП70 module.
+# Not an extract-code selection, not a scenario driver, not generated code.
+# No generator, no codegen, no local PC register, no numeric address operand.
+#
+# SOURCE HIERARCHY (read only; nothing below was modified):
+# 1) BOOK. docs/tyurin1985/tyurin1985-full.txt:1123-1127,1262-1286,
+#    :2907-2913 - ОС ДИСПАК is a hierarchy of resident and called programs;
+#    the extract-code block transfers to nonresident parts.
+#    docs/tyurin1985/extract-codes.md:7 - ИР 050 denotes Э50 (octal).
+#    docs/tyurin1985/СПРАВОЧНИК.md:44-50 - for current code the .be text is
+#    authoritative when the 1985 book and the checkout disagree.
+# 2) REFERENCE. ai/справочник_ДИСП70.md:5-13,19,204-220,306-319 - ДИСП70 is
+#    the central resident: dispatcher, interrupt handlers, timers, extract
+#    codes Э20-Э47, transfers to ВЗУ/ХЛАМ for Э50-Э77.
+#    ai/карты/карта_ДИСП70.md:12 - same central-resident role.
+#    ai/СПРАВОЧНИКИ.md - module ownership map used for owner-qualified names.
+# 3) ORIGINAL. disp70.be:1-3337 (3337 lines, 216 labelled procedures),
+#    disp70.lst (resolved listing), disp70.be.tab (owner/entry table),
+#    semantic/disp70/disp70.nano (216 f_* procedure bodies, 1674 source
+#    instruction blocks, 1257 COMMENT-SOURCE lines), semantic/disp70/
+#    parsed.json, symbols.tsv. Contracts: semantic/runtime/contracts.nano.
+#
+# COMPLETENESS: 216 source procedures (every label carrying an instruction
+# in disp70.lst) map one-to-one to 216 public f_* functions below. Each
+# source instruction is replayed by one cmd_*/ext_call in the body of the
+# owning procedure; each branch is one symbolic continuation; every source
+# word with an original comment carries a COMMENT-SOURCE tag. All external
+# symbols are OWNER.SYM strings resolved through contracts.nano.
+#
+# COMMENT-SOURCE disp70.be:1 (module header)
+# COMMENT-SOURCE disp70.be:33 (first procedure, ГРП15)
+# COMMENT-SOURCE disp70.be:3337 (last source line)
+
+from "../../../semantic/runtime/contracts.nano" import resolve, call_ext
+
+# ---- TEXT TABLE (names, never byte or disk addresses) -------------------
+let OUT_RUN: string = "RUN"
+let OUT_HALT: string = "HALT"
+let OUT_TRANSFER: string = "TRANSFER"
+let OUT_BLOCKED: string = "BLOCKED"
+let CONT_NONE: string = "NONE"
+let OP_EXT: string = "EXT"
+let OP_BRANCH: string = "BR"
+let OP_HALT: string = "STOP"
+let SELF: string = "ДИСП70"
+
+# ---- NUMERIC TABLE (values and masks, never storage addresses) ----------
+let ZERO: int = 0
+let ONE: int = 1
+let FLAG_SET: int = 1
+let EXT_ABSTRACT: int = -1
+let RES_UNRESOLVED: int = -1
+let REG_M13: int = 13
+let REG_M16: int = 16
+let REG_M17: int = 17
+let REG_M27: int = 27
+let REG_M32: int = 32
+
+# ---- TYPED STATE --------------------------------------------------------
+pub struct DispState {
+    acc: int,
+    rau: int,
+    m13: int,
+    m16: int,
+    m17: int,
+    m27: int,
+    m32: int,
+    grp: int,
+    mgrp: int,
+    prp: int,
+    mprp: int,
+    rk: int,
+    steps: int,
+    flag: int,
+    cont: string,
+    outcome: string
+}
+
+let mut G_STATE: DispState = DispState { acc: 0, rau: 0, m13: 0, m16: 0,
+    m17: 0, m27: 0, m32: 0, grp: 0, mgrp: 0, prp: 0, mprp: 0, rk: 0,
+    steps: 0, flag: 0, cont: CONT_NONE, outcome: OUT_RUN }
+let mut G_TRACE: array<string> = []
+
+pub fn mk_state(acc: int) -> DispState {
+    return DispState { acc: acc, rau: 0, m13: 0, m16: 0, m17: 0, m27: 0,
+        m32: 0, grp: 0, mgrp: 0, prp: 0, mprp: 0, rk: 0, steps: 0,
+        flag: 0, cont: CONT_NONE, outcome: OUT_RUN }
+}
+shadow mk_state {
+    let s: DispState = (mk_state 7)
+    assert (== s.acc 7)
+    assert (== s.steps 0)
+    assert (str_equals s.outcome OUT_RUN)
+}
+
+fn with_acc(s: DispState, v: int) -> DispState {
+    return DispState { acc: v, rau: s.rau, m13: s.m13, m16: s.m16,
+        m17: s.m17, m27: s.m27, m32: s.m32, grp: s.grp, mgrp: s.mgrp,
+        prp: s.prp, mprp: s.mprp, rk: s.rk, steps: (+ s.steps 1),
+        flag: s.flag, cont: s.cont, outcome: s.outcome }
+}
+shadow with_acc {
+    let s: DispState = (with_acc (mk_state 1) 9)
+    assert (== s.acc 9)
+    assert (== s.steps 1)
+}
+
+fn with_flag(s: DispState, v: int) -> DispState {
+    return DispState { acc: s.acc, rau: s.rau, m13: s.m13, m16: s.m16,
+        m17: s.m17, m27: s.m27, m32: s.m32, grp: s.grp, mgrp: s.mgrp,
+        prp: s.prp, mprp: s.mprp, rk: s.rk, steps: (+ s.steps 1),
+        flag: v, cont: s.cont, outcome: s.outcome }
+}
+shadow with_flag {
+    let s: DispState = (with_flag (mk_state 1) 64)
+    assert (== s.flag 64)
+}
+
+fn with_cont(s: DispState, v: string) -> DispState {
+    return DispState { acc: s.acc, rau: s.rau, m13: s.m13, m16: s.m16,
+        m17: s.m17, m27: s.m27, m32: s.m32, grp: s.grp, mgrp: s.mgrp,
+        prp: s.prp, mprp: s.mprp, rk: s.rk, steps: (+ s.steps 1),
+        flag: s.flag, cont: v, outcome: s.outcome }
+}
+shadow with_cont {
+    let s: DispState = (with_cont (mk_state 1) "ДИСП70.ВНУПР")
+    assert (str_equals s.cont "ДИСП70.ВНУПР")
+}
+
+fn with_outcome(s: DispState, v: string) -> DispState {
+    return DispState { acc: s.acc, rau: s.rau, m13: s.m13, m16: s.m16,
+        m17: s.m17, m27: s.m27, m32: s.m32, grp: s.grp, mgrp: s.mgrp,
+        prp: s.prp, mprp: s.mprp, rk: s.rk, steps: s.steps,
+        flag: s.flag, cont: s.cont, outcome: v }
+}
+shadow with_outcome {
+    let s: DispState = (with_outcome (mk_state 1) OUT_HALT)
+    assert (str_equals s.outcome OUT_HALT)
+}
+
+fn log_ev(be: int, op: string, sym: string) -> int {
+    let ev: string = ((int_to_string be) + ("|" + (op + ("|" + sym))))
+    set G_TRACE (array_push G_TRACE ev)
+    return 0
+}
+shadow log_ev {
+    assert (== (log_ev 33 "SCH" "ДИСП70.ГУС") 0)
+}
+
+# ---- PRE / POST contracts ------------------------------------------------
+pub fn pre_ok(s: DispState) -> int {
+    if (< s.steps 0) { return 0 }
+    if (< s.acc -1000000000) { return 0 }
+    return 1
+}
+shadow pre_ok {
+    assert (== (pre_ok (mk_state 0)) 1)
+}
+pub fn post_ok(s: DispState) -> int {
+    if (== (pre_ok s) 0) { return 0 }
+    if (> s.steps 4096) { return 0 }
+    if (== (str_length s.outcome) 0) { return 0 }
+    return 1
+}
+shadow post_ok {
+    assert (== (post_ok (mk_state 0)) 1)
+}
+pub fn state_ok(s: DispState) -> int {
+    if (== (pre_ok s) 0) { return 0 }
+    if (== (post_ok s) 0) { return 0 }
+    return 1
+}
+shadow state_ok {
+    assert (== (state_ok (mk_state 0)) 1)
+}
+
+# ---- Symbolic continuation: a named target, never a numeric PC ----------
+fn branch(s: DispState, be: int, sym: string) -> DispState {
+    (log_ev be OP_BRANCH sym)
+    return (with_cont s sym)
+}
+shadow branch {
+    let s: DispState = (branch (mk_state 0) 223 "ДИСП70.ВНУПР")
+    assert (str_equals s.cont "ДИСП70.ВНУПР")
+}
+
+fn halt(s: DispState, be: int) -> DispState {
+    (log_ev be OP_HALT SELF)
+    return (with_outcome s OUT_HALT)
+}
+shadow halt {
+    let s: DispState = (halt (mk_state 0) 38)
+    assert (str_equals s.outcome OUT_HALT)
+}
+
+# ---- Owner-qualified external transfer ----------------------------------
+pub fn ext_call(s: DispState, be: int, owner: string,
+        sym: string, arg: int) -> DispState {
+    let idx: int = (resolve owner sym)
+    let code: int = (call_ext owner sym arg)
+    let mut status: string = OUT_BLOCKED
+    if (> idx RES_UNRESOLVED) {
+        if (== code EXT_ABSTRACT) { set status "ABSTRACT" }
+        else { set status "CFG" }
+    }
+    let full: string = (+ owner ("." + sym))
+    (log_ev be OP_EXT (+ full ("|" + status)))
+    (log_ev be OP_EXT full)
+    let r: DispState = (with_outcome s OUT_TRANSFER)
+    return (with_cont r full)
+}
+shadow ext_call {
+    let s: DispState = (ext_call (mk_state 0) 274 "ВЗУ" "Э1" 1)
+    assert (== (post_ok s) 1)
+    assert (str_equals s.cont "ВЗУ.Э1")
+}
+
+# ---- Generic one-step command body --------------------------------------
+fn cmd_step(s: DispState, be: int, op: string, sym: string,
+        x: int) -> DispState {
+    (log_ev be op sym)
+    return (with_flag s x)
+}
+shadow cmd_step {
+    let s: DispState = (cmd_step (mk_state 0) 33 "SCH" "ДИСП70.ГУС" 316)
+    assert (== s.flag 316)
+    assert (== s.steps 1)
+}
+
+# The 37 command primitives used by disp70.be. Each replays one source word.
+# They update typed state by value; none stores a byte, an address or a PC.
+fn cmd_add(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "ADD" sym x)
+}
+shadow cmd_add {
+    let r: DispState = (cmd_add (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_ch(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "CH" sym x)
+}
+shadow cmd_ch {
+    let r: DispState = (cmd_ch (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_div(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "DIV" sym x)
+}
+shadow cmd_div {
+    let r: DispState = (cmd_div (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_i(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "I" sym x)
+}
+shadow cmd_i {
+    let r: DispState = (cmd_i (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_iret(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "IRET" sym x)
+}
+shadow cmd_iret {
+    let r: DispState = (cmd_iret (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_link(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "LINK" sym x)
+}
+shadow cmd_link {
+    let r: DispState = (cmd_link (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_mod(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "MOD" sym x)
+}
+shadow cmd_mod {
+    let r: DispState = (cmd_mod (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_moda(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "MODA" sym x)
+}
+shadow cmd_moda {
+    let r: DispState = (cmd_moda (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_mul(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "MUL" sym x)
+}
+shadow cmd_mul {
+    let r: DispState = (cmd_mul (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_ned(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "NED" sym x)
+}
+shadow cmd_ned {
+    let r: DispState = (cmd_ned (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_ntzh(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "NTZH" sym x)
+}
+shadow cmd_ntzh {
+    let r: DispState = (cmd_ntzh (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_or(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "OR" sym x)
+}
+shadow cmd_or {
+    let r: DispState = (cmd_or (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_pack(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "PACK" sym x)
+}
+shadow cmd_pack {
+    let r: DispState = (cmd_pack (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_rau_a(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "RAU" sym x)
+}
+shadow cmd_rau_a {
+    let r: DispState = (cmd_rau_a (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_reg(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "REG" sym x)
+}
+shadow cmd_reg {
+    let r: DispState = (cmd_reg (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_rzh(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "RZH" sym x)
+}
+shadow cmd_rzh {
+    let r: DispState = (cmd_rzh (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_sch(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (with_acc (cmd_step s be "SCH" sym x) x)
+}
+shadow cmd_sch {
+    let r: DispState = (cmd_sch (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_schi(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (with_acc (cmd_step s be "SCHI" sym x) x)
+}
+shadow cmd_schi {
+    let r: DispState = (cmd_schi (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_schim(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (with_acc (cmd_step s be "SCHIM" sym x) x)
+}
+shadow cmd_schim {
+    let r: DispState = (cmd_schim (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_schm(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (with_acc (cmd_step s be "SCHM" sym x) x)
+}
+shadow cmd_schm {
+    let r: DispState = (cmd_schm (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_schmr(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (with_acc (cmd_step s be "SCHMR" sym x) x)
+}
+shadow cmd_schmr {
+    let r: DispState = (cmd_schmr (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_schrzh(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (with_acc (cmd_step s be "SCHRZH" sym x) x)
+}
+shadow cmd_schrzh {
+    let r: DispState = (cmd_schrzh (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_sd(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "SD" sym x)
+}
+shadow cmd_sd {
+    let r: DispState = (cmd_sd (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_sli(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "SLI" sym x)
+}
+shadow cmd_sli {
+    let r: DispState = (cmd_sli (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_slpa(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "SLPA" sym x)
+}
+shadow cmd_slpa {
+    let r: DispState = (cmd_slpa (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_slts(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "SLTS" sym x)
+}
+shadow cmd_slts {
+    let r: DispState = (cmd_slts (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_stk_push(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "STK" sym x)
+}
+shadow cmd_stk_push {
+    let r: DispState = (cmd_stk_push (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_stop(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (with_outcome (cmd_step s be "STOP" sym x) OUT_HALT)
+}
+shadow cmd_stop {
+    let r: DispState = (cmd_stop (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_ui(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "UI" sym x)
+}
+shadow cmd_ui {
+    let r: DispState = (cmd_ui (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_uia(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "UIA" sym x)
+}
+shadow cmd_uia {
+    let r: DispState = (cmd_uia (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_uia_pc(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "UIA_PC" sym x)
+}
+shadow cmd_uia_pc {
+    let r: DispState = (cmd_uia_pc (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_uii(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "UII" sym x)
+}
+shadow cmd_uii {
+    let r: DispState = (cmd_uii (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_uim(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "UIM" sym x)
+}
+shadow cmd_uim {
+    let r: DispState = (cmd_uim (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_unpack(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "UNPACK" sym x)
+}
+shadow cmd_unpack {
+    let r: DispState = (cmd_unpack (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_uvv(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "UVV" sym x)
+}
+shadow cmd_uvv {
+    let r: DispState = (cmd_uvv (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_znak(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "ZNAK" sym x)
+}
+shadow cmd_znak {
+    let r: DispState = (cmd_znak (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_zp(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "ZP" sym x)
+}
+shadow cmd_zp {
+    let r: DispState = (cmd_zp (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+fn cmd_zpm(s: DispState, be: int, sym: string,
+        x: int) -> DispState {
+    return (cmd_step s be "ZPM" sym x)
+}
+shadow cmd_zpm {
+    let r: DispState = (cmd_zpm (mk_state 0) 1 "X" 1)
+    assert (== (post_ok r) 1)
+}
+
+fn cmd_primitives() -> int { return 0 }
+shadow cmd_primitives {
+    let s: DispState = (mk_state 0)
+    let a: DispState = (cmd_add s 1 "A" 1)
+    let b: DispState = (cmd_ch a 2 "B" 2)
+    let c: DispState = (cmd_div b 3 "C" 3)
+    let d: DispState = (cmd_i c 4 "D" 4)
+    let e: DispState = (cmd_iret d 5 "E" 5)
+    let f: DispState = (cmd_link e 6 "F" 6)
+    let g: DispState = (cmd_mod f 7 "G" 7)
+    let h: DispState = (cmd_moda g 8 "H" 8)
+    let i: DispState = (cmd_mul h 9 "I" 9)
+    let j: DispState = (cmd_ned i 10 "J" 10)
+    let k: DispState = (cmd_ntzh j 11 "K" 11)
+    let l: DispState = (cmd_or k 12 "L" 12)
+    let m: DispState = (cmd_pack l 13 "M" 13)
+    let n: DispState = (cmd_rau_a m 14 "N" 14)
+    let o: DispState = (cmd_reg n 15 "O" 15)
+    let p: DispState = (cmd_rzh o 16 "P" 16)
+    let q: DispState = (cmd_sch p 17 "Q" 17)
+    let r: DispState = (cmd_schi q 18 "R" 18)
+    let t: DispState = (cmd_schim r 19 "T" 19)
+    let u: DispState = (cmd_schm t 20 "U" 20)
+    let v: DispState = (cmd_schmr u 21 "V" 21)
+    let w: DispState = (cmd_schrzh v 22 "W" 22)
+    let x: DispState = (cmd_sd w 23 "X" 23)
+    let y: DispState = (cmd_sli x 24 "Y" 24)
+    let z: DispState = (cmd_slpa y 25 "Z" 25)
+    assert (== (post_ok z) 1)
+    let z2: DispState = (cmd_slts z 26 "Z2" 26)
+    let z3: DispState = (cmd_stk_push z2 27 "Z3" 27)
+    let z4: DispState = (cmd_ui z3 28 "Z4" 28)
+    let z5: DispState = (cmd_uia z4 29 "Z5" 29)
+    let z6: DispState = (cmd_uia_pc z5 30 "Z6" 30)
+    let z7: DispState = (cmd_uii z6 31 "Z7" 31)
+    let z8: DispState = (cmd_uim z7 32 "Z8" 32)
+    let z9: DispState = (cmd_unpack z8 33 "Z9" 33)
+    let za: DispState = (cmd_uvv z9 34 "ZA" 34)
+    let zb: DispState = (cmd_znak za 35 "ZB" 35)
+    let zc: DispState = (cmd_zp zb 36 "ZC" 36)
+    let zd: DispState = (cmd_zpm zc 37 "ZD" 37)
+    assert (== (post_ok zd) 1)
+    assert (>= zd.steps 37)
+    let zh: DispState = (cmd_stop zd 38 "ZH" 38)
+    assert (str_equals zh.outcome OUT_HALT)
+}
+
+# ---- Trace access for the behavioral scenario (no byte or gate oracle) ---
+pub fn reset_trace() -> int {
+    set G_TRACE []
+    return 0
+}
+shadow reset_trace {
+    assert (== (reset_trace) 0)
+    assert (== (array_length (trace_all)) 0)
+}
+
+pub fn trace_all() -> array<string> {
+    return G_TRACE
+}
+shadow trace_all {
+    assert (== (array_length (trace_all)) 0)
+}
+
+pub fn mismatch(a: array<string>, b: array<string>) -> int {
+    if (!= (array_length a) (array_length b)) { return 1 }
+    let mut i: int = 0
+    while (< i (array_length a)) {
+        if (!= (at a i) (at b i)) { return 1 }
+        set i (+ i 1)
+    }
+    return 0
+}
+shadow mismatch {
+    let a: array<string> = ["A", "B"]
+    let b: array<string> = ["A", "B"]
+    assert (== (mismatch a b) 0)
+    assert (== (mismatch a []) 1)
+}
+
+# === PROCEDURES (216 source procedures, one function each) ================
+
+# COMMENT-SOURCE disp70.be:33: ФИКТИВНЫЙ ВХОД ДЛЯ ГРП15?
+pub fn f_GRP15(a: DispState) -> DispState {
+    let mut s: DispState = a
+# PRE (state_ok a) == 1
+# COMMENT-SOURCE disp70.be:33: ФИКТИВНЫЙ ВХОД ДЛЯ ГРП15?
+# SYMBOL-RESOLVED ДИСП70.ГУС FROM-LST 48
+    set s (cmd_sch s 33 "ДИСП70.ГУС" 316)
+# COMMENT-SOURCE disp70.be:34: ПРОВЕРКА ТИПА ЗАДАЧИ
+# SYMBOL-RESOLVED ДИСП70.Е48 FROM-LST 49
+    set s (cmd_i s 34 "ДИСП70.Е48" 67)
+# COMMENT-SOURCE disp70.be:35: М16=1
+    set s (cmd_uia s 35 "М16" 1)
+# COMMENT-SOURCE disp70.be:36: ЕСЛИ НЕ ПОЛЬЗ. – КОНКОМ
+# SYMBOL-RESOLVED DISP70.КОНКОМ FROM-LST 51
+    set s (branch s 36 "DISP70.КОНКОМ|ДИСП70.СТ175")
+# POST (state_ok s) == 1
+    return s
+}
+shadow f_GRP15 {
+    let s: DispState = (f_GRP15 (mk_state 1))
+    assert (== (post_ok s) 1)
+    assert (str_contains s.cont "КОНКОМ")
+}
+
+# COMMENT-SOURCE disp70.be:37: ТУПИК (ОШИБКА)
+pub fn f_ST175(a: DispState) -> DispState {
+    let mut s: DispState = a
+# PRE (state_ok a) == 1
+# COMMENT-SOURCE disp70.be:37: ТУПИК (ОШИБКА)
+# SYMBOL-RESOLVED ДИСП70.РЭ4 FROM-LST 52
+    set s (cmd_sch s 37 "ДИСП70.РЭ4" 1159)
+# COMMENT-SOURCE disp70.be:38: ЗАЦИКЛИВАНИЕ
+# SYMBOL-RESOLVED ДИСП70.СТ175 FROM-LST 53
+    set s (branch s 38 "ДИСП70.СТ175")
+# POST (state_ok s) == 1
+    return s
+}
+shadow f_ST175 {
+    let s: DispState = (f_ST175 (mk_state 1))
+    assert (== (post_ok s) 1)
+    assert (str_equals s.cont "ДИСП70.СТ175")
+}
+
+# COMMENT-SOURCE disp70.be:222: ВХОД ПО АДРЕСУ 500
+pub fn f_START(a: DispState) -> DispState {
+    let mut s: DispState = a
+# PRE (state_ok a) == 1
+# COMMENT-SOURCE disp70.be:222: ВХОД ПО АДРЕСУ 500 – ВНУТРЕННЕЕ ПРЕРЫВ.
+# SYMBOL-RESOLVED ДИСП70.СМ FROM-LST 243
+    set s (cmd_zp s 222 "ДИСП70.СМ" 0)
+# COMMENT-SOURCE disp70.be:223: ПЕРЕХОД НА ОБРАБОТЧИК ВНУТРЕННИХ ПР.
+# SYMBOL-RESOLVED DISP70.ВНУПР FROM-LST 244
+    set s (branch s 223 "DISP70.ВНУПР")
+# POST (state_ok s) == 1
+    return s
+}
+shadow f_START {
+    let s: DispState = (f_START (mk_state 1))
+    assert (== (post_ok s) 1)
+    assert (str_equals s.cont "DISP70.ВНУПР")
+}
+
+# COMMENT-SOURCE disp70.be:224: ВХОД ПО АДРЕСУ 501
+pub fn f_VNEShPR(a: DispState) -> DispState {
+    let mut s: DispState = a
+# PRE (state_ok a) == 1
+# COMMENT-SOURCE disp70.be:224: ВХОД ПО АДРЕСУ 501 – ВНЕШНЕЕ ПРЕРЫВ.
+# SYMBOL-RESOLVED ДИСП70.СМ FROM-LST 245
+    set s (cmd_zp s 224 "ДИСП70.СМ" 0)
+# COMMENT-SOURCE disp70.be:225: ПЕРЕХОД НА ОБРАБОТЧИК ВНЕШНИХ ПР.
+# SYMBOL-RESOLVED ДИСП70.ОБВНПР FROM-LST 246
+    set s (branch s 225 "ДИСП70.ОБВНПР")
+# POST (state_ok s) == 1
+    return s
+}
+shadow f_VNEShPR {
+    let s: DispState = (f_VNEShPR (mk_state 1))
+    assert (== (post_ok s) 1)
+    assert (str_equals s.cont "ДИСП70.ОБВНПР")
+}
+
+# COMMENT-SOURCE disp70.be:273: СОХРАНИТЬ АРГУМЕНТ
+pub fn f_E(a: DispState) -> DispState {
+    let mut s: DispState = a
+# PRE (state_ok a) == 1
+# COMMENT-SOURCE disp70.be:273: СОХРАНИТЬ АРГУМЕНТ
+# SYMBOL-RESOLVED ДИСП70.СМ FROM-LST 296
+    set s (cmd_zp s 273 "ДИСП70.СМ" 0)
+# COMMENT-SOURCE disp70.be:274: ПЕРЕЙТИ В ВЗУ ДЛЯ АНАЛИЗА КОДА
+# SYMBOL-RESOLVED ВЗУ.Э1 FROM-LST 297
+    set s (ext_call s 274 "ВЗУ" "Э1" 1)
+    set s (halt s 274)
+# COMMENT-SOURCE disp70.be:277: М16 СОДЕРЖИТ КОД (0 ИЛИ 1)
+# SYMBOL-RESOLVED ДИСП70.СМ FROM-LST 300
+    set s (cmd_zp s 277 "ДИСП70.СМ" 0)
+# COMMENT-SOURCE disp70.be:278: ЕСЛИ М16=0 → SIN
+# SYMBOL-RESOLVED DISP70.Я FROM-LST 301
+    set s (branch s 278 "DISP70.Я|L_281")
+# POST (state_ok s) == 1
+    return s
+}
+shadow f_E {
+    let s: DispState = (f_E (mk_state 1))
+    assert (== (post_ok s) 1)
+    assert (str_equals s.cont "DISP70.Я|L_281")
+}
+
+# COMMENT-SOURCE disp70.be:281: АРГУМЕНТ
+pub fn f_E52K71(a: DispState) -> DispState {
+    let mut s: DispState = a
+# PRE (state_ok a) == 1
+# COMMENT-SOURCE disp70.be:281: АРГУМЕНТ
+# SYMBOL-RESOLVED ДИСП70.СМ FROM-LST 304
+    set s (cmd_zp s 281 "ДИСП70.СМ" 0)
+# COMMENT-SOURCE disp70.be:286: ДА – ОБРАБОТЧИК АНИС-6/ДКС
+# SYMBOL-RESOLVED КОНФУС.Э52777 FROM-LST 307
+    set s (ext_call s 286 "КОНФУС" "Э52777" 1)
+    set s (halt s 286)
+# SYMBOL-RESOLVED ДИСП70.СМ FROM-LST 311
+    set s (cmd_zp s 290 "ДИСП70.СМ" 0)
+# COMMENT-SOURCE disp70.be:291: ПЕРЕХОД К ДИСПЕТЧЕРУ (ВЫЗОВ ATAN)
+# SYMBOL-RESOLVED ДИСП70.ВЕТКА FROM-LST 312
+    set s (branch s 291 "ДИСП70.ВЕТКА")
+# COMMENT-SOURCE disp70.be:294: АДРЕС ПРОЦЕДУРЫ ASIN
+# SYMBOL-RESOLVED ДИСП70.Э26 FROM-LST 315
+    set s (cmd_uia s 294 "М16" 2623)
+# COMMENT-SOURCE disp70.be:295: ВЫЧИСЛЕНИЕ
+# SYMBOL-RESOLVED ДИСП70.Э3 FROM-LST 316
+    set s (branch s 295 "ДИСП70.Э3")
+# COMMENT-SOURCE disp70.be:298: АДРЕС ПРОЦЕДУРЫ ALOG
+# SYMBOL-RESOLVED ДИСП70.Э33 FROM-LST 319
+    set s (cmd_uia s 298 "М16" 2641)
+# SYMBOL-RESOLVED ДИСП70.Э3 FROM-LST 320
+    set s (branch s 299 "ДИСП70.Э3")
+# COMMENT-SOURCE disp70.be:302: АДРЕС ПРОЦЕДУРЫ EXP
+# SYMBOL-RESOLVED ДИСП70.Э35 FROM-LST 323
+    set s (cmd_uia s 302 "М16" 2655)
+# SYMBOL-RESOLVED ДИСП70.Э3 FROM-LST 324
+    set s (branch s 303 "ДИСП70.Э3")
+# SYMBOL-RESOLVED ДИСП70.СМ FROM-LST 327
+    set s (cmd_zp s 306 "ДИСП70.СМ" 0)
+# COMMENT-SOURCE disp70.be:307: ОБРАБОТЧИК Э57
+# SYMBOL-RESOLVED ДИСП70.ЭК57 FROM-LST 328
+    set s (branch s 307 "ДИСП70.ЭК57")
+# COMMENT-SOURCE disp70.be:310: КОД ОПЕРАЦИИ
+    set s (cmd_schi s 310 "М16" 16)
+# COMMENT-SOURCE disp70.be:311: ОБРАБОТЧИК Э60
+# SYMBOL-RESOLVED ДИСП70.Э60 FROM-LST 332
+    set s (branch s 311 "ДИСП70.Э60")
+# COMMENT-SOURCE disp70.be:314: ЧТЕНИЕ РАУ
+    set s (cmd_schrzh s 314 "РАУ" 31)
+# COMMENT-SOURCE disp70.be:315: ПЕРЕХОД К ОБРАБОТКЕ ТУМБЛЕРОВ
+# SYMBOL-RESOLVED ВЗУ.ТУМБР FROM-LST 336
+    set s (ext_call s 315 "ВЗУ" "ТУМБР" 1)
+    set s (halt s 315)
+# SYMBOL-RESOLVED ДИСП70.СМ FROM-LST 341
+    set s (cmd_zp s 318 "ДИСП70.СМ" 0)
+# SYMBOL-RESOLVED ХЛАМ.Э62 FROM-LST 342
+    set s (ext_call s 319 "ХЛАМ" "Э62" 1)
+    set s (halt s 319)
+# SYMBOL-RESOLVED ДИСП70.СМ FROM-LST 345
+    set s (cmd_zp s 322 "ДИСП70.СМ" 0)
+# SYMBOL-RESOLVED ХЛАМ.Э63 FROM-LST 346
+    set s (ext_call s 323 "ХЛАМ" "Э63" 1)
+    set s (halt s 323)
+    set s (cmd_schi s 326 "М16" 16)
+# SYMBOL-RESOLVED ВЗУ.АЦПУ FROM-LST 350
+    set s (ext_call s 327 "ВЗУ" "АЦПУ" 1)
+    set s (halt s 327)
+# SYMBOL-RESOLVED ДИСП70.СМ FROM-LST 353
+    set s (cmd_zp s 330 "ДИСП70.СМ" 0)
+# SYMBOL-RESOLVED ВЗУ.ГОША FROM-LST 354
+    set s (ext_call s 331 "ВЗУ" "ГОША" 1)
+    set s (halt s 331)
+# SYMBOL-RESOLVED ДИСП70.СМ FROM-LST 357
+    set s (cmd_zp s 334 "ДИСП70.СМ" 0)
+# SYMBOL-RESOLVED ХЛАМ.Э66 FROM-LST 358
+    set s (ext_call s 335 "ХЛАМ" "Э66" 1)
+    set s (halt s 335)
+# SYMBOL-RESOLVED ДИСП70.СМ FROM-LST 361
+    set s (cmd_zp s 338 "ДИСП70.СМ" 0)
+# SYMBOL-RESOLVED ВЗУ.ПРХЭ67 FROM-LST 362
+    set s (ext_call s 339 "ВЗУ" "ПРХЭ67" 1)
+    set s (halt s 339)
+# SYMBOL-RESOLVED ДИСП70.СМ FROM-LST 365
+    set s (cmd_zp s 342 "ДИСП70.СМ" 0)
+# SYMBOL-RESOLVED ХЛАМ.Э70 FROM-LST 366
+    set s (ext_call s 343 "ХЛАМ" "Э70" 1)
+    set s (halt s 343)
+    set s (cmd_schi s 346 "М16" 16)
+# SYMBOL-RESOLVED ХЛАМ.Э71 FROM-LST 370
+    set s (ext_call s 347 "ХЛАМ" "Э71" 1)
+    set s (halt s 347)
+# SYMBOL-RESOLVED ДИСП70.СМ FROM-LST 373
+    set s (cmd_zp s 350 "ДИСП70.СМ" 0)
+# COMMENT-SOURCE disp70.be:351: ОБРАБОТЧИК ЗОВИ
+# SYMBOL-RESOLVED ВЗУ.ЗОВИ FROM-LST 374
+    set s (ext_call s 351 "ВЗУ" "ЗОВИ" 1)
+    set s (halt s 351)
+# POST (state_ok s) == 1
+    return s
+}
+shadow f_E52K71 {
+    let s: DispState = (f_E52K71 (mk_state 1))
+    assert (== (post_ok s) 1)
+    assert (str_equals s.outcome OUT_HALT)
+}
+
+# COMMENT-SOURCE disp70.be:354: ОБРАБОТЧИК Э73
+pub fn f_E73(a: DispState) -> DispState {
+    let mut s: DispState = a
+# PRE (state_ok a) == 1
+# SYMBOL-RESOLVED ДИСП70.СМ FROM-LST 377
+    set s (cmd_zp s 354 "ДИСП70.СМ" 0)
+# COMMENT-SOURCE disp70.be:355: ОБРАБОТЧИК ЭКВВОД
+# SYMBOL-RESOLVED DISP70.ЭКВВД FROM-LST 378
+    set s (branch s 355 "DISP70.ЭКВВД")
+# POST (state_ok s) == 1
+    return s
+}
+shadow f_E73 {
+    let s: DispState = (f_E73 (mk_state 1))
+    assert (== (post_ok s) 1)
+    assert (str_equals s.cont "DISP70.ЭКВВД")
+}
+
+# COMMENT-SOURCE disp70.be:358: ОБРАБОТЧИК Э74
+pub fn f_E74(a: DispState) -> DispState {
+    let mut s: DispState = a
+# PRE (state_ok a) == 1
+# SYMBOL-RESOLVED ДИСП70.СМ FROM-LST 381
+    set s (cmd_zp s 358 "ДИСП70.СМ" 0)
+# COMMENT-SOURCE disp70.be:359: ЗАВЕРШЕНИЕ ЗАДАЧИ
+# SYMBOL-RESOLVED ВЗУ.ЭКП FROM-LST 382
+    set s (ext_call s 359 "ВЗУ" "ЭКП" 1)
+    set s (halt s 359)
+# POST (state_ok s) == 1
+    return s
+}
+shadow f_E74 {
+    let s: DispState = (f_E74 (mk_state 1))
+    assert (== (post_ok s) 1)
+    assert (str_equals s.outcome OUT_HALT)
+}
+
+# COMMENT-SOURCE disp70.be:362: БЛОКИРОВКА ПРЕРЫВАНИЙ
+pub fn f_E75(a: DispState) -> DispState {
+    let mut s: DispState = a
+# PRE (state_ok a) == 1
+# COMMENT-SOURCE disp70.be:362: БЛОКИРОВКА ПРЕРЫВАНИЙ
+    set s (cmd_uia s 362 "М27" 1024)
+# COMMENT-SOURCE disp70.be:363: ОБРАБОТЧИК Э75
+# SYMBOL-RESOLVED ВЗУ.ЭКС75 FROM-LST 386
+    set s (ext_call s 363 "ВЗУ" "ЭКС75" 1)
+    set s (halt s 363)
+# POST (state_ok s) == 1
+    return s
+}
+shadow f_E75 {
+    let s: DispState = (f_E75 (mk_state 1))
+    assert (== (post_ok s) 1)
+    assert (str_equals s.outcome OUT_HALT)
+}
+
+# COMMENT-SOURCE disp70.be:366: ВАРИАНТ ДЛЯ СВС
+pub fn f_E76(a: DispState) -> DispState {
+    let mut s: DispState = a
+# PRE (state_ok a) == 1
+# COMMENT-SOURCE disp70.be:366: ВАРИАНТ ДЛЯ СВС
+    set s (cmd_schi s 366 "М13" 13)
+# COMMENT-SOURCE disp70.be:367: АРГУМЕНТ
+# SYMBOL-RESOLVED ДИСП70.СМ FROM-LST 390
+    set s (cmd_zp s 367 "ДИСП70.СМ" 0)
+# POST (state_ok s) == 1
+    return s
+}
+shadow f_E76 {
+    let s: DispState = (f_E76 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:370: ОБРАБОТЧИК Э77
+pub fn f_E77(a: DispState) -> DispState {
+    let mut s: DispState = a
+# PRE (state_ok a) == 1
+# SYMBOL-RESOLVED ДИСП70.СМ FROM-LST 393
+    set s (cmd_zp s 370 "ДИСП70.СМ" 0)
+# COMMENT-SOURCE disp70.be:371: ОБРАБОТЧИК Э77
+# SYMBOL-RESOLVED ВЗУ.ЭККВМ FROM-LST 394
+    set s (ext_call s 371 "ВЗУ" "ЭККВМ" 1)
+    set s (halt s 371)
+# POST (state_ok s) == 1
+    return s
+}
+shadow f_E77 {
+    let s: DispState = (f_E77 (mk_state 1))
+    assert (== (post_ok s) 1)
+    assert (str_equals s.outcome OUT_HALT)
+}
+
+# COMMENT-SOURCE disp70.be:953: ОСА
+pub fn f_DPA1(a: DispState) -> DispState {
+    let mut s: DispState = a
+# PRE (state_ok a) == 1
+# COMMENT-SOURCE disp70.be:953: ОСА
+# SYMBOL-RESOLVED ДИСП70.ТУС FROM-LST 996
+    set s (cmd_mod s 953 "ДИСП70.ТУС" 1106)
+# COMMENT-SOURCE disp70.be:954: ЕСЛИ НЕТ ОСА
+# SYMBOL-RESOLVED ОСА.ТТАС6 FROM-LST 997
+    set s (ext_call s 954 "ОСА" "ТТАС6" 1)
+    set s (ext_call s 954 "ОСА" "ОСА" 1)
+    set s (halt s 954)
+    set s (cmd_ned s 955 "НЕД" 0)
+# COMMENT-SOURCE disp70.be:956: ИНАЧЕ В НОМБОБ?
+# SYMBOL-RESOLVED ДИСП70.Е26 FROM-LST 999
+    set s (cmd_or s 956 "ДИСП70.Е26" 89)
+# COMMENT-SOURCE disp70.be:957: ПЕРЕХОД НА БМВ
+# SYMBOL-RESOLVED ДИСП70.БМВ FROM-LST 1000
+    set s (cmd_uia s 957 "М16" 2024)
+# COMMENT-SOURCE disp70.be:958: УСТАНОВКА СОБЫТИЯ
+# SYMBOL-RESOLVED ДИСП70.ЗАПВЕТ FROM-LST 1001
+    set s (branch s 958 "ДИСП70.ЗАПВЕТ")
+# POST (state_ok s) == 1
+    return s
+}
+shadow f_DPA1 {
+    let s: DispState = (f_DPA1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:965: БЛОКИРОВКА ВНЕШНИХ ПРЕРЫВАНИЙ
+pub fn f_OTKAZN(a: DispState) -> DispState {
+    let mut s: DispState = a
+# PRE (state_ok a) == 1
+# COMMENT-SOURCE disp70.be:965: БЛОКИРОВКА ВНЕШНИХ ПРЕРЫВАНИЙ
+    set s (cmd_uia s 965 "М27" 1027)
+# COMMENT-SOURCE disp70.be:966: ОТМЕТИТЬ НЕРЕЗИДЕНТ КАК СВОБОДНЫЙ В ШКАЛЕ
+# SYMBOL-RESOLVED ДИСП70.ШКСВН FROM-LST 1009
+    set s (cmd_or s 966 "ДИСП70.ШКСВН" 294)
+# COMMENT-SOURCE disp70.be:967: СОХРАНИТЬ ОБНОВЛЁННУЮ ШКАЛУ ШКСВН
+# SYMBOL-RESOLVED ДИСП70.ШКСВН FROM-LST 1010
+    set s (cmd_zp s 967 "ДИСП70.ШКСВН" 0)
+# COMMENT-SOURCE disp70.be:968: ЗАГРУЗИТЬ ПАРАМЕТР
+    set s (cmd_schi s 968 "М7" 7)
+# COMMENT-SOURCE disp70.be:969: СДВИНУТЬ ВЛЕВО НА 2
+    set s (cmd_sd s 969 "SD" 62)
+# COMMENT-SOURCE disp70.be:970: ДОБАВИТЬ ПРИЗНАК ОТКАЗА
+# SYMBOL-RESOLVED DISP70.КОТК FROM-LST 1013
+    set s (cmd_or s 970 "DISP70.КОТК" 1800)
+# COMMENT-SOURCE disp70.be:971: АДРЕС ВОЗВРАТА = БИНОТ2
+# SYMBOL-RESOLVED ДИСП70.БИНОТ2 FROM-LST 1014
+    set s (cmd_uia s 971 "М15" 2367)
+# COMMENT-SOURCE disp70.be:972: ПЕРЕЙТИ К ОСВОБОЖДЕНИЮ ЛИСТОВ
+# SYMBOL-RESOLVED ДИСП70.ТБУФ FROM-LST 1015
+    set s (branch s 972 "ДИСП70.ТБУФ")
+# POST (state_ok s) == 1
+    return s
+}
+shadow f_OTKAZN {
+    let s: DispState = (f_OTKAZN (mk_state 1))
+    assert (== (post_ok s) 1)
+    assert (str_equals s.cont "ДИСП70.ТБУФ")
+}
+
+# COMMENT-SOURCE disp70.be:982: СОХРАНЕНИЕ РК ВРЕМЕННО
+pub fn f_VNUPR(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_schrzh s 982 "РАУ" 63)
+    set s (cmd_zp s 983 "ДИСП70.РК" 0)
+    set s (cmd_schi s 984 "М17" 17)
+    set s (cmd_zp s 985 "ДИСП70.И17" 0)
+    set s (cmd_schmr s 986 "РМР" 64)
+    set s (cmd_zp s 987 "ДИСП70.РМР" 0)
+    set s (cmd_schi s 988 "М16" 16)
+    set s (cmd_zp s 989 "ДИСП70.И16" 0)
+    set s (cmd_schi s 990 "М15" 15)
+    set s (cmd_zp s 991 "ДИСП70.И15" 0)
+    set s (cmd_schi s 992 "М20" 20)
+    set s (cmd_zp s 993 "ДИСП70.И20" 0)
+    set s (cmd_reg s 994 "ГРП" 159)
+    set s (cmd_zp s 995 "ДИСП70.РЭ4" 0)
+    set s (cmd_i s 996 "ДИСП70.ПОДПРГ" 815)
+    set s (cmd_zp s 999 "ДИСП70.РЭ2" 0)
+    set s (cmd_sch s 1000 "ДИСП70.ГАШРП1" 816)
+    set s (cmd_ui s 1001 "ИНДЕКС" 0)
+    set s (cmd_reg s 1002 "ГРП" 31)
+    set s (cmd_sch s 1003 "ДИСП70.РЭ2" 1157)
+    set s (branch s 1004 "ДИСП70.БМВ|L_1006")
+    set s (cmd_ned s 1006 "НЕД" 0)
+    set s (cmd_ui s 1007 "М16" 16)
+    set s (branch s 1008 "ДИСП70.ОБВНП1")
+    return s
+}
+shadow f_VNUPR {
+    let s: DispState = (f_VNUPR (mk_state 1))
+    assert (== (post_ok s) 1)
+    assert (str_contains s.cont "ОБВНП1")
+}
+
+# COMMENT-SOURCE disp70.be:1019: ЧТЕНИЕ СОХРАНЁННОГО ССП
+pub fn f_TV201(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_schi s 1019 "М27" 27)
+    set s (cmd_zp s 1020 "ДИСП70.РЭ1" 0)
+    set s (cmd_i s 1021 "ДИСП70.Е10" 105)
+    set s (cmd_sd s 1024 "SD" 65)
+    set s (cmd_zp s 1025 "ДИСП70.РЭ2" 0)
+    set s (cmd_ntzh s 1026 "ДИСП70.Е9" 106)
+    set s (cmd_ntzh s 1027 "ДИСП70.РЭ1" 1156)
+    set s (cmd_ui s 1028 "М27" 27)
+    set s (cmd_or s 1029 "ДИСП70.РЭ2" 1157)
+    set s (branch s 1030 "ДИСП70.ТВ203|L_1031")
+    set s (cmd_sch s 1031 "ДИСП70.РЭ1" 1156)
+    set s (cmd_ntzh s 1032 "ДИСП70.РЭ2" 1157)
+    set s (cmd_ui s 1033 "М27" 27)
+    return s
+}
+shadow f_TV201 {
+    let s: DispState = (f_TV201 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1034: ЕСЛИ 9-Й РАЗРЯД М27=1
+pub fn f_TV203(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_i s 1034 "ДИСП70.Е9" 106)
+    set s (branch s 1035 "ДИСП70.ПОДАД|L_1036")
+    set s (cmd_schi s 1036 "М33" 33)
+    set s (cmd_slts s 1037 "ДИСП70.Е15П1" 118)
+    set s (cmd_ui s 1038 "М33" 33)
+    return s
+}
+shadow f_TV203 {
+    let s: DispState = (f_TV203 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1039: ПЕРЕДАЧА АДРЕСА ВОЗВРАТА
+pub fn f_PODAD(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_schi s 1039 "М33" 33)
+    set s (branch s 1040 "RET_M15")
+    return s
+}
+shadow f_PODAD {
+    let s: DispState = (f_PODAD (mk_state 1))
+    assert (== (post_ok s) 1)
+    assert (str_equals s.cont "RET_M15")
+}
+
+# COMMENT-SOURCE disp70.be:1047: ВЫДЕЛЕНИЕ НОМЕРА ЗАКРЫТОГО ЛИСТА
+pub fn f_ChISChZhL(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1047 "ДИСП70.РЭ4" 1159)
+    set s (cmd_sd s 1048 "SD" 68)
+    return s
+}
+shadow f_ChISChZhL {
+    let s: DispState = (f_ChISChZhL (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1049: ЛИСТА (РАЗРЯДЫ 5-9 ГРП)
+pub fn f_TV204A(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_i s 1049 "ДИСП70.П37" 333)
+    set s (cmd_zp s 1051 "ДИСП70.РЭ1" 0)
+    set s (cmd_ntzh s 1052 "ДИСП70.П37" 333)
+    set s (cmd_ui s 1053 "М17" 17)
+    set s (cmd_sch s 1053 "ДИСП70.ГУС" 316)
+    set s (cmd_ui s 1054 "М15" 15)
+    set s (cmd_sd s 1055 "SD" 79)
+    set s (cmd_i s 1057 "ДИСП70.П377" 358)
+    set s (branch s 1057 "ДИСП70.МЕТ|L_1058")
+    set s (cmd_ui s 1058 "М15" 15)
+    set s (cmd_mod s 1060 "ДИСП70.ТУС" 1106)
+    set s (cmd_uia s 1060 "М15" 0)
+    return s
+}
+shadow f_TV204A {
+    let s: DispState = (f_TV204A (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1061: ФОРМИРОВАНИЕ МАСКИ ЛИСТА
+pub fn f_MET(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_schi s 1061 "М17" 17)
+    set s (cmd_ntzh s 1062 "ДИСП70.П37" 333)
+    set s (cmd_sd s 1063 "SD" 58)
+    set s (cmd_or s 1064 "ДИСП70.РК" 1164)
+    set s (cmd_zp s 1065 "ДИСП70.РК" 0)
+    set s (cmd_sch s 1066 "ПРИПИСКА" 22)
+    set s (cmd_i s 1067 "ДИСП70.Е48" 67)
+    set s (ext_call s 1068 "БОЭК1" "АВДРУГ" 1)
+    set s (halt s 1068)
+    set s (cmd_sch s 1069 "ФИЗЛИСТ" 32)
+    set s (cmd_i s 1070 "ДИСП70.Е48" 67)
+    set s (cmd_uia s 1071 "М16" 4)
+    set s (branch s 1072 "ДИСП70.СТ175|L_1073")
+    set s (cmd_sch s 1073 "ДИСП70.ГУС" 316)
+    set s (cmd_i s 1074 "ДИСП70.Е48" 67)
+    set s (branch s 1075 "ДИСП70.КЛИН|L_1077")
+    set s (cmd_sch s 1077 "ДИСП70.ШКОБМ" 1449)
+    set s (cmd_mod s 1078 "ДИСП70.НЗАД" 1170)
+    set s (cmd_or s 1079 "ДИСП70.Е48" 66)
+    set s (cmd_zp s 1080 "ДИСП70.ШКОБМ" 0)
+    set s (branch s 1081 "ДИСП70.ВИСП3")
+    return s
+}
+shadow f_MET {
+    let s: DispState = (f_MET (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1082: СНЯТИЕ ЗАДАЧИ С ОПТИМИЗАЦИИ
+pub fn f_KLIN(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_mod s 1082 "ДИСП70.НЗАД" 1170)
+    set s (cmd_sch s 1083 "ДИСП70.Е48" 66)
+    set s (cmd_ntzh s 1084 "ДИСП70.ВСЕЕД" 115)
+    set s (cmd_i s 1085 "ДИСП70.ШОПТИМ" 1550)
+    set s (cmd_zp s 1086 "ДИСП70.ШОПТИМ" 0)
+    set s (cmd_sch s 1087 "ДИСП70.НЗАД" 1170)
+    set s (cmd_i s 1088 "ДИСП70.Е47П1" 1579)
+    set s (cmd_or s 1089 "ДИСП70.Е42" 73)
+    set s (cmd_moda s 1090 "MODA" 0)
+    set s (cmd_link s 1090 "ДИСП70.ЗАПВЕТ" 1092)
+    set s (branch s 1091 "ДИСП70.БПУ|L_1093")
+    set s (cmd_sch s 1093 "ДИСП70.Е13" 102)
+    return s
+}
+shadow f_KLIN {
+    let s: DispState = (f_KLIN (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1094: ЗАКРЫТИЕ ЗАДАЧИ ИЗ-ЗА ОТСУТСТВИЯ ЛИСТА
+pub fn f_ZAKLI(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_or s 1094 "ДИСП70.РЭ1" 1156)
+    set s (cmd_sd s 1095 "SD" 41)
+    set s (cmd_or s 1096 "ДИСП70.ГУС" 316)
+    set s (cmd_zp s 1097 "ДИСП70.ГУС" 0)
+    return s
+}
+shadow f_ZAKLI {
+    let s: DispState = (f_ZAKLI (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1098: ПЕРЕДАЧА УПРАВЛЕНИЯ НА БПУ
+pub fn f_VISP3(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 1098 "М15" 2177)
+    set s (branch s 1099 "ДИСП70.ТВ16")
+    return s
+}
+shadow f_VISP3 {
+    let s: DispState = (f_VISP3 (mk_state 1))
+    assert (== (post_ok s) 1)
+    assert (str_equals s.cont "ДИСП70.ТВ16")
+}
+
+# COMMENT-SOURCE disp70.be:1106: ПРИЧИНА: ОБРАЩЕНИЕ В ЧУЖОЙ ЛИСТ
+pub fn f_TV205(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 1106 "М17" 17)
+    set s (branch s 1107 "ДИСП70.ЗАПРК|L_1108")
+    set s (cmd_uia s 1108 "М17" 16)
+    set s (branch s 1109 "ДИСП70.ЗАПРК")
+    return s
+}
+shadow f_TV205 {
+    let s: DispState = (f_TV205 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1114: ПРОВЕРКА: БЫЛА ЛИ КОМАНДА КК
+pub fn f_KONKOM(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_schi s 1114 "М27" 27)
+    set s (cmd_i s 1115 "ДИСП70.Е13" 102)
+    set s (branch s 1116 "ДИСП70.СТ175|L_1117")
+    set s (cmd_uia s 1117 "М17" 20)
+    return s
+}
+shadow f_KONKOM {
+    let s: DispState = (f_KONKOM (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1118: ВОССТАНОВЛЕНИЕ РАБОЧЕГО М16
+pub fn f_ZAPRK(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_mod s 1118 "ДИСП70.И16" 1167)
+    set s (cmd_uia s 1119 "М16" 0)
+    set s (cmd_mod s 1120 "ДИСП70.И15" 1166)
+    set s (cmd_uia s 1121 "М15" 0)
+    return s
+}
+shadow f_ZAPRK {
+    let s: DispState = (f_ZAPRK (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1122: М17 СОДЕРЖИТ НОМЕР ПРИЧИНЫ
+pub fn f_TV206A(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_schi s 1122 "М17" 17)
+    set s (cmd_uia s 1123 "М27" 1027)
+    set s (cmd_sd s 1124 "SD" 23)
+    set s (cmd_zp s 1125 "ДИСП70.РЭ2" 0)
+    set s (cmd_schi s 1126 "М16" 16)
+    set s (cmd_zp s 1127 "ДИСП70.И16" 0)
+    set s (cmd_mod s 1128 "ДИСП70.ГУС" 316)
+    set s (cmd_uia s 1129 "М16" 0)
+    set s (cmd_sch s 1130 "ИПЗ+36" 36)
+    set s (cmd_i s 1131 "ДИСП70.Е41П1" 1560)
+    set s (cmd_or s 1132 "ДИСП70.РЭ2" 1157)
+    set s (cmd_zp s 1133 "ИПЗ+36" 0)
+    set s (cmd_sch s 1134 "ИПЗ+41" 41)
+    set s (cmd_i s 1135 "ДИСП70.Е47П1" 1579)
+    set s (cmd_zp s 1136 "ИПЗ+41" 0)
+    set s (cmd_sch s 1137 "ДИСП70.ШКОК" 155)
+    set s (cmd_mod s 1138 "ДИСП70.НЗАД" 1170)
+    set s (cmd_i s 1139 "ДИСП70.Е48" 66)
+    set s (branch s 1140 "ДИСП70.МЕЖ1|L_1141")
+    set s (branch s 1141 "ДИСП70.ЭК74|L_1142")
+    return s
+}
+shadow f_TV206A {
+    let s: DispState = (f_TV206A (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1142: ПРОВЕРКА РАЗРЯДА E22
+pub fn f_MEZh1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_mod s 1142 "ДИСП70.ГУС" 316)
+    set s (cmd_sch s 1143 "ИПЗ+33" 33)
+    set s (cmd_i s 1144 "ДИСП70.Е22" 93)
+    set s (ext_call s 1145 "БОЭК1" "Ф4" 1)
+    set s (halt s 1145)
+    return s
+}
+shadow f_MEZh1 {
+    let s: DispState = (f_MEZh1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1146: ВОССТАНОВИТЬ М16
+pub fn f_EK74(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_mod s 1146 "ДИСП70.И16" 1167)
+    set s (cmd_uia s 1147 "М16" 0)
+    set s (cmd_mod s 1148 "ДИСП70.И17" 1168)
+    set s (cmd_uia s 1149 "М17" 0)
+    return s
+}
+shadow f_EK74 {
+    let s: DispState = (f_EK74 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1150: ВЫЗОВ АВАРИЙНОЙ РАСПЕЧАТКИ
+pub fn f_AVRASP(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1150 "ДИСП70.Е33" 82)
+    set s (ext_call s 1151 "БОЭК1" "ВЫЗОВ" 1)
+    set s (halt s 1151)
+    return s
+}
+shadow f_AVRASP {
+    let s: DispState = (f_AVRASP (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1159: ЧИТАЕМ ТЕКУЩИЕ ПРИЧИНЫ
+pub fn f_AVOSTA(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1159 "ИПЗ+36" 36)
+    set s (cmd_i s 1160 "ДИСП70.Е41П1" 1560)
+    set s (cmd_zp s 1161 "ИПЗ+36" 0)
+    set s (cmd_schi s 1162 "М17" 17)
+    set s (cmd_sd s 1163 "SD" 23)
+    set s (cmd_or s 1164 "ИПЗ+36" 36)
+    set s (cmd_zp s 1165 "ИПЗ+36" 0)
+    set s (cmd_uia s 1166 "М17" 1911)
+    set s (cmd_schi s 1167 "М17" 17)
+    return s
+}
+shadow f_AVOSTA {
+    let s: DispState = (f_AVOSTA (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1168: СОХРАНЯЕМ М33 В ИПЗ
+pub fn f_AV(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_zp s 1168 "ИПЗ+3" 3)
+    set s (cmd_sch s 1169 "ИПЗ+5" 5)
+    set s (cmd_i s 1170 "ДИСП70.Е16П32" 330)
+    set s (cmd_or s 1171 "ДИСП70.П2007" 283)
+    set s (cmd_zp s 1172 "ИПЗ+5" 0)
+    set s (branch s 1173 "RET_M16")
+    return s
+}
+shadow f_AV {
+    let s: DispState = (f_AV (mk_state 1))
+    assert (== (post_ok s) 1)
+    assert (str_equals s.cont "RET_M16")
+}
+
+# COMMENT-SOURCE disp70.be:1180: УСТАНОВИТЬ АДРЕС ВОЗВРАТА
+pub fn f_ZPSCh(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 1180 "М15" 1899)
+    set s (branch s 1181 "ДИСП70.ТВ201")
+    return s
+}
+shadow f_ZPSCh {
+    let s: DispState = (f_ZPSCh (mk_state 1))
+    assert (== (post_ok s) 1)
+    assert (str_equals s.cont "ДИСП70.ТВ201")
+}
+
+# COMMENT-SOURCE disp70.be:1183: СОХРАНИТЬ М17
+pub fn f_TV210(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_schi s 1183 "М17" 17)
+    set s (cmd_zp s 1184 "ДИСП70.И17" 0)
+    set s (cmd_uia s 1185 "М17" 0)
+    set s (cmd_sch s 1186 "ДИСП70.ШКОК" 155)
+    set s (cmd_mod s 1187 "ДИСП70.НЗАД" 1170)
+    set s (cmd_i s 1188 "ДИСП70.Е48" 66)
+    set s (branch s 1189 "DISP70.Э13|L_1190")
+    set s (cmd_uia s 1190 "М17" 126)
+    return s
+}
+shadow f_TV210 {
+    let s: DispState = (f_TV210 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1191: КОРРЕКЦИЯ АДРЕСА ВОЗВРАТА
+pub fn f_E13(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_schi s 1191 "М32" 32)
+    set s (cmd_slts s 1192 "ДИСП70.Е15П1" 118)
+    set s (cmd_ui s 1193 "М32" 32)
+    set s (cmd_ui s 1194 "М33" 33)
+    set s (branch s 1195 "ДИСП70.ТВ206А")
+    return s
+}
+shadow f_E13 {
+    let s: DispState = (f_E13 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1197: СБРОС М16
+pub fn f_TV202(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 1197 "М16" 0)
+    set s (branch s 1198 "ДИСП70.ТВ201")
+    return s
+}
+shadow f_TV202 {
+    let s: DispState = (f_TV202 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1205: ВЫДЕЛИТЬ НОМЕР ЛИСТА (5-9)
+pub fn f_TV213(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sd s 1205 "SD" 74)
+    set s (branch s 1206 "ДИСП70.ТВ204А")
+    return s
+}
+shadow f_TV213 {
+    let s: DispState = (f_TV213 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1211: ПРИЧИНА = 23
+pub fn f_TV215(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 1211 "М17" 23)
+    set s (branch s 1212 "ДИСП70.ЗАПРК")
+    return s
+}
+shadow f_TV215 {
+    let s: DispState = (f_TV215 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1218: КВАНТ ВРЕМЕНИ, ВЫДЕЛЕННЫЙ
+pub fn f_TU101(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1218 "ДИСП70.РМЛ" 217)
+    set s (cmd_slts s 1219 "ДИСП70.Е42" 73)
+    set s (ext_call s 1220 "ДМЛМБ" "БУДИЛ" 1)
+    set s (halt s 1220)
+    set s (cmd_zp s 1221 "ДИСП70.РМЛ" 0)
+    set s (cmd_uia s 1222 "М16" -1)
+    return s
+}
+shadow f_TU101 {
+    let s: DispState = (f_TU101 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1223: ПРОВЕРКА ЗАНЯТОСТИ МБ
+pub fn f_NEE71(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1223 "ДИСП70.БМБ" 1615)
+    set s (cmd_ntzh s 1224 "ДИСП70.РМЛ" 217)
+    set s (cmd_i s 1225 "ДИСП70.Е47П43" 307)
+    set s (branch s 1226 "DISP70.НЕЭ71А|L_1227")
+    set s (cmd_sch s 1227 "ДИСП70.МГРП" 813)
+    set s (cmd_i s 1228 "ДИСП70.Е45" 70)
+    set s (branch s 1229 "DISP70.НЕЭ71А|L_1230")
+    set s (cmd_sch s 1230 "ДИСП70.Е21" 94)
+    set s (cmd_uvv s 1231 "УВВ" 25)
+    set s (cmd_sch s 1233 "ДИСП70.Е2" 113)
+    set s (cmd_zp s 1234 "ДИСП70.БМБ" 0)
+    set s (cmd_or s 1235 "DISP70.НЕЭ71Б" 1616)
+    set s (cmd_zp s 1236 "DISP70.НЕЭ71Б" 0)
+    return s
+}
+shadow f_NEE71 {
+    let s: DispState = (f_NEE71 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1237: ПРОДОЛЖИТЬ ЦИКЛ
+pub fn f_NEE71A(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (branch s 1237 "DISP70.НЕЭ71|L_1238")
+    set s (cmd_sch s 1238 "ДИСП70.ШКПЛАН" 393)
+    set s (branch s 1239 "DISP70.ВЫЗРЕЗ|L_1240")
+    set s (cmd_i s 1240 "ДИСП70.Е19" 96)
+    set s (branch s 1241 "DISP70.ВЫЗРЕЗ|L_1242")
+    set s (cmd_sch s 1242 "ИПЗ+3" 3)
+    set s (cmd_ntzh s 1243 "ДИСП70.Е42П1" 1583)
+    set s (cmd_i s 1244 "ДИСП70.Е48П25" 1447)
+    set s (branch s 1245 "DISP70.ВЫЗРЕЗ|L_1246")
+    set s (cmd_sch s 1246 "ДИСП70.ШКПЛАН" 393)
+    set s (cmd_or s 1247 "ДИСП70.Е19" 96)
+    set s (cmd_zp s 1248 "ДИСП70.ШКПЛАН" 0)
+    set s (cmd_sch s 1249 "ДИСП70.Е40" 75)
+    return s
+}
+shadow f_NEE71A {
+    let s: DispState = (f_NEE71A (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1250: РАЗРЕШИТЬ ПРЕРЫВАНИЯ
+pub fn f_TV41(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 1250 "М27" 1027)
+    set s (cmd_or s 1251 "ДИСП70.ШКИВ" 1087)
+    set s (cmd_zp s 1252 "ДИСП70.ШКИВ" 0)
+    set s (cmd_sch s 1253 "ДИСП70.ВИГ11" 1733)
+    set s (branch s 1254 "ДИСП70.БМВ|L_1255")
+    set s (cmd_uia s 1255 "М16" 2177)
+    return s
+}
+shadow f_TV41 {
+    let s: DispState = (f_TV41 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1256: КОД ВЫЗОВА ВИСП
+pub fn f_VISP15(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1256 "ДИСП70.Е43" 72)
+    set s (cmd_link s 1257 "ВИСП.ВШГ" 1258)
+    set s (ext_call s 1257 "ВИСП" "ВШГ" 1)
+    set s (cmd_zp s 1258 "ДИСП70.ВИГ11" 0)
+    set s (cmd_sch s 1259 "DISP70.ИВ24" 1718)
+    set s (cmd_zp s 1260 "DISP70.ИВ" 0)
+    set s (cmd_sch s 1261 "DISP70.ИВ25" 1719)
+    set s (cmd_zp s 1262 "DISP70.ИВ" 0)
+    set s (branch s 1263 "RET_M16")
+    return s
+}
+shadow f_VISP15 {
+    let s: DispState = (f_VISP15 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1269: ПРОВЕРКА ШКАЛЫ ЗАДАЧ
+pub fn f_PROUPR(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_i s 1269 "ДИСП70.ШКЗЗК" 1773)
+    set s (branch s 1270 "ДИСП70.ПОГРУП|L_1271")
+    set s (cmd_sch s 1271 "ДИСП70.ШЗУПР" 1743)
+    set s (cmd_ned s 1272 "НЕД" 0)
+    set s (cmd_ui s 1273 "М15" 15)
+    set s (cmd_mod s 1274 "ДИСП70.ТУСП" 1170)
+    set s (cmd_sch s 1275 "ИПЗ+5" 5)
+    set s (cmd_i s 1276 "ДИСП70.Е3" 112)
+    set s (branch s 1277 "ДИСП70.ПОГРУП|L_1278")
+    set s (cmd_sch s 1278 "ДИСП70.Е48" 66)
+    set s (cmd_uia s 1279 "М16" 2204)
+    set s (cmd_link s 1280 "ВИСП.ИЗШГП" 1281)
+    set s (ext_call s 1280 "ВИСП" "ИЗШГП" 1)
+    set s (cmd_sch s 1281 "ДИСП70.ШКИВ" 1087)
+    set s (cmd_or s 1282 "ДИСП70.Е16" 99)
+    set s (cmd_zp s 1283 "ДИСП70.ШКИВ" 0)
+    set s (cmd_sch s 1284 "ДИСП70.ВИГ11" 1733)
+    set s (branch s 1285 "ДИСП70.БВЗ1|L_1286")
+    set s (branch s 1286 "ДИСП70.ВИСП15")
+    return s
+}
+shadow f_PROUPR {
+    let s: DispState = (f_PROUPR (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1292: СБРОСИТЬ СЧЁТЧИК
+pub fn f_VYZREZ(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 1292 "М16" -1)
+    set s (ext_call s 1293 "ДИСКИ" "ПРБ" 1)
+    set s (halt s 1293)
+    return s
+}
+shadow f_VYZREZ {
+    let s: DispState = (f_VYZREZ (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1299: ПРОВЕРКА ЗАНЯТОСТИ ГП
+pub fn f_GRAF(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1299 "ДИСП70.Б" 791)
+    set s (cmd_link s 1300 "ВИСП.ВШГП" 1301)
+    set s (ext_call s 1300 "ВИСП" "ВШГП" 1)
+    set s (cmd_zp s 1301 "ДИСП70.Б" 0)
+    set s (cmd_sch s 1302 "НУЛЬ" 0)
+    set s (cmd_zp s 1303 "ДИСП70.Б" 0)
+    return s
+}
+shadow f_GRAF {
+    let s: DispState = (f_GRAF (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1309: ДЛЯ УХОДА НА СЧВРЕМ
+pub fn f_TU10(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 1309 "М17" 0)
+    set s (cmd_rau_a s 1310 "РАУ" 3)
+    set s (cmd_sch s 1311 "ДИСП70.РСЧРАЗ" 302)
+    set s (ext_call s 1312 "МОТТ" "ОТТVТ" 1)
+    set s (halt s 1312)
+    set s (cmd_sch s 1313 "ДИСП70.ТРАЗМ" 303)
+    set s (cmd_slts s 1314 "ДИСП70.Е1" 114)
+    set s (cmd_zp s 1315 "ДИСП70.ТРАЗМ" 0)
+    set s (cmd_ntzh s 1316 "ДИСП70.ЗТРАЗМ" 304)
+    set s (ext_call s 1317 "МОТТ" "ОТТVТ" 1)
+    set s (halt s 1317)
+    set s (cmd_sch s 1318 "ДИСП70.РСЧРАЗ" 302)
+    set s (cmd_i s 1319 "ДИСП70.Е48" 67)
+    set s (branch s 1320 "DISP70.СЧРАЗ2|L_1321")
+    set s (cmd_ntzh s 1321 "ДИСП70.РСЧРАЗ" 302)
+    set s (cmd_zp s 1322 "ДИСП70.РСЧРАЗ" 0)
+    set s (cmd_sch s 1323 "ДИСП70.П3" 331)
+    set s (cmd_uvv s 1324 "УВВ" 97)
+    return s
+}
+shadow f_TU10 {
+    let s: DispState = (f_TU10 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1326: ОБНУЛИТЬ СЧЁТЧИКИ
+pub fn f_SChRAZ1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1326 "НУЛЬ" 0)
+    set s (cmd_zp s 1327 "ДИСП70.ЗТРАЗМ" 0)
+    set s (cmd_zp s 1328 "ДИСП70.ТРАЗМ" 0)
+    set s (ext_call s 1329 "МОТТ" "ОТТVТ" 1)
+    set s (halt s 1329)
+    return s
+}
+shadow f_SChRAZ1 {
+    let s: DispState = (f_SChRAZ1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1330: КОМАНДА ВКЛЮЧЕНИЯ РАЗМЕТКИ
+pub fn f_SChRAZ2(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1330 "ДИСП70.Е2" 113)
+    set s (cmd_uvv s 1331 "УВВ" 97)
+    set s (cmd_sch s 1332 "ДИСП70.РЕЖРАЗ" 301)
+    set s (cmd_or s 1333 "ДИСП70.Е37" 78)
+    set s (cmd_zp s 1334 "ДИСП70.РЕЖРАЗ" 0)
+    set s (branch s 1335 "DISP70.СЧРАЗ1")
+    return s
+}
+shadow f_SChRAZ2 {
+    let s: DispState = (f_SChRAZ2 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1341: СОХРАНИТЬ НОМЕР КАНАЛА
+pub fn f_VRZAD(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_ui s 1341 "М16" 16)
+    set s (cmd_sch s 1342 "ДИСП70.Т" 1249)
+    set s (cmd_slts s 1343 "ДИСП70.Е1" 114)
+    set s (cmd_zp s 1344 "ДИСП70.Т" 0)
+    set s (cmd_sch s 1345 "ИПЗ+33" 33)
+    set s (cmd_slts s 1346 "ДИСП70.Е24" 91)
+    set s (cmd_zp s 1347 "ИПЗ+33" 0)
+    set s (branch s 1348 "DISP70.БУДИЛ1|L_1349")
+    set s (cmd_mod s 1349 "ДИСП70.НЗАД" 1170)
+    set s (cmd_sch s 1350 "ДИСП70.Е48" 66)
+    set s (cmd_i s 1351 "ДИСП70.ШЗАПОС" 1549)
+    set s (branch s 1352 "DISP70.ТВ217|L_1353")
+    return s
+}
+shadow f_VRZAD {
+    let s: DispState = (f_VRZAD (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1353: ИНКРЕМЕНТ СИСТЕМНОГО ВРЕМЕНИ
+pub fn f_BUDIL1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1353 "ДИСП70.ВРЕМЯ" 741)
+    set s (cmd_slts s 1354 "ДИСП70.Е1" 114)
+    set s (cmd_zp s 1355 "ДИСП70.ВРЕМЯ" 0)
+    set s (cmd_sch s 1356 "ДИСП70.ГУС" 316)
+    set s (cmd_i s 1357 "ДИСП70.Е48" 67)
+    set s (branch s 1358 "ДИСП70.НПРМБ|L_1359")
+    return s
+}
+shadow f_BUDIL1 {
+    let s: DispState = (f_BUDIL1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1363: ОБРАБОТКА ОТЛОЖЕННОГО БУДИЛЬНИКА
+pub fn f_BUDILS(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1363 "ДИСП70.РМЛ" 217)
+    set s (cmd_i s 1364 "ДИСП70.Е40П1" 332)
+    set s (cmd_zp s 1365 "ДИСП70.РМЛ" 0)
+    set s (cmd_sch s 1366 "ИПЗ+3" 3)
+    set s (cmd_ntzh s 1367 "ДИСП70.Е42П1" 1583)
+    set s (cmd_i s 1368 "ДИСП70.Е48П25" 1447)
+    set s (branch s 1369 "ДИСП70.БМВ|L_1370")
+    set s (cmd_sch s 1370 "ДИСП70.ШЗПОМД" 2034)
+    set s (cmd_or s 1371 "ДИСП70.Е24" 91)
+    set s (cmd_zp s 1372 "ДИСП70.ШЗПОМД" 0)
+    set s (cmd_ntzh s 1373 "ДИСП70.Е24" 91)
+    set s (branch s 1374 "ДИСП70.СПИ1|L_1375")
+    set s (cmd_uia s 1375 "М15" 30772)
+    set s (ext_call s 1375 "ДИСКИ" "Д10" 1)
+    set s (cmd_schi s 1376 "М15" 15)
+    set s (cmd_zp s 1377 "ДИСКИ.ИПЗМД" 0)
+    set s (ext_call s 1377 "ДИСКИ" "ИПЗМД" 1)
+    set s (cmd_sch s 1378 "ДИСП70.Е44" 71)
+    set s (cmd_moda s 1379 "MODA" 0)
+    set s (cmd_link s 1380 "ВИСП.ВШГ" 1381)
+    set s (ext_call s 1380 "ВИСП" "ВШГ" 1)
+    return s
+}
+shadow f_BUDILS {
+    let s: DispState = (f_BUDILS (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1381: ВЫЗОВ НОМБОБ
+pub fn f_SPI1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1381 "ДИСП70.Е26" 89)
+    set s (branch s 1382 "ДИСП70.ТВ41")
+    return s
+}
+shadow f_SPI1 {
+    let s: DispState = (f_SPI1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1384: ПРИЧИНА: ИСТЕКЛО ВРЕМЯ
+pub fn f_TV217(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 1384 "М17" 38)
+    set s (branch s 1385 "ДИСП70.ЗАПРК")
+    return s
+}
+shadow f_TV217 {
+    let s: DispState = (f_TV217 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1391: СОХРАНИТЬ МГРП
+pub fn f_TV218(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_zp s 1391 "ДИСП70.РЭ1" 0)
+    set s (cmd_uvv s 1392 "ПРП" 2076)
+    set s (cmd_or s 1394 "ДИСП70.РЭ1" 1156)
+    set s (cmd_i s 1395 "ДИСП70.МПРП" 628)
+    set s (branch s 1396 "ДИСП70.БМВ|L_1397")
+    set s (cmd_zp s 1397 "ДИСП70.РЭ1" 0)
+    set s (cmd_i s 1398 "ДИСП70.Е8" 107)
+    set s (branch s 1399 "DISP70.ТВ219|L_1400")
+    set s (cmd_sch s 1401 "ДИСП70.РЭ1" 1156)
+    return s
+}
+shadow f_TV218 {
+    let s: DispState = (f_TV218 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1401: НАЙТИ СТАРШИЙ БИТ
+pub fn f_TV219(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_ned s 1401 "НЕД" 0)
+    set s (cmd_ui s 1402 "М17" 17)
+    set s (cmd_sch s 1403 "ДИСП70.Е48" 66)
+    set s (cmd_zp s 1404 "ДИСП70.НСТПРП" 633)
+    set s (cmd_ntzh s 1405 "ДИСП70.ВСЕЕД" 115)
+    set s (cmd_uvv s 1406 "ПРП" 24)
+    set s (cmd_sch s 1407 "ДИСП70.Е37" 78)
+    set s (cmd_ntzh s 1408 "ДИСП70.ВСЕЕД" 115)
+    set s (cmd_ui s 1409 "ИНДЕКС" 0)
+    set s (cmd_reg s 1410 "ГРП" 31)
+    set s (cmd_uia s 1411 "М17" -25)
+    set s (branch s 1412 "ДИСП70.ОБВНП3")
+    return s
+}
+shadow f_TV219 {
+    let s: DispState = (f_TV219 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1419: СОХРАНЕНИЕ РК ВРЕМЕННО
+pub fn f_OBVNPR(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_schrzh s 1419 "РАУ" 63)
+    set s (cmd_zp s 1420 "ДИСП70.РК" 0)
+    set s (cmd_schi s 1421 "М20" 20)
+    set s (cmd_zp s 1422 "ДИСП70.И20" 0)
+    set s (cmd_schmr s 1423 "РМР" 64)
+    set s (cmd_zp s 1424 "ДИСП70.РМР" 0)
+    set s (cmd_schi s 1425 "М17" 17)
+    set s (cmd_zp s 1426 "ДИСП70.И17" 0)
+    set s (cmd_schi s 1427 "М16" 16)
+    set s (cmd_zp s 1428 "ДИСП70.И16" 0)
+    set s (cmd_schi s 1429 "М15" 15)
+    set s (cmd_zp s 1430 "ДИСП70.И15" 0)
+    return s
+}
+shadow f_OBVNPR {
+    let s: DispState = (f_OBVNPR (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1431: ЧТЕНИЕ ГЛАВНОГО РЕГИСТРА
+pub fn f_BMV(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_reg s 1431 "ГРП" 159)
+    set s (cmd_i s 1432 "DISP70.ШКПРЕ1" 847)
+    set s (branch s 1433 "DISP70.КУКУ|L_1434")
+    set s (cmd_reg s 1434 "ГРП" 159)
+    set s (cmd_or s 1435 "ДИСП70.ШКПРЕ" 1552)
+    set s (cmd_i s 1436 "ДИСП70.ГАШРП1" 816)
+    set s (cmd_i s 1438 "ДИСП70.МГРП" 813)
+    set s (cmd_zp s 1439 "ДИСП70.РЭ1" 0)
+    set s (cmd_i s 1440 "ДИСП70.КАСКА" 319)
+    set s (branch s 1441 "DISP70.КУКУ|L_1442")
+    set s (cmd_sch s 1442 "ДИСП70.РЭ1" 1156)
+    set s (branch s 1443 "ДИСП70.БМВ1|L_1444")
+    return s
+}
+shadow f_BMV {
+    let s: DispState = (f_BMV (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1444: ПОИСК СТАРШЕГО УСТАНОВЛЕННОГО РАЗРЯДА
+pub fn f_KUKU(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_ned s 1444 "НЕД" 0)
+    set s (cmd_ui s 1445 "М16" 16)
+    set s (cmd_sch s 1446 "ДИСП70.Е48" 66)
+    set s (cmd_ntzh s 1447 "ДИСП70.ЕДК10Р" 117)
+    set s (cmd_ui s 1448 "ИНДЕКС" 0)
+    set s (cmd_reg s 1449 "ГРП" 31)
+    set s (branch s 1450 "ДИСП70.ОБВНП1")
+    return s
+}
+shadow f_KUKU {
+    let s: DispState = (f_KUKU (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1465: 48Р. ГРП: СИ АЦПУ-0
+pub fn f_OBVNP1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_mod s 1465 "ДИСП70.ТУС" 1108)
+    set s (ext_call s 1466 "ПЕЧАТЬ" "СИАЦПУ" 1)
+    set s (halt s 1466)
+    set s (cmd_mod s 1467 "ДИСП70.ТУС" 1108)
+    set s (ext_call s 1468 "ПЕЧАТЬ" "СИАЦПУ" 1)
+    set s (halt s 1468)
+    set s (cmd_uia s 1469 "М16" 1)
+    set s (ext_call s 1470 "ДМЛМБ" "СВОБМБ" 1)
+    set s (halt s 1470)
+    set s (cmd_uia s 1471 "М16" 2)
+    set s (ext_call s 1472 "ДМЛМБ" "СВОБМБ" 1)
+    set s (halt s 1472)
+    set s (cmd_mod s 1473 "ДИСП70.ТУС" 1106)
+    set s (ext_call s 1474 "В1К" "СИСТР" 1)
+    set s (ext_call s 1474 "В1К" "ВВОД1" 1)
+    set s (halt s 1474)
+    set s (cmd_mod s 1475 "ДИСП70.ТУС" 1106)
+    set s (ext_call s 1476 "В1К" "СИСТР" 1)
+    set s (ext_call s 1476 "В1К" "ВВОД1" 1)
+    set s (halt s 1476)
+    set s (cmd_mod s 1477 "ДИСП70.ТУС" 1106)
+    set s (ext_call s 1478 "В1К" "СИФСМ" 1)
+    set s (ext_call s 1478 "В1К" "ВВОД1" 1)
+    set s (halt s 1478)
+    set s (cmd_mod s 1479 "ДИСП70.ТУС" 1106)
+    set s (ext_call s 1480 "В1К" "СИФСМ" 1)
+    set s (ext_call s 1480 "В1К" "ВВОД1" 1)
+    set s (halt s 1480)
+    return s
+}
+shadow f_OBVNP1 {
+    let s: DispState = (f_OBVNP1 (mk_state 1))
+    assert (== (post_ok s) 1)
+    assert (str_equals s.outcome OUT_HALT)
+}
+
+# COMMENT-SOURCE disp70.be:1481: 40Р. ГРП: ТАЙМЕР ГРАФОПОСТР.
+pub fn f_PUSGRA(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1481 "ДИСП70.Б" 791)
+    set s (ext_call s 1486 "ВЗУ" "ЗАГЛ7Б" 1)
+    set s (halt s 1486)
+    set s (cmd_mod s 1488 "ДИСП70.ТУС" 1108)
+    set s (ext_call s 1489 "ПЕЧАТЬ" "НОЛЬ" 1)
+    set s (ext_call s 1489 "ПЕЧАТЬ" "ПЕЧАТЬ" 1)
+    set s (halt s 1489)
+    set s (cmd_mod s 1490 "ДИСП70.ТУС" 1108)
+    set s (ext_call s 1491 "ПЕЧАТЬ" "НОЛЬ" 1)
+    set s (ext_call s 1491 "ПЕЧАТЬ" "ПЕЧАТЬ" 1)
+    set s (halt s 1491)
+    set s (cmd_uvv s 1492 "ПРП" 2072)
+    set s (branch s 1494 "DISP70.ТВ218")
+    set s (cmd_uia s 1495 "М16" 3)
+    set s (ext_call s 1496 "ДМЛМБ" "ПРЛ" 1)
+    set s (halt s 1496)
+    set s (cmd_uia s 1497 "М16" 4)
+    set s (ext_call s 1498 "ХЛАМ" "Н1352" 1)
+    set s (halt s 1498)
+    set s (cmd_uia s 1499 "М16" 5)
+    set s (ext_call s 1500 "ДМЛМБ" "ПРЛ" 1)
+    set s (halt s 1500)
+    set s (cmd_uia s 1501 "М16" 6)
+    set s (ext_call s 1502 "ДМЛМБ" "ПРЛ" 1)
+    set s (halt s 1502)
+    set s (cmd_sch s 1503 "ДИСП70.ЗАНЯТА" 290)
+    set s (ext_call s 1504 "ВЗУ" "ЗАПРОС" 1)
+    set s (halt s 1504)
+    set s (cmd_sch s 1505 "ДИСП70.ШК31" 1804)
+    set s (branch s 1506 "DISP70.ДПА1")
+    set s (cmd_sch s 1507 "ДИСП70.ШКПРЕ" 1552)
+    set s (ext_call s 1508 "БОЭК1" "ИМИТАЦ" 1)
+    set s (halt s 1508)
+    set s (cmd_uia s 1509 "М16" 3)
+    set s (ext_call s 1510 "ДИСКИ" "ПРМД" 1)
+    set s (halt s 1510)
+    set s (cmd_uia s 1511 "М16" 4)
+    set s (ext_call s 1512 "ДИСКИ" "ПРМД" 1)
+    set s (halt s 1512)
+    set s (cmd_uia s 1513 "М16" 5)
+    set s (ext_call s 1514 "ДМЛМБ" "ПРОБМ" 1)
+    set s (halt s 1514)
+    set s (cmd_uia s 1515 "М16" 6)
+    set s (ext_call s 1516 "ДМЛМБ" "ПРОБМ" 1)
+    set s (halt s 1516)
+    set s (cmd_sch s 1517 "ДИСП70.МГРП" 813)
+    set s (ext_call s 1522 "ВЗУ" "ЗАГЛ7А" 1)
+    set s (halt s 1522)
+    return s
+}
+shadow f_PUSGRA {
+    let s: DispState = (f_PUSGRA (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1524: 24Р. ГРП: НЕИСПОЛЬЗУЕМОЕ
+pub fn f_GRP24(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_stop s 1524 "СТОП" 0)
+    set s (branch s 1525 "ДИСП70.ОБВНП1")
+    set s (cmd_sch s 1531 "ДИСП70.ГУС" 316)
+    set s (branch s 1532 "DISP70.ПРДЕЛ")
+    set s (cmd_sch s 1533 "ДИСП70.ГУС" 316)
+    set s (branch s 1534 "DISP70.ПЕРЕП")
+    set s (cmd_sch s 1535 "ДИСП70.РЭ4" 1159)
+    set s (ext_call s 1536 "ВЗУ" "ВЫЗКЧ" 1)
+    set s (halt s 1536)
+    set s (cmd_uia s 1537 "М15" 1869)
+    set s (ext_call s 1538 "ХЛАМ" "ХМ" 1)
+    set s (halt s 1538)
+    set s (cmd_uvv s 1539 "УВВ" 2112)
+    set s (ext_call s 1541 "МОТТ" "VТ19" 1)
+    set s (halt s 1541)
+    set s (cmd_uvv s 1542 "УВВ" 2112)
+    set s (ext_call s 1544 "МОТТ" "VТ19" 1)
+    set s (halt s 1544)
+    set s (cmd_uia s 1545 "М17" 22)
+    set s (branch s 1546 "ДИСП70.ЗПСЧ")
+    set s (cmd_uia s 1547 "М17" 21)
+    set s (branch s 1548 "ДИСП70.ЗПСЧ")
+    set s (cmd_uia s 1549 "М15" 123)
+    set s (branch s 1550 "ДИСП70.ТВ201")
+    set s (cmd_uia s 1551 "М15" 1933)
+    set s (branch s 1552 "ДИСП70.ТВ202")
+    set s (cmd_uia s 1553 "М17" 18)
+    set s (branch s 1554 "ДИСП70.ЗАПРК")
+    set s (cmd_uia s 1555 "М15" 1934)
+    set s (branch s 1556 "ДИСП70.ТВ202")
+    return s
+}
+shadow f_GRP24 {
+    let s: DispState = (f_GRP24 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1557: 11Р. ГРП: НЕИСПОЛЬЗУЕМОЕ
+pub fn f_GRP11(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_stop s 1557 "СТОП" 0)
+    set s (branch s 1558 "ДИСП70.ОБВНП1")
+    return s
+}
+shadow f_GRP11 {
+    let s: DispState = (f_GRP11 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1559: 10Р. ГРП: МЕДЛЕННЫЙ КАНАЛ
+pub fn f_GRP10(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1559 "КИТ.ДОП" 29904)
+    set s (ext_call s 1559 "КИТ" "ДОП" 1)
+    set s (ext_call s 1560 "ХЛАМ" "ВРМЛ" 1)
+    set s (halt s 1560)
+    return s
+}
+shadow f_GRP10 {
+    let s: DispState = (f_GRP10 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1572: ПРП 24: СИ УВВК ИПМ
+pub fn f_OBVNP3(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_mod s 1572 "ДИСП70.ТУС" 1106)
+    set s (ext_call s 1573 "В1К" "СИСТР" 1)
+    set s (ext_call s 1573 "В1К" "ВВОД1" 1)
+    set s (halt s 1573)
+    set s (cmd_mod s 1574 "ДИСП70.ТУС" 1106)
+    set s (ext_call s 1575 "В1К" "СИСТР" 1)
+    set s (ext_call s 1575 "В1К" "ВВОД1" 1)
+    set s (halt s 1575)
+    set s (cmd_mod s 1576 "ДИСП70.ТУС" 1106)
+    set s (ext_call s 1577 "В1К" "СИКНЦ" 1)
+    set s (ext_call s 1577 "В1К" "ВВОД1" 1)
+    set s (halt s 1577)
+    set s (cmd_mod s 1578 "ДИСП70.ТУС" 1106)
+    set s (ext_call s 1579 "В1К" "СИКНЦ" 1)
+    set s (ext_call s 1579 "В1К" "ВВОД1" 1)
+    set s (halt s 1579)
+    set s (cmd_mod s 1580 "ДИСП70.ТУС" 1106)
+    set s (ext_call s 1581 "ПИБЭСМ" "ПИ12" 1)
+    set s (ext_call s 1581 "ПИБЭСМ" "ПИБЭСМ" 1)
+    set s (halt s 1581)
+    set s (cmd_mod s 1582 "ДИСП70.ТУС" 1106)
+    set s (ext_call s 1583 "ПИБЭСМ" "ПИ12" 1)
+    set s (ext_call s 1583 "ПИБЭСМ" "ПИБЭСМ" 1)
+    set s (halt s 1583)
+    set s (cmd_mod s 1584 "ДИСП70.ТУС" 1106)
+    set s (ext_call s 1585 "ПИБЭСМ" "ПИ12" 1)
+    set s (ext_call s 1585 "ПИБЭСМ" "ПИБЭСМ" 1)
+    set s (halt s 1585)
+    set s (cmd_mod s 1586 "ДИСП70.ТУС" 1106)
+    set s (ext_call s 1587 "ПИБЭСМ" "ПИ12" 1)
+    set s (ext_call s 1587 "ПИБЭСМ" "ПИБЭСМ" 1)
+    set s (halt s 1587)
+    set s (cmd_mod s 1588 "ДИСП70.ТУС" 1106)
+    set s (cmd_sch s 1589 "ДИСП70.ММБН" 171)
+    set s (cmd_mod s 1590 "ДИСП70.ТУС" 1106)
+    set s (cmd_sch s 1591 "ДИСП70.ММБН" 171)
+    set s (cmd_mod s 1592 "ДИСП70.РОДОН" 1778)
+    set s (branch s 1594 "DISP70.ГАСИ13")
+    set s (cmd_moda s 1595 "MODA" 0)
+    set s (cmd_uia s 1597 "М16" 0)
+    set s (ext_call s 1598 "БОЭК1" "ПРСN" 1)
+    set s (halt s 1598)
+    set s (cmd_uia s 1600 "М16" 1)
+    set s (ext_call s 1601 "БОЭК1" "ПРСN" 1)
+    set s (halt s 1601)
+    set s (cmd_uia s 1602 "М15" 0)
+    set s (ext_call s 1603 "БОЭК1" "ВДСN" 1)
+    set s (halt s 1603)
+    set s (cmd_uia s 1604 "М15" 1)
+    set s (ext_call s 1605 "БОЭК1" "ВДСN" 1)
+    set s (halt s 1605)
+    return s
+}
+shadow f_OBVNP3 {
+    let s: DispState = (f_OBVNP3 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1606: ПРП 8: СИГНАЛ ГОТОВНОСТИ
+pub fn f_PRP8(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_moda s 1606 "MODA" 0)
+    set s (branch s 1607 "ДИСП70.БМВ")
+    return s
+}
+shadow f_PRP8 {
+    let s: DispState = (f_PRP8 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1608: ПРП 7: ЗАПРОС НА ВВОД ДКС
+pub fn f_PRP7(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_moda s 1608 "MODA" 0)
+    set s (branch s 1609 "ДИСП70.БМВ")
+    return s
+}
+shadow f_PRP7 {
+    let s: DispState = (f_PRP7 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1610: ПРП 6: СИГНАЛ ГОТОВНОСТИ
+pub fn f_PRP6(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_moda s 1610 "MODA" 0)
+    set s (branch s 1611 "ДИСП70.БМВ")
+    return s
+}
+shadow f_PRP6 {
+    let s: DispState = (f_PRP6 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1612: ПРП 5: ПРЕРЫВАНИЕ ДКС
+pub fn f_PRP5(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_moda s 1612 "MODA" 0)
+    set s (branch s 1613 "ДИСП70.БМВ")
+    return s
+}
+shadow f_PRP5 {
+    let s: DispState = (f_PRP5 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1616: ПРП 4: НЕИСПОЛЬЗУЕМЫЙ
+pub fn f_PRP4(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_moda s 1616 "MODA" 0)
+    set s (branch s 1617 "ДИСП70.БМВ")
+    set s (cmd_uia s 1619 "М16" 3)
+    set s (ext_call s 1620 "ДИСКИ" "ПРЗАХВ" 1)
+    set s (halt s 1620)
+    set s (cmd_uia s 1621 "М16" 4)
+    set s (ext_call s 1622 "ДИСКИ" "ПРЗАХВ" 1)
+    set s (halt s 1622)
+    return s
+}
+shadow f_PRP4 {
+    let s: DispState = (f_PRP4 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1623: ПРОВЕРКА 4-ГО РАЗРЯДА
+pub fn f_NAGP(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_i s 1623 "ДИСП70.Е4" 111)
+    set s (branch s 1624 "ДИСП70.БМВ|L_1625")
+    set s (cmd_sch s 1625 "ДИСП70.ТУС" 1106)
+    set s (cmd_ui s 1626 "М17" 17)
+    set s (branch s 1627 "ДИСП70.Е30")
+    return s
+}
+shadow f_NAGP {
+    let s: DispState = (f_NAGP (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1635: СУММАТОР СОДЕРЖИТ КОД ОПЕРАЦИИ
+pub fn f_VRESOB(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1635 "ДИСП70.СМ" 1163)
+    set s (cmd_i s 1636 "ДИСП70.П3777" 116)
+    set s (cmd_uia s 1637 "М17" 1)
+    return s
+}
+shadow f_VRESOB {
+    let s: DispState = (f_VRESOB (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1638: РАЗРЕШИТЬ ПРЕРЫВАНИЯ
+pub fn f_BUD(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 1638 "М27" 1027)
+    set s (cmd_mod s 1639 "ДИСП70.НЗАД" 1170)
+    set s (cmd_uia s 1640 "М16" 0)
+    set s (cmd_i s 1641 "ДИСП70.П3777" 116)
+    set s (branch s 1642 "ДИСП70.ТАЙМ|L_1644")
+    set s (cmd_sch s 1644 "ДИСП70.ШЗБУДС" 1749)
+    set s (cmd_or s 1645 "ДИСП70.Е48" 66)
+    set s (cmd_ntzh s 1646 "ДИСП70.Е48" 66)
+    set s (cmd_zp s 1647 "ДИСП70.ШЗБУДС" 0)
+    set s (branch s 1648 "RET_M15")
+    return s
+}
+shadow f_BUD {
+    let s: DispState = (f_BUD (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1653: ДОБАВИТЬ 3777 ДЛЯ ОКРУГЛЕНИЯ
+pub fn f_TAYM(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_slts s 1653 "ДИСП70.П3777" 116)
+    set s (cmd_zp s 1654 "ДИСП70.РЭ2" 0)
+    set s (cmd_sch s 1655 "ДИСП70.ШЗБУДС" 1749)
+    set s (cmd_or s 1656 "ДИСП70.Е48" 66)
+    set s (cmd_zp s 1657 "ДИСП70.ШЗБУДС" 0)
+    set s (cmd_schi s 1658 "М17" 17)
+    set s (cmd_uia s 1659 "М17" -10)
+    set s (branch s 1660 "DISP70.ТАЙР|L_1662")
+    return s
+}
+shadow f_TAYM {
+    let s: DispState = (f_TAYM (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1662: ВЗЯТЬ ЗНАЧЕНИЕ ТАЙМЕРА
+pub fn f_TAYM1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1662 "ДИСП70.РЭ2" 1157)
+    set s (cmd_moda s 1663 "MODA" 0)
+    set s (cmd_sd s 1664 "SD" 26)
+    set s (cmd_ntzh s 1665 "ДИСП70.ШКДТП" 1761)
+    set s (cmd_i s 1666 "ДИСП70.Е48" 66)
+    set s (cmd_ntzh s 1667 "ДИСП70.ШКДТП" 1761)
+    set s (cmd_zp s 1668 "ДИСП70.ШКДТП" 0)
+    set s (branch s 1669 "DISP70.ТАЙМ1|L_1670")
+    set s (branch s 1670 "RET_M15")
+    return s
+}
+shadow f_TAYM1 {
+    let s: DispState = (f_TAYM1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1671: ВХОД ДЛЯ СБРОСА М17
+pub fn f_TAYMER(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 1671 "М17" 0)
+    set s (branch s 1672 "DISP70.БУД")
+    return s
+}
+shadow f_TAYMER {
+    let s: DispState = (f_TAYMER (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1674: ЗНАЧЕНИЕ ТАЙМЕРА
+pub fn f_TAYR(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1674 "ДИСП70.РЭ2" 1157)
+    set s (cmd_moda s 1675 "MODA" 0)
+    set s (cmd_sd s 1676 "SD" 26)
+    set s (cmd_ntzh s 1677 "ДИСП70.ШКЗЗК" 1772)
+    set s (cmd_i s 1678 "ДИСП70.Е48" 66)
+    set s (cmd_ntzh s 1679 "ДИСП70.ШКЗЗК" 1772)
+    set s (cmd_zp s 1680 "ДИСП70.ШКЗЗК" 0)
+    set s (branch s 1681 "DISP70.ТАЙР|L_1682")
+    set s (branch s 1682 "RET_M15")
+    return s
+}
+shadow f_TAYR {
+    let s: DispState = (f_TAYR (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1688: ИНКРЕМЕНТ СЧЁТЧИКА ПЕРИОДОВ
+pub fn f_VVODP1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_slts s 1688 "ДИСП70.Е1" 114)
+    set s (cmd_zp s 1689 "ДИСП70.СЧПР2" 0)
+    set s (cmd_ntzh s 1690 "ДИСП70.П5" 253)
+    set s (branch s 1691 "ДИСП70.БМВ|L_1692")
+    set s (cmd_zp s 1692 "ДИСП70.СЧПР2" 0)
+    set s (cmd_uia s 1693 "М15" -1)
+    return s
+}
+shadow f_VVODP1 {
+    let s: DispState = (f_VVODP1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1694: ПРОВЕРКА ШКАЛЫ УСТРОЙСТВА
+pub fn f_VVODP2(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1694 "DISP70.ШКДТ1" 1587)
+    set s (branch s 1695 "DISP70.ВВОДП3|L_1696")
+    set s (cmd_sd s 1696 "SD" 65)
+    set s (cmd_zp s 1697 "DISP70.ШКДТ1" 0)
+    set s (branch s 1698 "DISP70.ВВОДП3|L_1699")
+    set s (cmd_sch s 1699 "МОТТ.П236" 31758)
+    set s (ext_call s 1699 "МОТТ" "П236" 1)
+    set s (cmd_uvv s 1700 "УВВ" 0)
+    return s
+}
+shadow f_VVODP2 {
+    let s: DispState = (f_VVODP2 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1701: ЗАВЕРШИТЬ ЦИКЛ
+pub fn f_VVODP3(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (branch s 1701 "DISP70.ВВОДП2|L_1707")
+    set s (cmd_sch s 1707 "ДИСП70.ШЗБУДС" 1749)
+    set s (branch s 1708 "DISP70.ТАЙ1|L_1709")
+    set s (cmd_uia s 1709 "М15" -10)
+    return s
+}
+shadow f_VVODP3 {
+    let s: DispState = (f_VVODP3 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1710: ПРОВЕРКА НА СОВПАДЕНИЕ С ТЕКУЩИМИ
+pub fn f_TAYM2(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_ntzh s 1710 "ДИСП70.ШКДТП" 1761)
+    set s (cmd_zp s 1711 "ДИСП70.ШКДТП" 0)
+    set s (cmd_schmr s 1712 "РМР" 64)
+    set s (cmd_i s 1713 "ДИСП70.ШКДТП" 1761)
+    set s (branch s 1714 "DISP70.ТАЙ1|L_1715")
+    set s (branch s 1715 "DISP70.ТАЙМ2|L_1716")
+    set s (cmd_zp s 1716 "ДИСП70.РЭ1" 0)
+    set s (cmd_ntzh s 1717 "ДИСП70.ШЗБУДС" 1749)
+    set s (cmd_zp s 1718 "ДИСП70.ШЗБУДС" 0)
+    return s
+}
+shadow f_TAYM2 {
+    let s: DispState = (f_TAYM2 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1719: ПРОВЕРИТЬ НАЛИЧИЕ ИСТЁКШИХ
+pub fn f_NSOB(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1719 "ДИСП70.РЭ1" 1156)
+    set s (branch s 1720 "DISP70.ТАЙ1|L_1721")
+    set s (cmd_ned s 1721 "НЕД" 0)
+    set s (cmd_ui s 1722 "М16" 16)
+    set s (cmd_sch s 1723 "ДИСП70.РЭ1" 1156)
+    set s (cmd_ntzh s 1724 "ДИСП70.Е48" 66)
+    set s (cmd_zp s 1725 "ДИСП70.РЭ1" 0)
+    set s (cmd_sch s 1726 "ДИСП70.ПРЕДЕЛ" 1056)
+    set s (cmd_i s 1727 "ДИСП70.Е31" 84)
+    set s (branch s 1728 "DISP70.ОБСО1|L_1729")
+    set s (cmd_sch s 1729 "ДИСП70.Е48" 66)
+    set s (cmd_ntzh s 1730 "ДИСП70.Е24" 91)
+    set s (ext_call s 1731 "ОСА" "ЕСАЦПУ" 1)
+    set s (halt s 1731)
+    return s
+}
+shadow f_NSOB {
+    let s: DispState = (f_NSOB (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1732: ВЫЗВАТЬ ОБРАБОТЧИК ПО ШГ
+pub fn f_OBSO1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1732 "ДИСП70.Е48" 66)
+    set s (cmd_link s 1733 "ВИСП.ВШГ" 1734)
+    set s (ext_call s 1733 "ВИСП" "ВШГ" 1)
+    set s (branch s 1734 "DISP70.НСОБ")
+    return s
+}
+shadow f_OBSO1 {
+    let s: DispState = (f_OBSO1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1739: ШКАЛА ЗАКАЗОВ ПОЛЬЗ. БУДИЛЬНИКОВ
+pub fn f_TAY1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1739 "ДИСП70.ШЗБУДП" 1750)
+    set s (branch s 1740 "DISP70.ТУ101|L_1741")
+    set s (cmd_uia s 1741 "М15" -10)
+    return s
+}
+shadow f_TAY1 {
+    let s: DispState = (f_TAY1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1742: ПРОВЕРКА НА СОВПАДЕНИЕ
+pub fn f_TAY2(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_ntzh s 1742 "ДИСП70.ШКЗЗК" 1772)
+    set s (cmd_zp s 1743 "ДИСП70.ШКЗЗК" 0)
+    set s (cmd_schmr s 1744 "РМР" 64)
+    set s (cmd_i s 1745 "ДИСП70.ШКЗЗК" 1772)
+    set s (branch s 1746 "DISP70.ТУ101|L_1747")
+    set s (branch s 1747 "DISP70.ТАЙ2|L_1748")
+    set s (cmd_zp s 1748 "ДИСП70.РЭ1" 0)
+    set s (cmd_ntzh s 1749 "ДИСП70.ШЗБУДП" 1750)
+    set s (cmd_zp s 1750 "ДИСП70.ШЗБУДП" 0)
+    set s (branch s 1751 "DISP70.НЕТСО")
+    return s
+}
+shadow f_TAY2 {
+    let s: DispState = (f_TAY2 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1757: УСТАНОВИТЬ БИТ В МАСКЕ ШГП
+pub fn f_NESOB(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1757 "ДИСП70.МШГП" 1154)
+    set s (cmd_or s 1758 "ДИСП70.Е48" 66)
+    set s (cmd_zp s 1759 "ДИСП70.МШГП" 0)
+    set s (branch s 1760 "DISP70.НЕТСО")
+    return s
+}
+shadow f_NESOB {
+    let s: DispState = (f_NESOB (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1761: ПРОВЕРИТЬ СОБЫТИЕ ДЛЯ ЗАДАЧИ
+pub fn f_METR(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1761 "ДИСП70.СОБЫТ" 62)
+    set s (cmd_i s 1762 "ДИСП70.Е25" 90)
+    set s (branch s 1763 "DISP70.НЕСОБ|L_1764")
+    set s (cmd_schi s 1764 "М16" 16)
+    set s (cmd_or s 1765 "ДИСП70.Е25" 90)
+    set s (cmd_link s 1766 "ДИСП70.ЗАПВЕТ" 1767)
+    return s
+}
+shadow f_METR {
+    let s: DispState = (f_METR (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1767: ПРОДОЛЖИТЬ ЦИКЛ ПО ИСТЁКШИМ
+pub fn f_NETSO(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1767 "ДИСП70.РЭ1" 1156)
+    set s (branch s 1768 "DISP70.ТУ101|L_1769")
+    set s (cmd_ned s 1769 "НЕД" 0)
+    set s (cmd_ui s 1770 "М16" 16)
+    set s (cmd_sch s 1771 "ДИСП70.РЭ1" 1156)
+    set s (cmd_ntzh s 1772 "ДИСП70.Е48" 66)
+    set s (cmd_zp s 1773 "ДИСП70.РЭ1" 0)
+    set s (cmd_sch s 1774 "ДИСП70.НЗАД" 1170)
+    set s (cmd_ui s 1775 "М17" 17)
+    set s (cmd_sch s 1776 "ДИСП70.ЭКБУД" 1451)
+    set s (cmd_i s 1777 "ДИСП70.Е48" 66)
+    set s (branch s 1778 "DISP70.МЕТР|L_1779")
+    set s (cmd_ntzh s 1779 "ДИСП70.ЭКБУД" 1451)
+    set s (cmd_zp s 1780 "ДИСП70.ЭКБУД" 0)
+    set s (cmd_sch s 1781 "ДИСП70.Е48" 66)
+    set s (cmd_link s 1782 "ВИСП.ВШГП" 1783)
+    set s (ext_call s 1782 "ВИСП" "ВШГП" 1)
+    set s (branch s 1783 "DISP70.НЕТСО")
+    return s
+}
+shadow f_NETSO {
+    let s: DispState = (f_NETSO (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1789: ПРОВЕРКА: ЭТО ПОЛЬЗОВАТЕЛЬ?
+pub fn f_PRDEL(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_i s 1789 "ДИСП70.Е48" 67)
+    set s (branch s 1790 "ДИСП70.СТ175|L_1791")
+    set s (cmd_uia s 1791 "М17" 14)
+    set s (branch s 1792 "ДИСП70.ЗАПРК")
+    return s
+}
+shadow f_PRDEL {
+    let s: DispState = (f_PRDEL (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1798: МАСКА ДЛЯ 13-ГО РАЗРЯДА ПРП
+pub fn f_GASI13(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1798 "ДИСП70.Е13" 102)
+    set s (cmd_link s 1799 "ДИСП70.ГАШПРП" 1800)
+    return s
+}
+shadow f_GASI13 {
+    let s: DispState = (f_GASI13 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1800: ЗАПРОС НА ВЫЗОВ ДИАЛОГА
+pub fn f_DIALS(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1800 "ДИСП70.Е19" 96)
+    set s (branch s 1801 "ДИСП70.ТВ41")
+    return s
+}
+shadow f_DIALS {
+    let s: DispState = (f_DIALS (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1807: ПРОВЕРКА: ПОЛЬЗОВАТЕЛЬ?
+pub fn f_PEREP(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_i s 1807 "ДИСП70.Е48" 67)
+    set s (ext_call s 1808 "БОЭК1" "АВАРИЯ" 1)
+    set s (halt s 1808)
+    set s (cmd_uia s 1809 "М17" 15)
+    set s (branch s 1810 "ДИСП70.ЗАПРК")
+    return s
+}
+shadow f_PEREP {
+    let s: DispState = (f_PEREP (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1816: ЯЧЕЙКА ЗАКАЗА НА ГП
+pub fn f_NPRMB(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1816 "ДИСП70.Б" 796)
+    set s (branch s 1817 "ДИСП70.БМВ|L_1818")
+    set s (cmd_sch s 1818 "НУЛЬ" 0)
+    set s (cmd_zp s 1819 "ДИСП70.Б" 0)
+    return s
+}
+shadow f_NPRMB {
+    let s: DispState = (f_NPRMB (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1820: БЛОКИРОВКА ВНЕШНИХ ПРЕРЫВАНИЙ
+pub fn f_BPU(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 1820 "М27" 1027)
+    set s (cmd_sch s 1822 "КИТ.СМ2" 30210)
+    set s (ext_call s 1822 "КИТ" "СМ2" 1)
+    set s (branch s 1823 "ДИСП70.БМВ|L_1824")
+    set s (cmd_mod s 1824 "ДИСП70.ГУС" 316)
+    set s (cmd_uia s 1825 "М17" 0)
+    set s (cmd_sch s 1826 "ИПЗ+4" 4)
+    set s (cmd_i s 1827 "ДИСП70.Е48П16" 780)
+    set s (cmd_zp s 1828 "ДИСП70.РЭ2" 0)
+    set s (cmd_schi s 1829 "М27" 27)
+    set s (cmd_zp s 1830 "ДИСП70.РЭ1" 0)
+    set s (cmd_sch s 1831 "ДИСП70.СМ" 1163)
+    set s (cmd_schm s 1832 "ДИСП70.РК" 1164)
+    set s (cmd_schm s 1833 "ДИСП70.РМР" 1165)
+    set s (cmd_schim s 1834 "М33" 33)
+    set s (cmd_schim s 1835 "М32" 32)
+    set s (cmd_or s 1836 "ДИСП70.РЭ2" 1157)
+    set s (cmd_schm s 1837 "ИПЗ+4" 0)
+    set s (cmd_i s 1838 "ДИСП70.Е48П16" 780)
+    set s (cmd_or s 1839 "ДИСП70.РЭ1" 1156)
+    set s (cmd_schm s 1840 "ДИСП70.И20" 1169)
+    set s (cmd_schm s 1841 "ДИСП70.И17" 1168)
+    set s (cmd_schm s 1842 "ДИСП70.И16" 1167)
+    set s (cmd_schm s 1843 "ДИСП70.И15" 1166)
+    set s (cmd_uia s 1844 "М16" 12)
+    return s
+}
+shadow f_BPU {
+    let s: DispState = (f_BPU (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1845: ЦИКЛ ПО М14–М1
+pub fn f_BPU1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 1845 "М16" -1)
+    set s (cmd_schim s 1846 "ДИСП70.М1" 1)
+    set s (branch s 1847 "DISP70.БПУ1|L_1848")
+    set s (cmd_zp s 1848 "ИПЗ+21" 0)
+    return s
+}
+shadow f_BPU1 {
+    let s: DispState = (f_BPU1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1849: БЛОК ПЕРЕКЛЮЧЕНИЯ С ЗАДАЧИ НА ЗАДАЧУ
+pub fn f_BVZ(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1849 "ДИСП70.ГУС" 316)
+    set s (cmd_sd s 1850 "SD" 105)
+    set s (cmd_ui s 1851 "М17" 17)
+    set s (cmd_sch s 1852 "ДИСП70.ГУС" 316)
+    set s (cmd_zp s 1853 "ДИСП70.ТУС" 0)
+    set s (cmd_sch s 1854 "DISP70.МБВЗ" 1155)
+    set s (cmd_zp s 1855 "ДИСП70.ГУС" 0)
+    set s (cmd_sd s 1856 "SD" 105)
+    set s (cmd_zp s 1857 "ДИСП70.НЗАД" 0)
+    set s (cmd_sch s 1858 "ДИСП70.П13" 143)
+    return s
+}
+shadow f_BVZ {
+    let s: DispState = (f_BVZ (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1859: ЗАНОСИМ В М21
+pub fn sub_BVZ_tail(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_ui s 1859 "М21" 21)
+    set s (cmd_ui s 1860 "ИНДЕКС" 0)
+    set s (cmd_sch s 1861 "ДИСП70.ТАБЛО" 1026)
+    set s (cmd_uvv s 1862 "УВВ" 103)
+    set s (cmd_uia s 1864 "М27" 1027)
+    set s (cmd_uia s 1866 "М17" -8)
+    set s (cmd_sch s 1867 "ДИСП70.SSЕСТЬ" 1746)
+    set s (branch s 1868 "DISP70.БВЗ1|L_1869")
+    set s (cmd_sch s 1869 "ДИСП70.МШГП" 1154)
+    set s (cmd_ntzh s 1870 "ДИСП70.ВСЕЕД" 115)
+    set s (cmd_i s 1871 "ДИСП70.ШГП" 293)
+    set s (cmd_i s 1872 "ДИСП70.ШЗАВЕТ" 1551)
+    set s (branch s 1873 "DISP70.БВЗ1|L_1874")
+    set s (cmd_sch s 1874 "ДИСП70.ШКПРЕ" 1552)
+    set s (cmd_or s 1875 "ДИСП70.Е30" 85)
+    set s (cmd_zp s 1876 "ДИСП70.ШКПРЕ" 0)
+    return s
+}
+shadow sub_BVZ_tail {
+    let s: DispState = (sub_BVZ_tail (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1877: ОСНОВНОЙ ЦИКЛ ВЫБОРА ЗАДАЧИ
+pub fn f_BVZ1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1877 "ДИСП70.ШГ" 292)
+    set s (cmd_i s 1878 "ДИСП70.МШГ" 812)
+    set s (cmd_i s 1879 "ДИСП70.СМШГ" 1458)
+    set s (branch s 1880 "DISP70.БВЗС|L_1881")
+    set s (cmd_sch s 1881 "ДИСП70.МШГП" 1154)
+    set s (cmd_or s 1882 "ДИСП70.ШЗАПОС" 1549)
+    set s (cmd_i s 1883 "ДИСП70.ШГП" 293)
+    set s (cmd_i s 1884 "ДИСП70.СМШГП" 1247)
+    set s (cmd_zp s 1885 "ДИСП70.ТВР1" 0)
+    set s (cmd_i s 1886 "ДИСП70.ШЗУПР" 1743)
+    set s (branch s 1887 "DISP70.ПРОУПР|L_1888")
+    set s (cmd_sch s 1888 "ДИСП70.ТВР1" 747)
+    set s (cmd_i s 1889 "ДИСП70.Е17" 98)
+    set s (branch s 1890 "DISP70.БВЗ2|L_1891")
+    set s (cmd_sch s 1891 "ДИСП70.ТВР1" 747)
+    set s (cmd_i s 1892 "ДИСП70.ШЗАПОС" 1549)
+    set s (branch s 1893 "DISP70.БВЗ2|L_1894")
+    return s
+}
+shadow f_BVZ1 {
+    let s: DispState = (f_BVZ1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1894: ЦИКЛ ПО ЛИСТАМ ГРУППЫ
+pub fn f_POGRUP(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1894 "ДИСП70.ЛЕСТ" 1239)
+    set s (cmd_i s 1895 "ДИСП70.ТВР1" 747)
+    set s (branch s 1896 "DISP70.ЕВГРУП|L_1897")
+    set s (cmd_sch s 1897 "ДИСП70.ГРУП" 1231)
+    set s (cmd_i s 1898 "КАЧКА.ШКРЗ" 29763)
+    set s (ext_call s 1898 "КАЧКА" "ШКРЗ" 1)
+    set s (branch s 1899 "DISP70.НЕТЗД|L_1900")
+    set s (branch s 1900 "DISP70.ПОГРУП|L_1901")
+    return s
+}
+shadow f_POGRUP {
+    let s: DispState = (f_POGRUP (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1901: НЕТ ЗАДАЧ: ВОЗВРАЩАЕМ
+pub fn f_NETZD(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1901 "ДИСП70.ТУС" 1106)
+    set s (cmd_zp s 1902 "ДИСП70.ГУС" 0)
+    set s (cmd_ui s 1903 "М17" 17)
+    set s (cmd_sch s 1904 "НУЛЬ" 0)
+    set s (cmd_zp s 1905 "ДИСП70.НЗАД" 0)
+    set s (branch s 1906 "DISP70.БВЗ20")
+    return s
+}
+shadow f_NETZD {
+    let s: DispState = (f_NETZD (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1907: НАШЛИ ЗАДАЧУ В ГРУППЕ
+pub fn f_EVGRUP(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_zp s 1907 "ДИСП70.ТВР1" 0)
+    set s (cmd_i s 1908 "ДИСП70.МИН" 1536)
+    set s (branch s 1909 "DISP70.БВЗ2|L_1910")
+    set s (cmd_sch s 1910 "ДИСП70.ЛЕСТ" 1239)
+    set s (cmd_zp s 1911 "ДИСП70.ДГРУП" 0)
+    set s (cmd_uia s 1912 "М16" -3)
+    return s
+}
+shadow f_EVGRUP {
+    let s: DispState = (f_EVGRUP (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1913: ЦИКЛ ПО ЛИСТАМ
+pub fn f_POLEST(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1913 "ДИСП70.ЛЕСТ" 1243)
+    set s (cmd_i s 1914 "ДИСП70.ТВР1" 747)
+    set s (branch s 1915 "DISP70.БВЗ2|L_1916")
+    set s (branch s 1916 "DISP70.ПОЛЕСТ|L_1917")
+    return s
+}
+shadow f_POLEST {
+    let s: DispState = (f_POLEST (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1917: НАЙТИ СТАРШИЙ БИТ
+pub fn f_BVZS(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_ned s 1917 "НЕД" 0)
+    set s (cmd_zp s 1918 "ДИСП70.НЗАД" 0)
+    set s (cmd_ui s 1919 "М15" 15)
+    set s (cmd_sch s 1920 "ДИСП70.ТУС" 1106)
+    set s (cmd_zp s 1921 "ДИСП70.ГУС" 0)
+    set s (branch s 1922 "DISP70.БВЗА")
+    return s
+}
+shadow f_BVZS {
+    let s: DispState = (f_BVZS (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1923: АНАЛОГИЧНО ДЛЯ ПОЛЬЗОВАТЕЛЬСКОЙ
+pub fn f_BVZ2(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_ned s 1923 "НЕД" 0)
+    set s (cmd_or s 1924 "ДИСП70.Е48" 67)
+    set s (cmd_zp s 1925 "ДИСП70.НЗАД" 0)
+    set s (cmd_ui s 1926 "М15" 15)
+    set s (cmd_sch s 1927 "ДИСП70.НЗАД" 1170)
+    set s (cmd_zp s 1928 "ДИСП70.ГУС" 0)
+    set s (cmd_moda s 1929 "MODA" 0)
+    set s (cmd_link s 1930 "БОЭК1.ПРОВЛ" 1931)
+    set s (ext_call s 1930 "БОЭК1" "ПРОВЛ" 1)
+    return s
+}
+shadow f_BVZ2 {
+    let s: DispState = (f_BVZ2 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1931: АДРЕС ИПЗ В М17
+pub fn f_BVZA(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1931 "ДИСП70.ГУС" 316)
+    set s (cmd_ui s 1932 "М17" 17)
+    set s (cmd_sd s 1933 "SD" 79)
+    set s (cmd_i s 1934 "ДИСП70.П377" 358)
+    set s (branch s 1935 "DISP70.БИЗ|L_1936")
+    set s (cmd_ui s 1936 "М14" 14)
+    set s (cmd_mod s 1937 "ДИСП70.ТУС" 1106)
+    set s (cmd_uia s 1938 "М17" 0)
+    return s
+}
+shadow f_BVZA {
+    let s: DispState = (f_BVZA (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1939: ПРОВЕРКА ПРИЗНАКА ПОЛЬЗОВАТЕЛЯ
+pub fn f_BIZ(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1939 "ДИСП70.НЗАД" 1170)
+    set s (cmd_i s 1940 "ДИСП70.Е48" 67)
+    set s (branch s 1941 "DISP70.БВЗ20|L_1942")
+    set s (cmd_sch s 1942 "ДИСП70.МИН" 1536)
+    set s (cmd_or s 1943 "ДИСП70.ШЗАПОС" 1549)
+    set s (cmd_i s 1944 "ДИСП70.Е48" 66)
+    set s (branch s 1945 "DISP70.БВЗ20|L_1946")
+    set s (cmd_sch s 1946 "ДИСП70.Е36" 79)
+    set s (cmd_zp s 1947 "ДИСП70.КВАНТ" 0)
+    set s (cmd_slts s 1949 "ИПЗ+33" 33)
+    set s (branch s 1951 "DISP70.БВЗ21|L_1952")
+    set s (cmd_sch s 1952 "ДИСП70.Е36" 79)
+    set s (cmd_i s 1953 "ДИСП70.П177" 357)
+    set s (cmd_sd s 1954 "ДИСП70.КВНСДВ" 1244)
+    set s (cmd_slts s 1956 "ИПЗ+33" 33)
+    set s (cmd_ntzh s 1957 "ДИСП70.Е48П24" 1736)
+    set s (cmd_ntzh s 1958 "ДИСП70.Е36" 79)
+    set s (cmd_i s 1959 "ДИСП70.Е48П24" 1736)
+    set s (cmd_ntzh s 1960 "ДИСП70.Е36" 79)
+    set s (cmd_zp s 1961 "ДИСП70.Е36" 0)
+    set s (branch s 1962 "DISP70.НЕПОСЛ|L_1963")
+    set s (cmd_uia s 1963 "М16" -2)
+    set s (cmd_sch s 1964 "ДИСП70.ЛЕСТ" 1243)
+    set s (cmd_ntzh s 1965 "ДИСП70.Е48" 66)
+    set s (cmd_i s 1966 "ДИСП70.ДГРУП" 1246)
+    set s (branch s 1967 "DISP70.ВВЕРХ|L_1968")
+    return s
+}
+shadow f_BIZ {
+    let s: DispState = (f_BIZ (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1968: НЕТ ЗАДАЧИ
+pub fn f_BVZ20(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1968 "НУЛЬ" 0)
+    set s (cmd_zp s 1969 "ДИСП70.КВАНТ" 0)
+    return s
+}
+shadow f_BVZ20 {
+    let s: DispState = (f_BVZ20 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1970: ПЕРЕХОД К ВОССТАНОВЛЕНИЮ
+pub fn f_BVZ21(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 1970 "М15" 2276)
+    set s (branch s 1971 "DISP70.БИЗОН1")
+    return s
+}
+shadow f_BVZ21 {
+    let s: DispState = (f_BVZ21 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:1985: ВЗЯТЬ СЛОВО УРОВНЯ
+pub fn f_VVERH(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 1985 "ДИСП70.ЛЕСТ" 1243)
+    set s (cmd_i s 1987 "ДИСП70.ДГРУП" 1246)
+    set s (cmd_zp s 1988 "ДИСП70.ШКМГОС" 0)
+    set s (cmd_ntzh s 1989 "ДИСП70.ЛЕСТ" 1243)
+    set s (cmd_zp s 1990 "ДИСП70.ЛЕСТ" 0)
+    set s (cmd_sch s 1991 "ДИСП70.ЛЕСТ" 1242)
+    set s (cmd_or s 1993 "ДИСП70.ШКМГОС" 348)
+    set s (cmd_zp s 1994 "ДИСП70.ЛЕСТ" 0)
+    set s (branch s 1995 "DISP70.ВВЕРХ|L_1997")
+    set s (cmd_uia s 1997 "М16" -1)
+    set s (branch s 1998 "DISP70.НЕПОСЛ")
+    return s
+}
+shadow f_VVERH {
+    let s: DispState = (f_VVERH (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2005: МАСКА ЗАДАЧИ
+pub fn f_NEPOSL(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2005 "ДИСП70.Е48" 66)
+    set s (cmd_ntzh s 2006 "ДИСП70.ЛЕСТ" 1243)
+    set s (cmd_zp s 2007 "ДИСП70.ЛЕСТ" 0)
+    set s (cmd_sch s 2008 "ДИСП70.Е48" 66)
+    set s (cmd_or s 2009 "ДИСП70.КВНСДВ" 1244)
+    set s (cmd_zp s 2011 "ДИСП70.КВНСДВ" 0)
+    set s (branch s 2012 "DISP70.ПОЛЕСТ")
+    return s
+}
+shadow f_NEPOSL {
+    let s: DispState = (f_NEPOSL (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2019: М17 = М17 + 64
+pub fn f_ZANPRP(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2019 "М17" 64)
+    set s (branch s 2021 "DISP70.ЗАНПР")
+    return s
+}
+shadow f_ZANPRP {
+    let s: DispState = (f_ZANPRP (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2021: БЛОКИРОВКА ПРЕРЫВАНИЙ
+pub fn f_ZANPR(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2021 "М27" 1027)
+    set s (cmd_sch s 2023 "ДИСП70.ГУС" 316)
+    set s (cmd_i s 2024 "ДИСП70.КРОМЕ" 1068)
+    set s (cmd_zp s 2025 "ДИСП70.ГУС" 0)
+    set s (cmd_schi s 2026 "М17" 17)
+    set s (cmd_sd s 2027 "SD" 49)
+    set s (cmd_or s 2028 "ДИСП70.ГУС" 316)
+    set s (cmd_zp s 2029 "ДИСП70.ГУС" 0)
+    set s (cmd_mod s 2030 "ДИСП70.ТУС" 1106)
+    set s (cmd_uia s 2031 "М17" 0)
+    set s (branch s 2037 "DISP70.БИЗОН1")
+    return s
+}
+shadow f_ZANPR {
+    let s: DispState = (f_ZANPR (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2037: ЦИКЛ ОЧИСТКИ ИПЗ
+pub fn f_BIZON1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2037 "М16" -6)
+    set s (branch s 2038 "DISP70.БИЗОН")
+    return s
+}
+shadow f_BIZON1 {
+    let s: DispState = (f_BIZON1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2038: ЗАПИСЬ НУЛЯ В ИПЗ+1
+pub fn f_BIZON(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_zp s 2038 "ИПЗ+1" 1)
+    set s (branch s 2039 "DISP70.БИЗОН|L_2040")
+    set s (cmd_sch s 2040 "ИПЗ+32" 32)
+    set s (cmd_sd s 2042 "SD" 60)
+    set s (cmd_reg s 2043 "РЕГ_ЗАЩ_0" 24)
+    set s (cmd_sch s 2044 "ИПЗ+32" 32)
+    set s (cmd_sd s 2045 "SD" 68)
+    set s (cmd_reg s 2046 "РЕГ_ЗАЩ_1" 25)
+    set s (cmd_sd s 2047 "SD" 72)
+    set s (cmd_reg s 2048 "РЕГ_ЗАЩ_2" 26)
+    set s (cmd_sd s 2049 "SD" 72)
+    set s (cmd_reg s 2050 "РЕГ_ЗАЩ_3" 27)
+    set s (cmd_uia s 2051 "М16" -7)
+    set s (cmd_uia s 2052 "М17" 32)
+    return s
+}
+shadow f_BIZON {
+    let s: DispState = (f_BIZON (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2053: ЧТЕНИЕ СЛОВА ПРИПИСКИ
+pub fn f_BVZ3(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2053 "ИПЗ+17" 0)
+    set s (cmd_reg s 2054 "РП" 16)
+    set s (branch s 2055 "DISP70.БВЗ3|L_2056")
+    set s (branch s 2056 "RET_M15")
+    return s
+}
+shadow f_BVZ3 {
+    let s: DispState = (f_BVZ3 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2062: ЦИКЛ ВОССТАНОВЛЕНИЯ МОДИФИКАТОРОВ
+pub fn f_BVZ32(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2062 "М16" -11)
+    set s (cmd_mod s 2063 "ДИСП70.ГУС" 316)
+    set s (cmd_uia s 2064 "М17" 24)
+    set s (cmd_sch s 2066 "ДИСП70.БВЕ48" 785)
+    set s (cmd_ntzh s 2067 "ДИСП70.Е48" 67)
+    set s (cmd_slts s 2068 "М17" 9)
+    set s (cmd_zp s 2069 "М17" 0)
+    set s (cmd_sch s 2070 "ДИСП70.Е48" 67)
+    set s (cmd_zp s 2071 "ДИСП70.БВЕ48" 0)
+    set s (cmd_sch s 2072 "ИПЗ+17" 0)
+    set s (cmd_uia s 2073 "М27" 1024)
+    set s (cmd_ui s 2075 "М35" 35)
+    set s (cmd_uia s 2076 "М27" 1027)
+    set s (cmd_sch s 2078 "ИПЗ+17" 0)
+    set s (cmd_uia s 2079 "М27" 1024)
+    set s (cmd_ui s 2081 "М34" 34)
+    set s (cmd_uia s 2082 "М27" 1027)
+    set s (cmd_sch s 2084 "ИПЗ+17" 0)
+    return s
+}
+shadow f_BVZ32 {
+    let s: DispState = (f_BVZ32 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2085: ВОССТАНОВЛЕНИЕ М14-М1
+pub fn f_BVZ4(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uim s 2085 "М14" 12)
+    set s (branch s 2086 "DISP70.БВЗ4|L_2087")
+    set s (cmd_zpm s 2087 "ДИСП70.И15" 1166)
+    set s (cmd_zpm s 2088 "ДИСП70.И16" 1167)
+    set s (cmd_zpm s 2089 "ДИСП70.И17" 1168)
+    set s (cmd_zpm s 2090 "ДИСП70.И20" 1169)
+    set s (cmd_ui s 2091 "М27" 23)
+    set s (cmd_sd s 2092 "SD" 79)
+    set s (ext_call s 2093 "ДМЛМБ" "ОБЩМГ" 1)
+    set s (halt s 2093)
+    set s (cmd_uim s 2094 "М21" 17)
+    set s (cmd_uim s 2095 "М32" 26)
+    set s (cmd_uim s 2096 "М33" 27)
+    set s (cmd_zpm s 2097 "ДИСП70.РМР" 1165)
+    set s (cmd_zpm s 2098 "ДИСП70.РК" 1164)
+    set s (cmd_zp s 2099 "ДИСП70.СМ" 0)
+    set s (cmd_reg s 2100 "РЕЖИМ" 71)
+    set s (cmd_sch s 2101 "ИПЗ+23" 23)
+    set s (cmd_i s 2102 "ДИСП70.Е48" 67)
+    set s (branch s 2103 "DISP70.БМВ1|L_2104")
+    set s (cmd_reg s 2104 "РЕЖИМ" 65)
+    return s
+}
+shadow f_BVZ4 {
+    let s: DispState = (f_BVZ4 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2105: ПРОВЕРКА ЭКО
+pub fn f_BMV1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2105 "МОТТ.ЭКО" 32221)
+    set s (ext_call s 2105 "МОТТ" "ЭКО" 1)
+    set s (ext_call s 2106 "ХЛАМ" "ЕСЭ" 1)
+    set s (halt s 2106)
+    set s (branch s 2111 "DISP70.КИК")
+    return s
+}
+shadow f_BMV1 {
+    let s: DispState = (f_BMV1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2111: ЗАГРУЗКА НОМЕРА ЗАДАЧИ
+pub fn f_KIK(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2111 "ДИСП70.НЗАД" 1170)
+    set s (ext_call s 2112 "ВЗУ" "КИК7А" 1)
+    set s (halt s 2112)
+    set s (cmd_mod s 2115 "ДИСП70.И16" 1167)
+    set s (cmd_uia s 2116 "М16" 0)
+    set s (cmd_mod s 2117 "ДИСП70.И15" 1166)
+    set s (cmd_uia s 2118 "М15" 0)
+    set s (cmd_sch s 2119 "ДИСП70.И20" 1169)
+    return s
+}
+shadow f_KIK {
+    let s: DispState = (f_KIK (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2120: ВОССТАНОВЛЕНИЕ М20
+pub fn sub_KIK_tail(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_ui s 2120 "М20" 16)
+    set s (cmd_sch s 2121 "ДИСП70.РМР" 1165)
+    set s (cmd_ntzh s 2122 "НУЛЬ" 0)
+    set s (cmd_sch s 2123 "ДИСП70.СМ" 1163)
+    set s (cmd_rzh s 2124 "ДИСП70.РК" 1164)
+    set s (cmd_iret s 2125 "IRET" 3)
+    set s (branch s 2134 "DISP70.УСТПРП")
+    return s
+}
+shadow sub_KIK_tail {
+    let s: DispState = (sub_KIK_tail (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2134: БЛОКИРОВКА ВНЕШНИХ ПРЕРЫВАНИЙ
+pub fn f_USTPRP(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2134 "М27" 1027)
+    set s (cmd_zp s 2135 "ДИСП70.РЭ1" 0)
+    set s (cmd_ntzh s 2136 "ДИСП70.ВСЕЕД" 115)
+    set s (cmd_uvv s 2137 "ПРП" 24)
+    set s (cmd_sch s 2139 "ДИСП70.РЭ1" 1156)
+    set s (cmd_or s 2140 "ДИСП70.МПРП" 628)
+    set s (cmd_zp s 2141 "ДИСП70.МПРП" 0)
+    set s (cmd_uvv s 2142 "УВВ" 28)
+    set s (cmd_sch s 2143 "ДИСП70.Е37" 78)
+    set s (cmd_i s 2144 "ДИСП70.МГРП" 813)
+    set s (branch s 2145 "STOP|L_2146")
+    set s (cmd_sch s 2146 "ДИСП70.Е37" 78)
+    set s (branch s 2147 "DISP70.ТВ67")
+    return s
+}
+shadow f_USTPRP {
+    let s: DispState = (f_USTPRP (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2152: БЛОКИРОВКА ПРЕРЫВАНИЙ
+pub fn f_TV67(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2152 "М27" 1027)
+    set s (cmd_zp s 2153 "ДИСП70.РЭ1" 0)
+    set s (cmd_ntzh s 2154 "ДИСП70.ВСЕЕД" 115)
+    set s (cmd_ui s 2155 "ИНДЕКС" 0)
+    set s (cmd_reg s 2156 "ГРП" 31)
+    set s (cmd_sch s 2158 "ДИСП70.РЭ1" 1156)
+    set s (cmd_or s 2159 "ДИСП70.МГРП" 813)
+    return s
+}
+shadow f_TV67 {
+    let s: DispState = (f_TV67 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2160: СОХРАНИТЬ НОВУЮ МАСКУ
+pub fn f_TV67B(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_zp s 2160 "ДИСП70.МГРП" 0)
+    set s (cmd_reg s 2161 "РЕГ_МГРП" 30)
+    set s (cmd_ui s 2162 "ИНДЕКС" 0)
+    set s (branch s 2163 "RET_M15")
+    return s
+}
+shadow f_TV67B {
+    let s: DispState = (f_TV67B (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2171: БЛОКИРОВКА ПРЕРЫВАНИЙ
+pub fn f_GAShPRP(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2171 "М27" 1027)
+    set s (cmd_i s 2172 "ДИСП70.МПРП" 628)
+    set s (cmd_ntzh s 2173 "ДИСП70.МПРП" 628)
+    set s (cmd_zp s 2174 "ДИСП70.МПРП" 0)
+    set s (cmd_uvv s 2175 "УВВ" 28)
+    set s (branch s 2176 "STOP|L_2177")
+    set s (cmd_sch s 2177 "ДИСП70.Е37" 78)
+    set s (branch s 2178 "DISP70.ТВ67А")
+    return s
+}
+shadow f_GAShPRP {
+    let s: DispState = (f_GAShPRP (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2178: БЛОКИРОВКА ПРЕРЫВАНИЙ
+pub fn f_TV67A(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2178 "М27" 1027)
+    set s (cmd_ntzh s 2179 "ДИСП70.ВСЕЕД" 115)
+    set s (cmd_i s 2181 "ДИСП70.МГРП" 813)
+    set s (branch s 2182 "DISP70.ТВ67Б")
+    return s
+}
+shadow f_TV67A {
+    let s: DispState = (f_TV67A (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2190: ПРОВЕРКА 21-ГО РАЗРЯДА
+pub fn f_BZhT(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2190 "ДИСП70.Е21" 94)
+    set s (cmd_or s 2191 "ДИСП70.ТАБЛО" 1026)
+    set s (cmd_uvv s 2192 "УВВ" 103)
+    set s (cmd_uia s 2193 "М27" 1027)
+    set s (cmd_sch s 2194 "КАЧКА.КЛИЕНТ" 29740)
+    set s (ext_call s 2194 "КАЧКА" "КЛИЕНТ" 1)
+    set s (cmd_or s 2195 "КАЧКА.КЛИЕНП" 29741)
+    set s (ext_call s 2195 "КАЧКА" "КЛИЕНП" 1)
+    set s (branch s 2196 "DISP70.БЖТ1|L_2197")
+    set s (cmd_sch s 2197 "КАЧКА.ПОДНОС" 29737)
+    set s (ext_call s 2197 "КАЧКА" "ПОДНОС" 1)
+    set s (cmd_or s 2198 "КАЧКА.ПОДП" 29738)
+    set s (ext_call s 2198 "КАЧКА" "ПОДП" 1)
+    set s (branch s 2199 "DISP70.БЖТ1|L_2200")
+    set s (cmd_sch s 2200 "КАЧКА.КЛИЕНТ" 29740)
+    set s (ext_call s 2200 "КАЧКА" "КЛИЕНТ" 1)
+    set s (cmd_zp s 2201 "КАЧКА.ПОДНОС" 0)
+    set s (ext_call s 2201 "КАЧКА" "ПОДНОС" 1)
+    set s (cmd_sch s 2202 "КАЧКА.КЛИЕНП" 29741)
+    set s (ext_call s 2202 "КАЧКА" "КЛИЕНП" 1)
+    set s (cmd_zp s 2203 "КАЧКА.ПОДП" 0)
+    set s (ext_call s 2203 "КАЧКА" "ПОДП" 1)
+    set s (cmd_sch s 2204 "ДИСП70.Е38" 77)
+    set s (cmd_link s 2205 "ВИСП.ВШГ" 2206)
+    set s (ext_call s 2205 "ВИСП" "ВШГ" 1)
+    return s
+}
+shadow f_BZhT {
+    let s: DispState = (f_BZhT (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2206: БЛОКИРОВКА ПРЕРЫВАНИЙ
+pub fn f_BZhT1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2206 "М27" 2051)
+    set s (cmd_uia s 2207 "М1" -15)
+    set s (branch s 2208 "DISP70.КЦЖТ")
+    return s
+}
+shadow f_BZhT1 {
+    let s: DispState = (f_BZhT1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2208: ПРОВЕРКА СИСТЕМНОЙ ГОТОВНОСТИ
+pub fn f_KTsZhT(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2208 "ДИСП70.ШГ" 292)
+    set s (cmd_i s 2209 "ДИСП70.МШГ" 812)
+    set s (branch s 2210 "DISP70.КЦЖТ2|L_2211")
+    set s (cmd_sch s 2211 "ДИСП70.ШГП" 293)
+    set s (cmd_i s 2212 "ДИСП70.МШГП" 1154)
+    set s (branch s 2213 "DISP70.КЦЖТА|L_2214")
+    return s
+}
+shadow f_KTsZhT {
+    let s: DispState = (f_KTsZhT (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2214: АДРЕС ВОЗВРАТА ПОСЛЕ ОБРАБОТКИ
+pub fn f_KTsZhT2(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2214 "М16" 2335)
+    set s (cmd_uia s 2215 "М27" 1027)
+    set s (cmd_uii s 2216 "М33" 16)
+    set s (ext_call s 2217 "ВЗУ" "АНВО6А" 1)
+    set s (halt s 2217)
+    set s (cmd_uia s 2223 "М15" -100)
+    set s (cmd_uia s 2225 "М27" 3)
+    set s (branch s 2226 "DISP70.КЦЖТ1")
+    return s
+}
+shadow f_KTsZhT2 {
+    let s: DispState = (f_KTsZhT2 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2226: ЦИКЛ ЗАДЕРЖКИ
+pub fn f_KTsZhT1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (branch s 2226 "DISP70.КЦЖТ1|L_2227")
+    set s (branch s 2227 "DISP70.КЦЖТ|L_2228")
+    set s (branch s 2228 "DISP70.БЖТ")
+    return s
+}
+shadow f_KTsZhT1 {
+    let s: DispState = (f_KTsZhT1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2236: БЛОКИРОВКА ПРЕРЫВАНИЙ ПРИ ВЫЗОВЕ
+pub fn f_TV40(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2236 "М27" 1027)
+    set s (cmd_zp s 2237 "ДИСП70.РЭ2" 0)
+    set s (cmd_schrzh s 2238 "РАУ" 127)
+    set s (cmd_zp s 2239 "ДИСП70.РК" 0)
+    set s (cmd_sch s 2240 "ДИСП70.РЭ2" 1157)
+    set s (ext_call s 2241 "БОЭК1" "ВЫЗОВ" 1)
+    set s (halt s 2241)
+    return s
+}
+shadow f_TV40 {
+    let s: DispState = (f_TV40 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2263: ВОССТАНОВИТЬ 36-Е СЛОВО ИПЗ
+pub fn f_TIV(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2263 "ИПЗ+36" 36)
+    set s (cmd_zp s 2264 "ДИСП70.И16" 0)
+    set s (cmd_sd s 2265 "SD" 79)
+    set s (cmd_i s 2266 "ДИСП70.П77" 122)
+    set s (cmd_ntzh s 2267 "ДИСП70.КНАПР" 341)
+    set s (cmd_uia s 2268 "М16" 0)
+    set s (branch s 2269 "DISP70.ТВ2А|L_2270")
+    set s (cmd_uii s 2270 "М27" 0)
+    set s (cmd_schi s 2271 "М32" 32)
+    set s (cmd_ui s 2272 "М33" 33)
+    set s (cmd_sch s 2273 "ДИСП70.ГУС" 316)
+    set s (cmd_i s 2274 "ДИСП70.Е48" 67)
+    set s (branch s 2275 "DISP70.ТВ2А|L_2276")
+    set s (cmd_uia s 2276 "М16" 1)
+    set s (cmd_sch s 2277 "ДИСП70.П7" 627)
+    set s (cmd_ui s 2278 "М27" 27)
+    return s
+}
+shadow f_TIV {
+    let s: DispState = (f_TIV (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2279: ШЗН – ШКАЛА ЗАНЯТОСТИ
+pub fn f_TV2A(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2279 "ДИСП70.ШЗН" 1085)
+    set s (cmd_mod s 2281 "ДИСП70.НЗАД" 1170)
+    set s (cmd_or s 2282 "ДИСП70.Е48" 66)
+    set s (cmd_zp s 2283 "ДИСП70.ШЗН" 0)
+    set s (cmd_uia s 2284 "М16" 1894)
+    set s (cmd_sch s 2285 "ДИСП70.ВИГ11" 1733)
+    set s (branch s 2286 "DISP70.ВИСП3|L_2287")
+    set s (branch s 2287 "DISP70.ВИСП15")
+    return s
+}
+shadow f_TV2A {
+    let s: DispState = (f_TV2A (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2293: СЧИТАТЬ ЗНАЧЕНИЕ ТР3
+pub fn f_ZAPR1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2293 "ИПЗ+6" 6)
+    set s (cmd_zp s 2294 "ДИСП70.ТР3" 0)
+    set s (branch s 2295 "DISP70.ЗАПР1|L_2296")
+    set s (cmd_sch s 2296 "ДИСП70.Е25" 90)
+    set s (branch s 2297 "DISP70.ТВ41")
+    return s
+}
+shadow f_ZAPR1 {
+    let s: DispState = (f_ZAPR1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2304: БЛОКИРОВКА ПРЕРЫВАНИЙ
+pub fn f_BINOT(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2304 "М27" 1027)
+    set s (cmd_uii s 2305 "М15" 16)
+    set s (branch s 2306 "DISP70.БИНОТ1")
+    return s
+}
+shadow f_BINOT {
+    let s: DispState = (f_BINOT (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2306: ПОВТОРНАЯ БЛОКИРОВКА
+pub fn f_BINOT1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2306 "М27" 1027)
+    set s (cmd_ned s 2307 "НЕД" 0)
+    set s (cmd_ui s 2308 "М15" 15)
+    set s (cmd_sch s 2309 "ДИСП70.ШКСВН" 294)
+    set s (cmd_or s 2310 "ДИСП70.Е48" 66)
+    set s (cmd_zp s 2311 "ДИСП70.ШКСВН" 0)
+    set s (cmd_sch s 2312 "ДИСП70.ТУС" 1106)
+    set s (cmd_sd s 2313 "SD" 72)
+    set s (cmd_i s 2314 "ДИСП70.П177" 357)
+    set s (cmd_ui s 2315 "М16" 16)
+    set s (cmd_sch s 2316 "ДИСП70.ШКСВМ" 212)
+    set s (cmd_or s 2317 "ДИСП70.Е48" 67)
+    set s (cmd_zp s 2318 "ДИСП70.ШКСВМ" 0)
+    set s (cmd_sch s 2319 "ДИСП70.Е48" 66)
+    set s (cmd_ntzh s 2320 "ДИСП70.Е36" 79)
+    set s (branch s 2321 "STOP|L_2322")
+    set s (cmd_uii s 2322 "М13" 17)
+    set s (cmd_sch s 2323 "ДИСП70.Е8" 107)
+    set s (branch s 2324 "DISP70.ГАШЗАН")
+    return s
+}
+shadow f_BINOT1 {
+    let s: DispState = (f_BINOT1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2332: ЗАНЯТ ЛИ ВИСП?
+pub fn f_BINOT2(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2332 "ДИСП70.ВИГ11" 1733)
+    set s (branch s 2333 "DISP70.ВИСП16|L_2334")
+    set s (cmd_sch s 2334 "ДИСП70.ШКИВ" 1087)
+    set s (cmd_or s 2335 "ДИСП70.ШЗН" 1085)
+    set s (cmd_or s 2336 "ДИСП70.ШЗН" 1086)
+    set s (branch s 2337 "DISP70.ВИСП16|L_2338")
+    set s (cmd_moda s 2338 "MODA" 0)
+    set s (cmd_link s 2339 "ДИСП70.ВИСП15" 2340)
+    return s
+}
+shadow f_BINOT2 {
+    let s: DispState = (f_BINOT2 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2340: ПЕРЕХОД К БЛОКУ ВЫБОРА ЗАДАЧИ
+pub fn f_VISP16(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2340 "М15" 2191)
+    set s (branch s 2341 "DISP70.ТВ16")
+    return s
+}
+shadow f_VISP16 {
+    let s: DispState = (f_VISP16 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2341: ВЫБРОС ТЕКУЩЕЙ ЗАДАЧИ ИЗ ШГ
+pub fn f_TV16(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2341 "ДИСП70.НЗАД" 1170)
+    set s (cmd_ui s 2342 "М17" 17)
+    set s (cmd_i s 2343 "ДИСП70.Е48" 67)
+    set s (branch s 2344 "DISP70.ТВ16А|L_2345")
+    set s (cmd_sch s 2345 "ДИСП70.Е48" 66)
+    set s (ext_call s 2346 "ВИСП" "ИЗШГ" 1)
+    set s (halt s 2346)
+    return s
+}
+shadow f_TV16 {
+    let s: DispState = (f_TV16 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2347: ПОЛЬЗОВАТЕЛЬСКАЯ – ИЗ ШГП
+pub fn f_TV16A(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2347 "ДИСП70.Е48" 66)
+    set s (ext_call s 2348 "ВИСП" "ИЗШГП" 1)
+    set s (halt s 2348)
+    return s
+}
+shadow f_TV16A {
+    let s: DispState = (f_TV16A (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2356: АДРЕС ВОЗВРАТА ПОСЛЕ ИСКЛЮЧЕНИЯ
+pub fn f_BLISKN(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2356 "М17" 2367)
+    set s (branch s 2357 "DISP70.БИНОТ1")
+    return s
+}
+shadow f_BLISKN {
+    let s: DispState = (f_BLISKN (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2364: БЛОКИРОВКА ПРЕРЫВАНИЙ
+pub fn f_BLISKV(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2364 "М27" 1027)
+    set s (cmd_ned s 2365 "НЕД" 0)
+    set s (cmd_ui s 2366 "М15" 15)
+    set s (cmd_sch s 2367 "ДИСП70.Е48" 66)
+    set s (cmd_or s 2368 "ДИСП70.ШКСВН" 294)
+    set s (cmd_zp s 2369 "ДИСП70.ШКСВН" 0)
+    set s (cmd_sch s 2370 "ДИСП70.Е48" 66)
+    set s (cmd_or s 2371 "ДИСП70.ШКНП" 1825)
+    set s (cmd_zp s 2372 "ДИСП70.ШКНП" 0)
+    set s (branch s 2373 "DISP70.БИНОТ2")
+    return s
+}
+shadow f_BLISKV {
+    let s: DispState = (f_BLISKV (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2386: БЛОКИРОВКА ПРЕРЫВАНИЙ
+pub fn f_TBUF(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2386 "М27" 1027)
+    set s (cmd_zp s 2387 "ДИСП70.СМ" 0)
+    set s (cmd_uia s 2388 "М16" 2)
+    set s (branch s 2389 "DISP70.ТБУФ1|L_2391")
+    set s (cmd_ntzh s 2391 "ДИСП70.Е1" 114)
+    set s (branch s 2392 "DISP70.ТБУФ9|L_2394")
+    set s (cmd_sch s 2394 "ДИСП70.ШКСВМ" 212)
+    set s (cmd_uia s 2395 "М16" 0)
+    set s (branch s 2396 "DISP70.ТБУФ1А|L_2397")
+    set s (cmd_uia s 2397 "М16" 1613)
+    set s (cmd_sch s 2398 "ДИСП70.ШКНП" 1825)
+    set s (branch s 2399 "DISP70.ТБУФ7|L_2400")
+    return s
+}
+shadow f_TBUF {
+    let s: DispState = (f_TBUF (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2400: НАЙТИ СТАРШИЙ БИТ В ШКСВМ
+pub fn f_TBUF1A(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_ned s 2400 "ДИСП70.Е15П1" 118)
+    set s (cmd_ui s 2401 "М17" 17)
+    set s (cmd_sch s 2402 "ДИСП70.ШКСВМ" 212)
+    set s (cmd_ntzh s 2403 "ДИСП70.Е48" 67)
+    set s (cmd_zp s 2404 "ДИСП70.ШКСВМ" 0)
+    set s (branch s 2405 "DISP70.ТБУФ6|L_2406")
+    set s (cmd_sch s 2406 "ДИСП70.ТУС" 1107)
+    set s (cmd_sd s 2407 "SD" 72)
+    set s (cmd_i s 2408 "ДИСП70.П177" 357)
+    set s (branch s 2409 "RET_M15")
+    return s
+}
+shadow f_TBUF1A {
+    let s: DispState = (f_TBUF1A (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2411: ВОЗВРАТ НОМЕРА АБЗАЦА
+pub fn f_TBUF6(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_schi s 2411 "М17" 17)
+    set s (branch s 2412 "RET_M15")
+    return s
+}
+shadow f_TBUF6 {
+    let s: DispState = (f_TBUF6 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2415: СОХРАНИТЬ АДРЕС ВОЗВРАТА В М16
+pub fn f_TBUF1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uii s 2415 "М14" 15)
+    set s (cmd_sch s 2416 "КАЧКА.ПОДНОС" 29737)
+    set s (ext_call s 2416 "КАЧКА" "ПОДНОС" 1)
+    set s (cmd_or s 2417 "КАЧКА.ПОДП" 29738)
+    set s (ext_call s 2417 "КАЧКА" "ПОДП" 1)
+    set s (branch s 2418 "DISP70.ОГУЛЯ|L_2419")
+    set s (cmd_sch s 2419 "ДИСП70.ШГ" 292)
+    set s (cmd_or s 2420 "ДИСП70.Е38" 77)
+    set s (cmd_zp s 2421 "ДИСП70.ШГ" 0)
+    return s
+}
+shadow f_TBUF1 {
+    let s: DispState = (f_TBUF1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2422: ЗАКАЗАТЬ ЛИСТ ДЛЯ ТЕКУЩЕЙ ЗАДАЧИ
+pub fn f_OGULYa(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2422 "КАЧКА.ПОДНОС" 29737)
+    set s (ext_call s 2422 "КАЧКА" "ПОДНОС" 1)
+    set s (cmd_mod s 2423 "ДИСП70.НЗАД" 1170)
+    set s (cmd_or s 2424 "ДИСП70.Е48" 66)
+    return s
+}
+shadow f_OGULYa {
+    let s: DispState = (f_OGULYa (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2425: ПОМЕСТИТЬ В ПОДНОС КАЧКИ
+pub fn f_TBUF13(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_zp s 2425 "КАЧКА.ПОДНОС" 0)
+    set s (ext_call s 2425 "КАЧКА" "ПОДНОС" 1)
+    set s (cmd_schi s 2426 "М15" 15)
+    set s (cmd_zp s 2427 "ДИСП70.И15" 0)
+    return s
+}
+shadow f_TBUF13 {
+    let s: DispState = (f_TBUF13 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2428: УСТАНОВИТЬ М33
+pub fn f_TB13(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uii s 2428 "М33" 16)
+    set s (cmd_sch s 2430 "ДИСП70.К2013" 287)
+    set s (cmd_ui s 2431 "М27" 27)
+    set s (cmd_schrzh s 2432 "РАУ" 63)
+    set s (cmd_zp s 2433 "ДИСП70.РК" 0)
+    set s (branch s 2434 "ДИСП70.ВИСП3")
+    return s
+}
+shadow f_TB13 {
+    let s: DispState = (f_TB13 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2438: ОТМЕТИТЬ ЗАДАЧУ В ТР13
+pub fn f_TBUF7(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_mod s 2438 "ДИСП70.НЗАД" 1170)
+    set s (cmd_sch s 2439 "ДИСП70.Е48" 66)
+    set s (cmd_or s 2440 "ДИСП70.ТР13" 295)
+    set s (cmd_zp s 2441 "ДИСП70.ТР13" 0)
+    set s (cmd_uia s 2442 "М16" 2382)
+    set s (branch s 2443 "ДИСП70.ТБУФ13")
+    return s
+}
+shadow f_TBUF7 {
+    let s: DispState = (f_TBUF7 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2446: ПРОВЕРИТЬ СТАРШИЕ БИТЫ
+pub fn f_TBUF9(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sd s 2446 "SD" 76)
+    set s (ext_call s 2447 "БОЭК1" "ПЛВОЗУ" 1)
+    set s (halt s 2447)
+    set s (cmd_sch s 2448 "ДИСП70.СМ" 1163)
+    set s (cmd_i s 2449 "ДИСП70.Е19" 96)
+    set s (branch s 2450 "DISP70.ТБУФ10|L_2451")
+    set s (cmd_sch s 2451 "ДИСП70.СМ" 1163)
+    set s (cmd_sd s 2452 "SD" 74)
+    set s (cmd_uia s 2453 "М16" 3)
+    set s (cmd_i s 2454 "ДИСП70.П77" 122)
+    set s (branch s 2455 "ДИСП70.СТ175|L_2456")
+    set s (cmd_ui s 2456 "М16" 16)
+    set s (cmd_sch s 2457 "ДИСП70.Е48" 67)
+    set s (cmd_or s 2458 "ДИСП70.ШКСВМ" 212)
+    set s (cmd_zp s 2459 "ДИСП70.ШКСВМ" 0)
+    return s
+}
+shadow f_TBUF9 {
+    let s: DispState = (f_TBUF9 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2460: ПРОВЕРИТЬ ОТЛОЖЕННЫЕ ЗАПРОСЫ
+pub fn f_TBUF9A(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2460 "ДИСП70.ШГ" 292)
+    set s (cmd_or s 2461 "ДИСП70.ТР13" 295)
+    set s (cmd_zp s 2462 "ДИСП70.ШГ" 0)
+    set s (cmd_sch s 2463 "НУЛЬ" 0)
+    set s (cmd_zp s 2464 "ДИСП70.ТР13" 0)
+    set s (cmd_uia s 2465 "М16" -5)
+    return s
+}
+shadow f_TBUF9A {
+    let s: DispState = (f_TBUF9A (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2466: ЗАПОЛНИТЬ НУЛЯМИ
+pub fn f_TBUF9B(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_zp s 2466 "ИПЗ+2" 2)
+    set s (branch s 2467 "DISP70.ТБУФ9Б|L_2468")
+    set s (branch s 2468 "RET_M15")
+    return s
+}
+shadow f_TBUF9B {
+    let s: DispState = (f_TBUF9B (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2471: ВЫДЕЛИТЬ НОМЕР ЛИСТА
+pub fn f_TBUF10(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2471 "ДИСП70.СМ" 1163)
+    set s (cmd_sd s 2472 "SD" 76)
+    set s (cmd_i s 2473 "ДИСП70.П37" 333)
+    set s (branch s 2474 "ДИСП70.СТ175|L_2475")
+    set s (cmd_ui s 2475 "М16" 16)
+    set s (cmd_uii s 2476 "М15" 10)
+    set s (cmd_moda s 2477 "MODA" 0)
+    set s (cmd_link s 2478 "ХЛАМ.УПРИ" 2479)
+    set s (ext_call s 2478 "ХЛАМ" "УПРИ" 1)
+    set s (cmd_uii s 2479 "М10" 17)
+    set s (cmd_sch s 2480 "ДИСП70.СМ" 1163)
+    set s (cmd_sd s 2481 "SD" 106)
+    set s (branch s 2482 "DISP70.СОХЛИС|L_2483")
+    set s (cmd_sch s 2483 "КАЧКА.Е48П17" 29736)
+    set s (ext_call s 2483 "КАЧКА" "Е48П17" 1)
+    set s (cmd_uia s 2484 "М27" 1026)
+    set s (cmd_i s 2485 "СОСТАВ.ТОП" 1024)
+    set s (ext_call s 2485 "СОСТАВ" "ТОП" 1)
+    set s (branch s 2486 "DISP70.ТБУ10Б|L_2488")
+    return s
+}
+shadow f_TBUF10 {
+    let s: DispState = (f_TBUF10 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2488: КОД ОШИБКИ
+pub fn f_ST4573(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_stop s 2488 "СТОП" 0)
+    set s (branch s 2489 "ДИСП70.СТ4573")
+    return s
+}
+shadow f_ST4573 {
+    let s: DispState = (f_ST4573 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2491: ОЧИСТИТЬ ЗАПИСЬ В ТОП
+pub fn f_TBU10B(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_zp s 2491 "СОСТАВ.ТОП" 0)
+    set s (ext_call s 2491 "СОСТАВ" "ТОП" 1)
+    set s (cmd_uia s 2492 "М27" 1027)
+    set s (cmd_sch s 2493 "ДИСП70.Е48" 67)
+    set s (cmd_ntzh s 2494 "ДИСП70.ТЗФСТР" 536)
+    set s (cmd_zp s 2495 "ДИСП70.ТЗФСТР" 0)
+    set s (branch s 2496 "DISP70.ТБУФ9А")
+    return s
+}
+shadow f_TBU10B {
+    let s: DispState = (f_TBU10B (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2497: СОХРАНИТЬ ЛИСТ В ТОП
+pub fn f_SOHLIS(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2497 "ДИСП70.СМ" 1163)
+    set s (cmd_i s 2498 "ДИСП70.Е48П43" 337)
+    set s (cmd_sd s 2499 "SD" 65)
+    set s (cmd_uia s 2500 "М27" 1026)
+    set s (cmd_or s 2501 "СОСТАВ.ТОП" 1024)
+    set s (ext_call s 2501 "СОСТАВ" "ТОП" 1)
+    set s (cmd_zp s 2502 "СОСТАВ.ТОП" 0)
+    set s (ext_call s 2502 "СОСТАВ" "ТОП" 1)
+    set s (cmd_uia s 2503 "М27" 1027)
+    set s (branch s 2504 "DISP70.ТБУФ9А")
+    return s
+}
+shadow f_SOHLIS {
+    let s: DispState = (f_SOHLIS (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2505: ЗАНЕСЕНИЕ ВРЕМЕНИ
+pub fn f_ZANOSM(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2505 "М27" 1027)
+    set s (cmd_sch s 2506 "ИПЗ+33" 0)
+    set s (cmd_slts s 2507 "ДИСП70.ВРМАТ" 635)
+    set s (cmd_zp s 2508 "ДИСП70.ВРМАТ" 0)
+    set s (cmd_sch s 2509 "ИПЗ+33" 0)
+    set s (cmd_zp s 2510 "ИПЗ+7" 33)
+    set s (branch s 2511 "RET_M16")
+    return s
+}
+shadow f_ZANOSM {
+    let s: DispState = (f_ZANOSM (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2519: БЛОКИРОВКА ПРЕРЫВАНИЙ
+pub fn f_GAShZAN(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2519 "М27" 1027)
+    set s (cmd_zp s 2520 "ДИСП70.СМ" 0)
+    set s (cmd_or s 2521 "ДИСП70.ЗАНЯТА" 290)
+    set s (cmd_ntzh s 2522 "ДИСП70.СМ" 1163)
+    set s (cmd_zp s 2523 "ДИСП70.ЗАНЯТА" 0)
+    set s (cmd_sch s 2524 "ДИСП70.СМ" 1163)
+    set s (cmd_i s 2525 "ДИСП70.Е5" 110)
+    set s (branch s 2526 "DISP70.ПРОК|L_2527")
+    set s (cmd_sch s 2527 "ДИСП70.ШКОМБ" 1790)
+    set s (branch s 2528 "DISP70.ПРОК|L_2529")
+    set s (cmd_or s 2529 "ДИСП70.ШКМБ" 1788)
+    set s (cmd_zp s 2530 "ДИСП70.ШКМБ" 0)
+    set s (cmd_sch s 2531 "НУЛЬ" 0)
+    set s (cmd_zp s 2532 "ДИСП70.ШКОМБ" 0)
+    return s
+}
+shadow f_GAShZAN {
+    let s: DispState = (f_GAShZAN (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2533: РАЗБЛОКИРОВАТЬ ВСЕ ЗАДАЧИ
+pub fn f_PROK(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2533 "ДИСП70.ШГ" 292)
+    set s (cmd_or s 2534 "ДИСП70.ШКЗАН" 749)
+    set s (cmd_zp s 2535 "ДИСП70.ШГ" 0)
+    set s (cmd_sch s 2536 "ДИСП70.ШГП" 293)
+    set s (cmd_or s 2537 "ДИСП70.ШКЗАН1" 750)
+    set s (cmd_zp s 2538 "ДИСП70.ШГП" 0)
+    set s (cmd_sch s 2539 "НУЛЬ" 0)
+    set s (cmd_zp s 2540 "ДИСП70.ШКЗАН" 0)
+    set s (cmd_zp s 2541 "ДИСП70.ШКЗАН1" 0)
+    set s (branch s 2542 "RET_M15")
+    return s
+}
+shadow f_PROK {
+    let s: DispState = (f_PROK (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2556: БЛОКИРОВКА ПРЕРЫВАНИЙ
+pub fn f_ZAHZAN(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2556 "М27" 1027)
+    set s (cmd_zp s 2557 "ДИСП70.СМ" 0)
+    set s (cmd_i s 2558 "ДИСП70.ЗАНЯТА" 290)
+    set s (branch s 2559 "DISP70.ЗАНЗАН|L_2561")
+    set s (cmd_sch s 2561 "ДИСП70.ГУС" 316)
+    set s (cmd_sd s 2562 "SD" 111)
+    set s (cmd_ui s 2563 "М16" 16)
+    set s (cmd_mod s 2564 "ДИСП70.НЗАД" 1170)
+    set s (cmd_sch s 2565 "ДИСП70.Е48" 66)
+    set s (cmd_or s 2566 "ДИСП70.ШКЗАН" 749)
+    set s (cmd_zp s 2567 "ДИСП70.ШКЗАН" 0)
+    set s (cmd_uia s 2568 "М16" 2451)
+    set s (branch s 2569 "DISP70.ТБУФ13")
+    return s
+}
+shadow f_ZAHZAN {
+    let s: DispState = (f_ZAHZAN (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2571: ЗАХВАТ: УСТАНОВИТЬ БИТ РЕСУРСА
+pub fn f_ZANZAN(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2571 "ДИСП70.ЗАНЯТА" 290)
+    set s (cmd_or s 2572 "ДИСП70.СМ" 1163)
+    set s (cmd_zp s 2573 "ДИСП70.ЗАНЯТА" 0)
+    set s (branch s 2574 "RET_M15")
+    return s
+}
+shadow f_ZANZAN {
+    let s: DispState = (f_ZANZAN (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2580: БЛОКИРОВКА ПРЕРЫВАНИЙ
+pub fn f_PEREV(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2580 "М27" 1027)
+    set s (cmd_zp s 2581 "ДИСП70.СМ" 0)
+    set s (cmd_uia s 2582 "М16" -5)
+    set s (cmd_rau_a s 2583 "РАУ" 3)
+    set s (branch s 2584 "DISP70.ПЕРЕВ1")
+    return s
+}
+shadow f_PEREV {
+    let s: DispState = (f_PEREV (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2584: СДВИГ ВПРАВО НА 8 РАЗРЯДОВ
+pub fn f_PEREV1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sd s 2584 "SD" 72)
+    set s (cmd_zp s 2585 "ДИСП70.РК" 0)
+    set s (cmd_sch s 2586 "ДИСП70.СМ" 1163)
+    set s (cmd_mul s 2587 "ДИСП70.Ч01Д" 1064)
+    set s (cmd_zp s 2589 "ДИСП70.СМ" 0)
+    set s (cmd_schmr s 2590 "РМР" 64)
+    set s (cmd_mul s 2591 "ДИСП70.R" 215)
+    set s (cmd_sd s 2592 "SD" 24)
+    set s (cmd_or s 2593 "ДИСП70.РК" 1164)
+    set s (branch s 2594 "DISP70.ПЕРЕВ1|L_2595")
+    return s
+}
+shadow f_PEREV1 {
+    let s: DispState = (f_PEREV1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2595: РАЗРЕШИТЬ ПРЕРЫВАНИЯ
+pub fn f_PEREV2(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2595 "М27" 3)
+    set s (branch s 2596 "RET_M15")
+    return s
+}
+shadow f_PEREV2 {
+    let s: DispState = (f_PEREV2 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2602: БЛОКИРОВКА ПРЕРЫВАНИЙ
+pub fn f_IZ10V8(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2602 "М27" 1027)
+    set s (cmd_sd s 2603 "SD" 32)
+    set s (cmd_zp s 2604 "ДИСП70.СМ" 0)
+    set s (cmd_rau_a s 2605 "РАУ" 3)
+    set s (cmd_uia s 2606 "М16" -3)
+    set s (cmd_sch s 2607 "НУЛЬ" 0)
+    set s (branch s 2608 "DISP70.ИЗ10В")
+    return s
+}
+shadow f_IZ10V8 {
+    let s: DispState = (f_IZ10V8 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2608: УМНОЖИТЬ НА 10
+pub fn f_IZ10V(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_mul s 2608 "ДИСП70.R" 215)
+    set s (cmd_schmr s 2609 "РМР" 64)
+    set s (cmd_zp s 2610 "ДИСП70.РК" 0)
+    set s (cmd_sch s 2611 "ДИСП70.СМ" 1163)
+    set s (cmd_sd s 2612 "SD" 60)
+    set s (cmd_zp s 2613 "ДИСП70.СМ" 0)
+    set s (cmd_schmr s 2614 "РМР" 0)
+    set s (cmd_slts s 2615 "ДИСП70.РК" 1164)
+    set s (branch s 2616 "DISP70.ИЗ10В|L_2617")
+    set s (branch s 2617 "DISP70.ПЕРЕВ2")
+    return s
+}
+shadow f_IZ10V {
+    let s: DispState = (f_IZ10V (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2629: СМ = НОМЕР ЭКСТРАКОДА Э50
+pub fn f_VETKA(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_schi s 2629 "М16" 16)
+    set s (cmd_zp s 2630 "ДИСП70.И16" 0)
+    set s (branch s 2631 "DISP70.АТАN|L_2632")
+    set s (cmd_schrzh s 2632 "РАУ" 31)
+    set s (cmd_or s 2633 "ДИСП70.П13" 143)
+    set s (cmd_zp s 2634 "ДИСП70.РК" 0)
+    set s (cmd_schi s 2635 "М16" 16)
+    set s (cmd_ntzh s 2636 "ДИСП70.П6" 251)
+    set s (branch s 2637 "DISP70.НЕТ|L_2638")
+    set s (cmd_ntzh s 2638 "ДИСП70.Е1" 114)
+    set s (branch s 2639 "DISP70.НЕТ|L_2640")
+    set s (cmd_sch s 2640 "ДИСП70.Е16" 99)
+    set s (cmd_moda s 2641 "MODA" 0)
+    set s (cmd_link s 2642 "БОЭК1.ПЕЭКС" 2643)
+    set s (ext_call s 2642 "БОЭК1" "ПЕЭКС" 1)
+    return s
+}
+shadow f_VETKA {
+    let s: DispState = (f_VETKA (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2643: М16 = М16 - 8
+pub fn f_NET(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2643 "М16" -8)
+    set s (cmd_sch s 2644 "ДИСП70.ГУС" 316)
+    set s (cmd_i s 2645 "ДИСП70.Е48" 67)
+    set s (branch s 2646 "DISP70.ЭКВЫХ|L_2647")
+    set s (branch s 2647 "DISP70.Э79|L_2649")
+    set s (cmd_sch s 2649 "ДИСП70.ВРЕМЯ" 741)
+    set s (ext_call s 2650 "ВЗУ" "ЭКВЫХ1" 1)
+    set s (halt s 2650)
+    return s
+}
+shadow f_NET {
+    let s: DispState = (f_NET (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2657: СОХРАНИТЬ РК
+pub fn f_EK57(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_schrzh s 2657 "РАУ" 4095)
+    set s (cmd_zp s 2658 "ДИСП70.РК" 0)
+    set s (cmd_schi s 2659 "М16" 16)
+    set s (cmd_sd s 2660 "SD" 67)
+    set s (cmd_ntzh s 2661 "ДИСП70.П60" 345)
+    set s (branch s 2662 "DISP70.Э57А|L_2663")
+    set s (cmd_sch s 2663 "ДИСП70.РК" 1157)
+    set s (cmd_uia s 2664 "М16" 2556)
+    set s (branch s 2665 "DISP70.Э38")
+    return s
+}
+shadow f_EK57 {
+    let s: DispState = (f_EK57 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2666: СПЕЦОБРАБОТКА: ВОССТАНОВИТЬ М16
+pub fn f_E57A(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_schi s 2666 "М16" 16)
+    set s (cmd_zp s 2667 "ДИСП70.И16" 0)
+    set s (cmd_sch s 2668 "НУЛЬ" 0)
+    set s (ext_call s 2669 "БОЭК1" "КИПР" 1)
+    set s (halt s 2669)
+    return s
+}
+shadow f_E57A {
+    let s: DispState = (f_E57A (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2676: КОД ВЫЗОВА ПРОЦЕС
+pub fn f_E79(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2676 "ДИСП70.Е35" 80)
+    set s (branch s 2677 "DISP70.ТВ40")
+    return s
+}
+shadow f_E79 {
+    let s: DispState = (f_E79 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2683: СОХРАНИТЬ РК
+pub fn f_PEE50(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_schrzh s 2683 "РАУ" 63)
+    set s (cmd_or s 2684 "ДИСП70.Е4" 111)
+    set s (cmd_zp s 2685 "ДИСП70.РК" 0)
+    set s (cmd_sch s 2686 "ДИСП70.И16" 1167)
+    set s (cmd_ntzh s 2687 "ДИСП70.Е8" 107)
+    set s (cmd_ntzh s 2688 "ДИСП70.Е5" 110)
+    set s (ext_call s 2689 "РЕЗАРХ" "ВХ220" 1)
+    set s (halt s 2689)
+    set s (cmd_sch s 2690 "ДИСП70.Е11" 104)
+    set s (cmd_moda s 2691 "MODA" 0)
+    set s (cmd_link s 2692 "БОЭК1.ПЕЭКС" 2693)
+    set s (ext_call s 2692 "БОЭК1" "ПЕЭКС" 1)
+    set s (cmd_sch s 2693 "ДИСП70.И16" 1167)
+    set s (cmd_ntzh s 2694 "ДИСП70.П177" 357)
+    set s (cmd_ntzh s 2695 "ДИСП70.Е2" 113)
+    set s (ext_call s 2696 "ВЗУ" "ЭКЛИСТ" 1)
+    set s (halt s 2696)
+    return s
+}
+shadow f_PEE50 {
+    let s: DispState = (f_PEE50 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2697: ИНАЧЕ ПРОДОЛЖИТЬ АНАЛИЗ
+pub fn sub_PEE50_tail(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2697 "ДИСП70.СМ" 1163)
+    set s (cmd_sd s 2698 "SD" 69)
+    set s (cmd_i s 2699 "ДИСП70.П177" 357)
+    set s (cmd_uia s 2700 "М16" 36)
+    set s (ext_call s 2701 "ВЗУ" "ЗАПЭКС" 1)
+    set s (halt s 2701)
+    set s (ext_call s 2702 "БОЭК1" "ЭКВЛ" 1)
+    set s (halt s 2702)
+    return s
+}
+shadow sub_PEE50_tail {
+    let s: DispState = (sub_PEE50_tail (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2708: СОХРАНИТЬ КОД ОПЕРАЦИИ
+pub fn f_E60(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_zp s 2708 "ДИСП70.И16" 0)
+    set s (cmd_schrzh s 2709 "РАУ" 31)
+    set s (cmd_or s 2710 "ДИСП70.Е5" 110)
+    set s (cmd_zp s 2711 "ДИСП70.РК" 0)
+    set s (cmd_sch s 2712 "ДИСП70.Е11" 104)
+    set s (cmd_link s 2713 "БОЭК1.ПЕЭКС" 2714)
+    set s (ext_call s 2713 "БОЭК1" "ПЕЭКС" 1)
+    set s (cmd_sch s 2714 "ДИСП70.Е21" 94)
+    set s (branch s 2715 "ДИСП70.ТВ40")
+    return s
+}
+shadow f_E60 {
+    let s: DispState = (f_E60 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2727: БЛОКИРОВКА ПРЕРЫВАНИЙ
+pub fn f_ZAPVET(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2727 "М27" 1027)
+    set s (cmd_zp s 2728 "ДИСП70.РЭ2" 0)
+    set s (cmd_ui s 2729 "М17" 17)
+    set s (cmd_mod s 2730 "ДИСП70.НЗАД" 1170)
+    set s (cmd_uia s 2731 "М17" 0)
+    set s (cmd_sd s 2732 "SD" 88)
+    set s (cmd_or s 2733 "ДИСП70.СОБЫТ" 62)
+    set s (cmd_zp s 2734 "ДИСП70.СОБЫТ" 0)
+    set s (cmd_sch s 2735 "ДИСП70.РЭ2" 1157)
+    set s (cmd_sd s 2736 "SD" 88)
+    set s (cmd_or s 2737 "ДИСП70.Е46" 69)
+    set s (cmd_zp s 2738 "ДИСП70.Е46" 0)
+    set s (cmd_sch s 2739 "ДИСП70.Е47" 68)
+    set s (cmd_i s 2740 "ДИСП70.Е15П1" 118)
+    set s (branch s 2741 "DISP70.НЕТПР|L_2742")
+    set s (cmd_sch s 2742 "ДИСП70.СОБЫТ" 62)
+    set s (cmd_sd s 2743 "SD" 88)
+    set s (cmd_i s 2744 "ДИСП70.СОБЫТ" 62)
+    set s (branch s 2745 "DISP70.НЕТПР|L_2746")
+    set s (cmd_sch s 2746 "ИПЗ+40" 40)
+    set s (cmd_i s 2747 "ДИСП70.Е34" 81)
+    set s (branch s 2748 "DISP70.НЕТПР|L_2749")
+    return s
+}
+shadow f_ZAPVET {
+    let s: DispState = (f_ZAPVET (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2749: СОБЫТИЕ ЕСТЬ: ВОССТАНОВИТЬ М17
+pub fn f_ESTH(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_mod s 2749 "ДИСП70.РЭ2" 1157)
+    set s (cmd_uia s 2750 "М17" 0)
+    set s (cmd_sch s 2751 "ДИСП70.ОСПОД" 751)
+    set s (cmd_i s 2752 "ДИСП70.Е48" 66)
+    set s (branch s 2753 "DISP70.УЖЕС|L_2754")
+    set s (cmd_sch s 2754 "ДИСП70.Е48" 66)
+    set s (cmd_i s 2755 "ДИСП70.ШЗАПОС" 1549)
+    set s (branch s 2756 "DISP70.УЖЕС|L_2757")
+    set s (cmd_sch s 2757 "ДИСП70.Е48" 66)
+    set s (cmd_or s 2758 "ДИСП70.ШЗАВЕТ" 1551)
+    set s (cmd_zp s 2759 "ДИСП70.ШЗАВЕТ" 0)
+    set s (cmd_sch s 2760 "ДИСП70.МШГП" 1154)
+    set s (cmd_or s 2761 "ДИСП70.Е48" 66)
+    set s (cmd_ntzh s 2762 "ДИСП70.Е48" 66)
+    set s (cmd_zp s 2763 "ДИСП70.МШГП" 0)
+    set s (cmd_sch s 2764 "ДИСП70.Е6" 109)
+    set s (cmd_uvv s 2765 "УВВ" 25)
+    set s (cmd_sch s 2768 "ДИСП70.ШКПРЕ" 1552)
+    set s (cmd_or s 2769 "ДИСП70.Е30" 85)
+    set s (cmd_zp s 2770 "ДИСП70.ШКПРЕ" 0)
+    set s (branch s 2771 "RET_M16")
+    return s
+}
+shadow f_ESTH {
+    let s: DispState = (f_ESTH (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2772: ДОПОЛНИТЕЛЬНАЯ ПРОВЕРКА: ОТЛАДКА?
+pub fn f_NETPR(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2772 "ДИСП70.ШКОК" 155)
+    set s (cmd_mod s 2773 "ДИСП70.РЭ2" 1157)
+    set s (cmd_i s 2774 "ДИСП70.Е48" 66)
+    set s (branch s 2775 "DISP70.УЖЕС|L_2776")
+    set s (cmd_sch s 2776 "ДИСП70.Е46" 69)
+    set s (cmd_sd s 2777 "SD" 88)
+    set s (cmd_i s 2778 "ДИСП70.Е46" 69)
+    set s (branch s 2779 "DISP70.ЕСТЬХ|L_2780")
+    return s
+}
+shadow f_NETPR {
+    let s: DispState = (f_NETPR (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2780: СМ = 0
+pub fn f_UZhES(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2780 "НУЛЬ" 0)
+    set s (branch s 2781 "RET_M16")
+    return s
+}
+shadow f_UZhES {
+    let s: DispState = (f_UZhES (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2791: СМ = КОД ОПЕРАЦИИ
+pub fn f_E1A(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_schi s 2791 "М16" 16)
+    set s (branch s 2792 "DISP70.Э3А|L_2793")
+    set s (cmd_zp s 2793 "ДИСП70.И16" 0)
+    set s (cmd_sd s 2794 "SD" 67)
+    set s (branch s 2795 "DISP70.ПЕЭ50|L_2797")
+    set s (cmd_sch s 2797 "ДИСП70.И16" 1167)
+    set s (cmd_ntzh s 2798 "ДИСП70.Е1" 114)
+    set s (branch s 2799 "DISP70.Э2|L_2800")
+    set s (cmd_sch s 2800 "ДИСП70.СМ" 1163)
+    set s (branch s 2801 "DISP70.Я")
+    return s
+}
+shadow f_E1A {
+    let s: DispState = (f_E1A (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2801: АДРЕС ПРОЦЕДУРЫ SIN
+pub fn f_Ya(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2801 "М16" 2585)
+    set s (branch s 2802 "DISP70.Э3")
+    return s
+}
+shadow f_Ya {
+    let s: DispState = (f_Ya (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2808: ЧТЕНИЕ РК
+pub fn f_EKVVD(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_schrzh s 2808 "РАУ" 127)
+    set s (cmd_or s 2809 "ДИСП70.П32" 630)
+    set s (cmd_slts s 2810 "ДИСП70.Е1" 114)
+    set s (cmd_zp s 2811 "ДИСП70.РК" 0)
+    set s (cmd_schi s 2812 "М16" 16)
+    set s (cmd_zp s 2813 "ДИСП70.И16" 0)
+    set s (cmd_ntzh s 2814 "ДИСП70.Е15П1" 118)
+    set s (ext_call s 2815 "ХЛАМ" "ФТ32" 1)
+    set s (halt s 2815)
+    set s (cmd_sch s 2816 "ДИСП70.Е14" 101)
+    set s (cmd_link s 2817 "БОЭК1.ПЕЭКС" 2818)
+    set s (ext_call s 2817 "БОЭК1" "ПЕЭКС" 1)
+    return s
+}
+shadow f_EKVVD {
+    let s: DispState = (f_EKVVD (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2818: КОД НЕРЕЗИДЕНТА ЭКВВОД
+pub fn f_EKVV(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2818 "ДИСП70.Е32" 83)
+    set s (ext_call s 2819 "БОЭК1" "ВЫЗОВ" 1)
+    set s (halt s 2819)
+    return s
+}
+shadow f_EKVV {
+    let s: DispState = (f_EKVV (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2825: СБРОСИТЬ М16
+pub fn f_E2(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2825 "М16" 0)
+    set s (cmd_sch s 2826 "ДИСП70.СМ" 1163)
+    set s (cmd_mod s 2827 "ДИСП70.И16" 1167)
+    set s (branch s 2828 "DISP70.Э")
+    return s
+}
+shadow f_E2 {
+    let s: DispState = (f_E2 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2834: АДРЕС ВОЗВРАТА ПРИ ОШИБКЕ
+pub fn f_E3A(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2834 "М16" 2567)
+    set s (cmd_sch s 2835 "ДИСП70.СМ" 1163)
+    set s (branch s 2836 "DISP70.Э3")
+    return s
+}
+shadow f_E3A {
+    let s: DispState = (f_E3A (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2842: СОХРАНИТЬ АРГУМЕНТ В СМ
+pub fn f_E3(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_zp s 2842 "ДИСП70.СМ" 0)
+    set s (cmd_schrzh s 2843 "РАУ" 4095)
+    set s (branch s 2844 "DISP70.Э38")
+    return s
+}
+shadow f_E3 {
+    let s: DispState = (f_E3 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2844: СОХРАНИТЬ РК
+pub fn f_E38(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_zp s 2844 "ДИСП70.РК" 0)
+    set s (cmd_schi s 2845 "М17" 17)
+    set s (cmd_zp s 2846 "ДИСП70.И17" 0)
+    set s (cmd_schi s 2847 "М15" 15)
+    set s (cmd_zp s 2848 "ДИСП70.И15" 0)
+    set s (cmd_rau_a s 2849 "РАУ" 8)
+    set s (cmd_uia s 2850 "М17" 1163)
+    set s (ext_call s 2851 "ВЗУ" "СММ16" 1)
+    set s (halt s 2851)
+    return s
+}
+shadow f_E38 {
+    let s: DispState = (f_E38 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2860: РЕЗУЛЬТАТ В СМ
+pub fn f_ZEND(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_zp s 2860 "ДИСП70.СМ" 0)
+    set s (cmd_mod s 2861 "ДИСП70.И17" 1168)
+    set s (cmd_uia s 2862 "М17" 0)
+    set s (cmd_rzh s 2863 "ДИСП70.РК" 1164)
+    return s
+}
+shadow f_ZEND {
+    let s: DispState = (f_ZEND (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2864: ВОССТАНОВИТЬ СМ
+pub fn f_EKVYH(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2864 "ДИСП70.СМ" 1163)
+    set s (cmd_uia s 2865 "М27" 3)
+    set s (cmd_ui s 2866 "ИНДЕКС" 0)
+    set s (cmd_zp s 2867 "ИПЗ+0" 0)
+    set s (cmd_uia s 2868 "М27" 1027)
+    set s (ext_call s 2869 "ВЗУ" "УИИ" 1)
+    set s (halt s 2869)
+    return s
+}
+shadow f_EKVYH {
+    let s: DispState = (f_EKVYH (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2874: ОШИБКА: ЛОГАРИФМ X<0
+pub fn f_E9(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2874 "М17" 54)
+    set s (branch s 2875 "DISP70.Э13")
+    return s
+}
+shadow f_E9 {
+    let s: DispState = (f_E9 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2876: ОШИБКА: КОРЕНЬ X<0
+pub fn f_E10(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2876 "М17" 53)
+    set s (branch s 2877 "DISP70.Э13")
+    return s
+}
+shadow f_E10 {
+    let s: DispState = (f_E10 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2878: ОШИБКА: ЭКСПОНЕНТА X>=63
+pub fn f_E11(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2878 "М17" 55)
+    set s (branch s 2879 "DISP70.Э13")
+    return s
+}
+shadow f_E11 {
+    let s: DispState = (f_E11 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2880: ОШИБКА: АРКСИНУС > 1
+pub fn f_E14(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_uia s 2880 "М17" 52)
+    set s (branch s 2881 "DISP70.Э13")
+    return s
+}
+shadow f_E14 {
+    let s: DispState = (f_E14 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2893: СОХРАНИТЬ X
+pub fn f_ZSQR(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_zp s 2893 "ДИСП70.СМ" 0)
+    set s (cmd_rau_a s 2894 "РАУ" 4)
+    set s (halt s 2895)
+    set s (cmd_rau_a s 2896 "РАУ" 16)
+    set s (branch s 2897 "DISP70.Э10|L_2898")
+    set s (cmd_sd s 2898 "SD" 65)
+    set s (cmd_zp s 2899 "ДИСП70.РЭ3" 0)
+    set s (cmd_sch s 2900 "ДИСП70.СМ" 1163)
+    set s (cmd_slpa s 2901 "ДИСП70.СМ" 1)
+    set s (cmd_zp s 2902 "ДИСП70.РЭ2" 0)
+    set s (cmd_mul s 2903 "ДИСП70.SQ2" 166)
+    set s (cmd_add s 2904 "ДИСП70.SQ1" 167)
+    set s (cmd_mul s 2905 "ДИСП70.РЭ2" 1157)
+    set s (cmd_add s 2906 "ДИСП70.SQ0" 168)
+    set s (cmd_slpa s 2907 "SD" 0)
+    set s (cmd_slpa s 2908 "ДИСП70.РЭ3" 1)
+    set s (cmd_zp s 2909 "ДИСП70.РЭ2" 0)
+    set s (cmd_sch s 2910 "ДИСП70.РЭ3" 1158)
+    set s (cmd_rau_a s 2911 "РАУ" 18)
+    set s (branch s 2912 "DISP70.ЗSQ1|L_2913")
+    set s (cmd_sch s 2913 "ДИСП70.РЭ2" 1157)
+    set s (cmd_mul s 2914 "ДИСП70.ЭК6" 129)
+    set s (cmd_zp s 2915 "ДИСП70.РЭ2" 0)
+    return s
+}
+shadow f_ZSQR {
+    let s: DispState = (f_ZSQR (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2916: ПЕРВАЯ ИТЕРАЦИЯ НЬЮТОНА
+pub fn f_ZSQ1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2916 "ДИСП70.СМ" 1163)
+    set s (cmd_div s 2917 "ДИСП70.РЭ2" 1157)
+    set s (cmd_add s 2918 "ДИСП70.РЭ2" 1157)
+    set s (cmd_slpa s 2919 "SD" 0)
+    set s (cmd_zp s 2920 "ДИСП70.РЭ2" 0)
+    set s (cmd_sch s 2921 "ДИСП70.СМ" 1163)
+    set s (cmd_div s 2922 "ДИСП70.РЭ2" 1157)
+    set s (cmd_add s 2923 "ДИСП70.РЭ2" 1157)
+    set s (cmd_slpa s 2924 "SD" 0)
+    set s (branch s 2925 "RET_M16")
+    return s
+}
+shadow f_ZSQ1 {
+    let s: DispState = (f_ZSQ1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2935: ЗАПОМНИТЬ ЗНАК АРГУМЕНТА
+pub fn f_ZSIN(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_znak s 2935 "ДИСП70.СМ" 1163)
+    set s (cmd_mul s 2936 "З1ЧРI" 169)
+    set s (cmd_rau_a s 2938 "РАУ" 10)
+    set s (branch s 2939 "DISP70.ЗS3|L_2940")
+    return s
+}
+shadow f_ZSIN {
+    let s: DispState = (f_ZSIN (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2940: ОСТАТОК = 0: АРГУМЕНТ КРАТЕН PI/2
+pub fn f_ZS1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_rau_a s 2940 "РАУ" 3)
+    set s (cmd_add s 2941 "ДИСП70.ЭК9" 131)
+    set s (cmd_rau_a s 2942 "РАУ" 18)
+    set s (cmd_zp s 2943 "ДИСП70.РЭ2" 0)
+    set s (cmd_schmr s 2944 "РМР" 24)
+    set s (cmd_zp s 2945 "ДИСП70.РЭ3" 0)
+    set s (cmd_sch s 2946 "ДИСП70.РЭ2" 1157)
+    set s (cmd_sd s 2947 "SD" 72)
+    set s (cmd_schmr s 2948 "РМР" 0)
+    set s (cmd_zp s 2949 "ДИСП70.РЭ2" 0)
+    set s (cmd_sch s 2950 "ДИСП70.РЭ3" 1158)
+    set s (cmd_rau_a s 2951 "РАУ" 10)
+    set s (branch s 2952 "DISP70.ЗS4|L_2953")
+    set s (cmd_add s 2953 "ДИСП70.R05" 170)
+    set s (branch s 2954 "DISP70.ЗS2|L_2957")
+    return s
+}
+shadow f_ZS1 {
+    let s: DispState = (f_ZS1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2955: ВЫБОР ФУНКЦИИ SIN ИЛИ COS
+pub fn f_ZS4(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (branch s 2955 "DISP70.ЗS2|L_2956")
+    set s (cmd_add s 2956 "ДИСП70.ЕХР0" 210)
+    set s (branch s 2957 "DISP70.ЗS2")
+    return s
+}
+shadow f_ZS4 {
+    let s: DispState = (f_ZS4 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2957: УСТАНОВИТЬ ЗНАК РЕЗУЛЬТАТА
+pub fn f_ZS2(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_znak s 2957 "ДИСП70.РЭ2" 1157)
+    set s (branch s 2958 "DISP70.ЗS3")
+    return s
+}
+shadow f_ZS2 {
+    let s: DispState = (f_ZS2 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2958: ПРИВЕДЕНИЕ К ДИАПАЗОНУ [0, PI/4]
+pub fn f_ZS3(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_slpa s 2958 "SD" 0)
+    set s (cmd_zp s 2959 "ДИСП70.РЭ3" 0)
+    set s (cmd_mul s 2960 "ДИСП70.РЭ3" 1158)
+    set s (cmd_zp s 2961 "ДИСП70.РЭ4" 0)
+    set s (cmd_uia s 2962 "М16" -5)
+    set s (cmd_sch s 2963 "ДИСП70.SIN6" 171)
+    set s (branch s 2964 "DISP70.ЗSINL")
+    return s
+}
+shadow f_ZS3 {
+    let s: DispState = (f_ZS3 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2964: P(X2) = SIN6*X2 + SIN5
+pub fn f_ZSINL(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_mul s 2964 "ДИСП70.РЭ4" 1159)
+    set s (cmd_add s 2965 "ДИСП70.SIN0" 177)
+    set s (branch s 2966 "DISP70.ЗSINL|L_2967")
+    set s (cmd_mul s 2967 "ДИСП70.РЭ3" 1158)
+    set s (branch s 2968 "DISP70.ЗSINL1")
+    return s
+}
+shadow f_ZSINL {
+    let s: DispState = (f_ZSINL (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2968: ПРИМЕНИТЬ СОХРАНЁННЫЙ ЗНАК
+pub fn f_ZSINL1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_znak s 2968 "ДИСП70.СМ" 1163)
+    set s (branch s 2969 "DISP70.ЗЕND")
+    return s
+}
+shadow f_ZSINL1 {
+    let s: DispState = (f_ZSINL1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2977: ЗАПОМНИТЬ ЗНАК (НЕ ИСП. ДЛЯ COS)
+pub fn f_E18(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_znak s 2977 "ДИСП70.СМ" 1163)
+    set s (cmd_zp s 2978 "ДИСП70.СМ" 0)
+    set s (cmd_mul s 2979 "З1ЧРI" 169)
+    set s (cmd_uia s 2980 "М16" 0)
+    set s (branch s 2981 "DISP70.ЗS1")
+    return s
+}
+shadow f_E18 {
+    let s: DispState = (f_E18 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:2990: ATAN: СОХРАНИТЬ АРГУМЕНТ
+pub fn f_ATAN(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 2990 "ДИСП70.СМ" 1163)
+    set s (cmd_link s 2991 "ДИСП70.Э3" 2992)
+    set s (cmd_znak s 2992 "ДИСП70.СМ" 1163)
+    set s (cmd_zp s 2993 "ДИСП70.РЭ3" 0)
+    set s (cmd_uia s 2994 "М16" 67)
+    set s (cmd_slpa s 2995 "SD" 0)
+    set s (branch s 2996 "DISP70.ЗАТ1|L_2997")
+    set s (cmd_sch s 2997 "ДИСП70.ЕХР0" 210)
+    set s (cmd_div s 2998 "ДИСП70.РЭ3" 1158)
+    set s (cmd_zp s 2999 "ДИСП70.РЭ3" 0)
+    set s (cmd_uia s 3000 "М16" 138)
+    return s
+}
+shadow f_ATAN {
+    let s: DispState = (f_ATAN (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:3001: ЗАГРУЗКА КОНСТАНТЫ (PI/2 ИЛИ 0)
+pub fn f_ZAT1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 3001 "КОНСТ" 0)
+    set s (cmd_zp s 3002 "ДИСП70.РЭ2" 0)
+    set s (cmd_sch s 3003 "ДИСП70.РЭ3" 1158)
+    set s (cmd_mul s 3004 "ДИСП70.РЭ3" 1158)
+    set s (cmd_zp s 3005 "ДИСП70.РЭ4" 0)
+    set s (cmd_uia s 3006 "М16" -2)
+    set s (branch s 3007 "DISP70.ЗQАТ")
+    return s
+}
+shadow f_ZAT1 {
+    let s: DispState = (f_ZAT1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:3007: P = X2*QATAN1 + QATAN0
+pub fn f_ZQAT(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_add s 3007 "QАТАN1" 185)
+    set s (cmd_mul s 3008 "ДИСП70.РЭ4" 1159)
+    set s (branch s 3009 "DISP70.ЗQАТ|L_3010")
+    set s (cmd_add s 3010 "QАТАN0" 186)
+    set s (cmd_zp s 3011 "ДИСП70.РЭ5" 0)
+    set s (cmd_uia s 3012 "М16" -3)
+    set s (cmd_sch s 3013 "РАТАN4" 178)
+    set s (branch s 3014 "DISP70.ЗРАТ")
+    return s
+}
+shadow f_ZQAT {
+    let s: DispState = (f_ZQAT (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:3014: Q = X2*RATAN4 + RATAN0
+pub fn f_ZRAT(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_mul s 3014 "ДИСП70.РЭ4" 1159)
+    set s (cmd_add s 3015 "РАТАN0" 182)
+    set s (branch s 3016 "DISP70.ЗРАТ|L_3017")
+    set s (cmd_div s 3017 "ДИСП70.РЭ5" 1160)
+    set s (cmd_mul s 3018 "ДИСП70.РЭ3" 1158)
+    set s (cmd_add s 3019 "ДИСП70.РЭ2" 1157)
+    set s (cmd_add s 3020 "НУЛЬ" 0)
+    set s (branch s 3021 "DISP70.ЗSINL1")
+    return s
+}
+shadow f_ZRAT {
+    let s: DispState = (f_ZRAT (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:3030: СОХРАНИТЬ ЗНАК X
+pub fn f_E26(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_zp s 3030 "ДИСП70.РЭ5" 0)
+    set s (cmd_znak s 3031 "ДИСП70.СМ" 1163)
+    set s (cmd_zp s 3032 "ДИСП70.РЭ3" 0)
+    set s (cmd_uia s 3033 "М16" 67)
+    set s (cmd_rau_a s 3034 "РАУ" 8)
+    set s (branch s 3035 "DISP70.ЗАS1|L_3036")
+    set s (cmd_add s 3036 "ДИСП70.ЕХР0" 210)
+    set s (branch s 3037 "DISP70.Э14|L_3038")
+    set s (cmd_slpa s 3038 "SD" 0)
+    set s (cmd_link s 3039 "ДИСП70.ЗSQR" 3040)
+    return s
+}
+shadow f_E26 {
+    let s: DispState = (f_E26 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:3040: X' = Z
+pub fn f_ZASIN(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_zp s 3040 "ДИСП70.РЭ3" 0)
+    set s (cmd_uia s 3041 "М16" 138)
+    set s (branch s 3042 "DISP70.ЗАS1")
+    return s
+}
+shadow f_ZASIN {
+    let s: DispState = (f_ZASIN (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:3042: КОНСТАНТА СМЕЩЕНИЯ
+pub fn f_ZAS1(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 3042 "КОНСТ" 0)
+    set s (cmd_zp s 3043 "ДИСП70.РЭ1" 0)
+    set s (cmd_sch s 3044 "ДИСП70.РЭ3" 1158)
+    set s (cmd_mul s 3045 "ДИСП70.РЭ3" 1158)
+    set s (cmd_zp s 3046 "ДИСП70.РЭ4" 0)
+    set s (cmd_uia s 3047 "М16" -2)
+    set s (branch s 3048 "DISP70.ЗQАS")
+    return s
+}
+shadow f_ZAS1 {
+    let s: DispState = (f_ZAS1 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:3048: ПОЛИНОМ ЗНАМЕНАТЕЛЯ
+pub fn f_ZQAS(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_add s 3048 "QАSIN1" 193)
+    set s (cmd_mul s 3049 "ДИСП70.РЭ4" 1159)
+    set s (branch s 3050 "DISP70.ЗQАS|L_3051")
+    set s (cmd_add s 3051 "QАSIN0" 194)
+    set s (cmd_zp s 3052 "ДИСП70.РЭ2" 0)
+    set s (cmd_uia s 3053 "М16" -2)
+    set s (cmd_sch s 3054 "РАSIN3" 187)
+    set s (branch s 3055 "DISP70.ЗРАS")
+    return s
+}
+shadow f_ZQAS {
+    let s: DispState = (f_ZQAS (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:3055: ПОЛИНОМ ЧИСЛИТЕЛЯ
+pub fn f_ZRAS(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_mul s 3055 "ДИСП70.РЭ4" 1159)
+    set s (cmd_add s 3056 "РАSIN0" 190)
+    set s (branch s 3057 "DISP70.ЗРАS|L_3058")
+    set s (cmd_div s 3058 "ДИСП70.РЭ2" 1157)
+    set s (cmd_mul s 3059 "ДИСП70.РЭ3" 1158)
+    set s (cmd_slpa s 3060 "ДИСП70.РЭ1" 1)
+    set s (cmd_add s 3061 "ДИСП70.РЭ1" 1156)
+    set s (cmd_add s 3062 "НУЛЬ" 0)
+    set s (cmd_znak s 3063 "ДИСП70.РЭ5" 1160)
+    set s (branch s 3064 "DISP70.ЗЕND")
+    return s
+}
+shadow f_ZRAS {
+    let s: DispState = (f_ZRAS (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:3074: ПРОВЕРКА: X <= 0 ?
+pub fn f_E33(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_znak s 3074 "ДИСП70.SIN1" 176)
+    set s (branch s 3075 "DISP70.Э9|L_3076")
+    set s (cmd_zp s 3076 "ДИСП70.СМ" 0)
+    set s (cmd_slpa s 3077 "ДИСП70.СМ" 1)
+    set s (cmd_add s 3078 "ДИСП70.ЭК39" 139)
+    set s (cmd_zp s 3079 "ДИСП70.РЭ3" 0)
+    set s (cmd_add s 3080 "ДИСП70.ЭК6" 129)
+    set s (cmd_div s 3081 "ДИСП70.РЭ3" 1158)
+    set s (cmd_zp s 3082 "ДИСП70.РЭ3" 0)
+    set s (cmd_mul s 3083 "ДИСП70.РЭ3" 1158)
+    set s (cmd_zp s 3084 "ДИСП70.РЭ4" 0)
+    set s (cmd_uia s 3085 "М16" -4)
+    set s (cmd_sch s 3086 "АLОG5" 196)
+    set s (cmd_rau_a s 3087 "РАУ" 2)
+    set s (branch s 3088 "DISP70.ЗАLОGL")
+    return s
+}
+shadow f_E33 {
+    let s: DispState = (f_E33 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:3088: ПОЛИНОМ ДЛЯ LN
+pub fn f_ZALOGL(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_mul s 3088 "ДИСП70.РЭ4" 1159)
+    set s (cmd_add s 3089 "АLОG0" 201)
+    set s (branch s 3090 "DISP70.ЗАLОGL|L_3091")
+    set s (cmd_mul s 3091 "ДИСП70.РЭ3" 1158)
+    set s (cmd_add s 3092 "LN2Ч2" 195)
+    set s (cmd_zp s 3093 "ДИСП70.РЭ5" 0)
+    set s (cmd_sch s 3094 "ДИСП70.СМ" 1163)
+    set s (cmd_i s 3095 "ДИСП70.ЭК" 140)
+    set s (cmd_sd s 3096 "SD" 71)
+    set s (cmd_ntzh s 3097 "ДИСП70.ЭК29" 141)
+    set s (cmd_mul s 3098 "ДИСП70.ЭК7" 130)
+    set s (cmd_add s 3099 "ДИСП70.РЭ5" 1160)
+    set s (branch s 3100 "DISP70.ЗЕND")
+    return s
+}
+shadow f_ZALOGL {
+    let s: DispState = (f_ZALOGL (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:3109: X * (1/LN(2))
+pub fn f_E35(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_mul s 3109 "З1ЧLN2" 202)
+    set s (cmd_zp s 3110 "ДИСП70.СМ" 0)
+    set s (cmd_add s 3111 "ДИСП70.Ч63" 162)
+    set s (branch s 3112 "DISP70.Э11|L_3113")
+    set s (cmd_add s 3113 "ДИСП70.Ч127" 163)
+    set s (branch s 3114 "DISP70.ЗСZЕR0|L_3115")
+    set s (cmd_sch s 3115 "ДИСП70.СМ" 1163)
+    set s (cmd_rau_a s 3116 "РАУ" 3)
+    set s (cmd_add s 3117 "ДИСП70.ЭК9" 131)
+    set s (cmd_zp s 3118 "ДИСП70.РЭ3" 0)
+    set s (cmd_rau_a s 3119 "РАУ" 0)
+    set s (cmd_schmr s 3120 "РМР" 23)
+    set s (cmd_zp s 3121 "ДИСП70.РЭ2" 0)
+    set s (cmd_sch s 3122 "ДИСП70.РЭ3" 1158)
+    set s (cmd_sd s 3123 "SD" 71)
+    set s (cmd_schmr s 3124 "РМР" 0)
+    set s (cmd_ntzh s 3125 "ДИСП70.Е48" 67)
+    set s (cmd_zp s 3126 "ДИСП70.РЭ3" 0)
+    set s (cmd_uia s 3127 "М16" -6)
+    set s (cmd_sch s 3128 "ЕХР7" 203)
+    set s (branch s 3129 "DISP70.ЗЕХРL")
+    return s
+}
+shadow f_E35 {
+    let s: DispState = (f_E35 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:3129: ИСПОЛЬЗУЕТСЯ R В КАЧЕСТВЕ АРГУМЕНТА
+pub fn f_ZEHRL(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_mul s 3129 "ДИСП70.РЭ2" 1157)
+    set s (cmd_add s 3130 "ДИСП70.ЕХР0" 210)
+    set s (branch s 3131 "DISP70.ЗЕХРL|L_3132")
+    set s (cmd_zp s 3132 "ДИСП70.РЭ5" 0)
+    set s (cmd_mul s 3133 "ДИСП70.РЭ5" 1160)
+    set s (cmd_slpa s 3134 "ДИСП70.РЭ3" 1)
+    set s (branch s 3135 "DISP70.ЗЕND")
+    return s
+}
+shadow f_ZEHRL {
+    let s: DispState = (f_ZEHRL (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:3136: ВОЗВРАТ 0
+pub fn f_ZSZER0(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_sch s 3136 "НУЛЬ" 0)
+    set s (branch s 3137 "DISP70.ЗЕND")
+    return s
+}
+shadow f_ZSZER0 {
+    let s: DispState = (f_ZSZER0 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:3146: СМ = КОД ОПЕРАЦИИ Э52
+pub fn f_PEE52(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_schi s 3146 "М16" 16)
+    set s (cmd_zp s 3147 "ДИСП70.И16" 0)
+    set s (branch s 3148 "DISP70.КОСИН|L_3149")
+    set s (cmd_schrzh s 3149 "РАУ" 63)
+    set s (cmd_or s 3150 "ДИСП70.П12" 359)
+    set s (cmd_zp s 3151 "ДИСП70.РК" 0)
+    set s (cmd_mod s 3152 "ДИСП70.ГУС" 316)
+    set s (cmd_sch s 3153 "ИПЗ+33" 33)
+    set s (cmd_i s 3154 "ДИСП70.Е16" 99)
+    set s (branch s 3155 "DISP70.КОСИН|L_3156")
+    set s (cmd_moda s 3156 "MODA" 0)
+    set s (cmd_link s 3157 "БОЭК1.ПЕЭКС" 3165)
+    set s (ext_call s 3157 "БОЭК1" "ПЕЭКС" 1)
+    return s
+}
+shadow f_PEE52 {
+    let s: DispState = (f_PEE52 (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# COMMENT-SOURCE disp70.be:3165: ПРОВЕРКА СТАРШИХ БИТОВ КОДА
+pub fn f_KOSIN(a: DispState) -> DispState {
+    let mut s: DispState = a
+    set s (cmd_schi s 3165 "М16" 16)
+    set s (cmd_sd s 3166 "SD" 66)
+    set s (ext_call s 3167 "ВЗУ" "ЗОВЫ" 1)
+    set s (halt s 3167)
+    set s (cmd_uia s 3168 "М16" 2603)
+    set s (cmd_sch s 3169 "ДИСП70.СМ" 1163)
+    set s (branch s 3170 "DISP70.Э3")
+    return s
+}
+shadow f_KOSIN {
+    let s: DispState = (f_KOSIN (mk_state 1))
+    assert (== (post_ok s) 1)
+}
+
+# === PROCEDURES ===

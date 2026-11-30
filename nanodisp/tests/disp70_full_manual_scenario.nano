@@ -1,0 +1,170 @@
+# nanodisp/tests/disp70_full_manual_scenario.nano
+# Behavioral scenario for the hand-written FULL ДИСП70 transcription.
+# Abstract event traces only: no byte, gate, disk, simh or .be write.
+# Six vectors cover distinct source procedures of disp70.be.
+# All lines <= 80.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" import read
+from "../algo/full_modules/disp70/disp70.nano" import DispState
+from "../algo/full_modules/disp70/disp70.nano" import f_GRP15
+from "../algo/full_modules/disp70/disp70.nano" import f_START
+from "../algo/full_modules/disp70/disp70.nano" import f_VNEShPR
+from "../algo/full_modules/disp70/disp70.nano" import f_E76
+from "../algo/full_modules/disp70/disp70.nano" import f_ZPSCh
+from "../algo/full_modules/disp70/disp70.nano" import f_E9
+from "../algo/full_modules/disp70/disp70.nano" import mk_state
+from "../algo/full_modules/disp70/disp70.nano" import reset_trace
+from "../algo/full_modules/disp70/disp70.nano" import trace_all
+from "../algo/full_modules/disp70/disp70.nano" import mismatch
+from "../algo/full_modules/disp70/disp70.nano" import state_ok
+
+let MANUAL: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/" +
+    "algo/full_modules/disp70/disp70.nano"
+let SRC: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp/" +
+    "semantic/disp70/disp70.nano"
+let PASS: string = "PASS"
+let FAIL: string = "FAIL"
+let BLOCKED: string = "BLOCKED"
+
+fn max_line_len(s: string) -> int {
+    let mut cur: int = 0
+    let mut top: int = 0
+    let mut i: int = 0
+    while (< i (str_length s)) {
+        let c: int = (char_at s i)
+        if (== c 10) {
+            if (> cur top) { set top cur }
+            set cur 0
+        } else {
+            if (or (< c 128) (> c 191)) { set cur (+ cur 1) }
+        }
+        set i (+ i 1)
+    }
+    if (> cur top) { set top cur }
+    return top
+}
+shadow max_line_len {
+    assert (== (max_line_len "abc\nde") 3)
+    assert (== (max_line_len "") 0)
+}
+
+fn bad_gate(text: string) -> int {
+    let mut bad: int = 0
+    if (> (max_line_len text) 80) { set bad (+ bad 1) }
+    if (str_contains text "pc_local_set") { set bad (+ bad 1) }
+    if (str_contains text "G_PC") { set bad (+ bad 1) }
+    if (str_contains text "cmd_local_get") { set bad (+ bad 1) }
+    return bad
+}
+shadow bad_gate {
+    assert (== (bad_gate "ok\n") 0)
+    assert (> (bad_gate "G_PC\n") 0)
+}
+
+fn run_vector(n: int) -> array<string> {
+    (reset_trace)
+    let s: DispState = (mk_state 1)
+    if (== n 33) { (f_GRP15 s) }
+    if (== n 222) { (f_START s) }
+    if (== n 224) { (f_VNEShPR s) }
+    if (== n 366) { (f_E76 s) }
+    if (== n 1180) { (f_ZPSCh s) }
+    if (== n 2874) { (f_E9 s) }
+    return (trace_all)
+}
+shadow run_vector {
+    assert (> (array_length (run_vector 222)) 0)
+}
+
+fn expected_vector(n: int) -> array<string> {
+    if (== n 33) {
+        return ["33|SCH|ДИСП70.ГУС", "34|I|ДИСП70.Е48",
+            "35|UIA|М16", "36|BR|DISP70.КОНКОМ|ДИСП70.СТ175"]
+    }
+    if (== n 222) {
+        return ["222|ZP|ДИСП70.СМ", "223|BR|DISP70.ВНУПР"]
+    }
+    if (== n 224) {
+        return ["224|ZP|ДИСП70.СМ", "225|BR|ДИСП70.ОБВНПР"]
+    }
+    if (== n 366) {
+        return ["366|SCHI|М13", "367|ZP|ДИСП70.СМ"]
+    }
+    if (== n 1180) {
+        return ["1180|UIA|М15", "1181|BR|ДИСП70.ТВ201"]
+    }
+    if (== n 2874) {
+        return ["2874|UIA|М17", "2875|BR|DISP70.Э13"]
+    }
+    return []
+}
+shadow expected_vector {
+    assert (== (array_length (expected_vector 33)) 4)
+    assert (== (array_length (expected_vector 2874)) 2)
+}
+
+fn vector_report() -> int {
+    let codes: array<int> = [33, 222, 224, 366, 1180, 2874]
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length codes)) {
+        let code: int = (at codes i)
+        let actual: array<string> = (run_vector code)
+        let expected: array<string> = (expected_vector code)
+        let diff: int = (mismatch expected actual)
+        set bad (+ bad diff)
+        (println ("VECTOR|" + (int_to_string code) + "|mismatch=" +
+            (int_to_string diff) + "|events=" +
+            (int_to_string (array_length actual))))
+        set i (+ i 1)
+    }
+    return bad
+}
+shadow vector_report {
+    assert (== (mismatch (expected_vector 33) (run_vector 33)) 0)
+}
+
+fn completeness(text: string) -> int {
+    let names: array<string> = ["f_GRP15", "f_E52K71", "f_VNUPR",
+        "f_MET", "f_BMV", "f_BVZ", "f_BPU", "f_BIZ", "f_TBUF",
+        "f_ZAPVET", "f_VETKA", "f_ATAN", "f_ZSQR", "f_E35",
+        "f_KOSIN", "f_ZRAS", "f_TV218", "f_OBVNP3", "f_GAShZAN"]
+    let mut bad: int = 0
+    let mut i: int = 0
+    while (< i (array_length names)) {
+        if (not (str_contains text ("pub fn " + (at names i)))) {
+            set bad (+ bad 1)
+        }
+        set i (+ i 1)
+    }
+    return bad
+}
+shadow completeness {
+    assert (>= (completeness "pub fn f_GRP15\n") 18)
+}
+
+fn main() -> int {
+    let text: string = (read MANUAL)
+    let src: string = (read SRC)
+    let gate: int = (bad_gate text)
+    let vec: int = (vector_report)
+    let base: int = (completeness text)
+    let mut anchored: int = 0
+    if (not (str_contains src "fn f_GRP15()")) { set anchored 1 }
+    if (not (str_contains src "fn f_ZSQR()")) { set anchored 1 }
+    if (not (str_contains src "fn f_KOSIN()")) { set anchored 1 }
+    let all: int = (+ (+ gate vec) (+ base anchored))
+    (println ("MAX_LINE=" + (int_to_string (max_line_len text))))
+    (println ("GATE_BAD=" + (int_to_string gate)))
+    (println ("ANCHOR_BAD=" + (int_to_string anchored)))
+    (println ("mismatch=" + (int_to_string vec)))
+    if (== all 0) {
+        (println ("RESULT: " + PASS + "; oracle=" + BLOCKED))
+        return 0
+    }
+    (println ("RESULT: " + FAIL + "; oracle=" + BLOCKED))
+    return 1
+}
+shadow main {
+    assert (== (vector_report) 0)
+}

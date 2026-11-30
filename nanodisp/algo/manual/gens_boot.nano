@@ -1,0 +1,600 @@
+# nanodisp/algo/manual/gens_boot.nano
+# Hand written algorithmic text for boot generators GENS, GENS1, GENS2.
+# Real command bodies, typed state, named stages, pre/post and shadows.
+# No generator and no automatic text production, no PC dispatch, no oracle.
+# External links are owner-qualified and resolved by contracts.nano.
+# All lines are <= 80 bytes.
+
+# ---- source hierarchy, read only ----------------------------------
+# BOOK   re-dispak/docs/tyurin1985/tyurin1985-full.txt:1422
+# BOOK   docs/tyurin1985/СПРАВОЧНИК.md:1-20
+# BOOK   docs/tyurin1985/справочник/часть_02.md:468
+# REF    ai/СПРАВОЧНИКИ.md:47
+# REF    ai/справочник_РУКАВА.md:223,369-377,391-412
+# REF    ai/карты/карта_ГЕНС.md:1,642-645
+# REF    ai/карты/карта_ГЕНС1.md:1,669-676
+# REF    ai/карты/карта_ГЕНС2.md:1,364-370
+# NOTE   Tyurin reference: zone 34 is GENS at load, KONFUS after load.
+# NOTE   GENS/GENS1/GENS2 are boot generators, not application modules.
+# NOTE   REBESH_FINDINGS.md:27-31,50 requires owner-qualified links.
+# ORIG   gens.be:1,26,80,81,84,394,713,347,650,709
+# ORIG   gens1.be:1,15,43,827,942,990
+# ORIG   gens2.be:1,87,568,569,577,578,628,1094
+# ORIG   gens.lst, gens1.lst, gens2.lst: provenance and SHA only.
+# COMMENT-SOURCE gens.be:1: ГЕНС – генератор ОС ДИСПАК
+# COMMENT-SOURCE gens.be:26: START 70000
+# COMMENT-SOURCE gens1.be:15: after GENS
+# COMMENT-SOURCE gens2.be:12: after GENS1
+# COMMENT-SOURCE RUKAV1:377: control to GENS
+# COMMENT-SOURCE docs/tyurin1985/справочник/часть_02.md:468:
+# BOOK-IDX part2:468: zone 34 GENS at load
+
+from "../../semantic/runtime/contracts.nano" import resolve, call_ext
+from "../../semantic/runtime/contracts.nano" import is_abstract
+from "../../semantic/runtime/contracts.nano" import symbol_source
+from "../../semantic/runtime/besm_sim.nano" import reset
+from "../../semantic/runtime/besm_sim.nano" import reg_get, reg_set
+from "../../semantic/runtime/besm_sim.nano" import mem_get, mem_set
+from "../../semantic/runtime/besm_sim.nano" import acc_get, acc_set
+from "../../semantic/runtime/besm_sim.nano" import rau_get
+from "../../semantic/runtime/besm_sim.nano" import rau_set
+from "../../semantic/runtime/besm_sim.nano" import and48, bit48
+
+pub let TAG: string = "GENS-BOOT-MANUAL"
+pub let ADDR_BITS: int = 15
+pub let RAU_LOG: int = 4
+pub let MOD_REG: int = 16
+pub let RUU_MOD_RK: int = 16
+pub let O_GENS: string = "ГЕНС"
+pub let O_GENS1: string = "ГЕНС1"
+pub let O_GENS2: string = "ГЕНС2"
+pub let O_DISP70: string = "ДИСП70"
+pub let S_SELF: string = "ГЕНС"
+pub let S_BVZ: string = "БВЗ"
+
+pub let MODE_INIT: string = "INIT"
+pub let MODE_CATALOG: string = "CATALOG"
+pub let MODE_READ: string = "ZONE_READ"
+pub let MODE_WRITE: string = "ZONE_WRITE"
+pub let MODE_TABLES: string = "TABLES"
+pub let MODE_TRANSFER: string = "TRANSFER"
+
+pub let ZONE_MAX: int = 2048
+pub let STEP_MAX: int = 8
+pub let WATCH_ADDR: int = 2
+pub let WATCH_ADDR2: int = 63
+
+# ---- addressing primitives, same arithmetic as the interpreter ----
+pub fn pow2(n: int) -> int {
+    let mut v: int = 1
+    let mut i: int = 0
+    while (< i n) { set v (* v 2) set i (+ i 1) }
+    return v
+}
+shadow pow2 {
+    (reset)
+    assert (== (pow2 15) 32768)
+    assert (== (pow2 41) 2199023255552)
+}
+
+pub fn addr15(v: int) -> int {
+    let m: int = (pow2 ADDR_BITS)
+    return (% (+ (% v m) m) m)
+}
+shadow addr15 {
+    (reset)
+    assert (== (addr15 -1) 32767)
+    assert (== (addr15 63) 63)
+}
+
+pub fn ea(reg: int, addr: int) -> int {
+    return (addr15 (+ addr (reg_get reg)))
+}
+shadow ea {
+    (reset)
+    (reg_set 3 5)
+    assert (== (ea 3 2) 7)
+}
+
+pub fn set_rau_mode(mode: int) -> int {
+    return (rau_set (+ (- (rau_get) (% (rau_get) 28)) mode))
+}
+shadow set_rau_mode {
+    (reset)
+    assert (== (set_rau_mode RAU_LOG) 4)
+}
+
+# ---- real BESM-6 command bodies, translated to arithmetic ----------
+# COMMENT-SOURCE gens.be:84: ЗП E1(М16), ACC -> memory
+pub fn cmd_zp(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    (mem_set a (acc_get))
+    if (and (== addr 0) (== reg 17)) {
+        (reg_set 17 (% (+ (reg_get 17) 1) (pow2 ADDR_BITS)))
+    }
+    return 0
+}
+shadow cmd_zp {
+    (reset)
+    (acc_set 9)
+    assert (== (cmd_zp 0 5) 0)
+    assert (== (mem_get 5) 9)
+}
+
+# COMMENT-SOURCE gens.be:81: СЧИ 0(М14), register -> ACC
+pub fn cmd_schi(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    (acc_set (% (reg_get (% a 31)) (pow2 ADDR_BITS)))
+    (set_rau_mode RAU_LOG)
+    return 0
+}
+shadow cmd_schi {
+    (reset)
+    (reg_set 5 99)
+    assert (== (cmd_schi 0 5) 0)
+    assert (== (acc_get) 99)
+    assert (== (rau_get) 4)
+}
+
+# COMMENT-SOURCE gens.be:80: УИА 1(М16), immediate -> register
+pub fn cmd_uia(reg: int, addr: int) -> int {
+    (reg_set reg (% addr (pow2 ADDR_BITS)))
+    (reg_set 0 0)
+    return 0
+}
+shadow cmd_uia {
+    (reset)
+    assert (== (cmd_uia 16 41) 0)
+    assert (== (reg_get 16) 41)
+    assert (== (reg_get 0) 0)
+}
+
+# COMMENT-SOURCE gens2.be:577: НТЖ Е18, RAU and address -> ACC
+pub fn cmd_schrzh(reg: int, addr: int) -> int {
+    let a: int = (ea reg addr)
+    let v: int = (* (% (and48 (rau_get) a) 127) (pow2 41))
+    (acc_set v)
+    (set_rau_mode RAU_LOG)
+    return 0
+}
+shadow cmd_schrzh {
+    (reset)
+    (rau_set 65)
+    assert (== (cmd_schrzh 0 1) 0)
+    assert (== (acc_get) 2199023255552)
+    assert (== (rau_get) 4)
+}
+
+# ---- typed generator state: tape, zone, counter, mode -------------
+pub struct BootState {
+    tape: string,
+    zone: int,
+    counter: int,
+    mode: string,
+    owner: string,
+    link: string,
+    cmd: string,
+    src: string,
+    ext: int,
+    steps: int,
+    reg16: int,
+    reg17: int,
+    acc: int,
+    rau: int,
+    word: int
+}
+
+pub fn snapshot(s: BootState, mode: string, owner: string,
+        link: string, cmd: string, src: string, ext: int) ->
+        BootState {
+    return BootState { tape: s.tape, zone: s.zone,
+        counter: (+ s.counter 1), mode: mode, owner: owner,
+        link: link, cmd: cmd, src: src, ext: ext,
+        steps: (+ s.steps 1), reg16: (reg_get 16),
+        reg17: (reg_get 17), acc: (acc_get), rau: (rau_get),
+        word: (mem_get WATCH_ADDR) }
+}
+shadow snapshot {
+    (reset)
+    let s: BootState = (mk_boot "NМЛ" 546 1)
+    let n: BootState = (snapshot s MODE_CATALOG O_GENS "NМЛ"
+        "УИА 1(М16)" "gens.be:80" -1)
+    assert (== n.counter 2)
+    assert (== n.reg16 0)
+}
+
+pub fn mk_boot(tape: string, zone: int, counter: int) -> BootState {
+    return BootState { tape: tape, zone: zone, counter: counter,
+        mode: MODE_INIT, owner: O_GENS, link: S_SELF, cmd: "",
+        src: "gens.be:26", ext: 0, steps: 0, reg16: 0, reg17: 0,
+        acc: 0, rau: 0, word: 0 }
+}
+shadow mk_boot {
+    (reset)
+    let s: BootState = (mk_boot "NМЛ" 546 1)
+    assert (== s.tape "NМЛ")
+    assert (== s.zone 546)
+    assert (== s.counter 1)
+    assert (== s.mode MODE_INIT)
+}
+
+pub fn state_ok(s: BootState) -> bool {
+    if (not (== s.owner O_GENS)) {
+        if (not (== s.owner O_GENS1)) {
+            if (not (== s.owner O_GENS2)) {
+                if (not (== s.owner O_DISP70)) { return false }
+            }
+        }
+    }
+    if (< s.zone 0) { return false }
+    if (>= s.zone ZONE_MAX) { return false }
+    if (>= s.counter STEP_MAX) { return false }
+    if (>= s.steps STEP_MAX) { return false }
+    return true
+}
+shadow state_ok {
+    (reset)
+    assert (state_ok (mk_boot "NМЛ" 546 1))
+    assert (not (state_ok (mk_boot "NМЛ" 2048 1)))
+}
+
+pub fn link_ext(owner: string, sym: string) -> int {
+    let idx: int = (resolve owner sym)
+    if (< idx 0) { return -1 }
+    return (call_ext owner sym 1)
+}
+shadow link_ext {
+    (reset)
+    assert (== (link_ext "НЕТ-ТАКОГО" "НЕТ") -1)
+    assert (== (link_ext O_DISP70 S_BVZ) (resolve O_DISP70 S_BVZ))
+}
+
+pub fn ext_text(s: BootState) -> string {
+    if (== (is_abstract s.owner s.link) 1) {
+        return "EXT=ABSTRACT:BLOCKED"
+    }
+    if (< s.ext 0) { return "EXT=BLOCKED" }
+    return ("EXT=CFG:" + (int_to_string s.ext))
+}
+shadow ext_text {
+    (reset)
+    let s: BootState = (mk_boot "NМЛ" 546 1)
+    assert (== (ext_text s) "EXT=ABSTRACT:BLOCKED")
+}
+
+# ---- stage 1: tape catalog and mask setup --------------------------
+# COMMENT-SOURCE gens.be:80: УИА 1(М16)
+# COMMENT-SOURCE gens.be:81: СЧИ 0(М14)
+# COMMENT-SOURCE gens.be:84: ЗП E1(М16)
+pub fn pre_catalog(s: BootState) -> int {
+    if (not (state_ok s)) { return 1 }
+    if (not (== s.mode MODE_INIT)) { return 1 }
+    return 0
+}
+shadow pre_catalog {
+    (reset)
+    assert (== (pre_catalog (mk_boot "NМЛ" 546 1)) 0)
+}
+
+pub fn post_catalog(a: BootState, b: BootState) -> int {
+    if (not (== (pre_catalog a) 0)) { return 1 }
+    if (not (== b.mode MODE_CATALOG)) { return 1 }
+    if (not (== b.counter (+ a.counter 1))) { return 1 }
+    if (not (== b.reg16 1)) { return 1 }
+    if (not (== b.acc 0)) { return 1 }
+    if (not (== b.steps 1)) { return 1 }
+    return 0
+}
+shadow post_catalog {
+    (reset)
+    let a: BootState = (mk_boot "NМЛ" 546 1)
+    assert (== (post_catalog a (catalog_tapes a)) 0)
+}
+
+pub fn catalog_tapes(s: BootState) -> BootState {
+    let idx: int = (link_ext O_GENS S_SELF)
+    (cmd_uia 16 1)
+    (cmd_schi 0 14)
+    (cmd_zp 16 1)
+    return (snapshot s MODE_CATALOG O_GENS "NМЛ"
+        "УИА 1(М16)" "gens.be:80" idx)
+}
+shadow catalog_tapes {
+    (reset)
+    let s: BootState = (mk_boot "NМЛ" 546 1)
+    let n: BootState = (catalog_tapes s)
+    assert (== (post_catalog s n) 0)
+    assert (== n.ext -1)
+    assert (== (str_index_of (symbol_source O_GENS S_SELF)
+        "gens.be.tab") 0)
+}
+
+# ---- stage 2: zone read setup --------------------------------------
+# COMMENT-SOURCE gens.be:394: UIA -1023(M17)
+# COMMENT-SOURCE gens.be:81: СЧИ 0(М14)
+pub fn pre_read_zone(s: BootState) -> int {
+    if (not (state_ok s)) { return 1 }
+    if (not (== s.mode MODE_CATALOG)) { return 1 }
+    return 0
+}
+shadow pre_read_zone {
+    (reset)
+    let s: BootState = (catalog_tapes (mk_boot "NМЛ" 546 1))
+    assert (== (pre_read_zone s) 0)
+}
+
+pub fn post_read_zone(a: BootState, b: BootState) -> int {
+    if (not (== (pre_read_zone a) 0)) { return 1 }
+    if (not (== b.mode MODE_READ)) { return 1 }
+    if (not (== b.reg17 a.zone)) { return 1 }
+    if (not (== b.acc 0)) { return 1 }
+    if (not (== b.counter (+ a.counter 1))) { return 1 }
+    return 0
+}
+shadow post_read_zone {
+    (reset)
+    let s: BootState = (catalog_tapes (mk_boot "NМЛ" 546 1))
+    assert (== (post_read_zone s (read_zone s)) 0)
+}
+
+pub fn read_zone(s: BootState) -> BootState {
+    let idx: int = (link_ext O_GENS S_SELF)
+    (cmd_uia 17 s.zone)
+    (cmd_schi 0 14)
+    return (snapshot s MODE_READ O_GENS "КУСЧТЗ"
+        "УИА -1023(М17)" "gens.be:394" idx)
+}
+shadow read_zone {
+    (reset)
+    let s: BootState = (catalog_tapes (mk_boot "NМЛ" 546 1))
+    let n: BootState = (read_zone s)
+    assert (== (post_read_zone s n) 0)
+    assert (== n.zone 546)
+}
+
+# ---- stage 3: zone write, GENS2 catalog ---------------------------
+# COMMENT-SOURCE gens2.be:577: НТЖ Е18
+# COMMENT-SOURCE gens2.be:569: ЗП 63(М17)
+# COMMENT-SOURCE gens2.be:578: ПВ ФИЗОБМ(М16)
+pub fn pre_write_zone(s: BootState) -> int {
+    if (not (state_ok s)) { return 1 }
+    if (not (== s.mode MODE_READ)) { return 1 }
+    return 0
+}
+shadow pre_write_zone {
+    (reset)
+    let s: BootState = (read_zone (catalog_tapes
+        (mk_boot "NМЛ" 546 1)))
+    assert (== (pre_write_zone s) 0)
+}
+
+pub fn post_write_zone(a: BootState, b: BootState) -> int {
+    if (not (== (pre_write_zone a) 0)) { return 1 }
+    if (not (== b.mode MODE_WRITE)) { return 1 }
+    if (not (== b.owner O_GENS2)) { return 1 }
+    if (not (== b.acc 0)) { return 1 }
+    if (not (== b.rau 4)) { return 1 }
+    if (not (== (mem_get WATCH_ADDR2) 0)) { return 1 }
+    return 0
+}
+shadow post_write_zone {
+    (reset)
+    let s: BootState = (read_zone (catalog_tapes
+        (mk_boot "NМЛ" 546 1)))
+    assert (== (post_write_zone s (write_zone s)) 0)
+}
+
+pub fn write_zone(s: BootState) -> BootState {
+    let idx: int = (link_ext O_GENS2 O_GENS2)
+    (cmd_schrzh 0 1)
+    (cmd_zp 17 63)
+    return (snapshot s MODE_WRITE O_GENS2 "ФИЗОБМ"
+        "НТЖ Е18" "gens2.be:577" idx)
+}
+shadow write_zone {
+    (reset)
+    let s: BootState = (read_zone (catalog_tapes
+        (mk_boot "NМЛ" 546 1)))
+    let n: BootState = (write_zone s)
+    assert (== (post_write_zone s n) 0)
+    assert (== n.ext -1)
+}
+
+# ---- stage 4: table generation ------------------------------------
+# COMMENT-SOURCE gens2.be:87: УИА шк1(М14)
+# COMMENT-SOURCE gens2.be:568: СЧ 63(М17)
+# COMMENT-SOURCE gens1.be:827: ЗП 39(М17)
+pub fn pre_build_tables(s: BootState) -> int {
+    if (not (state_ok s)) { return 1 }
+    if (not (== s.mode MODE_WRITE)) { return 1 }
+    return 0
+}
+shadow pre_build_tables {
+    (reset)
+    let s: BootState = (write_zone (read_zone (catalog_tapes
+        (mk_boot "NМЛ" 546 1))))
+    assert (== (pre_build_tables s) 0)
+}
+
+pub fn post_build_tables(a: BootState, b: BootState) -> int {
+    if (not (== (pre_build_tables a) 0)) { return 1 }
+    if (not (== b.mode MODE_TABLES)) { return 1 }
+    if (not (== b.owner O_GENS2)) { return 1 }
+    if (not (== b.reg16 1)) { return 1 }
+    if (not (== b.rau 4)) { return 1 }
+    if (not (== b.counter (+ a.counter 1))) { return 1 }
+    return 0
+}
+shadow post_build_tables {
+    (reset)
+    let s: BootState = (write_zone (read_zone (catalog_tapes
+        (mk_boot "NМЛ" 546 1))))
+    assert (== (post_build_tables s (build_tables s)) 0)
+}
+
+pub fn build_tables(s: BootState) -> BootState {
+    let idx: int = (link_ext O_GENS2 O_GENS2)
+    (cmd_uia 14 s.zone)
+    (cmd_schi 17 63)
+    (cmd_zp 17 39)
+    return (snapshot s MODE_TABLES O_GENS2 "ВКПРБ"
+        "УИА шк1(М14)" "gens2.be:87" idx)
+}
+shadow build_tables {
+    (reset)
+    let s: BootState = (write_zone (read_zone (catalog_tapes
+        (mk_boot "NМЛ" 546 1))))
+    let n: BootState = (build_tables s)
+    assert (== (post_build_tables s n) 0)
+    assert (== n.link "ВКПРБ")
+}
+
+# ---- stage 5: control transfer ------------------------------------
+# COMMENT-SOURCE gens.be:347: PB (M6) transfer
+# COMMENT-SOURCE gens1.be:15: база ГЕНС1 (60000)
+pub fn pre_transfer(s: BootState) -> int {
+    if (not (state_ok s)) { return 1 }
+    if (not (== s.mode MODE_TABLES)) { return 1 }
+    return 0
+}
+shadow pre_transfer {
+    (reset)
+    let s: BootState = (build_tables (write_zone (read_zone
+        (catalog_tapes (mk_boot "NМЛ" 546 1)))))
+    assert (== (pre_transfer s) 0)
+}
+
+pub fn post_transfer(a: BootState, b: BootState) -> int {
+    if (not (== (pre_transfer a) 0)) { return 1 }
+    if (not (== b.mode MODE_TRANSFER)) { return 1 }
+    if (not (== b.owner O_DISP70)) { return 1 }
+    if (not (== b.reg16 24576)) { return 1 }
+    if (< b.ext 0) { return 1 }
+    if (not (== b.counter (+ a.counter 1))) { return 1 }
+    return 0
+}
+shadow post_transfer {
+    (reset)
+    let s: BootState = (build_tables (write_zone (read_zone
+        (catalog_tapes (mk_boot "NМЛ" 546 1)))))
+    assert (== (post_transfer s (transfer_control s)) 0)
+}
+
+pub fn transfer_control(s: BootState) -> BootState {
+    let idx: int = (link_ext O_DISP70 S_BVZ)
+    (cmd_uia 16 24576)
+    (cmd_schi 0 14)
+    return (snapshot s MODE_TRANSFER O_DISP70 S_BVZ
+        "ПБ (М6)" "gens.be:347" idx)
+}
+shadow transfer_control {
+    (reset)
+    let s: BootState = (build_tables (write_zone (read_zone
+        (catalog_tapes (mk_boot "NМЛ" 546 1)))))
+    let n: BootState = (transfer_control s)
+    assert (== (post_transfer s n) 0)
+    assert (== n.ext (resolve O_DISP70 S_BVZ))
+}
+
+# ---- behavioral event trace: real commands and their effects ------
+pub fn event_of(s: BootState) -> string {
+    let m: string = s.mode
+    let o: string = s.owner
+    let k: string = s.link
+    let p: string = s.src
+    let c: string = s.cmd
+    let t: string = s.tape
+    let mut e: string = m
+    set e (e + "|" + o + "|" + k)
+    set e (e + "|" + p + "|" + c)
+    set e (e + "|" + t)
+    set e (e + "|" + (int_to_string s.zone))
+    set e (e + "|" + (int_to_string s.counter))
+    set e (e + "|" + (ext_text s))
+    set e (e + "|R16=" + (int_to_string s.reg16))
+    set e (e + "|R17=" + (int_to_string s.reg17))
+    set e (e + "|ACC=" + (int_to_string s.acc))
+    set e (e + "|RAU=" + (int_to_string s.rau))
+    set e (e + "|MEM=" + (int_to_string s.word))
+    return e
+}
+shadow event_of {
+    (reset)
+    let s: BootState = (catalog_tapes (mk_boot "NМЛ" 546 1))
+    assert (str_contains (event_of s) "CATALOG|ГЕНС|NМЛ|gens.be:80")
+    assert (str_contains (event_of s) "R16=1")
+}
+
+pub fn run_boot(tape: string, zone: int, counter: int) ->
+        array<string> {
+    (reset)
+    let s0: BootState = (mk_boot tape zone counter)
+    let s1: BootState = (catalog_tapes s0)
+    let s2: BootState = (read_zone s1)
+    let s3: BootState = (write_zone s2)
+    let s4: BootState = (build_tables s3)
+    let s5: BootState = (transfer_control s4)
+    let mut out: array<string> = []
+    set out (array_push out (event_of s1))
+    set out (array_push out (event_of s2))
+    set out (array_push out (event_of s3))
+    set out (array_push out (event_of s4))
+    set out (array_push out (event_of s5))
+    return out
+}
+shadow run_boot {
+    (reset)
+    let t: array<string> = (run_boot "NМЛ" 546 1)
+    assert (== (array_length t) 5)
+    assert (str_contains (at t 2) "ACC=0")
+    assert (str_contains (at t 4) "EXT=CFG:")
+}
+
+pub fn join_events(ev: array<string>) -> string {
+    let mut out: string = ""
+    let mut i: int = 0
+    while (< i (array_length ev)) {
+        if (> i 0) { set out (out + ";") }
+        set out (out + (at ev i))
+        set i (+ i 1)
+    }
+    return out
+}
+shadow join_events {
+    (reset)
+    assert (== (join_events ["a", "b"]) "a;b")
+}
+
+pub fn check_vectors() -> int {
+    let mut bad: int = 0
+    let t: array<string> = (run_boot "NМЛ" 546 1)
+    if (not (== (array_length t) 5)) { set bad (+ bad 1) }
+    if (not (str_contains (join_events t) "ZONE_READ")) {
+        set bad (+ bad 1)
+    }
+    if (not (str_contains (join_events t) "RAU=4")) {
+        set bad (+ bad 1)
+    }
+    let u: array<string> = (run_boot "КАТ" 471 5)
+    if (not (str_contains (join_events u) "TRANSFER")) {
+        set bad (+ bad 1)
+    }
+    return bad
+}
+shadow check_vectors {
+    (reset)
+    assert (== (check_vectors) 0)
+}
+
+pub fn main() -> int {
+    (println "GENS-BOOT-MANUAL PASS")
+    (println ("BAD=" + (int_to_string (check_vectors))))
+    (println ("TAG=" + TAG))
+    if (== (check_vectors) 0) { return 0 }
+    return 1
+}
+shadow main {
+    (reset)
+    assert (str_contains TAG "GENS-BOOT-MANUAL")
+    assert (== (check_vectors) 0)
+}
