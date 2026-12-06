@@ -1,0 +1,206 @@
+# nanodisp/tests/esuvvk_full_manual_scenario.nano
+# Behavioral comparison of the hand-written ЕСУВВК text against projections
+# of esuvvk.be source lines. No bytes, gates, disks or simh as oracle.
+
+module "../algo/full_modules/esuvvk/esuvvk.nano" as A
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as fs
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let SRC: string = ND + "/algo/full_modules/esuvvk/esuvvk.nano"
+let BE: string = ROOT + "/esuvvk.be"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let OUT: string = "/tmp/.private/azizz/opencode/esuvvk-full-manual"
+let EXE: string = OUT + "/esuvvk_scenario_module.bin"
+
+fn explines(blob: string) -> array<string> {
+    return (str_split blob "\n")
+}
+shadow explines {
+    assert (== (array_length (explines "A\nB")) 2)
+}
+
+fn key(e: string) -> string {
+    let f: array<string> = (str_split e "|")
+    if (str_equals (at f 0) "EXT") {
+        return (at f 0) + "|" + (at f 1)
+    }
+    return (at f 0) + "|" + (at f 1) + "|" + (at f 2) + "|" + (at f 3)
+}
+
+fn vec1() -> array<string> {
+    return (explines ("ЕСУВВК|be=1|УПОТР|ЕСУВВК(М4)"))
+}
+shadow vec1 { assert (== (array_length (vec1)) 1) }
+
+# esuvvk.be:69-86 З
+fn vec2() -> array<string> {
+    return (explines
+        ("EXT|В1К.ПОЛЕПК" + "\n" +
+        "З|be=69|СДА|64+38" + "\n" +
+        "EXT|В1К.ПОЛЕПК" + "\n" +
+        "З|be=69|ВЧ|МАХЗОН" + "\n" +
+        "З|be=69|ПО|ОШЭК" + "\n" +
+        "EXT|В1К.ПОЛЕПК" + "\n" +
+        "З|be=69|СДА|64+38" + "\n" +
+        "EXT|В1К.ПОЛЕПК" + "\n" +
+        "EXT|ДИСП70.E3" + "\n" +
+        "З|be=69|СДА|64-24" + "\n" +
+        "EXT|В1К.ПОЛЕПК" + "\n" +
+        "З|be=69|СЧИ|М15" + "\n" +
+        "З|be=69|СДА|64-42" + "\n" +
+        "З|be=69|РЗБ|=М39В'7'М7В'7'" + "\n" +
+        "EXT|ДИСП70.E39" + "\n" +
+        "EXT|В1К.ПОЛЕПК" + "\n" +
+        "EXT|В1К.ПОЛЕПК" + "\n" +
+        "EXT|В1К.ОТЕСУВ"))
+}
+shadow vec2 { assert (== (array_length (vec2)) 18) }
+
+# esuvvk.be:88-92 ОШЭК
+fn vec3() -> array<string> {
+    return (explines
+        ("EXT|В1К.ЧУЖЛИС" + "\n" +
+        "ОШЭК|be=88|СЛИ|М15(М7)" + "\n" +
+        "ОШЭК|be=88|СЧИ|М4" + "\n" +
+        "ОШЭК|be=88|СДА|64-2" + "\n" +
+        "EXT|ДИСП70.ТБУФ"))
+}
+shadow vec3 { assert (== (array_length (vec3)) 5) }
+
+# esuvvk.be:97-99 КВЗМ
+fn vec4() -> array<string> {
+    return (explines
+        ("КВЗМ|be=97|КОНД|П'ПАУК'" + "\n" +
+        "КВЗМ|be=97|КОНД|М40Х'С0'П'УВВК'" + "\n" +
+        "КВЗМ|be=97|ПАМ|1"))
+}
+shadow vec4 { assert (== (array_length (vec4)) 3) }
+
+fn vec5() -> array<string> {
+    return (explines ("МАХЗОН|be=87|КОНД|В'1744'"))
+}
+shadow vec5 { assert (== (array_length (vec5)) 1) }
+
+fn vec6() -> array<string> {
+    return (explines ("РЕГ1|be=93|ПАМ|1"))
+}
+shadow vec6 { assert (== (array_length (vec6)) 1) }
+
+fn expected(id: int) -> array<string> {
+    if (== id 1) { return (vec1) }
+    if (== id 2) { return (vec2) }
+    if (== id 3) { return (vec3) }
+    if (== id 4) { return (vec4) }
+    if (== id 5) { return (vec5) }
+    return (vec6)
+}
+shadow expected {
+    assert (== (array_length (expected 2)) 18)
+}
+
+fn mismatch(exp: array<string>, act: array<string>) -> int {
+    let n: int = (array_length exp)
+    if (!= n (array_length act)) { return 1 }
+    let mut i: int = 0
+    while (< i n) {
+        if (not (str_equals (at exp i) (key (at act i)))) {
+            return (+ i 2)
+        }
+        set i (+ i 1)
+    }
+    return 0
+}
+
+fn count_lines(text: string, needle: string) -> int {
+    let lines: array<string> = (str_split text "\n")
+    let mut n: int = 0
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        if (str_starts_with (at lines i) needle) { set n (+ n 1) }
+        set i (+ i 1)
+    }
+    return n
+}
+
+fn source_markers(text: string) -> int {
+    let lines: array<string> = (str_split text "\n")
+    let mut n: int = 0
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        if (and (str_starts_with (at lines i) "# COMMENT-SOURCE esuvvk.be:")
+            (str_contains (at lines i) "esuvvk.lst:")) { set n (+ n 1) }
+        set i (+ i 1)
+    }
+    return n
+}
+
+fn max_line(text: string) -> int {
+    let lines: array<string> = (str_split text "\n")
+    let mut m: int = 0
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        let n: int = (str_length (at lines i))
+        if (> n m) { set m n }
+        set i (+ i 1)
+    }
+    return m
+}
+shadow max_line { assert (== (max_line "abc\nabcdef") 6) }
+
+fn read_or_empty(p: string) -> string { return (fs.read p) }
+shadow read_or_empty {
+    assert (str_contains (read_or_empty BE) "ФДИСК")
+}
+
+fn dump(id: int, arg: int) -> array<string> {
+    return (A.run_vector id arg)
+}
+
+fn main() -> int {
+    let module_text: string = (read_or_empty SRC)
+    let esu_be: string = (read_or_empty BE)
+    let mut bad: int = 0
+    let procs: int = (count_lines module_text "pub fn f_")
+    let shadows: int = (count_lines module_text "shadow f_")
+    let marks: int = (source_markers module_text)
+    if (!= procs 18) { set bad (+ bad 1) }
+    if (!= procs shadows) { set bad (+ bad 1) }
+    if (< marks 18) { set bad (+ bad 1) }
+    if (> (max_line module_text) 80) { set bad (+ bad 1) }
+    if (< (str_length esu_be) 1000) { set bad (+ bad 1) }
+    (println ("COMPLETENESS|procedures=" + (int_to_string procs) +
+        "|shadows=" + (int_to_string shadows) +
+        "|COMMENT-SOURCE=" + (int_to_string marks) +
+        "|MAX_LINE=" + (int_to_string (max_line module_text))))
+    let cmd: string = "bash -c 'ulimit -v 2000000; timeout 300 " +
+        NANOC + " " + SRC + " -o " + EXE + "'"
+    let c: P.Output = (P.run cmd)
+    if (!= c.code 0) { set bad (+ bad 10) }
+    let run: P.Output = (P.run ("bash -c 'timeout 60 " + EXE + "'"))
+    if (!= run.code 0) { set bad (+ bad 10) }
+    if (not (str_contains run.stdout "mismatch=0")) { set bad (+ bad 1) }
+    (println ("COMPILE|exit=" + (int_to_string c.code) +
+        "|RUN|exit=" + (int_to_string run.code)))
+    let mut id: int = 1
+    while (<= id 6) {
+        let act: array<string> = (dump id 0)
+        let exp: array<string> = (expected id)
+        let mm: int = (mismatch exp act)
+        (println ("VECTOR|" + (int_to_string id) +
+            "|expected=" + (int_to_string (array_length exp)) +
+            "|fact=" + (int_to_string (array_length act)) +
+            "|mismatch=" + (int_to_string mm)))
+        if (!= mm 0) { set bad (+ bad 1) }
+        set id (+ id 1)
+    }
+    (println ("ESUVVK-FULL-MANUAL CASES=6 mismatch=" +
+        (int_to_string bad)))
+    if (== bad 0) {
+        (println "ESUVVK-FULL-MANUAL SCENARIO PASS")
+        return 0
+    }
+    (println "ESUVVK-FULL-MANUAL SCENARIO FAIL")
+    return 1
+}

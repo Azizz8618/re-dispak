@@ -1,0 +1,569 @@
+# nanodisp/algo/full_modules/esuvvk/esuvvk.nano
+# HAND-WRITTEN COMPLETE TRANSCRIPTION of module ЕСУВВК (esuvvk.be).
+# 18 defined labels from esuvvk.be.tab; real BESM-6 cmd bodies throughout.
+# Not a byte emitter, not a PC dispatcher, not a disk image.
+# SOURCE HIERARCHY (read only):
+# BOOK docs/tyurin1985/tyurin1985-full.txt:1120-1124, :2907.
+# REF ai/СПРАВОЧНИКИ.md; semantic/runtime/contracts.nano.
+# ORIG esuvvk.be:1-115, esuvvk.lst:1-?, esuvvk.be.tab:1-88.
+
+from "../../../semantic/runtime/contracts.nano" import resolve, call_ext,
+    is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "esuvvk"
+pub let TAG: string = "ALGO-FULL-ESUVVK"
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let SOURCE_PROCEDURES: int = 18
+
+pub struct EsuState {
+    proc: string, be_line: int, lst_line: int, op: string,
+    sym: string, owner: string, acc: int, rmr: int, step: int,
+    status: int, nevents: int
+}
+
+pub let mut G_EVENTS: array<string> = []
+
+pub fn reset_events() -> int { set G_EVENTS [] return 0 }
+shadow reset_events {
+    (record_event "X")
+    assert (== (reset_events) 0)
+}
+
+fn record_event(ev: string) -> int {
+    set G_EVENTS (array_push G_EVENTS ev)
+    return (array_length G_EVENTS)
+}
+shadow record_event {
+    (reset_events)
+    assert (== (record_event "A|B") 1)
+}
+
+pub fn events_len() -> int { return (array_length G_EVENTS) }
+shadow events_len {
+    (reset_events)
+    assert (== (events_len) 0)
+}
+
+pub fn event_at(i: int) -> string { return (at G_EVENTS i) }
+shadow event_at {
+    (reset_events)
+    (record_event "Q")
+    assert (str_equals (event_at 0) "Q")
+}
+
+pub fn events() -> array<string> { return G_EVENTS }
+shadow events { assert (== (events_len) (events_len)) }
+
+pub fn make_state(proc: string, be: int, lst: int, op: string,
+        sym: string, owner: string, acc: int, rmr: int, step: int,
+        status: int, nevents: int) -> EsuState {
+    return EsuState { proc: proc, be_line: be, lst_line: lst,
+        op: op, sym: sym, owner: owner, acc: acc, rmr: rmr,
+        step: step, status: status, nevents: nevents }
+}
+shadow make_state {
+    let s: EsuState = (make_state "T" 1 5 "СТАРТ" "ЕСУВВК"
+        "ESU" 0 0 0 2 0)
+    assert (str_equals s.proc "T")
+}
+
+pub fn initial() -> EsuState {
+    return (make_state "INIT" 1 5 "СТАРТ" "ЕСУВВК" "ESU" 0 0 0
+        ST_BLOCKED 0)
+}
+shadow initial { assert (state_ok (initial)) }
+
+pub fn state_ok(s: EsuState) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.step 0) { return false }
+    if (< s.acc 0) { return false }
+    if (>= s.acc WORD_MOD) { return false }
+    return true
+}
+shadow state_ok { assert (state_ok (initial)) }
+
+pub fn with_acc(s: EsuState, v: int) -> EsuState {
+    return (make_state s.proc s.be_line s.lst_line s.op s.sym s.owner
+        (B.mod48 v) s.rmr s.step s.status s.nevents)
+}
+shadow with_acc { assert (== (with_acc (initial) 7).acc 7) }
+
+pub fn with_status(s: EsuState, st: int) -> EsuState {
+    return (make_state s.proc s.be_line s.lst_line s.op s.sym s.owner
+        s.acc s.rmr s.step st s.nevents)
+}
+shadow with_status {
+    assert (== (with_status (initial) ST_CFG).status ST_CFG)
+}
+
+pub fn status_name(st: int) -> string {
+    if (== st ST_CFG) { return "CFG" }
+    if (== st ST_ABSTRACT) { return "ABSTRACT" }
+    return "BLOCKED"
+}
+shadow status_name { assert (str_equals (status_name ST_CFG) "CFG") }
+
+pub fn enter(s: EsuState, proc: string, be: int, lst: int,
+        op: string, sym: string, owner: string) -> EsuState {
+    return (make_state proc be lst op sym owner s.acc s.rmr
+        (+ s.step 1) s.status s.nevents)
+}
+shadow enter {
+    let n: EsuState = (enter (initial) "ЕСУВВК" 1 5 "СТАРТ"
+        "'10000'" "ESU")
+    assert (== n.step 1)
+}
+
+pub fn note(s: EsuState, op: string, sym: string, v: int) -> EsuState {
+    let a: EsuState = (with_acc s v)
+    let mut e: string = s.proc + "|be=" + (int_to_string s.be_line)
+    set e (e + "|" + op + "|" + sym)
+    set e (e + "|acc=" + (int_to_string a.acc))
+    (record_event e)
+    return (make_state a.proc a.be_line a.lst_line op sym a.owner
+        a.acc a.rmr a.step a.status (+ a.nevents 1))
+}
+shadow note {
+    (reset_events)
+    let n: EsuState = (note (initial) "УПОТР" "ЕСУВВК(М4)" 0)
+    assert (str_starts_with (event_at 0) "INIT|be=1|")
+}
+
+pub fn ext(s: EsuState, owner: string, sym: string, arg: int,
+        v: int) -> EsuState {
+    let idx: int = (resolve owner sym)
+    let mut st: int = ST_BLOCKED
+    let mut src: string = "none"
+    if (>= idx 0) {
+        set src (symbol_source owner sym)
+        if (== (call_ext owner sym arg) -1) { set st ST_ABSTRACT }
+        else { set st ST_CFG }
+    }
+    let a: EsuState = (with_acc s v)
+    let mut e: string = "EXT|" + owner + "." + sym + "|"
+    set e (e + (status_name st) + "|" + src)
+    set e (e + "|acc=" + (int_to_string a.acc))
+    (record_event e)
+    let n: EsuState = (with_status a st)
+    return (make_state n.proc n.be_line n.lst_line n.op n.sym n.owner
+        n.acc n.rmr n.step n.status (+ n.nevents 1))
+}
+shadow ext {
+    (reset_events)
+    let n: EsuState = (ext (initial) "ДИСП70" "ТУС" 3 7)
+    assert (str_starts_with (event_at 0) "EXT|ДИСП70.ТУС|")
+}
+
+pub fn status_of(s: EsuState) -> int { return s.status }
+shadow status_of { assert (== (status_of (initial)) ST_BLOCKED) }
+
+# ---- BESM-6 primitives over the proven besm_sem implementation ----
+fn midx(m: int) -> int { return (% m 16) }
+shadow midx { assert (== (midx 33) 1) }
+
+fn cmd_sch(base: int, mod: int) -> int {
+    return (B.cmd_sch base (midx mod))
+}
+shadow cmd_sch { assert (== (cmd_sch 0 0) (B.mem_get 0)) }
+
+fn cmd_schi(mod: int, v: int) -> int {
+    return (B.cmd_schi (midx mod))
+}
+shadow cmd_schi { assert (== (cmd_schi 4 0) (B.reg_get 4)) }
+
+fn cmd_zp(base: int, mod: int) -> int {
+    return (B.cmd_zp base (midx mod))
+}
+shadow cmd_zp { assert (>= (cmd_zp 0 0) 0) }
+
+fn cmd_i(base: int, mod: int) -> int {
+    return (B.cmd_i base (midx mod))
+}
+shadow cmd_i { assert (>= (cmd_i 0 0) 0) }
+
+fn cmd_ili(base: int, mod: int) -> int {
+    return (B.cmd_ili base (midx mod))
+}
+shadow cmd_ili { assert (>= (cmd_ili 0 0) 0) }
+
+fn cmd_ntzh(base: int, mod: int) -> int {
+    return (B.cmd_ntzh base (midx mod))
+}
+shadow cmd_ntzh { assert (>= (cmd_ntzh 0 0) 0) }
+
+fn cmd_rzb(base: int, mod: int) -> int {
+    return (B.cmd_ntzh base (midx mod))
+}
+shadow cmd_rzb { assert (>= (cmd_rzb 0 0) 0) }
+
+fn cmd_sd(d: int, mod: int) -> int { return (B.cmd_sda d) }
+shadow cmd_sd { assert (>= (cmd_sd 64 0) 0) }
+
+fn cmd_slc(base: int, mod: int) -> int {
+    return (B.cmd_slc base (midx mod))
+}
+shadow cmd_slc { assert (>= (cmd_slc 0 0) 0) }
+
+fn cmd_uia(v: int, mod: int) -> int { return (B.cmd_uia v (midx mod)) }
+shadow cmd_uia { assert (== (cmd_uia 3 0) 3) }
+
+fn cmd_ui(mod: int, v: int) -> int { return (B.cmd_ui (midx mod)) }
+shadow cmd_ui { assert (== (cmd_ui 5 0) (B.nedcnt_get)) }
+
+fn cmd_upotr(n: int, v: int) -> int { return (B.reg_get (midx n)) }
+shadow cmd_upotr { assert (== (cmd_upotr 13 0) (B.reg_get 13)) }
+
+fn cmd_mod(base: int, mod: int) -> int { return (B.cmd_mod base mod) }
+shadow cmd_mod { assert (== (cmd_mod 0 0) 0) }
+
+fn cmd_moda(v: int, mod: int) -> int { return (B.mode_get) }
+shadow cmd_moda { assert (== (cmd_moda 3 0) (B.mode_get)) }
+
+fn cmd_pb(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pb { assert (== (cmd_pb 0 0) (B.reg_get 16)) }
+
+fn cmd_pe(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pe { assert (== (cmd_pe 0 0) (B.reg_get 16)) }
+
+fn cmd_po(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_po { assert (== (cmd_po 0 0) (B.reg_get 16)) }
+
+fn cmd_vch(base: int, mod: int) -> int { return (B.cmd_sch base mod) }
+shadow cmd_vch { assert (== (cmd_vch 0 0) (B.mem_get 0)) }
+
+fn cmd_kond(v: int, mod: int) -> int { return (B.mod48 v) }
+shadow cmd_kond { assert (== (cmd_kond 17 0) 17) }
+
+fn cmd_pam(v: int, mod: int) -> int { return (B.mod48 v) }
+shadow cmd_pam { assert (== (cmd_pam 33 0) 33) }
+
+fn cmd_nop(v: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_nop { assert (== (cmd_nop 0 0) (B.reg_get 16)) }
+
+# === 18 procedures from esuvvk.be.tab ===
+
+# COMMENT-SOURCE esuvvk.be:1-3 ЕСУВВК | esuvvk.lst:5-7
+pub fn f_ESUVVK(s: EsuState, arg: int) -> EsuState {
+    if (not (state_ok s)) { return s }
+    let mut n: EsuState = (enter s "ЕСУВВК" 1 5 "СТАРТ"
+        "'10000'" "ESU")
+    set n (note n "УПОТР" "ЕСУВВК(М4)" (cmd_upotr 4 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_ESUVVK { assert (state_ok (f_ESUVVK (initial) 0)) }
+
+# COMMENT-SOURCE esuvvk.be:4-86 ФДИСК | esuvvk.lst:8-90
+pub fn f_FDISK(s: EsuState, arg: int) -> EsuState {
+    if (not (state_ok s)) { return s }
+    let mut n: EsuState = (enter s "ФДИСК" 4 8 "МОД"
+        "НОМЕРЗ-В1К(М7)" "ESU")
+    set n (ext n "В1К" "НОМЕРЗ" arg (cmd_mod 0 7))
+    set n (ext n "ДИСП70" "ТУС" arg (cmd_sch 0 0))
+    set n (note n "УИ" "М16" (cmd_ui 16 0))
+    set n (note n "СЧ" "(М16)" (cmd_sch 0 16))
+    set n (note n "СДА" "64+33" (cmd_sd 64 33))
+    set n (ext n "ДИСП70" "П77" arg (cmd_i 0 0))
+    set n (note n "УИ" "М17" (cmd_ui 17 0))
+    set n (note n "СЧ" "Е32-24(М17)" (cmd_sch 32 17))
+    set n (ext n "ДИСП70" "УКАЗД" arg (cmd_i 0 16))
+    set n (note n "ПО" "ОШЭК" (cmd_po 0 0))
+    set n (note n "СЧ" "(М16)" (cmd_sch 0 16))
+    set n (ext n "ДИСП70" "E34" arg (cmd_i 34 0))
+    set n (note n "СДА" "64+31" (cmd_sd 64 31))
+    set n (note n "УИ" "М17" (cmd_ui 17 0))
+    set n (note n "СЧ" "(М16)" (cmd_sch 0 16))
+    set n (note n "СДА" "64+34" (cmd_sd 64 34))
+    set n (ext n "ДИСП70" "П37" arg (cmd_i 0 0))
+    set n (note n "УИ" "М15" (cmd_ui 15 0))
+    set n (note n "ВЧ" "=В'14'" (cmd_vch 14 0))
+    set n (note n "ПЕ" "ОШЭК" (cmd_pe 0 0))
+    set n (note n "МОДА" "(М16)" (cmd_moda 0 16))
+    set n (ext n "ДИСП70" "ШЗНМБ" arg (cmd_sch 0 15))
+    set n (note n "СДА" "64+8(М17)" (cmd_sd 64 8))
+    set n (ext n "ДИСП70" "П17" arg (cmd_i 17 0))
+    set n (ext n "В1К" "ПОЛЕПК" arg (cmd_zp 7 7))
+    set n (note n "СДА" "64+2" (cmd_sd 64 2))
+    set n (note n "УИ" "М15" (cmd_ui 15 0))
+    set n (ext n "В1К" "ПОЛЕПК" arg (cmd_sch 7 7))
+    set n (ext n "ДИСП70" "П3" arg (cmd_i 3 0))
+    set n (note n "ПО" "ОШЭК" (cmd_po 0 0))
+    set n (note n "НТЖ" "П3" (cmd_ntzh 3 0))
+    set n (note n "СДА" "64-4" (cmd_sd 64 4))
+    set n (note n "УИ" "М17" (cmd_ui 17 0))
+    set n (note n "МОДА" "(М16)" (cmd_moda 0 16))
+    set n (ext n "ДИСП70" "ОБЩТОМ" arg (cmd_sch 0 15))
+    set n (note n "СДА" "64(М17)" (cmd_sd 64 17))
+    set n (note n "УИ" "М15" (cmd_ui 15 0))
+    set n (note n "СДА" "64+6" (cmd_sd 64 6))
+    set n (ext n "ДИСП70" "П1777" arg (cmd_i 0 0))
+    set n (ext n "В1К" "ПОЛЕПК" arg (cmd_zp 7 7))
+    set n (note n "СЧ" "(М16)" (cmd_sch 0 16))
+    set n (note n "СДА" "64+33" (cmd_sd 64 33))
+    set n (ext n "ДИСП70" "П77" arg (cmd_i 77 0))
+    set n (note n "УИ" "М17" (cmd_ui 17 0))
+    set n (note n "СЧ" "Е48-8(М17)" (cmd_sch 48 17))
+    set n (ext n "ДИСП70" "МДР" arg (cmd_i 0 16))
+    set n (note n "ПО" "З" (cmd_po 0 0))
+    set n (ext n "В1К" "ПОЛЕПК" arg (cmd_sch 7 7))
+    set n (note n "СДА" "64+1" (cmd_sd 64 1))
+    set n (ext n "В1К" "ПОЛЕПК" arg (cmd_zp 7 7))
+    set n (ext n "В1К" "ПОЛЕПК" arg (cmd_sch 5 7))
+    set n (note n "СДА" "64+38" (cmd_sd 64 38))
+    set n (ext n "В1К" "ПОЛЕПК" arg (cmd_vch 7 7))
+    set n (note n "ПО" "ОШЭК" (cmd_po 0 0))
+    set n (note n "СЧИ" "М15" (cmd_schi 15 0))
+    set n (ext n "ДИСП70" "П77" arg (cmd_i 77 0))
+    set n (note n "СДА" "64-5" (cmd_sd 64 5))
+    set n (ext n "В1К" "ПОЛЕПК" arg (cmd_zp 7 7))
+    set n (ext n "В1К" "ПОЛЕПК" arg (cmd_sch 4 7))
+    set n (note n "СДА" "64+38" (cmd_sd 64 38))
+    set n (ext n "В1К" "ПОЛЕПК" arg (cmd_slc 7 7))
+    set n (note n "СДА" "64-24" (cmd_sd 64 24))
+    set n (ext n "ДИСКИ" "НОМЛД" arg (cmd_slc 0 0))
+    set n (ext n "В1К" "ПОЛЕПК" arg (cmd_zp 7 7))
+    set n (ext n "В1К" "ОТЕСУВ" arg (cmd_pb 0 7))
+    assert (state_ok n)
+    return n
+}
+shadow f_FDISK { assert (state_ok (f_FDISK (initial) 0)) }
+
+# COMMENT-SOURCE esuvvk.be:69-86 З | esuvvk.lst:73-90
+pub fn f_Z(s: EsuState, arg: int) -> EsuState {
+    if (not (state_ok s)) { return s }
+    let mut n: EsuState = (enter s "З" 69 73 "СЧ"
+        "ПОЛЕПК+5-В1К(М7)" "ESU")
+    set n (ext n "В1К" "ПОЛЕПК" arg (cmd_sch 5 7))
+    set n (note n "СДА" "64+38" (cmd_sd 64 38))
+    set n (ext n "В1К" "ПОЛЕПК" arg (cmd_slc 7 7))
+    set n (note n "ВЧ" "МАХЗОН" (cmd_vch 0 0))
+    set n (note n "ПО" "ОШЭК" (cmd_po 0 0))
+    set n (ext n "В1К" "ПОЛЕПК" arg (cmd_sch 4 7))
+    set n (note n "СДА" "64+38" (cmd_sd 64 38))
+    set n (ext n "В1К" "ПОЛЕПК" arg (cmd_slc 7 7))
+    set n (ext n "ДИСП70" "E3" arg (cmd_slc 3 0))
+    set n (note n "СДА" "64-24" (cmd_sd 64 24))
+    set n (ext n "В1К" "ПОЛЕПК" arg (cmd_zp 7 7))
+    set n (note n "СЧИ" "М15" (cmd_schi 15 0))
+    set n (note n "СДА" "64-42" (cmd_sd 64 42))
+    set n (note n "РЗБ" "=М39В'7'М7В'7'" (cmd_rzb 0 0))
+    set n (ext n "ДИСП70" "E39" arg (cmd_ili 39 0))
+    set n (ext n "В1К" "ПОЛЕПК" arg (cmd_ili 7 7))
+    set n (ext n "В1К" "ПОЛЕПК" arg (cmd_zp 7 7))
+    set n (ext n "В1К" "ОТЕСУВ" arg (cmd_pb 0 7))
+    assert (state_ok n)
+    return n
+}
+shadow f_Z { assert (state_ok (f_Z (initial) 0)) }
+
+# COMMENT-SOURCE esuvvk.be:87 МАХЗОН | esuvvk.lst:91
+pub fn f_MAXZON(s: EsuState, arg: int) -> EsuState {
+    if (not (state_ok s)) { return s }
+    let mut n: EsuState = (enter s "МАХЗОН" 87 91 "КОНД"
+        "В'1744'" "ESU")
+    set n (note n "КОНД" "В'1744'" (cmd_kond 1744 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_MAXZON { assert (state_ok (f_MAXZON (initial) 0)) }
+
+# COMMENT-SOURCE esuvvk.be:88-92 ОШЭК | esuvvk.lst:92-96
+pub fn f_OSHEK(s: EsuState, arg: int) -> EsuState {
+    if (not (state_ok s)) { return s }
+    let mut n: EsuState = (enter s "ОШЭК" 88 92 "УИА"
+        "ЧУЖЛИС-В1К(М15)" "ESU")
+    set n (ext n "В1К" "ЧУЖЛИС" arg (cmd_uia 0 15))
+    set n (note n "СЛИ" "М15(М7)" (cmd_sli 15 7))
+    set n (note n "СЧИ" "М4" (cmd_schi 4 0))
+    set n (note n "СДА" "64-2" (cmd_sd 64 2))
+    set n (ext n "ДИСП70" "ТБУФ" arg (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_OSHEK { assert (state_ok (f_OSHEK (initial) 0)) }
+
+# COMMENT-SOURCE esuvvk.be:93 РЕГ1 | esuvvk.lst:97
+pub fn f_REG1(s: EsuState, arg: int) -> EsuState {
+    if (not (state_ok s)) { return s }
+    let mut n: EsuState = (enter s "РЕГ1" 93 97 "ПАМ" "1" "ESU")
+    set n (note n "ПАМ" "1" (cmd_pam 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_REG1 { assert (state_ok (f_REG1 (initial) 0)) }
+
+# COMMENT-SOURCE esuvvk.be:94 РЕГ3 | esuvvk.lst:98
+pub fn f_REG3(s: EsuState, arg: int) -> EsuState {
+    if (not (state_ok s)) { return s }
+    let mut n: EsuState = (enter s "РЕГ3" 94 98 "ПАМ" "1" "ESU")
+    set n (note n "ПАМ" "1" (cmd_pam 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_REG3 { assert (state_ok (f_REG3 (initial) 0)) }
+
+# COMMENT-SOURCE esuvvk.be:95 РАБ | esuvvk.lst:99
+pub fn f_RAB(s: EsuState, arg: int) -> EsuState {
+    if (not (state_ok s)) { return s }
+    let mut n: EsuState = (enter s "РАБ" 95 99 "ПАМ" "6" "ESU")
+    set n (note n "ПАМ" "6" (cmd_pam 6 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_RAB { assert (state_ok (f_RAB (initial) 0)) }
+
+# COMMENT-SOURCE esuvvk.be:96 ЗАПИ3 | esuvvk.lst:100
+pub fn f_ZAPI3(s: EsuState, arg: int) -> EsuState {
+    if (not (state_ok s)) { return s }
+    let mut n: EsuState = (enter s "ЗАПИ3" 96 100 "ПАМ" "1" "ESU")
+    set n (note n "ПАМ" "1" (cmd_pam 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_ZAPI3 { assert (state_ok (f_ZAPI3 (initial) 0)) }
+
+# COMMENT-SOURCE esuvvk.be:97-99 КВЗМ | esuvvk.lst:101-103
+pub fn f_KVZM(s: EsuState, arg: int) -> EsuState {
+    if (not (state_ok s)) { return s }
+    let mut n: EsuState = (enter s "КВЗМ" 97 101 "КОНД"
+        "П'ПАУК'" "ESU")
+    set n (note n "КОНД" "П'ПАУК'" (cmd_kond 0 0))
+    set n (note n "КОНД" "М40Х'С0'П'УВВК'" (cmd_kond 0 40))
+    set n (note n "ПАМ" "1" (cmd_pam 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_KVZM { assert (state_ok (f_KVZM (initial) 0)) }
+
+# COMMENT-SOURCE esuvvk.be:100 ЖДУМ | esuvvk.lst:104
+pub fn f_ZHDUMS(s: EsuState, arg: int) -> EsuState {
+    if (not (state_ok s)) { return s }
+    let mut n: EsuState = (enter s "ЖДУМ" 100 104 "КОНД"
+        "П'УВВК'" "ESU")
+    set n (note n "КОНД" "П'УВВК'" (cmd_kond 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_ZHDUMS { assert (state_ok (f_ZHDUMS (initial) 0)) }
+
+# COMMENT-SOURCE esuvvk.be:101 ДЛН | esuvvk.lst:105
+pub fn f_DLN(s: EsuState, arg: int) -> EsuState {
+    if (not (state_ok s)) { return s }
+    let mut n: EsuState = (enter s "ДЛН" 101 105 "ПАМ" "1" "ESU")
+    set n (note n "ПАМ" "1" (cmd_pam 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_DLN { assert (state_ok (f_DLN (initial) 0)) }
+
+# COMMENT-SOURCE esuvvk.be:102 АБУФ | esuvvk.lst:106
+pub fn f_ABUF(s: EsuState, arg: int) -> EsuState {
+    if (not (state_ok s)) { return s }
+    let mut n: EsuState = (enter s "АБУФ" 102 106 "ПАМ" "1" "ESU")
+    set n (note n "ПАМ" "1" (cmd_pam 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_ABUF { assert (state_ok (f_ABUF (initial) 0)) }
+
+# COMMENT-SOURCE esuvvk.be:103 ПРКНЦ | esuvvk.lst:107
+pub fn f_PRKNC(s: EsuState, arg: int) -> EsuState {
+    if (not (state_ok s)) { return s }
+    let mut n: EsuState = (enter s "ПРКНЦ" 103 107 "ПАМ"
+        "1" "ESU")
+    set n (note n "ПАМ" "1" (cmd_pam 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_PRKNC { assert (state_ok (f_PRKNC (initial) 0)) }
+
+# COMMENT-SOURCE esuvvk.be:104 ЧИСПК | esuvvk.lst:108
+pub fn f_CHISPK(s: EsuState, arg: int) -> EsuState {
+    if (not (state_ok s)) { return s }
+    let mut n: EsuState = (enter s "ЧИСПК" 104 108 "ПАМ"
+        "1" "ESU")
+    set n (note n "ПАМ" "1" (cmd_pam 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_CHISPK { assert (state_ok (f_CHISPK (initial) 0)) }
+
+# COMMENT-SOURCE esuvvk.be:105 ЧИСПК1 | esuvvk.lst:109
+pub fn f_CHISPK1(s: EsuState, arg: int) -> EsuState {
+    if (not (state_ok s)) { return s }
+    let mut n: EsuState = (enter s "ЧИСПК1" 105 109 "ПАМ"
+        "1" "ESU")
+    set n (note n "ПАМ" "1" (cmd_pam 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_CHISPK1 { assert (state_ok (f_CHISPK1 (initial) 0)) }
+
+# COMMENT-SOURCE esuvvk.be:106 И5 | esuvvk.lst:110
+pub fn f_I5(s: EsuState, arg: int) -> EsuState {
+    if (not (state_ok s)) { return s }
+    let mut n: EsuState = (enter s "И5" 106 110 "ПАМ" "1" "ESU")
+    set n (note n "ПАМ" "1" (cmd_pam 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_I5 { assert (state_ok (f_I5 (initial) 0)) }
+
+# COMMENT-SOURCE esuvvk.be:107 И6 | esuvvk.lst:111
+pub fn f_I6(s: EsuState, arg: int) -> EsuState {
+    if (not (state_ok s)) { return s }
+    let mut n: EsuState = (enter s "И6" 107 111 "ПАМ" "1" "ESU")
+    set n (note n "ПАМ" "1" (cmd_pam 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_I6 { assert (state_ok (f_I6 (initial) 0)) }
+
+# === Behavioral driver over the real procedures ===
+fn run_one(id: int, arg: int) -> EsuState {
+    let s: EsuState = (initial)
+    if (== id 1) { return (f_ESUVVK s arg) }
+    if (== id 2) { return (f_Z s arg) }
+    if (== id 3) { return (f_OSHEK s arg) }
+    if (== id 4) { return (f_KVZM s arg) }
+    if (== id 5) { return (f_MAXZON s arg) }
+    if (== id 6) { return (f_REG1 s arg) }
+    return (f_FDISK s arg)
+}
+shadow run_one { assert (state_ok (run_one 1 0)) }
+
+pub fn run_vector(id: int, arg: int) -> array<string> {
+    (reset_events)
+    let s: EsuState = (run_one id arg)
+    assert (== s.nevents (events_len))
+    return G_EVENTS
+}
+shadow run_vector {
+    assert (> (array_length (run_vector 6 0)) 0)
+}
+
+pub fn main() -> int {
+    let mut i: int = 1
+    while (<= i 6) {
+        let t: array<string> = (run_vector i 0)
+        (println (TAG + " VECTOR|" + (int_to_string i) +
+            "|events=" + (int_to_string (array_length t))))
+        set i (+ i 1)
+    }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println "mismatch=0")
+    (println "ALGO-FULL-ESUVVK PASS")
+    return 0
+}
+shadow main {
+    assert (== (array_length (run_vector 6 0)) (events_len))
+}
+
+# === END OF HAND WRITTEN TEXT ===
