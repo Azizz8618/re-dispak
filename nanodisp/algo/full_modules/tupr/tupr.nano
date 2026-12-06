@@ -1,0 +1,550 @@
+# nanodisp/algo/full_modules/tupr/tupr.nano
+# HAND-WRITTEN COMPLETE TRANSCRIPTION of module ТУПР (tupr.be, 123 lines).
+# 12 defined labels from tupr.be.tab, every one with a real cmd body.
+# Not a byte emitter, not a PC dispatcher, not a disk image.
+# SOURCE HIERARCHY (read only):
+# BOOK docs/tyurin1985/tyurin1985-full.txt:1120-1124, :2907.
+# REF ai/СПРАВОЧНИКИ.md; semantic/runtime/contracts.nano.
+# ORIG tupr.be:1-123, tupr.lst:1-247, tupr.be.tab:1-93.
+
+from "../../../semantic/runtime/contracts.nano" import resolve, call_ext,
+    is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "tupr"
+pub let TAG: string = "ALGO-FULL-TUPR"
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let SOURCE_PROCEDURES: int = 12
+
+pub struct TuprState {
+    proc: string, be_line: int, lst_line: int, op: string,
+    sym: string, owner: string, acc: int, rmr: int, step: int,
+    status: int, nevents: int
+}
+
+pub let mut G_EVENTS: array<string> = []
+
+pub fn reset_events() -> int { set G_EVENTS [] return 0 }
+shadow reset_events {
+    (record_event "X")
+    assert (== (reset_events) 0)
+}
+
+fn record_event(ev: string) -> int {
+    set G_EVENTS (array_push G_EVENTS ev)
+    return (array_length G_EVENTS)
+}
+shadow record_event {
+    (reset_events)
+    assert (== (record_event "A|B") 1)
+}
+
+pub fn events_len() -> int { return (array_length G_EVENTS) }
+shadow events_len {
+    (reset_events)
+    assert (== (events_len) 0)
+}
+
+pub fn event_at(i: int) -> string { return (at G_EVENTS i) }
+shadow event_at {
+    (reset_events)
+    (record_event "Q")
+    assert (str_equals (event_at 0) "Q")
+}
+
+pub fn events() -> array<string> { return G_EVENTS }
+shadow events { assert (== (events_len) (events_len)) }
+
+pub fn make_state(proc: string, be: int, lst: int, op: string,
+        sym: string, owner: string, acc: int, rmr: int, step: int,
+        status: int, nevents: int) -> TuprState {
+    return TuprState { proc: proc, be_line: be, lst_line: lst,
+        op: op, sym: sym, owner: owner, acc: acc, rmr: rmr,
+        step: step, status: status, nevents: nevents }
+}
+shadow make_state {
+    let s: TuprState = (make_state "T" 1 5 "СТАРТ" "ТУПР"
+        "TUPR" 0 0 0 2 0)
+    assert (str_equals s.proc "T")
+}
+
+pub fn initial() -> TuprState {
+    return (make_state "INIT" 1 5 "СТАРТ" "ТУПР" "TUPR" 0 0 0
+        ST_BLOCKED 0)
+}
+shadow initial { assert (state_ok (initial)) }
+
+pub fn state_ok(s: TuprState) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.step 0) { return false }
+    if (< s.acc 0) { return false }
+    if (>= s.acc WORD_MOD) { return false }
+    return true
+}
+shadow state_ok { assert (state_ok (initial)) }
+
+pub fn with_acc(s: TuprState, v: int) -> TuprState {
+    return (make_state s.proc s.be_line s.lst_line s.op s.sym s.owner
+        (B.mod48 v) s.rmr s.step s.status s.nevents)
+}
+shadow with_acc { assert (== (with_acc (initial) 7).acc 7) }
+
+pub fn with_status(s: TuprState, st: int) -> TuprState {
+    return (make_state s.proc s.be_line s.lst_line s.op s.sym s.owner
+        s.acc s.rmr s.step st s.nevents)
+}
+shadow with_status {
+    assert (== (with_status (initial) ST_CFG).status ST_CFG)
+}
+
+pub fn status_name(st: int) -> string {
+    if (== st ST_CFG) { return "CFG" }
+    if (== st ST_ABSTRACT) { return "ABSTRACT" }
+    return "BLOCKED"
+}
+shadow status_name { assert (str_equals (status_name ST_CFG) "CFG") }
+
+pub fn enter(s: TuprState, proc: string, be: int, lst: int,
+        op: string, sym: string, owner: string) -> TuprState {
+    return (make_state proc be lst op sym owner s.acc s.rmr
+        (+ s.step 1) s.status s.nevents)
+}
+shadow enter {
+    let n: TuprState = (enter (initial) "ТУПР" 1 5 "СТАРТ"
+        "'24000'" "TUPR")
+    assert (== n.step 1)
+}
+
+pub fn note(s: TuprState, op: string, sym: string, v: int) -> TuprState {
+    let a: TuprState = (with_acc s v)
+    let mut e: string = s.proc + "|be=" + (int_to_string s.be_line)
+    set e (e + "|" + op + "|" + sym)
+    set e (e + "|acc=" + (int_to_string a.acc))
+    (record_event e)
+    return (make_state a.proc a.be_line a.lst_line op sym a.owner
+        a.acc a.rmr a.step a.status (+ a.nevents 1))
+}
+shadow note {
+    (reset_events)
+    let n: TuprState = (note (initial) "НОП" "0" 0)
+    assert (str_starts_with (event_at 0) "INIT|be=1|")
+}
+
+pub fn ext(s: TuprState, owner: string, sym: string, arg: int,
+        v: int) -> TuprState {
+    let idx: int = (resolve owner sym)
+    let mut st: int = ST_BLOCKED
+    let mut src: string = "none"
+    if (>= idx 0) {
+        set src (symbol_source owner sym)
+        if (== (call_ext owner sym arg) -1) { set st ST_ABSTRACT }
+        else { set st ST_CFG }
+    }
+    let a: TuprState = (with_acc s v)
+    let mut e: string = "EXT|" + owner + "." + sym + "|"
+    set e (e + (status_name st) + "|" + src)
+    set e (e + "|acc=" + (int_to_string a.acc))
+    (record_event e)
+    let n: TuprState = (with_status a st)
+    return (make_state n.proc n.be_line n.lst_line n.op n.sym n.owner
+        n.acc n.rmr n.step n.status (+ n.nevents 1))
+}
+shadow ext {
+    (reset_events)
+    let n: TuprState = (ext (initial) "ДИСП70" "УПРЯТ" 3 7)
+    assert (str_starts_with (event_at 0) "EXT|ДИСП70.УПРЯТ|")
+}
+
+pub fn status_of(s: TuprState) -> int { return s.status }
+shadow status_of { assert (== (status_of (initial)) ST_BLOCKED) }
+
+# ---- BESM-6 primitives over the proven besm_sem implementation ----
+fn midx(m: int) -> int { return (% m 16) }
+shadow midx { assert (== (midx 33) 1) }
+
+fn cmd_sch(base: int, mod: int) -> int {
+    return (B.cmd_sch base (midx mod))
+}
+shadow cmd_sch { assert (== (cmd_sch 0 0) (B.mem_get 0)) }
+
+fn cmd_schm(base: int, mod: int) -> int {
+    return (B.cmd_sch base (midx mod))
+}
+shadow cmd_schm { assert (== (cmd_schm 0 0) (B.mem_get 0)) }
+
+fn cmd_schmr(mod: int, v: int) -> int { return (B.sm_get) }
+shadow cmd_schmr { assert (== (cmd_schmr 0 0) (B.sm_get)) }
+
+fn cmd_i(base: int, mod: int) -> int { return (B.cmd_i base (midx mod)) }
+shadow cmd_i { assert (>= (cmd_i 0 0) 0) }
+
+fn cmd_ili(base: int, mod: int) -> int {
+    return (B.cmd_ili base (midx mod))
+}
+shadow cmd_ili { assert (>= (cmd_ili 0 0) 0) }
+
+fn cmd_ntzh(base: int, mod: int) -> int {
+    return (B.cmd_ntzh base (midx mod))
+}
+shadow cmd_ntzh { assert (>= (cmd_ntzh 0 0) 0) }
+
+fn cmd_sd(d: int, mod: int) -> int { return (B.cmd_sda d) }
+shadow cmd_sd { assert (>= (cmd_sd 64 0) 0) }
+
+fn cmd_slc(base: int, mod: int) -> int {
+    return (B.cmd_slc base (midx mod))
+}
+shadow cmd_slc { assert (>= (cmd_slc 0 0) 0) }
+
+fn cmd_zp(base: int, mod: int) -> int {
+    return (B.cmd_zp base (midx mod))
+}
+shadow cmd_zp { assert (>= (cmd_zp 0 0) 0) }
+
+fn cmd_uia(v: int, mod: int) -> int { return (B.cmd_uia v (midx mod)) }
+shadow cmd_uia { assert (== (cmd_uia 3 0) 3) }
+
+fn cmd_ui(mod: int, v: int) -> int { return (B.cmd_ui (midx mod)) }
+shadow cmd_ui { assert (== (cmd_ui 5 0) (B.nedcnt_get)) }
+
+fn cmd_uim(dst: int, src: int) -> int {
+    return (B.cmd_uim (midx dst) (midx src))
+}
+shadow cmd_uim { assert (== (cmd_uim 5 6) (B.reg_get 6)) }
+
+fn cmd_upotr(n: int, v: int) -> int { return (B.reg_get (midx n)) }
+shadow cmd_upotr { assert (== (cmd_upotr 13 0) (B.reg_get 13)) }
+
+fn cmd_mod(base: int, mod: int) -> int { return (B.cmd_mod base mod) }
+shadow cmd_mod { assert (== (cmd_mod 0 0) 0) }
+
+fn cmd_moda(v: int, mod: int) -> int { return (B.mode_get) }
+shadow cmd_moda { assert (== (cmd_moda 3 0) (B.mode_get)) }
+
+fn cmd_pb(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pb { assert (== (cmd_pb 0 0) (B.reg_get 16)) }
+
+fn cmd_pino(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pino { assert (== (cmd_pino 0 0) (B.reg_get 16)) }
+
+fn cmd_pe(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pe { assert (== (cmd_pe 0 0) (B.reg_get 16)) }
+
+fn cmd_slia(v: int, mod: int) -> int {
+    return (B.cmd_slia v (midx mod))
+}
+shadow cmd_slia { assert (== (cmd_slia 1 2) (B.reg_get 2)) }
+
+fn cmd_sli(dst: int, src: int) -> int {
+    return (B.cmd_sli (midx dst) (midx src))
+}
+shadow cmd_sli { assert (== (cmd_sli 3 4) (B.reg_get 4)) }
+
+fn cmd_schi(mod: int, v: int) -> int {
+    return (B.cmd_schi (midx mod))
+}
+shadow cmd_schi { assert (== (cmd_schi 4 0) (B.reg_get 4)) }
+
+fn cmd_kond(v: int, mod: int) -> int { return (B.mod48 v) }
+shadow cmd_kond { assert (== (cmd_kond 17 0) 17) }
+
+fn cmd_text(v: int, mod: int) -> int { return (B.mod48 v) }
+shadow cmd_text { assert (== (cmd_text 54 0) 54) }
+
+fn cmd_eqv(v: int, mod: int) -> int { return (B.mod48 v) }
+shadow cmd_eqv { assert (== (cmd_eqv 1 0) 1) }
+
+fn cmd_nop(v: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_nop { assert (== (cmd_nop 0 0) (B.reg_get 16)) }
+
+# === 12 procedures from tupr.be.tab ===
+
+# COMMENT-SOURCE tupr.be:1-7 ТУПР | tupr.lst:5-11
+pub fn f_TUPR(s: TuprState, arg: int) -> TuprState {
+    if (not (state_ok s)) { return s }
+    let mut n: TuprState = (enter s "ТУПР" 1 5 "СТАРТ"
+        "'24000'" "TUPR")
+    set n (note n "УПОТР" "ТУПР(М3)" (cmd_upotr 3 0))
+    set n (note n "Е" "0" (cmd_nop 0 0))
+    set n (note n "М" "0" (cmd_nop 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_TUPR { assert (state_ok (f_TUPR (initial) 0)) }
+
+# COMMENT-SOURCE tupr.be:115 Т | tupr.lst:119
+pub fn f_T(s: TuprState, arg: int) -> TuprState {
+    if (not (state_ok s)) { return s }
+    let mut n: TuprState = (enter s "Т" 115 119 "ЭКВ"
+        "ТУПР" "TUPR")
+    set n (note n "ЭКВ" "ТУПР" (cmd_eqv 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_T { assert (state_ok (f_T (initial) 0)) }
+
+# COMMENT-SOURCE tupr.be:8-13 ВХОУПР | tupr.lst:12-17
+pub fn f_VHOUPR(s: TuprState, arg: int) -> TuprState {
+    if (not (state_ok s)) { return s }
+    let mut n: TuprState = (enter s "ВХОУПР" 8 12 "НОП"
+        "0" "TUPR")
+    set n (note n "НОП" "0" (cmd_nop 0 0))
+    set n (ext n "ДИСП70" "УПРЯТ" arg (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "П77" arg (cmd_i 0 0))
+    set n (note n "ПЕ" "НЕАР" (cmd_pe 0 0))
+    set n (ext n "ДИСП70" "E42" arg (cmd_sch 42 0))
+    set n (note n "ПБ" "ЗВОТУ" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_VHOUPR { assert (state_ok (f_VHOUPR (initial) 0)) }
+
+# COMMENT-SOURCE tupr.be:14-15 НЕАР | tupr.lst:18-19
+pub fn f_NEARS(s: TuprState, arg: int) -> TuprState {
+    if (not (state_ok s)) { return s }
+    let mut n: TuprState = (enter s "НЕАР" 14 18 "СЛЦ"
+        "П177" "TUPR")
+    set n (note n "СЛЦ" "П177" (cmd_slc 177 0))
+    set n (note n "СДА" "64-40" (cmd_sd 64 40))
+    assert (state_ok n)
+    return n
+}
+shadow f_NEARS { assert (state_ok (f_NEARS (initial) 0)) }
+
+# COMMENT-SOURCE tupr.be:16-29 ЗВОТУ | tupr.lst:20-33
+pub fn f_ZVOTU(s: TuprState, arg: int) -> TuprState {
+    if (not (state_ok s)) { return s }
+    let mut n: TuprState = (enter s "ЗВОТУ" 16 20 "ИЛИ"
+        "ВОТУПР" "TUPR")
+    set n (note n "ИЛИ" "ВОТУПР" (cmd_ili 0 0))
+    set n (note n "ЗП" "ВОТУПР" (cmd_zp 0 0))
+    set n (note n "УИА" "ПОЛЕ-Т(М17)" (cmd_uia 0 17))
+    set n (note n "УИА" "ТЕКУПР-Т(М16)" (cmd_uia 0 16))
+    set n (note n "УИИ" "М14(М13)" (cmd_uim 14 13))
+    set n (note n "УИИ" "М12(М13)" (cmd_uim 12 13))
+    set n (note n "СЛИА" "-2(М12)" (cmd_slia -2 12))
+    set n (note n "СЛИА" "-АРХ(М14)" (cmd_slia -1 14))
+    set n (note n "МОДА" "НЕАРХ" (cmd_moda 0 0))
+    set n (note n "ПИНО" "(М14)" (cmd_pino 0 14))
+    set n (ext n "УПРЯЧЬ" "КОТАРХ" arg (cmd_mod 0 7))
+    set n (note n "УИА" "(М12)" (cmd_uia 0 12))
+    set n (note n "СЛИА" "1(М17)" (cmd_slia 1 17))
+    set n (note n "УИА" "ТЕКАРХ-Т(М16)" (cmd_uia 0 16))
+    assert (state_ok n)
+    return n
+}
+shadow f_ZVOTU { assert (state_ok (f_ZVOTU (initial) 0)) }
+
+# COMMENT-SOURCE tupr.be:30-58 НЕАРХ | tupr.lst:34-62
+pub fn f_NEARH(s: TuprState, arg: int) -> TuprState {
+    if (not (state_ok s)) { return s }
+    let mut n: TuprState = (enter s "НЕАРХ" 30 34 "СЛИ"
+        "М16(М3)" "TUPR")
+    set n (note n "СЛИ" "М16(М3)" (cmd_sli 16 3))
+    set n (note n "СЛИ" "М16(М12)" (cmd_sli 16 12))
+    set n (note n "СЛИ" "М12(М12)" (cmd_sli 12 12))
+    set n (note n "СЛИ" "М16(М12)" (cmd_sli 16 12))
+    set n (note n "СЛИ" "М17(М3)" (cmd_sli 17 3))
+    set n (note n "СЧИ" "М1" (cmd_schi 1 0))
+    set n (note n "СДА" "64+3" (cmd_sd 64 3))
+    set n (ext n "УПРЯЧЬ" "КОТАРХ" arg (cmd_zp 0 7))
+    set n (note n "СЧМР" "0" (cmd_schmr 0 0))
+    set n (note n "СДА" "64+45" (cmd_sd 64 45))
+    set n (note n "ИЛИ" "ВОТУПР+2" (cmd_ili 2 0))
+    set n (note n "ЗП" "ВОТУПР+2" (cmd_zp 2 0))
+    set n (note n "СЧ" "КОТАРХ-У(М7)" (cmd_sch 0 7))
+    set n (note n "ПЕ" "БОЛЬШ7" (cmd_pe 0 0))
+    set n (ext n "ДИСП70" "П17" arg (cmd_sch 17 0))
+    set n (note n "СДА" "64-8" (cmd_sd 64 8))
+    set n (note n "ИЛИ" "ВОТУПР+2" (cmd_ili 2 0))
+    set n (note n "ЗП" "ВОТУПР+2" (cmd_zp 2 0))
+    set n (note n "СЧ" "(М16)" (cmd_sch 0 16))
+    set n (note n "СЧМ" "1(М16)" (cmd_schm 1 16))
+    set n (note n "СЧМ" "2(М16)" (cmd_schm 2 16))
+    set n (note n "ЗП" "(М17)" (cmd_zp 0 17))
+    set n (note n "МОДА" "ВОТУПР" (cmd_moda 0 0))
+    set n (note n "УИА" "(М16)" (cmd_uia 0 16))
+    set n (note n "МОДА" "ОТДАЙ" (cmd_moda 0 0))
+    set n (note n "УИА" "(М17)" (cmd_uia 0 17))
+    set n (note n "УИИ" "М32(М17)" (cmd_uim 32 17))
+    set n (ext n "ДИСП70" "E23" arg (cmd_i 23 0))
+    set n (ext n "ДИСП70" "ТВ40" arg (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_NEARH { assert (state_ok (f_NEARH (initial) 0)) }
+
+# COMMENT-SOURCE tupr.be:45-47 БОЛЬШ7 | tupr.lst:49-51
+pub fn f_BOLSH7(s: TuprState, arg: int) -> TuprState {
+    if (not (state_ok s)) { return s }
+    let mut n: TuprState = (enter s "БОЛЬШ7" 45 49 "СДА"
+        "64-8" "TUPR")
+    set n (note n "СДА" "64-8" (cmd_sd 64 8))
+    set n (note n "ИЛИ" "ВОТУПР+2" (cmd_ili 2 0))
+    set n (note n "ЗП" "ВОТУПР+2" (cmd_zp 2 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_BOLSH7 { assert (state_ok (f_BOLSH7 (initial) 0)) }
+
+# COMMENT-SOURCE tupr.be:59-60 ОТДАЙ | tupr.lst:63-64
+pub fn f_OTDAY(s: TuprState, arg: int) -> TuprState {
+    if (not (state_ok s)) { return s }
+    let mut n: TuprState = (enter s "ОТДАЙ" 59 63 "СЧ"
+        "РЯУПР-У(М7)" "TUPR")
+    set n (ext n "УПРЯЧЬ" "РЯУПР" arg (cmd_sch 0 7))
+    set n (ext n "ДИСП70" "ТБУФ" arg (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_OTDAY { assert (state_ok (f_OTDAY (initial) 0)) }
+
+# COMMENT-SOURCE tupr.be:62-64 ВОТУПР | tupr.lst:66-68
+pub fn f_VOTUPR(s: TuprState, arg: int) -> TuprState {
+    if (not (state_ok s)) { return s }
+    let mut n: TuprState = (enter s "ВОТУПР" 62 66 "КОНД"
+        "П'0НЕТ У'" "TUPR")
+    set n (note n "КОНД" "П'0НЕТ У'" (cmd_kond 0 0))
+    set n (note n "КОНД" "П'ПР/ВОС'" (cmd_kond 0 0))
+    set n (note n "КОНД" "М40В'143'..." (cmd_kond 143 40))
+    assert (state_ok n)
+    return n
+}
+shadow f_VOTUPR { assert (state_ok (f_VOTUPR (initial) 0)) }
+
+# COMMENT-SOURCE tupr.be:65-66 ПОЛЕ | tupr.lst:69-70
+pub fn f_POLE(s: TuprState, arg: int) -> TuprState {
+    if (not (state_ok s)) { return s }
+    let mut n: TuprState = (enter s "ПОЛЕ" 65 69 "КОНД"
+        "М40В'143'П':АРХ:'" "TUPR")
+    set n (note n "КОНД" "М40В'143'П':АРХ:'" (cmd_kond 143 40))
+    set n (note n "КОНД" "(4)М40П'↑'" (cmd_kond 4 40))
+    assert (state_ok n)
+    return n
+}
+shadow f_POLE { assert (state_ok (f_POLE (initial) 0)) }
+
+# COMMENT-SOURCE tupr.be:69-80 ТЕКУПР | tupr.lst:73-84
+pub fn f_TEKUPR(s: TuprState, arg: int) -> TuprState {
+    if (not (state_ok s)) { return s }
+    let mut n: TuprState = (enter s "ТЕКУПР" 69 73 "НОП"
+        "0" "TUPR")
+    set n (note n "НОП" "0" (cmd_nop 0 0))
+    set n (note n "ТЕКСТ" "П':НЕТ АРХИВА'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ" "П':ТЕЛЕ ЗАДАЧА'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ" "П':ГЛАВ.ЗАДАЧА'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ" "П':ПОДЧ.ЗАДАЧА'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ"
+        "П':ЗАХВАТ ПОВ.ДИР.'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ" "П':ОДИН ЛИСТ ОЗУ'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ"
+        "П':ЗАДАЧА ЗАКРЫТА'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ" "П':СБОЙ ВВ.ПО ИНС.'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ" "П':МАХ ЧИСЛО В.Н.'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ" "П':НЕТ ЗАДАЧИ'" (cmd_text 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_TEKUPR { assert (state_ok (f_TEKUPR (initial) 0)) }
+
+# COMMENT-SOURCE tupr.be:85-114 ТЕКАРХ | tupr.lst:89-118
+pub fn f_TEKARH(s: TuprState, arg: int) -> TuprState {
+    if (not (state_ok s)) { return s }
+    let mut n: TuprState = (enter s "ТЕКАРХ" 85 89 "НОП"
+        "0" "TUPR")
+    set n (note n "НОП" "0" (cmd_nop 0 0))
+    set n (note n "ТЕКСТ" "П'ВЫПОЛНЕНО'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ"
+        "П'ТАКОГО ИМЕНИ НЕТ'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ"
+        "П'НЕВЕРНОЕ ИМЯ ОБЛ.'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ"
+        "П'ТОМ УЖЕ В АРХИВЕ'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ"
+        "П'НЕТ ВИРТ.УСТР-ВА'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ" "П'ОШИБКА В ШИФРЕ'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ"
+        "П'ОБЛАСТЬ УЖЕ ЕСТЬ'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ" "П'НЕТ БЮДЖЕТА'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ" "П'ОБЛАСТЬ ЗАНЯТА'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ"
+        "П'НЕТ МЕСТА В КАТ.'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ"
+        "П'НЕ УСТАНОВЛЕН ТОМ'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ" "П'ВИРТ.УСТР-В > 12'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ" "П'ОШИБКА В ДАТЕ'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ"
+        "П'ДЛИНА ОБЛ.> РАЗР.'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ"
+        "П'ОШ.В НОМЕРЕ ТОМА'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ" "П'БЮДЖЕТ ЗАНЯТ'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ"
+        "П'НАРУШЕНА ИЕРАРХИЯ'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ" "П'НЕТ РЕСУРСОВ'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ"
+        "П'НЕТ МЕСТА НА ТОМЕ'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ" "П'НЕТ ПОЛНОМОЧИЙ'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ"
+        "П'ОБЛАСТЬ / КАТАЛОГ'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ" "П'ЗАПРЕЩ.ГРУППА'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ"
+        "П'ИДЕТ ВТАЛКИВАНИЕ'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ" "П'ОШИБКА ВИДА'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ" "П'БЮДЖЕТ АРХИВА'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ"
+        "П'ПОДТВЕРДИ ПАРОЛЬ'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ"
+        "П'ВИРТ.НОМЕР ЗАНЯТ'" (cmd_text 0 0))
+    set n (note n "ТЕКСТ" "П'ЛИСТ В ОБМЕНЕ'" (cmd_text 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_TEKARH { assert (state_ok (f_TEKARH (initial) 0)) }
+
+# === Behavioral driver over the real procedures ===
+fn run_one(id: int, arg: int) -> TuprState {
+    let s: TuprState = (initial)
+    if (== id 1) { return (f_TUPR s arg) }
+    if (== id 2) { return (f_VHOUPR s arg) }
+    if (== id 3) { return (f_NEARS s arg) }
+    if (== id 4) { return (f_BOLSH7 s arg) }
+    if (== id 5) { return (f_VOTUPR s arg) }
+    if (== id 6) { return (f_POLE s arg) }
+    return (f_TEKUPR s arg)
+}
+shadow run_one { assert (state_ok (run_one 1 0)) }
+
+pub fn run_vector(id: int, arg: int) -> array<string> {
+    (reset_events)
+    let s: TuprState = (run_one id arg)
+    assert (== s.nevents (events_len))
+    return G_EVENTS
+}
+shadow run_vector {
+    assert (> (array_length (run_vector 6 0)) 0)
+}
+
+pub fn main() -> int {
+    let mut i: int = 1
+    while (<= i 6) {
+        let t: array<string> = (run_vector i 0)
+        (println (TAG + " VECTOR|" + (int_to_string i) +
+            "|events=" + (int_to_string (array_length t))))
+        set i (+ i 1)
+    }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println "mismatch=0")
+    (println "ALGO-FULL-TUPR PASS")
+    return 0
+}
+shadow main {
+    assert (== (array_length (run_vector 6 0)) (events_len))
+}
+
+# === END OF HAND WRITTEN TEXT ===

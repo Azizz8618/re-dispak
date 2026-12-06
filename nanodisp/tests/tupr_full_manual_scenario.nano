@@ -1,0 +1,205 @@
+# nanodisp/tests/tupr_full_manual_scenario.nano
+# Behavioral comparison of the hand-written ТУПР text against projections
+# of tupr.be source lines. No bytes, gates, disks or simh as oracle.
+
+module "../algo/full_modules/tupr/tupr.nano" as A
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as fs
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let SRC: string = ND + "/algo/full_modules/tupr/tupr.nano"
+let BE: string = ROOT + "/tupr.be"
+let LST: string = ROOT + "/tupr.lst"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let OUT: string = "/tmp/.private/azizz/opencode/tupr-full-manual"
+let EXE: string = OUT + "/tupr_scenario_module.bin"
+
+fn explines(blob: string) -> array<string> {
+    return (str_split blob "\n")
+}
+shadow explines {
+    assert (== (array_length (explines "A\nB")) 2)
+}
+
+fn key(e: string) -> string {
+    let f: array<string> = (str_split e "|")
+    if (str_equals (at f 0) "EXT") {
+        return (at f 0) + "|" + (at f 1)
+    }
+    return (at f 0) + "|" + (at f 1) + "|" + (at f 2) + "|" + (at f 3)
+}
+
+# tupr.be:1-7 ТУПР
+fn vec1() -> array<string> {
+    return (explines
+        ("ТУПР|be=1|УПОТР|ТУПР(М3)" + "\n" +
+        "ТУПР|be=1|Е|0" + "\n" +
+        "ТУПР|be=1|М|0"))
+}
+shadow vec1 { assert (== (array_length (vec1)) 3) }
+
+# tupr.be:8-13 ВХОУПР
+fn vec2() -> array<string> {
+    return (explines
+        ("ВХОУПР|be=8|НОП|0" + "\n" +
+        "EXT|ДИСП70.УПРЯТ" + "\n" +
+        "EXT|ДИСП70.П77" + "\n" +
+        "ВХОУПР|be=8|ПЕ|НЕАР" + "\n" +
+        "EXT|ДИСП70.E42" + "\n" +
+        "ВХОУПР|be=8|ПБ|ЗВОТУ"))
+}
+shadow vec2 { assert (== (array_length (vec2)) 6) }
+
+# tupr.be:14-15 НЕАР
+fn vec3() -> array<string> {
+    return (explines
+        ("НЕАР|be=14|СЛЦ|П177" + "\n" +
+        "НЕАР|be=14|СДА|64-40"))
+}
+shadow vec3 { assert (== (array_length (vec3)) 2) }
+
+# tupr.be:45-47 БОЛЬШ7
+fn vec4() -> array<string> {
+    return (explines
+        ("БОЛЬШ7|be=45|СДА|64-8" + "\n" +
+        "БОЛЬШ7|be=45|ИЛИ|ВОТУПР+2" + "\n" +
+        "БОЛЬШ7|be=45|ЗП|ВОТУПР+2"))
+}
+shadow vec4 { assert (== (array_length (vec4)) 3) }
+
+# tupr.be:62-64 ВОТУПР
+fn vec5() -> array<string> {
+    return (explines
+        ("ВОТУПР|be=62|КОНД|П'0НЕТ У'" + "\n" +
+        "ВОТУПР|be=62|КОНД|П'ПР/ВОС'" + "\n" +
+        "ВОТУПР|be=62|КОНД|М40В'143'..."))
+}
+shadow vec5 { assert (== (array_length (vec5)) 3) }
+
+# tupr.be:65-66 ПОЛЕ
+fn vec6() -> array<string> {
+    return (explines
+        ("ПОЛЕ|be=65|КОНД|М40В'143'П':АРХ:'" + "\n" +
+        "ПОЛЕ|be=65|КОНД|(4)М40П'↑'"))
+}
+shadow vec6 { assert (== (array_length (vec6)) 2) }
+
+fn expected(id: int) -> array<string> {
+    if (== id 1) { return (vec1) }
+    if (== id 2) { return (vec2) }
+    if (== id 3) { return (vec3) }
+    if (== id 4) { return (vec4) }
+    if (== id 5) { return (vec5) }
+    return (vec6)
+}
+shadow expected {
+    assert (== (array_length (expected 1)) 3)
+    assert (== (array_length (expected 6)) 2)
+}
+
+fn mismatch(exp: array<string>, act: array<string>) -> int {
+    let n: int = (array_length exp)
+    if (!= n (array_length act)) { return 1 }
+    let mut i: int = 0
+    while (< i n) {
+        if (not (str_equals (at exp i) (key (at act i)))) {
+            return (+ i 2)
+        }
+        set i (+ i 1)
+    }
+    return 0
+}
+
+fn count_lines(text: string, needle: string) -> int {
+    let lines: array<string> = (str_split text "\n")
+    let mut n: int = 0
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        if (str_starts_with (at lines i) needle) { set n (+ n 1) }
+        set i (+ i 1)
+    }
+    return n
+}
+
+fn source_markers(text: string) -> int {
+    let lines: array<string> = (str_split text "\n")
+    let mut n: int = 0
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        if (and (str_starts_with (at lines i) "# COMMENT-SOURCE tupr.be:")
+            (str_contains (at lines i) "tupr.lst:")) { set n (+ n 1) }
+        set i (+ i 1)
+    }
+    return n
+}
+
+fn max_line(text: string) -> int {
+    let lines: array<string> = (str_split text "\n")
+    let mut m: int = 0
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        let n: int = (str_length (at lines i))
+        if (> n m) { set m n }
+        set i (+ i 1)
+    }
+    return m
+}
+shadow max_line { assert (== (max_line "abc\nabcdef") 6) }
+
+fn read_or_empty(p: string) -> string { return (fs.read p) }
+shadow read_or_empty {
+    assert (str_contains (read_or_empty BE) "ВХОУПР")
+}
+
+fn dump(id: int, arg: int) -> array<string> {
+    return (A.run_vector id arg)
+}
+
+fn main() -> int {
+    let module_text: string = (read_or_empty SRC)
+    let tupr_be: string = (read_or_empty BE)
+    let tupr_lst: string = (read_or_empty LST)
+    let mut bad: int = 0
+    let procs: int = (count_lines module_text "pub fn f_")
+    let shadows: int = (count_lines module_text "shadow f_")
+    let marks: int = (source_markers module_text)
+    if (!= procs 12) { set bad (+ bad 1) }
+    if (!= procs shadows) { set bad (+ bad 1) }
+    if (< marks 12) { set bad (+ bad 1) }
+    if (> (max_line module_text) 80) { set bad (+ bad 1) }
+    if (< (str_length tupr_be) 1000) { set bad (+ bad 1) }
+    if (< (str_length tupr_lst) 1000) { set bad (+ bad 1) }
+    (println ("COMPLETENESS|procedures=" + (int_to_string procs) +
+        "|shadows=" + (int_to_string shadows) +
+        "|COMMENT-SOURCE=" + (int_to_string marks) +
+        "|MAX_LINE=" + (int_to_string (max_line module_text))))
+    let cmd: string = "bash -c 'ulimit -v 2000000; timeout 300 " +
+        NANOC + " " + SRC + " -o " + EXE + "'"
+    let c: P.Output = (P.run cmd)
+    if (!= c.code 0) { set bad (+ bad 10) }
+    let run: P.Output = (P.run ("bash -c 'timeout 60 " + EXE + "'"))
+    if (!= run.code 0) { set bad (+ bad 10) }
+    if (not (str_contains run.stdout "mismatch=0")) { set bad (+ bad 1) }
+    (println ("COMPILE|exit=" + (int_to_string c.code) +
+        "|RUN|exit=" + (int_to_string run.code)))
+    let mut id: int = 1
+    while (<= id 6) {
+        let act: array<string> = (dump id 0)
+        let exp: array<string> = (expected id)
+        let mm: int = (mismatch exp act)
+        (println ("VECTOR|" + (int_to_string id) +
+            "|expected=" + (int_to_string (array_length exp)) +
+            "|fact=" + (int_to_string (array_length act)) +
+            "|mismatch=" + (int_to_string mm)))
+        if (!= mm 0) { set bad (+ bad 1) }
+        set id (+ id 1)
+    }
+    (println ("TUPR-FULL-MANUAL CASES=6 mismatch=" + (int_to_string bad)))
+    if (== bad 0) {
+        (println "TUPR-FULL-MANUAL SCENARIO PASS")
+        return 0
+    }
+    (println "TUPR-FULL-MANUAL SCENARIO FAIL")
+    return 1
+}
