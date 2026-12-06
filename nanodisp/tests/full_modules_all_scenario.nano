@@ -1,0 +1,268 @@
+# nanodisp/tests/full_modules_all_scenario.nano
+# Unified scenario for every READY full hand-written transcription under
+# nanodisp/algo/full_modules/*/*.nano. Sources are discovered with fs.glob
+# at run time. A source is treated as ready when its companion driver
+# tests/<stem>_full_manual_scenario.nano exists; the ready set is currently
+# gens, kachka, disp70 and arfa, while apunkt is discovered and reported as
+# deferred until its own driver appears. Each ready source is compiled by
+# nanoc_c under ulimit -v 2000000 and the published binary is run under the
+# same limit, with exit codes and source/binary SHA-256 recorded. The found
+# companion drivers are compiled and run too. Nothing is written to texts,
+# disks, simh, .be/.lst, rvs.src, generators or module agents. Products are
+# confined to scratch /tmp/.private/azizz/opencode/full-mod-all and REPORT.md.
+
+from "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano"
+    import read, write, mkdir_p, glob, exists, basename
+import "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let FULL: string = ND + "/algo/full_modules"
+let TESTS: string = ND + "/tests"
+let RES: string = TESTS + "/results/full-modules-all"
+let REPORT: string = RES + "/REPORT.md"
+let SCRATCH: string = "/tmp/.private/azizz/opencode/full-mod-all"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let LIMIT: string = "2000000"
+
+fn stem(path: string) -> string {
+    let b: string = (basename path)
+    let p: int = (str_last_index_of b ".")
+    if (< p 0) { return b }
+    return (str_substring b 0 p)
+}
+shadow stem {
+    assert (str_equals (stem "/a/b/foo.nano") "foo")
+    assert (str_equals (stem "x.y.nano") "x.y")
+}
+
+fn driver(name: string) -> string {
+    return (TESTS + "/" + name + "_full_manual_scenario.nano")
+}
+shadow driver {
+    assert (str_ends_with (driver "gens") "gens_full_manual_scenario.nano")
+}
+
+fn hash_head(text: string) -> string { return (str_substring text 0 64) }
+shadow hash_head {
+    assert (str_equals (hash_head "abc") "abc")
+    assert (== (str_length (hash_head
+        "0123456789012345678901234567890123456789" +
+        "0123456789012345678901234extra")) 64)
+}
+
+fn sha_of(path: string) -> string {
+    let h: P.Output = (P.run ("sha256sum " + path))
+    if (!= h.code 0) { return "" }
+    return (hash_head h.stdout)
+}
+
+fn marker(out: string) -> string {
+    if (str_contains out "PASS") { return "PASS" }
+    if (str_contains out "mismatch=0") { return "mismatch=0" }
+    if (str_contains out "BAD=0") { return "BAD=0" }
+    return "none"
+}
+shadow marker {
+    assert (str_equals (marker "X PASS\n") "PASS")
+    assert (str_equals (marker "mismatch=0\n") "mismatch=0")
+    assert (str_equals (marker "BAD=0\n") "BAD=0")
+    assert (str_equals (marker "no marker") "none")
+}
+
+fn verdict(failed: int) -> string {
+    if (== failed 0) { return "PASS" }
+    return "FAIL"
+}
+shadow verdict {
+    assert (str_equals (verdict 0) "PASS")
+    assert (str_equals (verdict 1) "FAIL")
+}
+
+fn compile_cmd(src: string, bin: string) -> string {
+    return ("bash -c 'cd " + ND + "; ulimit -v " + LIMIT +
+        "; timeout 600 " + NANOC + " " + src + " -o " + bin + "'")
+}
+shadow compile_cmd {
+    assert (str_contains (compile_cmd "a.nano" "a.bin")
+        "ulimit -v 2000000")
+}
+
+fn run_cmd(bin: string) -> string {
+    return ("bash -c 'cd " + ND + "; ulimit -v " + LIMIT +
+        "; timeout 900 " + bin + "'")
+}
+shadow run_cmd {
+    assert (str_contains (run_cmd "x.bin") "timeout 900")
+}
+
+fn run_step(label: string, command: string, log: string) -> P.Output {
+    let o: P.Output = (P.run command)
+    let mut text: string = (str_concat "COMMAND: " command)
+    set text (str_concat text (str_concat "\nexit="
+        (int_to_string o.code)))
+    set text (str_concat text (str_concat "\nSTDOUT:\n" o.stdout))
+    set text (str_concat text (str_concat "\nSTDERR:\n" o.stderr))
+    set text (str_concat text "\n")
+    (write (str_concat SCRATCH (str_concat "/" log)) text)
+    (println (str_concat label (str_concat " exit="
+        (int_to_string o.code))))
+    return o
+}
+
+fn main() -> int {
+    if (!= (mkdir_p SCRATCH) 0) { return 1 }
+    if (!= (mkdir_p RES) 0) { return 2 }
+
+    # --- readiness discovery: glob all sources, keep those with a driver ---
+    let files: array<string> = (glob FULL "*.nano")
+    let mut ready: array<string> = []
+    let mut deferred: string = ""
+    let mut i: int = 0
+    while (< i (array_length files)) {
+        let src: string = (at files i)
+        let name: string = (stem src)
+        if (exists (driver name)) {
+            set ready (array_push ready src)
+        } else {
+            set deferred (deferred + "- " + name + " | " + src +
+                " | no " + name + "_full_manual_scenario.nano" +
+                " | DEFERRED\n")
+        }
+        set i (+ i 1)
+    }
+    let total: int = (array_length ready)
+
+    let mut failed: int = 0
+    let mut mod_pass: int = 0
+    let mut scen_pass: int = 0
+    let mut steps: int = 0
+    let mut rows: string = ""
+    set i 0
+
+    # --- every ready full transcription: compile and run under the limit ---
+    while (< i total) {
+        let src: string = (at ready i)
+        let name: string = (stem src)
+        let bin: string = SCRATCH + "/" + name + ".bin"
+        let cmd: string = (compile_cmd src bin)
+        let rcmd: string = (run_cmd bin)
+        let src_sha: string = (sha_of src)
+        let c: P.Output = (run_step ("compile:" + name) cmd
+            ("compile_" + name + ".log"))
+        let mut bin_sha: string = ""
+        let mut run_exit: int = -1
+        let mut mark: string = "none"
+        let mut ok: int = 0
+        if (== c.code 0) {
+            set bin_sha (sha_of bin)
+            let r: P.Output = (run_step ("run:" + name) rcmd
+                ("run_" + name + ".log"))
+            set run_exit r.code
+            set mark (marker r.stdout)
+            if (== r.code 0) { set ok 1 }
+        }
+        set steps (+ steps 1)
+        if (== ok 1) {
+            set mod_pass (+ mod_pass 1)
+        } else {
+            set failed (+ failed 1)
+        }
+        set rows (rows + "| " + name + " | " + src + " | " + cmd +
+            " ; " + rcmd + " | " + (int_to_string c.code) + "/" +
+            (int_to_string run_exit) + " | " + src_sha + " / " +
+            bin_sha + " | " + (verdict (- 1 ok)) + " | mark=" + mark +
+            " |\n")
+        set i (+ i 1)
+    }
+
+    # --- companion full_manual scenario drivers, only those found ---
+    set i 0
+    while (< i total) {
+        let name: string = (stem (at ready i))
+        let scen: string = (driver name)
+        let sbin: string = SCRATCH + "/" + name + "_scenario.bin"
+        let scmd: string = (compile_cmd scen sbin)
+        let srm: string = (run_cmd sbin)
+        let scen_sha: string = (sha_of scen)
+        let sc: P.Output = (run_step ("scenario-compile:" + name)
+            scmd ("scenario_compile_" + name + ".log"))
+        let mut srun_exit: int = -1
+        let mut sbin_sha: string = ""
+        let mut smark: string = "none"
+        let mut sok: int = 0
+        if (== sc.code 0) {
+            set sbin_sha (sha_of sbin)
+            let sr: P.Output = (run_step ("scenario-run:" + name)
+                srm ("scenario_run_" + name + ".log"))
+            set srun_exit sr.code
+            set smark (marker sr.stdout)
+            if (== sr.code 0) { set sok 1 }
+        }
+        set steps (+ steps 1)
+        if (== sok 1) {
+            set scen_pass (+ scen_pass 1)
+        } else {
+            set failed (+ failed 1)
+        }
+        set rows (rows + "| scenario:" + name + " | " + scen +
+            " | " + scmd + " ; " + srm + " | " +
+            (int_to_string sc.code) + "/" +
+            (int_to_string srun_exit) + " | " + scen_sha +
+            " / " + sbin_sha + " | " + (verdict (- 1 sok)) +
+            " | mark=" + smark + " |\n")
+        set i (+ i 1)
+    }
+
+    # --- report ---
+    let mut rep: string = "# FULL-MODULES: unified scenario for all ready "
+    set rep (rep + "full transcriptions\n\n")
+    set rep (rep + "VERDICT: " + (verdict failed) + "\n\n")
+    set rep (rep + "## Method\n")
+    set rep (rep + "Sources come from `fs.glob(\"" + FULL +
+        "\", \"*.nano\")` at run time. A discovered source joins the ready "
+        + "set when `tests/<stem>_full_manual_scenario.nano` exists; this "
+        + "currently selects gens, kachka, disp70 and arfa and defers "
+        + "apunkt until its driver appears. Every ready source is compiled "
+        + "with `nanoc_c` under `ulimit -v 2000000`; a published binary "
+        + "means all shadow tests passed. The binary is then run under the "
+        + "same limit. Both exit codes and source/binary SHA-256 are "
+        + "recorded. Found `*_full_manual_scenario.nano` drivers are "
+        + "compiled and run as well. A run marker is informational: "
+        + "library-style texts without `main` (disp70) emit no marker and "
+        + "still gate on exit codes only.\n\n")
+    set rep (rep + "Forbidden and untouched: the module texts, disks, "
+        + "simh, `.be`/`.lst`, `rvs.src`, generators, module agents, "
+        + "`semantic/**`, `tools/**` and `MANIFEST*`. Scenario drivers "
+        + "write only to their own pre-existing scratch directories. "
+        + "Products of this run are confined to scratch `" + SCRATCH +
+        "` and this report.\n\n")
+    set rep (rep + "## Steps: COMMAND / exit / SHA / VERDICT\n\n")
+    set rep (rep + "| step | path | COMMAND | exit (compile/run) | "
+        + "SHA-256 (source / binary) | VERDICT |\n")
+    set rep (rep + "|---|---|---|---|---|---|\n")
+    set rep (rep + rows)
+    set rep (rep + "\n## Discovered but not ready\n")
+    set rep (rep + deferred)
+    if (== (str_length deferred) 0) { set rep (rep + "- none\n") }
+    set rep (rep + "\n## Summary\n")
+    set rep (rep + "FULL-MODULES: " + (int_to_string mod_pass) + "/" +
+        (int_to_string total) + " PASS\n")
+    set rep (rep + "SCENARIOS: " + (int_to_string scen_pass) + "/" +
+        (int_to_string total) + " PASS\n")
+    set rep (rep + "FAILED_STEPS=" + (int_to_string failed) + "\n")
+    set rep (rep + "STEPS=" + (int_to_string steps) + "\n")
+    set rep (rep + "simh=NOT-RUN\ndisks=NOT-TOUCHED\n")
+    (write REPORT rep)
+
+    (println ("FULL-MODULES: " + (int_to_string mod_pass) + "/" +
+        (int_to_string total) + " PASS"))
+    (println ("FAILED_STEPS=" + (int_to_string failed)))
+    if (== failed 0) { return 0 }
+    return 1
+}
+shadow main {
+    assert (str_equals (verdict 0) "PASS")
+    assert (str_equals (marker "no marker") "none")
+    assert (str_contains (compile_cmd "a.nano" "b.bin")
+        "ulimit -v 2000000")
+}

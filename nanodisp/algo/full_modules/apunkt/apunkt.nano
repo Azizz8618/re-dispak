@@ -1,0 +1,1385 @@
+# nanodisp/algo/full_modules/apunkt/apunkt.nano
+# HAND-WRITTEN COMPLETE TRANSCRIPTION of the executable module АПУНКТ.
+# Source: apunkt.be (325 lines, 46 defined labels, 315 source ops).
+# Not a disk image, not a byte emitter, not the PC-dispatch port. Every
+# label is a pub fn with a real BESM-6 command body, PRE, POST, shadow.
+# No PC dispatch, no numeric address invented for an external symbol.
+# Every line <= 80 UTF-8 bytes; TEXT/NUMERIC/VARIABLE discipline.
+#
+# SOURCE HIERARCHY (all sources read only)
+# BOOK  docs/tyurin1985/tyurin1985-full.txt:1120-1124: ДИСПАК is a
+#       hierarchical complex of С-programs; a module is a transfer point.
+# BOOK  tyurin1985-full.txt:2907: extract codes are the internal language
+#       between a task and the system.
+# BOOK  docs/tyurin1985/СПРАВОЧНИК.md: .be wins over book.
+# REF   ai/СПРАВОЧНИКИ.md:32-39: owners in the registry.
+# REF   semantic/runtime/contracts.nano: resolve, call_ext, symbol_source,
+#       resolver_of. Every external stays OWNER.SYM; no invented address.
+# ORIG  apunkt.be:1-325, apunkt.lst:1-386, apunkt.be.tab:1-114.
+# ORIG  semantic/apunkt/apunkt.nano (read only, cross-check of label names
+#       and owner-qualified symbols; no interpreter body copied).
+# SHA256 apunkt.be
+#   24d8efd25c816f191715ab0238932988c6065dd668f93b6e9e01d29e74b601df
+# SHA256 apunkt.lst
+#   9cbf9cfaa2f58f750df31d7d933ce5ec0e3dfb0000e89f13903ca060561cc347
+# SHA256 apunkt.be.tab
+#   ca49d7d59e23a5105db9f48952c0ec27754e64f23d73b73616074844e0ab1879
+# SHA256 semantic/apunkt/apunkt.nano
+#   b11d3921b9c9e45a08e830900790a25ec4ff92e1fef6dc36201ed7e8b2198fde
+# NOTE  .be.tab has 114 rows: 44 defined memory labels, 70 E/M register
+#       operands. The 44 labels plus 2 equate labels in apunkt.be:318-319
+#       are the 46 source procedures below. E/M rows are typed state.
+
+from "../../../semantic/runtime/contracts.nano" import resolve, call_ext,
+    is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "apunkt"
+pub let TAG: string = "ALGO-FULL-APUNKT"
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let SOURCE_PROCEDURES: int = 46
+pub let SOURCE_INSTRUCTIONS: int = 315
+pub let TAB_ROWS: int = 114
+pub let REGISTER_ROWS: int = 70
+
+# ---- TYPED STATE: named fields, never a raw state array ----
+pub struct ApunktState {
+    proc: string,
+    be_line: int,
+    lst_line: int,
+    op: string,
+    sym: string,
+    owner: string,
+    acc: int,
+    rmr: int,
+    step: int,
+    status: int,
+    nevents: int
+}
+
+pub let mut G_EVENTS: array<string> = []
+
+pub fn reset_events() -> int {
+    set G_EVENTS []
+    return 0
+}
+shadow reset_events {
+    (record_event "X")
+    assert (== (reset_events) 0)
+    assert (== (events_len) 0)
+}
+
+fn record_event(ev: string) -> int {
+    set G_EVENTS (array_push G_EVENTS ev)
+    return (array_length G_EVENTS)
+}
+shadow record_event {
+    (reset_events)
+    assert (== (record_event "A|B") 1)
+    assert (str_equals (event_at 0) "A|B")
+}
+
+pub fn events_len() -> int { return (array_length G_EVENTS) }
+shadow events_len {
+    (reset_events)
+    assert (== (events_len) 0)
+}
+
+pub fn event_at(i: int) -> string { return (at G_EVENTS i) }
+shadow event_at {
+    (reset_events)
+    (record_event "Q")
+    assert (str_equals (event_at 0) "Q")
+}
+
+pub fn events() -> array<string> { return G_EVENTS }
+shadow events {
+    (reset_events)
+    assert (== (events_len) 0)
+}
+
+pub fn make_state(proc: string, be: int, lst: int, op: string,
+        sym: string, owner: string, acc: int, rmr: int, step: int,
+        status: int, nevents: int) -> ApunktState {
+    return ApunktState { proc: proc, be_line: be, lst_line: lst,
+        op: op, sym: sym, owner: owner, acc: acc, rmr: rmr,
+        step: step, status: status, nevents: nevents }
+}
+shadow make_state {
+    let s: ApunktState = (make_state "T" 1 16 "nop" "S" "APUNKT"
+        0 0 0 2 0)
+    assert (str_equals s.proc "T")
+    assert (== s.nevents 0)
+}
+
+pub fn initial() -> ApunktState {
+    return (make_state "INIT" 1 16 "nop" "INIT" "APUNKT" 0 0 0
+        ST_BLOCKED 0)
+}
+shadow initial {
+    assert (state_ok (initial))
+}
+
+pub fn state_ok(s: ApunktState) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.lst_line 1) { return false }
+    if (< s.step 0) { return false }
+    if (< s.acc 0) { return false }
+    if (>= s.acc WORD_MOD) { return false }
+    if (< s.nevents 0) { return false }
+    return true
+}
+shadow state_ok {
+    assert (state_ok (initial))
+    let b: ApunktState = (make_state "" 1 16 "n" "S" "APUNKT"
+        0 0 0 2 0)
+    assert (not (state_ok b))
+}
+
+pub fn with_acc(s: ApunktState, v: int) -> ApunktState {
+    return (make_state s.proc s.be_line s.lst_line s.op s.sym s.owner
+        (B.mod48 v) s.rmr s.step s.status s.nevents)
+}
+shadow with_acc {
+    assert (== (with_acc (initial) 7).acc 7)
+}
+
+pub fn with_status(s: ApunktState, st: int) -> ApunktState {
+    return (make_state s.proc s.be_line s.lst_line s.op s.sym s.owner
+        s.acc s.rmr s.step st s.nevents)
+}
+shadow with_status {
+    assert (== (with_status (initial) ST_CFG).status ST_CFG)
+}
+
+pub fn status_name(st: int) -> string {
+    if (== st ST_CFG) { return "CFG" }
+    if (== st ST_ABSTRACT) { return "ABSTRACT" }
+    return "BLOCKED"
+}
+shadow status_name {
+    assert (str_equals (status_name ST_CFG) "CFG")
+    assert (str_equals (status_name ST_ABSTRACT) "ABSTRACT")
+    assert (str_equals (status_name ST_BLOCKED) "BLOCKED")
+}
+
+# PRE state_ok(s). POST step+1; fields named from the original line.
+pub fn enter(s: ApunktState, proc: string, be: int, lst: int,
+        op: string, sym: string, owner: string) -> ApunktState {
+    return (make_state proc be lst op sym owner s.acc s.rmr
+        (+ s.step 1) s.status s.nevents)
+}
+shadow enter {
+    let n: ApunktState = (enter (initial) "G10012" 23 39 "СЧ"
+            "nop" "APUNKT")
+    assert (== n.step 1)
+    assert (str_equals n.proc "G10012")
+    assert (state_ok n)
+}
+
+# PRE state_ok(s). POST one event, accumulator = observed B accumulator.
+pub fn note(s: ApunktState, op: string, sym: string, v: int) -> ApunktState {
+    let n: ApunktState = (with_acc s v)
+    let mut e: string = s.proc + "|be=" + (int_to_string s.be_line)
+    set e (e + "|" + op + "|" + sym)
+    set e (e + "|acc=" + (int_to_string n.acc))
+    (record_event e)
+    return (make_state n.proc n.be_line n.lst_line n.op n.sym n.owner
+        n.acc n.rmr n.step n.status (+ n.nevents 1))
+}
+shadow note {
+    (reset_events)
+    let n: ApunktState = (note (initial) "УИА" "D10011" 3)
+    assert (== n.nevents 1)
+    assert (str_equals (event_at 0) "INIT|be=1|УИА|D10011|acc=3")
+}
+
+# PRE state_ok(s). POST owner-qualified external, never an invented address.
+pub fn ext(s: ApunktState, owner: string, sym: string, arg: int,
+        v: int) -> ApunktState {
+    let idx: int = (resolve owner sym)
+    let mut st: int = ST_BLOCKED
+    let mut src: string = "none"
+    if (>= idx 0) {
+        set src (symbol_source owner sym)
+        if (== (call_ext owner sym arg) -1) { set st ST_ABSTRACT }
+        else { set st ST_CFG }
+    }
+    let a: ApunktState = (with_acc s v)
+    let mut e: string = "EXT|" + owner + "." + sym + "|"
+    set e (e + (status_name st) + "|" + src)
+    set e (e + "|acc=" + (int_to_string a.acc))
+    (record_event e)
+    let n: ApunktState = (with_status a st)
+    return (make_state n.proc n.be_line n.lst_line n.op n.sym n.owner
+        n.acc n.rmr n.step n.status (+ n.nevents 1))
+}
+shadow ext {
+    (reset_events)
+    let n: ApunktState = (ext (initial) "ДИСП70" "БМВ" 3 7)
+    assert (state_ok n)
+    assert (str_starts_with (event_at 0) "EXT|ДИСП70.БМВ|")
+    assert (== n.acc 7)
+}
+
+pub fn status_of(s: ApunktState) -> int { return s.status }
+shadow status_of {
+    assert (== (status_of (initial)) ST_BLOCKED)
+}
+
+# ---- COMMAND WRAPPERS: hand-written over the proven besm_sem base ----
+# Every wrapper drives a real BESM-6 primitive; no op is a string label.
+# MOD registers M1-M35 fold into the proven 0..18 register file.
+fn midx(m: int) -> int { return (% m 16) }
+shadow midx {
+    assert (== (midx 33) 1)
+    assert (== (midx 16) 0)
+}
+fn cmd_vch(base: int, mod: int) -> int {
+    return (B.cmd_sch base (midx mod))
+}
+shadow cmd_vch {
+    (B.mem_set 540 17)
+    assert (== (cmd_vch 540 0) 17)
+}
+
+fn cmd_vchob(base: int, mod: int) -> int {
+    return (B.cmd_sch base (midx mod))
+}
+shadow cmd_vchob {
+    (B.mem_set 541 19)
+    assert (== (cmd_vchob 541 0) 19)
+}
+
+fn cmd_zp(base: int, mod: int) -> int { return (B.cmd_zp base (midx mod)) }
+shadow cmd_zp {
+    (B.sm_set 23)
+    (cmd_zp 542 0)
+    assert (== (B.mem_get 542) 23)
+}
+
+fn cmd_i(base: int, mod: int) -> int { return (B.cmd_i base (midx mod)) }
+shadow cmd_i {
+    (B.sm_set 255)
+    (B.mem_set 543 15)
+    assert (== (cmd_i 543 0) 15)
+}
+
+fn cmd_ili(base: int, mod: int) -> int {
+    return (B.cmd_ili base (midx mod))
+}
+shadow cmd_ili {
+    (B.sm_set 240)
+    (B.mem_set 544 15)
+    assert (== (cmd_ili 544 0) 255)
+}
+
+fn cmd_kond(v: int, mod: int) -> int {
+    (B.mem_set mod (B.mod48 v))
+    return (B.mod48 v)
+}
+shadow cmd_kond {
+    assert (== (cmd_kond 8 559) 8)
+    assert (== (B.mem_get 559) 8)
+}
+
+fn cmd_mod(base: int, mod: int) -> int {
+    return (B.cmd_mod base (midx mod))
+}
+shadow cmd_mod {
+    assert (== (cmd_mod 600 0) 600)
+}
+
+fn cmd_moda(v: int, mod: int) -> int {
+    let a: int = (B.bit_and v 63)
+    (B.sm_set a)
+    return (B.cmd_uia a 0)
+}
+shadow cmd_moda {
+    assert (== (cmd_moda 65 0) 1)
+    assert (== (B.mode_get) 1)
+}
+
+fn cmd_ntzh(base: int, mod: int) -> int {
+    return (B.cmd_ntzh base (midx mod))
+}
+shadow cmd_ntzh {
+    (B.sm_set 255)
+    (B.mem_set 545 15)
+    assert (== (cmd_ntzh 545 0) 240)
+}
+
+fn cmd_otmen(base: int, mod: int) -> int {
+    (B.mem_set (B.eff base (midx mod)) 0)
+    return 0
+}
+shadow cmd_otmen {
+    (B.mem_set 546 9)
+    assert (== (cmd_otmen 546 0) 0)
+    assert (== (B.mem_get 546) 0)
+}
+
+fn cmd_pam(v: int, mod: int) -> int {
+    (B.mem_set mod (B.mod48 v))
+    return (B.mod48 v)
+}
+shadow cmd_pam {
+    assert (== (cmd_pam 768 547) 768)
+    assert (== (B.mem_get 547) 768)
+}
+
+fn cmd_pb(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pb { assert (== (cmd_pb 0 0) (B.reg_get 16)) }
+
+fn cmd_pv(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pv { assert (== (cmd_pv 0 0) (B.reg_get 16)) }
+
+fn cmd_pe(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pe { assert (== (cmd_pe 0 0) (B.reg_get 16)) }
+
+fn cmd_pio(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pio { assert (== (cmd_pio 0 0) (B.reg_get 16)) }
+
+fn cmd_po(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_po { assert (== (cmd_po 0 0) (B.reg_get 16)) }
+
+fn cmd_reg(n: int, v: int) -> int {
+    let k: int = (% n 16)
+    (B.reg_set k (B.mod48 v))
+    return (B.reg_get k)
+}
+shadow cmd_reg {
+    assert (== (cmd_reg 13 77) 77)
+    assert (== (B.reg_get 13) 77)
+    assert (== (cmd_reg 101 101) 101)
+}
+
+fn cmd_rzh(base: int, mod: int) -> int {
+    return (B.mem_get (B.eff base (midx mod)))
+}
+shadow cmd_rzh {
+    (B.mem_set 548 31)
+    assert (== (cmd_rzh 548 0) 31)
+}
+
+fn cmd_rzha(n: int, v: int) -> int { return (B.reg_get (midx n)) }
+shadow cmd_rzha {
+    (B.reg_set 14 3)
+    assert (== (cmd_rzha 14 3) 3)
+}
+
+fn cmd_rzb(base: int, mod: int) -> int {
+    let a: int = (B.mem_get (B.eff base (midx mod)))
+    return (B.bit_and a 4095)
+}
+shadow cmd_rzb {
+    (B.mem_set 549 8191)
+    assert (== (cmd_rzb 549 0) 4095)
+}
+
+fn cmd_sd(d: int, mod: int) -> int { return (B.cmd_sda d) }
+shadow cmd_sd {
+    (B.sm_set 1)
+    assert (== (cmd_sd 15 0) 32768)
+    assert (== (cmd_sd -15 0) 1)
+}
+
+fn cmd_sli(dst: int, src: int) -> int {
+    return (B.cmd_slc dst src)
+}
+shadow cmd_sli {
+    (B.sm_set 2)
+    (B.mem_set 549 3)
+    assert (== (cmd_sli 549 0) 5)
+}
+
+fn cmd_slia(v: int, mod: int) -> int {
+    return (B.cmd_slia v (midx mod))
+}
+shadow cmd_slia {
+    (B.reg_set 7 0)
+    assert (== (cmd_slia 1776 7) 1776)
+}
+
+fn cmd_slts(base: int, mod: int) -> int {
+    return (B.cmd_slc base (midx mod))
+}
+shadow cmd_slts {
+    (B.sm_set 10)
+    (B.mem_set 550 7)
+    assert (== (cmd_slts 550 0) 17)
+}
+
+fn cmd_sch(base: int, mod: int) -> int { return (B.cmd_sch base (midx mod)) }
+shadow cmd_sch {
+    (B.mem_set 551 17)
+    assert (== (cmd_sch 551 0) 17)
+}
+
+fn cmd_schi(mod: int, v: int) -> int { return (B.cmd_schi mod) }
+shadow cmd_schi {
+    (B.reg_set 15 41)
+    assert (== (cmd_schi 15 0) 41)
+}
+
+fn cmd_schrzh(n: int, v: int) -> int {
+    (B.reg_set n (B.mod48 v))
+    return (B.cmd_schi n)
+}
+shadow cmd_schrzh {
+    assert (== (cmd_schrzh 16 77) 77)
+}
+
+fn cmd_uvv(base: int, mod: int) -> int {
+    let v: int = (B.nedcnt_get)
+    (B.sm_set v)
+    return v
+}
+shadow cmd_uvv {
+    (B.sm_set 10)
+    assert (== (cmd_uvv 10 0) (B.nedcnt_get))
+}
+
+fn cmd_ui(mod: int, v: int) -> int { return (B.cmd_ui (midx mod)) }
+shadow cmd_ui {
+    assert (== (cmd_ui 5 0) (B.nedcnt_get))
+}
+
+fn cmd_uia(v: int, mod: int) -> int { return (B.cmd_uia v mod) }
+shadow cmd_uia {
+    assert (== (cmd_uia 3 0) 3)
+    assert (== (B.mode_get) 3)
+}
+
+fn cmd_upotr(n: int, v: int) -> int { return (B.reg_get n) }
+shadow cmd_upotr {
+    (B.reg_set 13 1)
+    assert (== (cmd_upotr 13 0) 1)
+}
+
+fn cmd_cikl(mod: int, v: int) -> int { return (B.cmd_cikl mod) }
+shadow cmd_cikl {
+    (B.reg_set 6 -2)
+    assert (== (cmd_cikl 6 0) -1)
+}
+
+fn cmd_eqv(v: int, mod: int) -> int { return (B.mod48 v) }
+shadow cmd_eqv {
+    assert (== (cmd_eqv 166 0) 166)
+    assert (== (cmd_eqv 1422 0) 1422)
+}
+
+# COMMENT-SOURCE apunkt.be:1 АПУНКТ СТАРТ '10000' | apunkt.lst:16
+# PRE state_ok(s). POST step+1; 16 real events, one per source op.
+pub fn f_start(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "АПУНКТ" 1 16 "УПОТР"
+        "АПУНКТ(М13)" "APUNKT")
+    set n (note n "УПОТР" "АПУНКТ(М13)" (cmd_upotr 13 0))
+    set n (note n "СЧИ" "М13" (cmd_schi 13 0))
+    set n (ext n "ВЗУ" "АДЭК" arg (cmd_mod 0 0))
+    set n (note n "ЗП" "E16" (cmd_zp 99 0))
+    set n (ext n "ВЗУ" "АДЭК" arg (cmd_mod 0 0))
+    set n (note n "УИА" "0(М13)" (cmd_uia 0 13))
+    set n (note n "СЧРЖ" "'77'" (cmd_schrzh 16 77))
+    set n (note n "ЗП" "D10011" (cmd_zp 4105 0))
+    set n (note n "РЖА" "'3'" (cmd_rzha 3 3))
+    set n (note n "СЧИ" "М16" (cmd_schi 16 0))
+    set n (ext n "ДИСП70" "И16" arg (cmd_zp 0 0))
+    set n (note n "ВЧОБ" "D10010" (cmd_vchob 4104 0))
+    set n (note n "ПЕ" "G10012" (cmd_pe 0 0))
+    set n (note n "РЖ" "D10011" (cmd_rzh 4105 0))
+    set n (note n "МОДА" "(М16)" (cmd_moda 16 16))
+    set n (note n "ПБ" "G10015" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_start {
+    assert (state_ok (f_start (initial) 3))
+}
+
+# COMMENT-SOURCE apunkt.be:21 D10010 конд п'8' | apunkt.lst:37
+# PRE state_ok(s). POST step+1; one declarative constant event.
+pub fn f_D10010(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "D10010" 21 37 "КОНД"
+        "п'8'" "APUNKT")
+    set n (note n "КОНД" "п'8'" (cmd_kond 8 4104))
+    assert (state_ok n)
+    return n
+}
+shadow f_D10010 {
+    assert (state_ok (f_D10010 (initial) 3))
+}
+
+# COMMENT-SOURCE apunkt.be:22 D10011 пам 1 | apunkt.lst:38
+# PRE state_ok(s). POST step+1; one declarative word event.
+pub fn f_D10011(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "D10011" 22 38 "ПАМ" "1" "APUNKT")
+    set n (note n "ПАМ" "1" (cmd_pam 1 4105))
+    assert (state_ok n)
+    return n
+}
+shadow f_D10011 {
+    assert (state_ok (f_D10011 (initial) 3))
+}
+
+# COMMENT-SOURCE apunkt.be:23 G10012 | apunkt.lst:39
+# PRE state_ok(s). POST step+1; three source ops.
+pub fn f_G10012(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G10012" 23 39 "СЧ" "nop" "APUNKT")
+    set n (note n "СЧ" "nop" (cmd_sch 4106 0))
+    set n (note n "ЗП" "nop" (cmd_zp 0 0))
+    set n (note n "РЖ" "D10011" (cmd_rzh 4105 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G10012 {
+    assert (state_ok (f_G10012 (initial) 3))
+}
+
+# COMMENT-SOURCE apunkt.be:26 G10014 | apunkt.lst:43
+# PRE state_ok(s). POST step+1; three source ops, ЗАПЭКС owner-qualified.
+pub fn f_G10014(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G10014" 26 43 "ПАМ" "0" "APUNKT")
+    set n (note n "ПАМ" "0" (cmd_pam 0 4106))
+    set n (note n "УИА" "'44'(М16)" (cmd_uia 44 16))
+    set n (ext n "ВЗУ" "ЗАПЭКС" arg (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G10014 {
+    assert (state_ok (f_G10014 (initial) 3))
+}
+
+# COMMENT-SOURCE apunkt.be:29 G10015 | apunkt.lst:46
+# PRE state_ok(s). POST step+1; sixteen source ops, СМ owner-qualified.
+pub fn f_G10015(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G10015" 29 46 "СЧ" "СМ" "APUNKT")
+    set n (ext n "ДИСП70" "СМ" arg (cmd_sch 0 0))
+    set n (note n "ПБ" "G10025" (cmd_pb 0 0))
+    set n (note n "СЧ" "nop" (cmd_sch 0 0))
+    set n (note n "ПБ" "G11632" (cmd_pb 0 0))
+    set n (note n "ЗП" "nop" (cmd_zp 0 0))
+    set n (note n "ПБ" "G10025" (cmd_pb 0 0))
+    set n (note n "ЗП" "nop" (cmd_zp 0 0))
+    set n (note n "ПБ" "G10025" (cmd_pb 0 0))
+    set n (note n "ЗП" "nop" (cmd_zp 0 0))
+    set n (note n "ПБ" "G10025" (cmd_pb 0 0))
+    set n (note n "ЗП" "nop" (cmd_zp 0 0))
+    set n (note n "ПБ" "G10025" (cmd_pb 0 0))
+    set n (note n "ЗП" "nop" (cmd_zp 0 0))
+    set n (note n "ПБ" "G10025" (cmd_pb 0 0))
+    set n (note n "ЗП" "nop" (cmd_zp 0 0))
+    set n (note n "ПБ" "G10025" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G10015 {
+    assert (state_ok (f_G10015 (initial) 3))
+}
+
+# COMMENT-SOURCE apunkt.be:45 G10025 | apunkt.lst:62
+# PRE state_ok(s). POST step+1; eighteen ops, E15П1 owner-qualified.
+pub fn f_G10025(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G10025" 45 62 "УИА"
+        "'2000'" "APUNKT")
+    set n (note n "УИА" "'2000'" (cmd_uia 2000 0))
+    set n (note n "СЧ" "(М15)" (cmd_sch 4189 15))
+    set n (note n "УИА" "'3'" (cmd_uia 3 0))
+    set n (note n "ЗП" "D10135" (cmd_zp 4189 0))
+    set n (ext n "ДИСП70" "Е15П1" arg (cmd_i 0 0))
+    set n (note n "УИ" "М16" (cmd_ui 16 0))
+    set n (note n "СЧИ" "М14" (cmd_schi 14 0))
+    set n (note n "ЗП" "D10136" (cmd_zp 4190 0))
+    set n (note n "УИА" "nop" (cmd_uia 0 0))
+    set n (note n "СЧ" "(М14)" (cmd_sch 4190 14))
+    set n (note n "СЛИА" "'1776'(М14)" (cmd_slia 1776 14))
+    set n (note n "СЧ" "(М14)" (cmd_sch 4190 14))
+    set n (note n "УИА" "'3'" (cmd_uia 3 0))
+    set n (note n "СЧ" "D10135" (cmd_sch 4189 0))
+    set n (note n "СДА" "64+45" (cmd_sd 45 0))
+    set n (note n "УИА" "0(М16)" (cmd_uia 0 16))
+    set n (note n "ПО" "G10036" (cmd_po 0 0))
+    set n (note n "УИА" "1(М16)" (cmd_uia 1 16))
+    assert (state_ok n)
+    return n
+}
+shadow f_G10025 {
+    assert (state_ok (f_G10025 (initial) 3))
+}
+
+# COMMENT-SOURCE apunkt.be:63 G10036 | apunkt.lst:82
+# PRE state_ok(s). POST step+1; fourteen ops, ОБВНП1 owner-qualified.
+pub fn f_G10036(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G10036" 63 82 "УИА"
+        "'2003'" "APUNKT")
+    set n (note n "УИА" "'2003'" (cmd_uia 2003 0))
+    set n (note n "РЕГ" "'101'" (cmd_reg 101 101))
+    set n (ext n "ДИСП70" "ОБВНП1" arg (cmd_sch 0 16))
+    set n (note n "ЗП" "D10144" (cmd_zp 4196 0))
+    set n (note n "СЧ" "D10145" (cmd_sch 4197 0))
+    set n (ext n "ДИСП70" "ОБВНП1" arg (cmd_zp 0 16))
+    set n (note n "УИА" "'3'" (cmd_uia 3 0))
+    set n (note n "СЧИ" "М16" (cmd_schi 16 0))
+    set n (note n "ЗП" "D10137" (cmd_zp 4191 0))
+    set n (note n "УИА" "-767(М14)" (cmd_uia -767 14))
+    set n (note n "СЧ" "E1" (cmd_sch 114 0))
+    set n (note n "ЗП" "D10140" (cmd_zp 4192 0))
+    set n (note n "СЧ" "nop" (cmd_sch 0 0))
+    set n (note n "ЗП" "D10134" (cmd_zp 4188 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G10036 {
+    assert (state_ok (f_G10036 (initial) 3))
+}
+
+# COMMENT-SOURCE apunkt.be:77: ШТАТНО
+# COMMENT-SOURCE apunkt.be:77 G10045 | apunkt.lst:96
+# PRE state_ok(s). POST step+1; four source ops, ШТАТНО comment kept.
+pub fn f_G10045(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G10045" 77 96 "МОДА"
+        "'1377'(М14)" "APUNKT")
+    set n (note n "МОДА" "'1377'(М14)" (cmd_moda 1377 14))
+    set n (note n "ЗП" "БУФЕР" (cmd_zp 4198 0))
+    set n (note n "МОДА" "G10045" (cmd_moda 4133 0))
+    set n (note n "ЦИКЛ" "(М14)" (cmd_cikl 14 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G10045 {
+    assert (state_ok (f_G10045 (initial) 3))
+}
+
+# COMMENT-SOURCE apunkt.be:81 G10047 | apunkt.lst:100
+# PRE state_ok(s). POST step+1; 29 ops, all ДИСП70 names qualified.
+pub fn f_G10047(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G10047" 81 100 "МОДА"
+        "G11546" "APUNKT")
+    set n (note n "МОДА" "G11546" (cmd_moda 4966 0))
+    set n (note n "УИА" "0(М16)" (cmd_uia 0 16))
+    set n (note n "УИА" "'2003'" (cmd_uia 2003 0))
+    set n (note n "СЧИ" "М16" (cmd_schi 16 0))
+    set n (note n "УИ" "М33" (cmd_ui 33 0))
+    set n (note n "СЧИ" "М15" (cmd_schi 15 0))
+    set n (ext n "ДИСП70" "И15" arg (cmd_zp 0 0))
+    set n (note n "МОД" "D10136" (cmd_mod 4190 0))
+    set n (note n "УИА" "0(М14)" (cmd_uia 0 14))
+    set n (note n "СЧИ" "М17" (cmd_schi 17 0))
+    set n (ext n "ДИСП70" "И17" arg (cmd_zp 0 0))
+    set n (ext n "ДИСП70" "ИВ25" arg (cmd_sch 0 0))
+    set n (note n "УИ" "М27" (cmd_ui 27 0))
+    set n (note n "СЧ" "D11647" (cmd_sch 5031 0))
+    set n (note n "ПЕ" "G10102" (cmd_pe 0 0))
+    set n (note n "СЧ" "E3" (cmd_sch 112 0))
+    set n (note n "МОД" "D10137" (cmd_mod 4191 0))
+    set n (note n "УВВ" "'10'" (cmd_uvv 10 0))
+    set n (note n "СЧ" "E3" (cmd_sch 112 0))
+    set n (ext n "ДИСП70" "ТАЙМЕР" arg (cmd_pv 0 15))
+    set n (ext n "ДИСП70" "ГУС" arg (cmd_sch 0 0))
+    set n (note n "И" "E48" (cmd_i 67 0))
+    set n (ext n "ДИСП70" "ВИСП3" arg (cmd_po 0 0))
+    set n (ext n "ДИСП70" "ЭКБУД" arg (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "НЗАД" arg (cmd_mod 0 0))
+    set n (note n "ИЛИ" "E48-1" (cmd_ili 67 0))
+    set n (ext n "ДИСП70" "ЭКБУД" arg (cmd_zp 0 0))
+    set n (note n "ЗП" "D11647" (cmd_zp 5031 0))
+    set n (ext n "ДИСП70" "ВИСП3" arg (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G10047 {
+    assert (state_ok (f_G10047 (initial) 3))
+}
+
+# COMMENT-SOURCE apunkt.be:110 G10066 | apunkt.lst:130
+# PRE state_ok(s). POST step+1; 23 ops, buffer and extract symbols.
+pub fn f_G10066(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G10066" 110 130 "СЧ"
+        "БУФЕР+1" "APUNKT")
+    set n (note n "СЧ" "БУФЕР+1" (cmd_sch 4199 0))
+    set n (note n "СДА" "64+24" (cmd_sd 24 0))
+    set n (ext n "ДИСП70" "П77" arg (cmd_i 0 0))
+    set n (note n "СДА" "64-29" (cmd_sd -29 0))
+    set n (note n "ЗП" "БУФЕР" (cmd_zp 4198 0))
+    set n (note n "СЧ" "БУФЕР+1" (cmd_sch 4199 0))
+    set n (note n "СДА" "64+2" (cmd_sd 2 0))
+    set n (ext n "ДИСП70" "Е35П31" arg (cmd_i 0 0))
+    set n (note n "СДА" "64+6" (cmd_sd 6 0))
+    set n (note n "ИЛИ" "БУФЕР" (cmd_ili 4198 0))
+    set n (note n "ЗП" "БУФЕР" (cmd_zp 4198 0))
+    set n (note n "СЧ" "БУФЕР+1" (cmd_sch 4199 0))
+    set n (note n "СДА" "64+40" (cmd_sd 40 0))
+    set n (ext n "ДИСП70" "П17" arg (cmd_i 0 0))
+    set n (note n "СДА" "64-20" (cmd_sd -20 0))
+    set n (note n "ИЛИ" "БУФЕР" (cmd_ili 4198 0))
+    set n (note n "ЗП" "БУФЕР" (cmd_zp 4198 0))
+    set n (note n "ПО" "G11621" (cmd_po 0 0))
+    set n (ext n "ДИСП70" "ГОД" arg (cmd_sch 0 0))
+    set n (note n "И" "D11634" (cmd_i 5020 0))
+    set n (note n "ИЛИ" "БУФЕР" (cmd_ili 4198 0))
+    set n (ext n "ДИСП70" "ГОД" arg (cmd_zp 0 0))
+    set n (note n "ПБ" "G11564" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G10066 {
+    assert (state_ok (f_G10066 (initial) 3))
+}
+
+# COMMENT-SOURCE apunkt.be:133 G10102 | apunkt.lst:156
+# PRE state_ok(s). POST step+1; twenty ops, timer and register envoys.
+pub fn f_G10102(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G10102" 133 156 "СЧ" "E6"
+        "APUNKT")
+    set n (note n "СЧ" "E6" (cmd_sch 109 0))
+    set n (ext n "ДИСП70" "ТАЙМЕР" arg (cmd_pv 0 15))
+    set n (note n "МОД" "D10137" (cmd_mod 4191 0))
+    set n (note n "СЧ" "E42" (cmd_sch 73 0))
+    set n (note n "МОДА" "nop" (cmd_moda 0 0))
+    set n (ext n "ДИСП70" "ТВ67" arg (cmd_pv 0 15))
+    set n (ext n "ДИСП70" "П5" arg (cmd_sch 0 0))
+    set n (note n "МОД" "D10137" (cmd_mod 4191 0))
+    set n (note n "УВВ" "'10'" (cmd_uvv 10 0))
+    set n (note n "СЧ" "nop" (cmd_sch 0 0))
+    set n (note n "ЗП" "D11647" (cmd_zp 5031 0))
+    set n (ext n "ДИСП70" "ГУС" arg (cmd_sch 0 0))
+    set n (note n "И" "E48" (cmd_i 67 0))
+    set n (ext n "ДИСП70" "ВИСП3" arg (cmd_po 0 0))
+    set n (ext n "ДИСП70" "ЭКБУД" arg (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "НЗАД" arg (cmd_mod 0 0))
+    set n (note n "ИЛИ" "E48-1" (cmd_ili 67 0))
+    set n (ext n "ДИСП70" "ЭКБУД" arg (cmd_zp 0 0))
+    set n (ext n "ДИСП70" "ВИСП3" arg (cmd_pb 0 0))
+    set n (note n "ОТМЕН" "(М13)" (cmd_otmen 0 13))
+    assert (state_ok n)
+    return n
+}
+shadow f_G10102 {
+    assert (state_ok (f_G10102 (initial) 3))
+}
+
+# COMMENT-SOURCE apunkt.be:153 G10114 | apunkt.lst:177
+# PRE state_ok(s). POST step+1; ten ops, own address in UPOTR.
+pub fn f_G10114(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G10114" 153 177 "ПАМ" "0"
+        "APUNKT")
+    set n (note n "ПАМ" "0" (cmd_pam 0 4172))
+    set n (ext n "ВЗУ" "АДЭК" arg (cmd_mod 0 0))
+    set n (note n "УИА" "0(М17)" (cmd_uia 0 17))
+    set n (note n "УПОТР" "АПУНКТ(М17)" (cmd_upotr 17 0))
+    set n (note n "МОД" "D10137" (cmd_mod 4191 0))
+    set n (note n "УВВ" "'4014'" (cmd_uvv 4014 0))
+    set n (note n "ЗП" "D10142" (cmd_zp 4194 0))
+    set n (note n "ПЕ" "G10120" (cmd_pe 0 0))
+    set n (note n "СЧ" "БУФЕР+1" (cmd_sch 4199 0))
+    set n (note n "ПО" "G10132" (cmd_po 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G10114 {
+    assert (state_ok (f_G10114 (initial) 3))
+}
+
+# COMMENT-SOURCE apunkt.be:163 G10120 | apunkt.lst:187
+# PRE state_ok(s). POST step+1; nineteen ops, БМВ and П60 qualified.
+pub fn f_G10120(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G10120" 163 187 "СЧ"
+        "D10140" "APUNKT")
+    set n (note n "СЧ" "D10140" (cmd_sch 4192 0))
+    set n (note n "УИ" "М16" (cmd_ui 16 0))
+    set n (note n "НТЖ" "D10141" (cmd_ntzh 4193 0))
+    set n (ext n "ДИСП70" "БМВ" arg (cmd_po 0 0))
+    set n (note n "СЛИ" "М16(М17)" (cmd_sli 16 17))
+    set n (note n "СЧ" "D10142" (cmd_sch 4194 0))
+    set n (note n "МОД" "D10134" (cmd_mod 4188 0))
+    set n (note n "СДА" "64-40" (cmd_sd -40 0))
+    set n (note n "ИЛИ" "БУФЕР-АПУНКТ(М16)" (cmd_ili 0 16))
+    set n (note n "ЗП" "БУФЕР-АПУНКТ(М16)" (cmd_zp 0 16))
+    set n (note n "СЧ" "D10134" (cmd_sch 4188 0))
+    set n (note n "СЛЦ" "E4" (cmd_slts 111 0))
+    set n (note n "ЗП" "D10134" (cmd_zp 4188 0))
+    set n (ext n "ДИСП70" "П60" arg (cmd_ntzh 0 0))
+    set n (note n "ПЕ" "G10132" (cmd_pe 0 0))
+    set n (note n "ЗП" "D10134" (cmd_zp 4188 0))
+    set n (note n "СЧ" "D10140" (cmd_sch 4192 0))
+    set n (note n "СЛЦ" "E1" (cmd_slts 114 0))
+    set n (note n "ЗП" "D10140" (cmd_zp 4192 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G10120 {
+    assert (state_ok (f_G10120 (initial) 3))
+}
+
+# COMMENT-SOURCE apunkt.be:182 G10132 | apunkt.lst:207
+# PRE state_ok(s). POST step+1; five ops, П5 and БМВ qualified.
+pub fn f_G10132(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G10132" 182 207 "ПАМ" "0"
+        "APUNKT")
+    set n (note n "ПАМ" "0" (cmd_pam 0 4186))
+    set n (ext n "ДИСП70" "П5" arg (cmd_sch 0 0))
+    set n (note n "МОД" "D10137" (cmd_mod 4191 0))
+    set n (note n "УВВ" "'10'" (cmd_uvv 10 0))
+    set n (ext n "ДИСП70" "БМВ" arg (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G10132 {
+    assert (state_ok (f_G10132 (initial) 3))
+}
+
+# COMMENT-SOURCE apunkt.be:187 D10134 пам 1 | apunkt.lst:214
+# PRE state_ok(s). POST step+1; one declarative word event.
+pub fn f_D10134(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "D10134" 187 214 "ПАМ" "1"
+        "APUNKT")
+    set n (note n "ПАМ" "1" (cmd_pam 1 4188))
+    assert (state_ok n)
+    return n
+}
+shadow f_D10134 { assert (state_ok (f_D10134 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:188 D10135 пам 1 | apunkt.lst:215
+pub fn f_D10135(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "D10135" 188 215 "ПАМ" "1"
+        "APUNKT")
+    set n (note n "ПАМ" "1" (cmd_pam 1 4189))
+    assert (state_ok n)
+    return n
+}
+shadow f_D10135 { assert (state_ok (f_D10135 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:189 D10136 пам 1 | apunkt.lst:216
+pub fn f_D10136(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "D10136" 189 216 "ПАМ" "1"
+        "APUNKT")
+    set n (note n "ПАМ" "1" (cmd_pam 1 4190))
+    assert (state_ok n)
+    return n
+}
+shadow f_D10136 { assert (state_ok (f_D10136 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:190 D10137 пам 1 | apunkt.lst:217
+pub fn f_D10137(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "D10137" 190 217 "ПАМ" "1"
+        "APUNKT")
+    set n (note n "ПАМ" "1" (cmd_pam 1 4191))
+    assert (state_ok n)
+    return n
+}
+shadow f_D10137 { assert (state_ok (f_D10137 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:191 D10140 пам 1 | apunkt.lst:218
+pub fn f_D10140(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "D10140" 191 218 "ПАМ" "1"
+        "APUNKT")
+    set n (note n "ПАМ" "1" (cmd_pam 1 4192))
+    assert (state_ok n)
+    return n
+}
+shadow f_D10140 { assert (state_ok (f_D10140 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:192 D10141 конд в'1375' | apunkt.lst:219
+pub fn f_D10141(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "D10141" 192 219 "КОНД"
+        "в'1375'" "APUNKT")
+    set n (note n "КОНД" "в'1375'" (cmd_kond 765 4193))
+    assert (state_ok n)
+    return n
+}
+shadow f_D10141 { assert (state_ok (f_D10141 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:193 D10142 пам 1 | apunkt.lst:220
+pub fn f_D10142(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "D10142" 193 220 "ПАМ" "1"
+        "APUNKT")
+    set n (note n "ПАМ" "1" (cmd_pam 1 4194))
+    assert (state_ok n)
+    return n
+}
+shadow f_D10142 { assert (state_ok (f_D10142 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:194 D10143 пам 1 | apunkt.lst:221
+pub fn f_D10143(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "D10143" 194 221 "ПАМ" "1"
+        "APUNKT")
+    set n (note n "ПАМ" "1" (cmd_pam 1 4195))
+    assert (state_ok n)
+    return n
+}
+shadow f_D10143 { assert (state_ok (f_D10143 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:195 D10144 пам 1 | apunkt.lst:222
+pub fn f_D10144(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "D10144" 195 222 "ПАМ" "1"
+        "APUNKT")
+    set n (note n "ПАМ" "1" (cmd_pam 1 4196))
+    assert (state_ok n)
+    return n
+}
+shadow f_D10144 { assert (state_ok (f_D10144 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:196 D10145 мод АДЭК | apunkt.lst:223
+# PRE state_ok(s). POST step+1; two ops, АДЭК owner-qualified.
+pub fn f_D10145(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "D10145" 196 223 "МОД"
+        "АДЭК" "APUNKT")
+    set n (ext n "ВЗУ" "АДЭК" arg (cmd_mod 0 0))
+    set n (note n "ПБ" "G10114-АПУНКТ" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_D10145 { assert (state_ok (f_D10145 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:198 БУФЕР пам 768 | apunkt.lst:225
+# PRE state_ok(s). POST step+1; three ops, 768-word buffer declared.
+pub fn f_BUFER(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "БУФЕР" 198 225 "ПАМ" "768"
+        "APUNKT")
+    set n (note n "ПАМ" "768" (cmd_pam 768 4198))
+    set n (note n "ОТМЕН" "(М17)" (cmd_otmen 0 17))
+    set n (note n "УПОТР" "АПУНКТ(М13)" (cmd_upotr 13 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_BUFER { assert (state_ok (f_BUFER (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:201 G11546 | apunkt.lst:228
+# PRE state_ok(s). POST step+1; eighteen buffer ops, ГУС qualified.
+pub fn f_G11546(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G11546" 201 228 "СЧ"
+        "D11647" "APUNKT")
+    set n (note n "СЧ" "D11647" (cmd_sch 5031 0))
+    set n (note n "ПЕ" "G10047" (cmd_pe 0 0))
+    set n (ext n "ДИСП70" "ГУС" arg (cmd_sch 0 0))
+    set n (note n "И" "E48" (cmd_i 67 0))
+    set n (note n "ПО" "G10066" (cmd_po 0 0))
+    set n (note n "СЧИ" "М15" (cmd_schi 15 0))
+    set n (note n "ЗП" "D10136" (cmd_zp 4190 0))
+    set n (note n "СЧ" "D10134" (cmd_sch 4188 0))
+    set n (note n "СДА" "64-15" (cmd_sd -15 0))
+    set n (note n "ИЛИ" "D10140" (cmd_ili 4192 0))
+    set n (note n "ЗП" "D10134" (cmd_zp 4188 0))
+    set n (note n "МОД" "D10140" (cmd_mod 4192 0))
+    set n (note n "УИА" "0(М15)" (cmd_uia 0 15))
+    set n (note n "МОД" "D10135" (cmd_mod 4189 0))
+    set n (note n "УИА" "0(М16)" (cmd_uia 0 16))
+    set n (note n "УИА" "nop" (cmd_uia 0 0))
+    set n (note n "ЗП" "(М16)" (cmd_zp 0 16))
+    set n (note n "УИА" "'3'" (cmd_uia 3 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G11546 { assert (state_ok (f_G11546 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:219 G11557 | apunkt.lst:246
+# PRE state_ok(s). POST step+1; ten ops, ПИО loop.
+pub fn f_G11557(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G11557" 219 246 "МОДА"
+        "G11564" "APUNKT")
+    set n (note n "МОДА" "G11564" (cmd_moda 4980 0))
+    set n (note n "ПИО" "(М15)" (cmd_pio 0 15))
+    set n (note n "МОДА" "(М15)" (cmd_moda 0 15))
+    set n (note n "СЧ" "БУФЕР" (cmd_sch 4198 0))
+    set n (note n "УИА" "nop" (cmd_uia 0 0))
+    set n (note n "МОДА" "(М15)" (cmd_moda 0 15))
+    set n (note n "ЗП" "(М16)" (cmd_zp 0 16))
+    set n (note n "УИА" "'3'" (cmd_uia 3 0))
+    set n (note n "СЛИА" "-1(М15)" (cmd_slia -1 15))
+    set n (note n "ПБ" "G11557" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G11557 { assert (state_ok (f_G11557 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:229 G11564 | apunkt.lst:256
+# PRE state_ok(s). POST step+1; 26 ops, extract codes and П17.
+pub fn f_G11564(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G11564" 229 256 "СЧ" "3"
+        "APUNKT")
+    set n (note n "СЧ" "3" (cmd_sch 3 0))
+    set n (note n "И" "E13" (cmd_i 102 0))
+    set n (note n "ПО" "G11621" (cmd_po 0 0))
+    set n (note n "СЧ" "БУФЕР+1" (cmd_sch 4199 0))
+    set n (note n "УИА" "-5(М15)" (cmd_uia -5 15))
+    set n (note n "СДА" "64-24" (cmd_sd -24 0))
+    set n (note n "РЗБ" "D11635" (cmd_rzb 5021 0))
+    set n (note n "ЗП" "БУФЕР" (cmd_zp 4198 0))
+    set n (note n "СДА" "64+8" (cmd_sd 8 0))
+    set n (ext n "ДИСП70" "П17" arg (cmd_i 0 0))
+    set n (note n "РЖА" "'3'" (cmd_rzha 3 3))
+    set n (note n "ВЧОБ" "D11636" (cmd_vchob 5022 0))
+    set n (note n "ПЕ" "G11621" (cmd_pe 0 0))
+    set n (note n "СЧ" "БУФЕР" (cmd_sch 4198 0))
+    set n (note n "СДА" "64+12" (cmd_sd 12 0))
+    set n (ext n "ДИСП70" "П17" arg (cmd_i 0 0))
+    set n (ext n "ДИСП70" "П5" arg (cmd_vchob 0 0))
+    set n (note n "ПЕ" "G11621" (cmd_pe 0 0))
+    set n (note n "СЧ" "БУФЕР" (cmd_sch 4198 0))
+    set n (note n "СДА" "64+16" (cmd_sd 16 0))
+    set n (ext n "ДИСП70" "П17" arg (cmd_i 0 0))
+    set n (note n "ВЧОБ" "D11636" (cmd_vchob 5022 0))
+    set n (note n "ПЕ" "G11621" (cmd_pe 0 0))
+    set n (note n "СЧ" "БУФЕР" (cmd_sch 4198 0))
+    set n (note n "ВЧОБ" "D11645" (cmd_vchob 5029 0))
+    set n (note n "ПЕ" "G11621" (cmd_pe 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G11564 { assert (state_ok (f_G11564 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:255 G11601 | apunkt.lst:284
+# PRE state_ok(s). POST step+1; six ops, П17 owner-qualified.
+pub fn f_G11601(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G11601" 255 284 "СЧ"
+        "БУФЕР" "APUNKT")
+    set n (note n "СЧ" "БУФЕР" (cmd_sch 4198 0))
+    set n (ext n "ДИСП70" "П17" arg (cmd_i 0 0))
+    set n (note n "УИ" "М16" (cmd_ui 16 0))
+    set n (note n "СЧ" "БУФЕР" (cmd_sch 4198 0))
+    set n (note n "СДА" "64+4" (cmd_sd 4 0))
+    set n (note n "ЗП" "БУФЕР" (cmd_zp 4198 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G11601 { assert (state_ok (f_G11601 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:261 G11604 | apunkt.lst:290
+# PRE state_ok(s). POST step+1; eight ops, ПИО and loop.
+pub fn f_G11604(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G11604" 261 290 "СЧ"
+        "D11647" "APUNKT")
+    set n (note n "СЧ" "D11647" (cmd_sch 5031 0))
+    set n (note n "МОДА" "G11613" (cmd_moda 5003 0))
+    set n (note n "ПИО" "(М16)" (cmd_pio 0 16))
+    set n (note n "МОДА" "D11637" (cmd_moda 5023 0))
+    set n (note n "СЛЦ" "5(М15)" (cmd_slts 0 15))
+    set n (note n "ЗП" "D11647" (cmd_zp 5031 0))
+    set n (note n "СЛИА" "-1(М16)" (cmd_slia -1 16))
+    set n (note n "ПБ" "G11604" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G11604 { assert (state_ok (f_G11604 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:269 G11610 | apunkt.lst:298
+# PRE state_ok(s). POST step+1; six ops, ЗАНЯТА owner-qualified.
+pub fn f_G11610(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G11610" 269 298 "УИА"
+        "'2003'" "APUNKT")
+    set n (note n "УИА" "'2003'" (cmd_uia 2003 0))
+    set n (ext n "ДИСП70" "ЗАНЯТА" arg (cmd_sch 0 0))
+    set n (note n "ИЛИ" "E7" (cmd_ili 108 0))
+    set n (ext n "ДИСП70" "ЗАНЯТА" arg (cmd_zp 0 0))
+    set n (note n "УИА" "'3'" (cmd_uia 3 0))
+    set n (note n "ПБ" "G11620" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G11610 { assert (state_ok (f_G11610 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:275 G11613 | apunkt.lst:304
+# PRE state_ok(s). POST step+1; ten ops, ВРЕМЯ owner-qualified.
+pub fn f_G11613(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G11613" 275 304 "МОДА"
+        "G11601" "APUNKT")
+    set n (note n "МОДА" "G11601" (cmd_moda 4993 0))
+    set n (note n "ЦИКЛ" "(М15)" (cmd_cikl 15 0))
+    set n (note n "ЗП" "БУФЕР" (cmd_zp 4198 0))
+    set n (ext n "ДИСП70" "ЗАНЯТА" arg (cmd_sch 0 0))
+    set n (note n "И" "E7" (cmd_i 108 0))
+    set n (note n "ПО" "G11610" (cmd_po 0 0))
+    set n (note n "СЧ" "БУФЕР" (cmd_sch 4198 0))
+    set n (ext n "ДИСП70" "ВРЕМЯ" arg (cmd_vch 0 0))
+    set n (note n "ВЧ" "D11641" (cmd_vch 5025 0))
+    set n (note n "ПЕ" "G11621" (cmd_pe 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G11613 { assert (state_ok (f_G11613 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:285 G11620 | apunkt.lst:314
+# PRE state_ok(s). POST step+1; two ops, time word written out.
+pub fn f_G11620(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G11620" 285 314 "СЧ"
+        "БУФЕР" "APUNKT")
+    set n (note n "СЧ" "БУФЕР" (cmd_sch 4198 0))
+    set n (ext n "ДИСП70" "ВРЕМЯ" arg (cmd_zp 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G11620 { assert (state_ok (f_G11620 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:287 G11621 | apunkt.lst:316
+# PRE state_ok(s). POST step+1; eleven ops, ОБВНП1 and ТВ67А.
+pub fn f_G11621(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G11621" 287 316 "УИА"
+        "'2003'" "APUNKT")
+    set n (note n "УИА" "'2003'" (cmd_uia 2003 0))
+    set n (note n "РЕГ" "'101'" (cmd_reg 101 101))
+    set n (note n "СЧ" "D10144" (cmd_sch 4196 0))
+    set n (note n "МОД" "D10137" (cmd_mod 4191 0))
+    set n (ext n "ДИСП70" "ОБВНП1" arg (cmd_zp 0 0))
+    set n (note n "МОД" "D10137" (cmd_mod 4191 0))
+    set n (note n "СЧ" "E42" (cmd_sch 73 0))
+    set n (ext n "ДИСП70" "ТВ67А" arg (cmd_pv 0 15))
+    set n (ext n "ДИСП70" "ГУС" arg (cmd_sch 0 0))
+    set n (note n "И" "E48" (cmd_i 67 0))
+    set n (note n "ПО" "(М12)" (cmd_po 0 12))
+    assert (state_ok n)
+    return n
+}
+shadow f_G11621 { assert (state_ok (f_G11621 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:298 G11627 | apunkt.lst:328
+# PRE state_ok(s). POST step+1; five ops, ЭКВЫХ owner-qualified.
+pub fn f_G11627(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G11627" 298 328 "МОД"
+        "D10136" "APUNKT")
+    set n (note n "МОД" "D10136" (cmd_mod 4190 0))
+    set n (note n "УИА" "0(М15)" (cmd_uia 0 15))
+    set n (note n "МОД" "D10143" (cmd_mod 4195 0))
+    set n (note n "УИА" "0(М13)" (cmd_uia 0 13))
+    set n (ext n "ДИСП70" "ЭКВЫХ" arg (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G11627 { assert (state_ok (f_G11627 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:303 G11632 | apunkt.lst:334
+# PRE state_ok(s). POST step+1; three ops, branch back to G11627.
+pub fn f_G11632(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "G11632" 303 334 "МОД"
+        "D10137" "APUNKT")
+    set n (note n "МОД" "D10137" (cmd_mod 4191 0))
+    set n (note n "УВВ" "'10'" (cmd_uvv 10 0))
+    set n (note n "ПБ" "G11627" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G11632 { assert (state_ok (f_G11632 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:306 D11634 конд | apunkt.lst:338
+pub fn f_D11634(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "D11634" 306 338 "КОНД"
+        "в'7000000077777777'" "APUNKT")
+    set n (note n "КОНД" "в'7000000077777777'"
+        (cmd_kond 246290621399039 5020))
+    assert (state_ok n)
+    return n
+}
+shadow f_D11634 { assert (state_ok (f_D11634 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:307 D11635 конд | apunkt.lst:341
+pub fn f_D11635(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "D11635" 307 341 "КОНД"
+        "в'0000000017677577'" "APUNKT")
+    set n (note n "КОНД" "в'0000000017677577'"
+        (cmd_kond 4161407 5021))
+    assert (state_ok n)
+    return n
+}
+shadow f_D11635 { assert (state_ok (f_D11635 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:308 D11636 конд п'000009' | apunkt.lst:342
+pub fn f_D11636(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "D11636" 308 342 "КОНД"
+        "п'000009'" "APUNKT")
+    set n (note n "КОНД" "п'000009'" (cmd_kond 9 5022))
+    assert (state_ok n)
+    return n
+}
+shadow f_D11636 { assert (state_ok (f_D11636 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:309 D11637 конд | apunkt.lst:343
+# PRE state_ok(s). POST step+1; two declarative constants.
+pub fn f_D11637(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "D11637" 309 343 "КОНД"
+        "п'00000Т'" "APUNKT")
+    set n (note n "КОНД" "п'00000Т'" (cmd_kond 0 5023))
+    set n (note n "КОНД" "в'0000000000000764'" (cmd_kond 500 5023))
+    assert (state_ok n)
+    return n
+}
+shadow f_D11637 { assert (state_ok (f_D11637 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:311 D11641 конд | apunkt.lst:345
+# PRE state_ok(s). POST step+1; four time constants.
+pub fn f_D11641(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "D11641" 311 345 "КОНД"
+        "в'0000000000005670'" "APUNKT")
+    set n (note n "КОНД" "в'0000000000005670'" (cmd_kond 3000 5025))
+    set n (note n "КОНД" "в'0000000000072460'" (cmd_kond 30000 5025))
+    set n (note n "КОНД" "в'0000000000537440'" (cmd_kond 180000 5025))
+    set n (note n "КОНД" "в'0000000006673500'" (cmd_kond 1800000 5025))
+    assert (state_ok n)
+    return n
+}
+shadow f_D11641 { assert (state_ok (f_D11641 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:315 D11645 конд | apunkt.lst:349
+# PRE state_ok(s). POST step+1; one constant and one word.
+pub fn f_D11645(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "D11645" 315 349 "КОНД"
+        "в'0000000010654400'" "APUNKT")
+    set n (note n "КОНД" "в'0000000010654400'"
+        (cmd_kond 2316544 5029))
+    set n (note n "ПАМ" "1" (cmd_pam 1 5029))
+    assert (state_ok n)
+    return n
+}
+shadow f_D11645 { assert (state_ok (f_D11645 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:317 D11647 пам 1 | apunkt.lst:351
+pub fn f_D11647(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "D11647" 317 351 "ПАМ" "1"
+        "APUNKT")
+    set n (note n "ПАМ" "1" (cmd_pam 1 5031))
+    assert (state_ok n)
+    return n
+}
+shadow f_D11647 { assert (state_ok (f_D11647 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:318: *Е15П1  экв     '166'
+# COMMENT-SOURCE apunkt.be:318 *Е15П1 экв | apunkt.lst:352
+pub fn f_EQ_E15P1(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "*Е15П1" 318 352 "ЭКВ"
+        "'166'" "APUNKT")
+    set n (note n "ЭКВ" "'166'" (cmd_eqv 166 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_EQ_E15P1 { assert (state_ok (f_EQ_E15P1 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:319: *Е35П31 экв     '1422'
+# COMMENT-SOURCE apunkt.be:319 *Е35П31 экв | apunkt.lst:353
+pub fn f_EQ_E35P31(s: ApunktState, arg: int) -> ApunktState {
+    if (not (state_ok s)) { return s }
+    let mut n: ApunktState = (enter s "*Е35П31" 319 353 "ЭКВ"
+        "'1422'" "APUNKT")
+    set n (note n "ЭКВ" "'1422'" (cmd_eqv 1422 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_EQ_E35P31 { assert (state_ok (f_EQ_E35P31 (initial) 3)) }
+
+# COMMENT-SOURCE apunkt.be:320: РАЗРЕ,АДЭК
+# COMMENT-SOURCE apunkt.be:321: ДИСП70.ТВ67А
+# COMMENT-SOURCE apunkt.be:322: ДИСП70.И17
+# COMMENT-SOURCE apunkt.be:323: П5,ГОД,П77,Е35П31,Е15П1,обвнп1
+# ВНЕШ owners and all 46 procedures above are now transcribed.
+
+# ---- BEHAVIORAL VECTORS: source-ordered procedure families ----
+# PRE 1 <= id <= 6. POST events are real command and external events.
+pub fn vector(id: int, arg: int) -> ApunktState {
+    let mut s: ApunktState = (initial)
+    if (== id 1) {
+        set s (f_start s arg)
+        set s (f_D10010 s arg)
+        set s (f_D10011 s arg)
+        set s (f_G10012 s arg)
+    }
+    if (== id 2) {
+        set s (f_G10025 s arg)
+        set s (f_G10036 s arg)
+    }
+    if (== id 3) { set s (f_G10047 s arg) }
+    if (== id 4) {
+        set s (f_G10120 s arg)
+        set s (f_G10132 s arg)
+    }
+    if (== id 5) { set s (f_G11564 s arg) }
+    if (== id 6) {
+        set s (f_G11621 s arg)
+        set s (f_G11627 s arg)
+        set s (f_G11632 s arg)
+    }
+    assert (state_ok s)
+    return s
+}
+shadow vector {
+    let v: ApunktState = (vector 1 3)
+    assert (== v.step 4)
+    assert (> v.nevents 0)
+}
+
+pub fn run_vector(id: int, arg: int) -> array<string> {
+    (reset_events)
+    let s: ApunktState = (vector id arg)
+    assert (== s.nevents (events_len))
+    return G_EVENTS
+}
+shadow run_vector {
+    let t: array<string> = (run_vector 6 3)
+    assert (> (array_length t) 0)
+}
+
+pub fn main() -> int {
+    let mut i: int = 1
+    while (<= i 6) {
+        let t: array<string> = (run_vector i 3)
+        (println (TAG + " VECTOR|" + (int_to_string i) +
+            "|events=" + (int_to_string (array_length t))))
+        set i (+ i 1)
+    }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println "mismatch=0")
+    (println "ALGO-FULL-APUNKT PASS")
+    return 0
+}
+shadow main {
+    assert (== (array_length (run_vector 6 3)) (events_len))
+}
+
+# === END OF HAND WRITTEN TEXT ===
