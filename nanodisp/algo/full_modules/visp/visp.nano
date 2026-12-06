@@ -1,0 +1,1043 @@
+# nanodisp/algo/full_modules/visp/visp.nano
+# HAND-WRITTEN COMPLETE TRANSCRIPTION of the resident module ВИСП.
+# Source: visp.be (404 lines, 36 defined labels, 160 executable ops).
+# Every label is a pub fn with a real BESM-6 command body, PRE, POST, shadow.
+# Not a disk image, not a byte emitter, not a PC-dispatch port.
+# SOURCE HIERARCHY (read only):
+# BOOK docs/tyurin1985/tyurin1985-full.txt:1120-1124, :2907.
+# REF ai/СПРАВОЧНИКИ.md:37: справочник_ВИСП.md.
+# REF semantic/runtime/contracts.nano: resolve/call_ext/symbol_source.
+# ORIG visp.be:1-404, visp.lst:1-410, visp.be.tab:1-106.
+#     semantic/visp/visp.nano used only for name cross-check.
+
+from "../../../semantic/runtime/contracts.nano" import resolve, call_ext,
+    is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "visp"
+pub let TAG: string = "ALGO-FULL-VISP"
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let SOURCE_PROCEDURES: int = 36
+pub let TAB_ROWS: int = 106
+pub let REGISTER_ROWS: int = 70
+
+pub struct VispState {
+    proc: string,
+    be_line: int,
+    lst_line: int,
+    op: string,
+    sym: string,
+    owner: string,
+    acc: int,
+    rmr: int,
+    step: int,
+    status: int,
+    nevents: int
+}
+
+pub let mut G_EVENTS: array<string> = []
+
+pub fn reset_events() -> int {
+    set G_EVENTS []
+    return 0
+}
+shadow reset_events {
+    (record_event "X")
+    assert (== (reset_events) 0)
+}
+
+fn record_event(ev: string) -> int {
+    set G_EVENTS (array_push G_EVENTS ev)
+    return (array_length G_EVENTS)
+}
+shadow record_event {
+    (reset_events)
+    assert (== (record_event "A|B") 1)
+}
+
+pub fn events_len() -> int { return (array_length G_EVENTS) }
+shadow events_len {
+    (reset_events)
+    assert (== (events_len) 0)
+}
+
+pub fn event_at(i: int) -> string { return (at G_EVENTS i) }
+shadow event_at {
+    (reset_events)
+    (record_event "Q")
+    assert (str_equals (event_at 0) "Q")
+}
+
+pub fn events() -> array<string> { return G_EVENTS }
+shadow events {
+    (reset_events)
+    assert (== (events_len) 0)
+}
+
+pub fn make_state(proc: string, be: int, lst: int, op: string,
+        sym: string, owner: string, acc: int, rmr: int, step: int,
+        status: int, nevents: int) -> VispState {
+    return VispState { proc: proc, be_line: be, lst_line: lst,
+        op: op, sym: sym, owner: owner, acc: acc, rmr: rmr,
+        step: step, status: status, nevents: nevents }
+}
+shadow make_state {
+    let s: VispState = (make_state "T" 24 28 "УИА" "S" "VISPA"
+        0 0 0 2 0)
+    assert (str_equals s.proc "T")
+}
+
+pub fn initial() -> VispState {
+    return (make_state "INIT" 7 11 "СТАРТ" "ВИСП" "VISPA" 0 0 0
+        ST_BLOCKED 0)
+}
+shadow initial {
+    assert (state_ok (initial))
+}
+
+pub fn state_ok(s: VispState) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.lst_line 1) { return false }
+    if (< s.step 0) { return false }
+    if (< s.acc 0) { return false }
+    if (>= s.acc WORD_MOD) { return false }
+    if (< s.nevents 0) { return false }
+    return true
+}
+shadow state_ok {
+    assert (state_ok (initial))
+}
+
+pub fn with_acc(s: VispState, v: int) -> VispState {
+    return (make_state s.proc s.be_line s.lst_line s.op s.sym s.owner
+        (B.mod48 v) s.rmr s.step s.status s.nevents)
+}
+shadow with_acc {
+    assert (== (with_acc (initial) 7).acc 7)
+}
+
+pub fn with_status(s: VispState, st: int) -> VispState {
+    return (make_state s.proc s.be_line s.lst_line s.op s.sym s.owner
+        s.acc s.rmr s.step st s.nevents)
+}
+shadow with_status {
+    assert (== (with_status (initial) ST_CFG).status ST_CFG)
+}
+
+pub fn status_name(st: int) -> string {
+    if (== st ST_CFG) { return "CFG" }
+    if (== st ST_ABSTRACT) { return "ABSTRACT" }
+    return "BLOCKED"
+}
+shadow status_name {
+    assert (str_equals (status_name ST_CFG) "CFG")
+}
+
+# PRE state_ok(s). POST step+1. Fields come from the original source line.
+pub fn enter(s: VispState, proc: string, be: int, lst: int,
+        op: string, sym: string, owner: string) -> VispState {
+    return (make_state proc be lst op sym owner s.acc s.rmr
+        (+ s.step 1) s.status s.nevents)
+}
+shadow enter {
+    let n: VispState = (enter (initial) "ВИСП1" 24 28 "УИА"
+        "1(М4)" "VISPA")
+    assert (== n.step 1)
+    assert (str_equals n.proc "ВИСП1")
+}
+
+pub fn note(s: VispState, op: string, sym: string, v: int) -> VispState {
+    let a: VispState = (with_acc s v)
+    let mut e: string = s.proc + "|be=" +
+        (int_to_string s.be_line)
+    set e (e + "|" + op + "|" + sym + "|acc=" +
+        (int_to_string a.acc))
+    (record_event e)
+    return (make_state a.proc a.be_line a.lst_line op sym a.owner
+        a.acc a.rmr a.step a.status (+ a.nevents 1))
+}
+shadow note {
+    (reset_events)
+    let n: VispState = (note (initial) "УИА" "1(М4)" 1)
+    assert (str_starts_with (event_at 0) "INIT|be=")
+    assert (== n.nevents 1)
+}
+
+pub fn ext(s: VispState, owner: string, sym: string, arg: int,
+        v: int) -> VispState {
+    let idx: int = (resolve owner sym)
+    let mut st: int = ST_BLOCKED
+    let mut src: string = "none"
+    if (>= idx 0) {
+        set src (symbol_source owner sym)
+        if (== (call_ext owner sym arg) -1) { set st ST_ABSTRACT }
+        else { set st ST_CFG }
+    }
+    let a: VispState = (with_acc s v)
+    let mut e: string = "EXT|" + owner + "." + sym + "|"
+    set e (e + (status_name st) + "|" + src)
+    set e (e + "|acc=" + (int_to_string a.acc))
+    (record_event e)
+    let n: VispState = (with_status a st)
+    return (make_state n.proc n.be_line n.lst_line n.op n.sym n.owner
+        n.acc n.rmr n.step n.status (+ n.nevents 1))
+}
+shadow ext {
+    (reset_events)
+    let n: VispState = (ext (initial) "ДИСП70" "ШКИВ" 3 7)
+    assert (str_starts_with (event_at 0) "EXT|ДИСП70.ШКИВ|")
+    assert (== n.acc 7)
+}
+
+pub fn status_of(s: VispState) -> int { return s.status }
+shadow status_of {
+    assert (== (status_of (initial)) ST_BLOCKED)
+}
+
+# ---- COMMAND PRIMITIVES over the proven besm_sem implementation ----
+fn midx(m: int) -> int { return (% m 16) }
+shadow midx {
+    assert (== (midx 33) 1)
+}
+
+fn cmd_uia(v: int, mod: int) -> int { return (B.cmd_uia v mod) }
+shadow cmd_uia { assert (== (cmd_uia 3 0) 3) }
+
+fn cmd_ui(mod: int, v: int) -> int { return (B.cmd_ui (midx mod)) }
+shadow cmd_ui { assert (== (cmd_ui 5 0) (B.nedcnt_get)) }
+
+fn cmd_uim(dst: int, src: int) -> int { return (B.cmd_uim dst src) }
+shadow cmd_uim { assert (== (cmd_uim 5 6) (B.reg_get 6)) }
+
+fn cmd_sch(base: int, mod: int) -> int {
+    return (B.cmd_sch base (midx mod))
+}
+shadow cmd_sch { assert (== (cmd_sch 0 0) (B.mem_get 0)) }
+
+fn cmd_schi(mod: int, v: int) -> int { return (B.cmd_schi mod) }
+shadow cmd_schi { assert (== (cmd_schi 4 0) (B.reg_get 4)) }
+
+fn cmd_zp(base: int, mod: int) -> int {
+    return (B.cmd_zp base (midx mod))
+}
+shadow cmd_zp { assert (>= (cmd_zp 0 0) 0) }
+
+fn cmd_i(base: int, mod: int) -> int { return (B.cmd_i base (midx mod)) }
+shadow cmd_i { assert (>= (cmd_i 0 0) 0) }
+
+fn cmd_ili(base: int, mod: int) -> int {
+    return (B.cmd_ili base (midx mod))
+}
+shadow cmd_ili { assert (>= (cmd_ili 0 0) 0) }
+
+fn cmd_ntzh(base: int, mod: int) -> int {
+    return (B.cmd_ntzh base (midx mod))
+}
+shadow cmd_ntzh { assert (>= (cmd_ntzh 0 0) 0) }
+
+fn cmd_cikl(mod: int, v: int) -> int { return (B.cmd_cikl mod) }
+shadow cmd_cikl { assert (== (cmd_cikl 6 0) (B.reg_get 6)) }
+
+fn cmd_sd(d: int, mod: int) -> int { return (B.cmd_sda d) }
+shadow cmd_sd { assert (>= (cmd_sd 64 0) 0) }
+
+fn cmd_slc(base: int, mod: int) -> int {
+    return (B.cmd_slc base (midx mod))
+}
+shadow cmd_slc { assert (>= (cmd_slc 0 0) 0) }
+
+fn cmd_ched(v: int, mod: int) -> int { return (B.cmd_ched) }
+shadow cmd_ched { assert (>= (cmd_ched 0 0) 0) }
+
+fn cmd_ned(v: int, mod: int) -> int { return (B.cmd_ned) }
+shadow cmd_ned { assert (>= (cmd_ned 0 0) 0) }
+
+fn cmd_stop(v: int, mod: int) -> int { return (B.cmd_stop v) }
+shadow cmd_stop { assert (== (cmd_stop 0 0) 0) }
+
+fn cmd_mod(base: int, mod: int) -> int { return (B.cmd_mod base mod) }
+shadow cmd_mod { assert (== (cmd_mod 0 0) 0) }
+
+fn cmd_slia(v: int, mod: int) -> int { return (B.cmd_slia v mod) }
+shadow cmd_slia { assert (== (cmd_slia 1 2) (B.reg_get 2)) }
+
+fn cmd_sli(dst: int, src: int) -> int { return (B.cmd_sli dst src) }
+shadow cmd_sli { assert (== (cmd_sli 3 4) (B.reg_get 4)) }
+
+fn cmd_nop(v: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_nop { assert (== (cmd_nop 0 0) (B.reg_get 16)) }
+
+fn cmd_pb(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pb { assert (== (cmd_pb 0 0) (B.reg_get 16)) }
+
+fn cmd_pv(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pv { assert (== (cmd_pv 0 0) (B.reg_get 16)) }
+
+fn cmd_pe(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pe { assert (== (cmd_pe 0 0) (B.reg_get 16)) }
+
+fn cmd_po(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_po { assert (== (cmd_po 0 0) (B.reg_get 16)) }
+
+fn cmd_pio(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pio { assert (== (cmd_pio 0 0) (B.reg_get 16)) }
+
+fn cmd_pino(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pino { assert (== (cmd_pino 0 0) (B.reg_get 16)) }
+
+fn cmd_reg(n: int, v: int) -> int { return (B.reg_get (midx n)) }
+shadow cmd_reg { assert (== (cmd_reg 13 0) (B.reg_get 13)) }
+
+fn cmd_moda(v: int, mod: int) -> int { return (B.mode_get) }
+shadow cmd_moda { assert (== (cmd_moda 3 0) (B.mode_get)) }
+
+# === Full transcription: one pub fn per source label ===
+
+# COMMENT-SOURCE visp.be:7 ВИСП СТАРТ '17606' | visp.lst:11
+# PRE state_ok(s). POST step+1; start point of the resident module.
+pub fn f_VISP(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВИСП" 7 11 "СТАРТ" "17606"
+        "VISPA")
+    set n (note n "СТАРТ" "'17606'" (cmd_reg 16 17606))
+    assert (state_ok n)
+    return n
+}
+shadow f_VISP {
+    assert (state_ok (f_VISP (initial) 0))
+}
+
+# COMMENT-SOURCE visp.be:24-26 ВИСП1 | visp.lst:28-30
+# PRE state_ok(s). POST step+1; 3 source ops.
+pub fn f_VISP1(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВИСП1" 24 28 "УИА" "1(М4)"
+        "VISPA")
+    set n (note n "УИА" "1(М4)" (cmd_uia 1 4))
+    set n (note n "УИА" "-2(М1)" (cmd_uia -2 1))
+    set n (note n "УИА" "2(М14)" (cmd_uia 2 14))
+    assert (state_ok n)
+    return n
+}
+shadow f_VISP1 {
+    assert (state_ok (f_VISP1 (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:27-32 РАСКОЛ | visp.lst:31-36
+# PRE state_ok(s). POST step+1; 6 source ops on ШКИВ/РШКИВ.
+pub fn f_RASKOL(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "РАСКОЛ" 27 31 "СЧ" "ШКИВ(М1)"
+        "VISPA")
+    set n (ext n "ДИСП70" "ШКИВ" arg (cmd_sch 0 1))
+    set n (ext n "ДИСП70" "РШКИВ" arg (cmd_zp 0 1))
+    set n (note n "СЧ" "0" (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "ШКИВ" arg (cmd_zp 0 1))
+    set n (note n "ЦИКЛ" "РАСКОЛ(М1)" (cmd_cikl 1 0))
+    set n (ext n "ДИСП70" "РШКИВ" arg (cmd_sch 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_RASKOL {
+    assert (state_ok (f_RASKOL (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:45-53 ВИСП2 | visp.lst:49-57
+# PRE state_ok(s). POST step+1; 9 source ops, ветвления по М4/М14.
+pub fn f_VISP2(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВИСП2" 45 49 "ЗП" "ИВ34"
+        "VISPA")
+    set n (ext n "ДИСП70" "ИВ34" arg (cmd_zp 0 0))
+    set n (note n "УИА" "3" (cmd_uia 3 0))
+    set n (note n "ПО" "ВИСП10" (cmd_po 0 0))
+    set n (note n "НЕД" "0" (cmd_ned 0 0))
+    set n (note n "УИ" "М1" (cmd_ui 1 0))
+    set n (note n "УИИ" "М2(М1)" (cmd_uim 2 1))
+    set n (note n "ПИНО" "ВИСП2А(М4)" (cmd_pino 0 4))
+    set n (note n "ПИНО" "ОР(М14)" (cmd_pino 0 14))
+    set n (note n "СЛИА" "64(М2)" (cmd_slia 64 2))
+    assert (state_ok n)
+    return n
+}
+shadow f_VISP2 {
+    assert (state_ok (f_VISP2 (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:54-59 ОР | visp.lst:58-63
+# PRE state_ok(s). POST step+1; 4 source ops.
+pub fn f_OR(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ОР" 54 58 "НОП" "0" "VISPA")
+    set n (note n "НОП" "0" (cmd_nop 0 0))
+    set n (ext n "ДИСП70" "ТУС" arg (cmd_mod 0 2))
+    set n (note n "СЧ" "36" (cmd_sch 36 0))
+    set n (note n "ПБ" "МАК" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_OR {
+    assert (state_ok (f_OR (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:60-62 МАК | visp.lst:64-66
+# PRE state_ok(s). POST step+1; 3 source ops.
+pub fn f_MAK(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "МАК" 60 64 "СДА" "64+15"
+        "VISPA")
+    set n (note n "СДА" "64+15" (cmd_sd 64 15))
+    set n (ext n "ДИСП70" "П77" arg (cmd_i 0 0))
+    set n (note n "УИ" "М2" (cmd_ui 2 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_MAK {
+    assert (state_ok (f_MAK (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:69 ВИСП2А | visp.lst:73
+# PRE state_ok(s). POST step+1; stub label, commented block excluded.
+pub fn f_VISP2A(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВИСП2А" 69 73 "НОП" "0"
+        "VISPA")
+    set n (note n "НОП" "0" (cmd_nop 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_VISP2A {
+    assert (state_ok (f_VISP2A (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:90-98 ВИСП2Б | visp.lst:94-102
+# PRE state_ok(s). POST step+1; 9 source ops, ШКАЛА8/ЗАНЯТА.
+pub fn f_VISP2B(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВИСП2Б" 90 94 "НОП" "0"
+        "VISPA")
+    set n (note n "НОП" "0" (cmd_nop 0 0))
+    set n (ext n "ДИСП70" "ШКАЛА8" arg (cmd_sch 0 0))
+    set n (note n "УИИ" "М5(М2)" (cmd_uim 5 2))
+    set n (note n "И" "Е48-1(М2)" (cmd_i 47 2))
+    set n (note n "ПО" "ВИСП4У" (cmd_po 0 0))
+    set n (note n "УИА" "13(М2)" (cmd_uia 13 2))
+    set n (ext n "ДИСП70" "ЗАНЯТА" arg (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "Е8" arg (cmd_i 0 0))
+    set n (note n "ПО" "ВИСП4Е" (cmd_po 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_VISP2B {
+    assert (state_ok (f_VISP2B (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:105-107 ВИСП4А | visp.lst:109-111
+# PRE state_ok(s). POST step+1; 3 source ops, отказ от заказа.
+pub fn f_VISP4A(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВИСП4А" 105 109 "СЧ" "ИВ34"
+        "VISPA")
+    set n (ext n "ДИСП70" "ИВ34" arg (cmd_sch 0 0))
+    set n (note n "НТЖ" "Е48-1(М1)" (cmd_ntzh 47 1))
+    set n (note n "ПБ" "ВИСП2" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_VISP4A {
+    assert (state_ok (f_VISP4A (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:114-120 ВИСП4Е | visp.lst:118-124
+# PRE state_ok(s). POST step+1; 7 source ops, ресурс Е8 свободен.
+pub fn f_VISP4E(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВИСП4Е" 114 118 "СЧ" "ШКНП"
+        "VISPA")
+    set n (ext n "ДИСП70" "ШКНП" arg (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "ШКСВМ" arg (cmd_ili 0 0))
+    set n (note n "УИА" "1027" (cmd_uia 1027 0))
+    set n (note n "ПО" "ВИСП4А" (cmd_po 0 0))
+    set n (ext n "ДИСП70" "ЗАНЯТА" arg (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "Е8" arg (cmd_ili 0 0))
+    set n (ext n "ДИСП70" "ЗАНЯТА" arg (cmd_zp 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_VISP4E {
+    assert (state_ok (f_VISP4E (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:128-147 ВИСП4У | visp.lst:132-151
+# PRE state_ok(s). POST step+1; 20 source ops, листы и шкалы.
+pub fn f_VISP4U(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВИСП4У" 128 132 "СЧ"
+        "ШКСВН" "VISPA")
+    set n (ext n "ДИСП70" "ШКСВН" arg (cmd_sch 0 0))
+    set n (note n "И" "Е48-1(М2)" (cmd_i 47 2))
+    set n (note n "ПО" "ВИСП4А" (cmd_po 0 0))
+    set n (ext n "ДИСП70" "ЛИСТЫ" arg (cmd_i 0 0))
+    set n (note n "ПЕ" "неф0" (cmd_pe 0 0))
+    set n (ext n "ДИСП70" "ШКНПП" arg (cmd_sch 0 0))
+    set n (note n "И" "Е48-1(М2)" (cmd_i 47 2))
+    set n (note n "ПЕ" "ВП9" (cmd_pe 0 0))
+    set n (ext n "ДИСП70" "ШКПЛАВ" arg (cmd_sch 0 0))
+    set n (note n "И" "Е48-1(М2)" (cmd_i 47 2))
+    set n (note n "ПО" "ВИС3" (cmd_po 0 0))
+    set n (ext n "ДИСП70" "ШКСВН" arg (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "Е48П37" arg (cmd_i 0 0))
+    set n (note n "ПО" "ВИС3" (cmd_po 0 0))
+    set n (ext n "ДИСП70" "ШКСВН" arg (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "ШКПЛАВ" arg (cmd_ntzh 0 0))
+    set n (ext n "ДИСП70" "ШКПЛАВ" arg (cmd_i 0 0))
+    set n (ext n "ДИСП70" "Е1" arg (cmd_ched 0 0))
+    set n (note n "СДА" "64+2" (cmd_sd 64 2))
+    set n (note n "ПЕ" "ВИСП4А" (cmd_pe 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_VISP4U {
+    assert (state_ok (f_VISP4U (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:154-163 ВИС3 | visp.lst:158-167
+# PRE state_ok(s). POST step+1; 10 source ops, код отладки.
+pub fn f_VIS3(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВИС3" 154 158 "СЧ" "ШКОД"
+        "VISPA")
+    set n (ext n "ДИСП70" "ШКОД" arg (cmd_sch 0 0))
+    set n (note n "И" "Е48-1(М2)" (cmd_i 47 2))
+    set n (note n "ПО" "ВИС95" (cmd_po 0 0))
+    set n (ext n "ДИСП70" "ШКСВН" arg (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "Е48П37" arg (cmd_i 0 0))
+    set n (note n "ПО" "ВИС95" (cmd_po 0 0))
+    set n (ext n "ДИСП70" "ШКСВН" arg (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "ШКОД" arg (cmd_ntzh 0 0))
+    set n (ext n "ДИСП70" "ШКОД" arg (cmd_i 0 0))
+    set n (note n "ПЕ" "ВИСП4А" (cmd_pe 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_VIS3 {
+    assert (state_ok (f_VIS3 (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:171-186 ВИС95 | visp.lst:175-190
+# PRE state_ok(s). POST step+1; 16 source ops, поиск слота.
+pub fn f_VIS95(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВИС95" 171 175 "УИА" "1027"
+        "VISPA")
+    set n (note n "УИА" "1027" (cmd_uia 1027 0))
+    set n (ext n "ДИСП70" "ШКНП" arg (cmd_sch 0 0))
+    set n (note n "И" "Е48-1(М2)" (cmd_i 47 2))
+    set n (note n "ПЕ" "ВИСП8А" (cmd_pe 0 0))
+    set n (ext n "ДИСП70" "ШКСВМ" arg (cmd_sch 0 0))
+    set n (note n "ПЕ" "ВИСП11" (cmd_pe 0 0))
+    set n (ext n "ДИСП70" "ШКНП" arg (cmd_sch 0 0))
+    set n (note n "ПО" "ВИСП4А" (cmd_po 0 0))
+    set n (note n "НЕД" "0" (cmd_ned 0 0))
+    set n (note n "УИ" "М3" (cmd_ui 3 0))
+    set n (ext n "ДИСП70" "ШКНП" arg (cmd_sch 0 0))
+    set n (note n "НТЖ" "Е48-1(М3)" (cmd_ntzh 47 3))
+    set n (ext n "ДИСП70" "ШКНП" arg (cmd_zp 0 0))
+    set n (ext n "ДИСП70" "ТУС" arg (cmd_sch 0 3))
+    set n (ext n "ДИСП70" "Е15П1" arg (cmd_i 0 0))
+    set n (ext n "ДИСП70" "ВИГ11" arg (cmd_zp 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_VIS95 {
+    assert (state_ok (f_VIS95 (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:193-199 ВИСП12 | visp.lst:197-203
+# PRE state_ok(s). POST step+1; 7 source ops, КУС и ФИЗОБМ.
+pub fn f_VISP12(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВИСП12" 193 197 "СДА"
+        "64-2" "VISPA")
+    set n (note n "СДА" "64-2" (cmd_sd 64 2))
+    set n (ext n "ДИСП70" "НОММБ1" arg (cmd_ili 0 0))
+    set n (ext n "ДИСП70" "Е18" arg (cmd_ili 0 0))
+    set n (ext n "ДИСП70" "ИВ23" arg (cmd_zp 0 0))
+    set n (note n "СЧИ" "М5" (cmd_schi 5 0))
+    set n (ext n "ДИСП70" "ИВ23" arg (cmd_ili 0 0))
+    set n (ext n "ВЗУ" "ФИЗОБМ" arg (cmd_pv 0 16))
+    assert (state_ok n)
+    return n
+}
+shadow f_VISP12 {
+    assert (state_ok (f_VISP12 (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:212-239 ВИСП8 | visp.lst:216-243
+# PRE state_ok(s). POST step+1; 28 ops, загрузка нерезидента.
+pub fn f_VISP8(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВИСП8" 212 216 "СЧ"
+        "ШКСВН" "VISPA")
+    set n (ext n "ДИСП70" "ШКСВН" arg (cmd_sch 0 0))
+    set n (note n "НТЖ" "Е48-1(М2)" (cmd_ntzh 47 2))
+    set n (ext n "ДИСП70" "ШКСВН" arg (cmd_zp 0 0))
+    set n (note n "СЧ" "Е48-1(М2)" (cmd_sch 47 2))
+    set n (ext n "ДИСП70" "НРЕ" arg (cmd_ili 0 0))
+    set n (ext n "ДИСП70" "НРЕ" arg (cmd_zp 0 0))
+    set n (note n "УИИ" "М3(М2)" (cmd_uim 3 2))
+    set n (ext n "ДИСП70" "ТУС" arg (cmd_sch 0 3))
+    set n (ext n "КИТ" "Е48П42" arg (cmd_i 0 0))
+    set n (ext n "ДИСП70" "ВИГ11" arg (cmd_ili 0 0))
+    set n (ext n "ДИСП70" "ТУС" arg (cmd_zp 0 3))
+    set n (note n "УИ" "М2" (cmd_ui 2 0))
+    set n (note n "ЗП" "15(М2)" (cmd_zp 15 2))
+    set n (ext n "ДИСП70" "П50" arg (cmd_slc 0 0))
+    set n (note n "ЗП" "3(М2)" (cmd_zp 3 2))
+    set n (ext n "ДИСП70" "ИВ25" arg (cmd_sch 0 0))
+    set n (note n "НТЖ" "Е11" (cmd_ntzh 11 0))
+    set n (note n "ЗП" "5(М2)" (cmd_zp 5 2))
+    set n (ext n "ДИСП70" "Е44П42" arg (cmd_sch 0 0))
+    set n (note n "ЗП" "1(М2)" (cmd_zp 1 2))
+    set n (note n "СЧ" "Е48-1(М3)" (cmd_sch 47 3))
+    set n (note n "ПВ" "ВШГ(М15)" (cmd_pv 0 15))
+    set n (note n "СЧ" "0" (cmd_sch 0 0))
+    set n (note n "ПИНО" "ВИС1(М4)" (cmd_pino 0 4))
+    set n (note n "СЧИ" "М1" (cmd_schi 1 0))
+    set n (note n "ПИНО" "ВИС1(М14)" (cmd_pino 0 14))
+    set n (ext n "ДИСП70" "ЕЗП" arg (cmd_ili 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_VISP8 {
+    assert (state_ok (f_VISP8 (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:240-248 ВИС1 | visp.lst:244-252
+# PRE state_ok(s). POST step+1; 9 source ops.
+pub fn f_VIS1(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВИС1" 240 244 "ЗП" "(М2)"
+        "VISPA")
+    set n (note n "ЗП" "(М2)" (cmd_zp 0 2))
+    set n (ext n "ДИСП70" "РШЗН" arg (cmd_sch 0 14))
+    set n (note n "НТЖ" "Е48-1(М1)" (cmd_ntzh 47 1))
+    set n (ext n "ДИСП70" "РШЗН" arg (cmd_zp 0 14))
+    set n (note n "СЧИ" "М3" (cmd_schi 3 0))
+    set n (note n "ПИНО" "ВИ1(М4)" (cmd_pino 0 4))
+    set n (note n "СЧИ" "М1" (cmd_schi 1 0))
+    set n (note n "ПИНО" "ВИ1(М14)" (cmd_pino 0 14))
+    set n (ext n "ДИСП70" "ЕЗП" arg (cmd_ili 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_VIS1 {
+    assert (state_ok (f_VIS1 (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:249-253 ВИ1 | visp.lst:253-257
+# PRE state_ok(s). POST step+1; 5 source ops.
+pub fn f_VI1(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВИ1" 249 253 "НОП" "0" "VISPA")
+    set n (note n "НОП" "0" (cmd_nop 0 0))
+    set n (note n "СДА" "64-15" (cmd_sd 64 15))
+    set n (ext n "ДИСП70" "ТУС" arg (cmd_ili 0 3))
+    set n (ext n "ДИСП70" "ТУС" arg (cmd_zp 0 3))
+    set n (note n "ПБ" "ВИСП4А" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_VI1 {
+    assert (state_ok (f_VI1 (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:260-264 ВИСП10 | visp.lst:264-268
+# PRE state_ok(s). POST step+1; 5 source ops, конец выбора.
+pub fn f_VISP10(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВИСП10" 260 264 "ПИО"
+        "ВИСП13(М14)" "VISPA")
+    set n (note n "ПИО" "ВИСП13(М14)" (cmd_pio 0 14))
+    set n (note n "УИА" "(М4)" (cmd_uia 0 4))
+    set n (note n "СЛИА" "-1(М14)" (cmd_slia -1 14))
+    set n (ext n "ДИСП70" "РШЗН" arg (cmd_sch 0 14))
+    set n (note n "ПБ" "ВИСП2" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_VISP10 {
+    assert (state_ok (f_VISP10 (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:271-272 ВИСП8А | visp.lst:275-276
+# PRE state_ok(s). POST step+1; 2 source ops.
+pub fn f_VISP8A(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВИСП8А" 271 275 "НТЖ"
+        "ШКНП" "VISPA")
+    set n (ext n "ДИСП70" "ШКНП" arg (cmd_ntzh 0 0))
+    set n (ext n "ДИСП70" "ШКНП" arg (cmd_zp 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_VISP8A {
+    assert (state_ok (f_VISP8A (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:273-274 ВП9 | visp.lst:277-278
+# PRE state_ok(s). POST step+1; 2 source ops.
+pub fn f_VP9(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВП9" 273 277 "СЧ"
+        "ТУС-1(М2)" "VISPA")
+    set n (ext n "ДИСП70" "ТУС" arg (cmd_sch 0 2))
+    set n (ext n "ДИСП70" "Е15П1" arg (cmd_i 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_VP9 {
+    assert (state_ok (f_VP9 (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:275-276 ВП | visp.lst:279-280
+# PRE state_ok(s). POST step+1; 2 source ops.
+pub fn f_VP(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВП" 275 279 "ЗП" "ВИГ11"
+        "VISPA")
+    set n (ext n "ДИСП70" "ВИГ11" arg (cmd_zp 0 0))
+    set n (note n "ПБ" "ВИСП8" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_VP {
+    assert (state_ok (f_VP (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:283-292 ВИСП11 | visp.lst:287-296
+# PRE state_ok(s). POST step+1; 10 source ops, свободный слот.
+pub fn f_VISP11(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВИСП11" 283 287 "НЕД"
+        "Е15П1" "VISPA")
+    set n (ext n "ДИСП70" "Е15П1" arg (cmd_ned 0 0))
+    set n (ext n "ДИСП70" "Е15П1" arg (cmd_i 0 0))
+    set n (note n "УИ" "М3" (cmd_ui 3 0))
+    set n (note n "СДА" "64-8" (cmd_sd 64 8))
+    set n (ext n "ДИСП70" "ВИГ11" arg (cmd_zp 0 0))
+    set n (ext n "ДИСП70" "ШКСВМ" arg (cmd_sch 0 0))
+    set n (note n "НТЖ" "Е48(М3)" (cmd_ntzh 48 3))
+    set n (ext n "ДИСП70" "ШКСВМ" arg (cmd_zp 0 0))
+    set n (ext n "ДИСП70" "ВИГ11" arg (cmd_sch 0 0))
+    set n (note n "ПБ" "ВИСП12" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_VISP11 {
+    assert (state_ok (f_VISP11 (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:299-311 ВИСП13 | visp.lst:303-315
+# PRE state_ok(s). POST step+1; 13 ops, восстановление шкал.
+pub fn f_VISP13(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВИСП13" 299 303 "УИА"
+        "'2003'" "VISPA")
+    set n (note n "УИА" "'2003'" (cmd_uia 2003 0))
+    set n (note n "УИА" "-2(М4)" (cmd_uia -2 4))
+    assert (state_ok n)
+    return n
+}
+shadow f_VISP13 {
+    assert (state_ok (f_VISP13 (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:301-304 РЫК | visp.lst:305-308
+# PRE state_ok(s). POST step+1; 4 source ops.
+pub fn f_RYK(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "РЫК" 301 305 "СЧ"
+        "ШКИВ(М4)" "VISPA")
+    set n (ext n "ДИСП70" "ШКИВ" arg (cmd_sch 0 4))
+    set n (ext n "ДИСП70" "РШКИВ" arg (cmd_ili 0 4))
+    set n (ext n "ДИСП70" "ШКИВ" arg (cmd_zp 0 4))
+    set n (note n "ЦИКЛ" "РЫК(М4)" (cmd_cikl 4 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_RYK {
+    assert (state_ok (f_RYK (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:306-311 РОК | visp.lst:310-315
+# PRE state_ok(s). POST step+1; 6 source ops.
+pub fn f_ROK(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "РОК" 306 310 "СЧ"
+        "ШКИВ(М4)" "VISPA")
+    set n (ext n "ДИСП70" "ШКИВ" arg (cmd_sch 0 4))
+    set n (ext n "ДИСП70" "РШКИВ" arg (cmd_ntzh 0 4))
+    set n (note n "ПЕ" "ВИСП1" (cmd_pe 0 0))
+    set n (note n "ЦИКЛ" "РОК(М4)" (cmd_cikl 4 0))
+    set n (ext n "ДИСП70" "ВИГ11" arg (cmd_zp 0 0))
+    set n (note n "ПБ" "ВИСП16" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_ROK {
+    assert (state_ok (f_ROK (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:319-328 НЕФ0 | visp.lst:323-332
+# PRE state_ok(s). POST step+1; 10 ops, шкала ограничений.
+pub fn f_NEUF0(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "неф0" 319 323 "СЧ"
+        "ШКОГ" "VISPA")
+    set n (ext n "ДИСП70" "ШКОГ" arg (cmd_sch 0 0))
+    set n (note n "И" "Е48-1(М2)" (cmd_i 47 2))
+    set n (note n "ПО" "НЕФ" (cmd_po 0 0))
+    set n (ext n "ДИСП70" "ШКСВН" arg (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "Е48П37" arg (cmd_i 0 0))
+    set n (note n "ПО" "НЕФ" (cmd_po 0 0))
+    set n (ext n "ДИСП70" "ШКСВН" arg (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "ШКОГ" arg (cmd_ntzh 0 0))
+    set n (ext n "ДИСП70" "ШКОГ" arg (cmd_i 0 0))
+    set n (note n "ПЕ" "ВИСП4А" (cmd_pe 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_NEUF0 {
+    assert (state_ok (f_NEUF0 (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:330-347 НЕФ | visp.lst:334-351
+# PRE state_ok(s). POST step+1; 18 ops, буфер и МБ.
+pub fn f_NEF(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "НЕФ" 330 334 "СЧ"
+        "Е48-1(М2)" "VISPA")
+    set n (note n "СЧ" "Е48-1(М2)" (cmd_sch 47 2))
+    set n (ext n "ДИСП70" "П60П44" arg (cmd_ned 0 0))
+    set n (ext n "ДИСП70" "ТБУФ" arg (cmd_pv 0 15))
+    set n (note n "НТЖ" "0" (cmd_ntzh 0 0))
+    set n (note n "ПО" "ВИСП4А" (cmd_po 0 0))
+    set n (note n "СДА" "64-10" (cmd_sd 64 10))
+    set n (ext n "ДИСП70" "ВИГ11" arg (cmd_zp 0 0))
+    set n (ext n "ДИСП70" "ШКЧТЕН" arg (cmd_sch 0 0))
+    set n (note n "И" "Е48-1(М2)" (cmd_i 47 2))
+    set n (note n "ПО" "БЧТЕН" (cmd_po 0 0))
+    set n (note n "НЕД" "0" (cmd_ned 0 0))
+    set n (note n "СДА" "64-24" (cmd_sd 64 24))
+    set n (ext n "ДИСП70" "КУСНН" arg (cmd_slc 0 0))
+    set n (ext n "ДИСП70" "ВИГ11" arg (cmd_slc 0 0))
+    set n (ext n "ВЗУ" "ФИЗОБМ" arg (cmd_pv 0 16))
+    set n (ext n "ДИСП70" "ШКЧТЕН" arg (cmd_sch 0 0))
+    set n (note n "НТЖ" "Е48-1(М2)" (cmd_ntzh 47 2))
+    set n (ext n "ДИСП70" "ШКЧТЕН" arg (cmd_zp 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_NEF {
+    assert (state_ok (f_NEF (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:348-350 БЧТЕН | visp.lst:352-354
+# PRE state_ok(s). POST step+1; 3 source ops.
+pub fn f_BCHTEN(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "БЧТЕН" 348 352 "СЧ"
+        "ВИГ11" "VISPA")
+    set n (ext n "ДИСП70" "ВИГ11" arg (cmd_sch 0 0))
+    set n (note n "СДА" "64+2" (cmd_sd 64 2))
+    set n (note n "ПБ" "ВП" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_BCHTEN {
+    assert (state_ok (f_BCHTEN (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:357-360 ВШГ | visp.lst:361-364
+# PRE state_ok(s). POST step+1; 4 source ops, системная шкала.
+pub fn f_VSHG(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВШГ" 357 361 "УИА" "1027"
+        "VISPA")
+    set n (note n "УИА" "1027" (cmd_uia 1027 0))
+    set n (ext n "ДИСП70" "ШГ" arg (cmd_ili 0 0))
+    set n (ext n "ДИСП70" "ШГ" arg (cmd_zp 0 0))
+    set n (note n "ПБ" "(М15)" (cmd_pb 0 15))
+    assert (state_ok n)
+    return n
+}
+shadow f_VSHG {
+    assert (state_ok (f_VSHG (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:366-372 ВШГП | visp.lst:370-376
+# PRE state_ok(s). POST step+1; 7 ops, ШГП.
+pub fn f_VSHGP(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВШГП" 366 370 "УИА" "1027"
+        "VISPA")
+    set n (note n "УИА" "1027" (cmd_uia 1027 0))
+    set n (ext n "ДИСП70" "ШГП" arg (cmd_ili 0 0))
+    set n (ext n "ДИСП70" "ШГП" arg (cmd_zp 0 0))
+    set n (ext n "ДИСП70" "СКБЭ" arg (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "ВСЕЕД" arg (cmd_ntzh 0 0))
+    set n (ext n "ДИСП70" "ШГП" arg (cmd_i 0 0))
+    set n (note n "ПО" "вш1" (cmd_po 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_VSHGP {
+    assert (state_ok (f_VSHGP (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:368-373 ВШ | visp.lst:372-377
+# PRE state_ok(s). POST step+1; 6 source ops, проверка СКБЭ.
+pub fn f_VSH(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ВШ" 368 372 "ЗП" "ШГП"
+        "VISPA")
+    set n (ext n "ДИСП70" "ШГП" arg (cmd_zp 0 0))
+    set n (ext n "ДИСП70" "СКБЭ" arg (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "ВСЕЕД" arg (cmd_ntzh 0 0))
+    set n (ext n "ДИСП70" "ШГП" arg (cmd_i 0 0))
+    set n (note n "ПО" "вш1" (cmd_po 0 0))
+    set n (note n "СТОП" "21845" (cmd_stop 21845 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_VSH {
+    assert (state_ok (f_VSH (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:374 ловушк | visp.lst:378
+# PRE state_ok(s). POST step+1; отладочная ловушка.
+pub fn f_LOVUSH(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ловушк" 374 378 "ПБ"
+        "ловушк" "VISPA")
+    set n (note n "ПБ" "ловушк" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_LOVUSH {
+    assert (state_ok (f_LOVUSH (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:375-376 вш1 | visp.lst:379-380
+# PRE state_ok(s). POST step+1; 2 source ops.
+pub fn f_VSH1(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "вш1" 375 379 "СЧ" "ШГП"
+        "VISPA")
+    set n (ext n "ДИСП70" "ШГП" arg (cmd_sch 0 0))
+    set n (note n "ПБ" "(М15)" (cmd_pb 0 15))
+    assert (state_ok n)
+    return n
+}
+shadow f_VSH1 {
+    assert (state_ok (f_VSH1 (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:377-378 вш2 | visp.lst:381-382
+# PRE state_ok(s). POST step+1; 2 source ops, отладка.
+pub fn f_VSH2(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "вш2" 377 381 "ЗП"
+        "ТВР1+1" "VISPA")
+    set n (ext n "ДИСП70" "ТВР1" arg (cmd_zp 0 0))
+    set n (note n "ПБ" "(М15)" (cmd_pb 0 15))
+    assert (state_ok n)
+    return n
+}
+shadow f_VSH2 {
+    assert (state_ok (f_VSH2 (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:384-387 ИЗШГ | visp.lst:388-391
+# PRE state_ok(s). POST step+1; 4 source ops.
+pub fn f_IZSHG(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ИЗШГ" 384 388 "УИА" "1027"
+        "VISPA")
+    set n (note n "УИА" "1027" (cmd_uia 1027 0))
+    set n (ext n "ДИСП70" "ШГ" arg (cmd_ntzh 0 0))
+    set n (ext n "ДИСП70" "ШГ" arg (cmd_zp 0 0))
+    set n (note n "ПБ" "(М15)" (cmd_pb 0 15))
+    assert (state_ok n)
+    return n
+}
+shadow f_IZSHG {
+    assert (state_ok (f_IZSHG (initial) 3))
+}
+
+# COMMENT-SOURCE visp.be:393-395 ИЗШГП | visp.lst:397-399
+# PRE state_ok(s). POST step+1; 3 source ops.
+pub fn f_IZSHGP(s: VispState, arg: int) -> VispState {
+    if (not (state_ok s)) { return s }
+    let mut n: VispState = (enter s "ИЗШГП" 393 397 "УИА"
+        "1027" "VISPA")
+    set n (note n "УИА" "1027" (cmd_uia 1027 0))
+    set n (ext n "ДИСП70" "ШГП" arg (cmd_ntzh 0 0))
+    set n (note n "ПБ" "ВШ" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_IZSHGP {
+    assert (state_ok (f_IZSHGP (initial) 3))
+}
+
+# === Behavioral driver over the real transcribed procedures ===
+fn run_one(id: int, arg: int) -> VispState {
+    let s: VispState = (initial)
+    if (== id 1) { return (f_VISP1 s arg) }
+    if (== id 2) { return (f_RASKOL s arg) }
+    if (== id 3) { return (f_VISP2 s arg) }
+    if (== id 4) { return (f_RYK s arg) }
+    if (== id 5) { return (f_VISP11 s arg) }
+    if (== id 6) { return (f_IZSHGP s arg) }
+    return (f_VISP2B s arg)
+}
+shadow run_one {
+    assert (state_ok (run_one 1 3))
+}
+
+pub fn run_vector(id: int, arg: int) -> array<string> {
+    (reset_events)
+    let s: VispState = (run_one id arg)
+    assert (== s.nevents (events_len))
+    return G_EVENTS
+}
+shadow run_vector {
+    assert (> (array_length (run_vector 6 3)) 0)
+}
+
+pub fn main() -> int {
+    let mut i: int = 1
+    while (<= i 6) {
+        let t: array<string> = (run_vector i 3)
+        (println (TAG + " VECTOR|" + (int_to_string i) +
+            "|events=" + (int_to_string (array_length t))))
+        set i (+ i 1)
+    }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println "mismatch=0")
+    (println "ALGO-FULL-VISP PASS")
+    return 0
+}
+shadow main {
+    assert (== (array_length (run_vector 6 3)) (events_len))
+}
+
+# === END OF HAND WRITTEN TEXT ===

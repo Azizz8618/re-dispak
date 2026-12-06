@@ -1,0 +1,231 @@
+# nanodisp/tests/visp_full_manual_scenario.nano
+# Behavioral scenario for the hand-written complete ВИСП transcription.
+# Expected projections are taken from visp.be lines, not from bytes, gates
+# or simh. Six vectors are compared element by element with real events.
+
+module "../algo/full_modules/visp/visp.nano" as A
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/fs.nano" as fs
+module "/home/azizz/Yandex.Disk/nanolang/modules/std/process.nano" as P
+
+let ND: string = "/home/azizz/Yandex.Disk/re-dispak/nanodisp"
+let ROOT: string = "/home/azizz/Yandex.Disk/re-dispak"
+let SRC: string = ND + "/algo/full_modules/visp/visp.nano"
+let BE: string = ROOT + "/visp.be"
+let LST: string = ROOT + "/visp.lst"
+let NANOC: string = "/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+let OUT: string = "/tmp/.private/azizz/opencode/visp-full-manual"
+let EXE: string = OUT + "/visp_scenario_module.bin"
+
+fn cat(a: string, b: string) -> string { return (str_concat a b) }
+shadow cat {
+    assert (str_equals (cat "a" "b") "ab")
+}
+
+fn explines(blob: string) -> array<string> {
+    return (str_split blob "\n")
+}
+shadow explines {
+    assert (== (array_length (explines "A\nB")) 2)
+}
+
+fn key(e: string) -> string {
+    let f: array<string> = (str_split e "|")
+    if (str_equals (at f 0) "EXT") {
+        return (at f 0) + "|" + (at f 1)
+    }
+    return (at f 0) + "|" + (at f 1) + "|" + (at f 2) + "|" + (at f 3)
+}
+
+# visp.be:24-26 ВИСП1
+fn vec1() -> array<string> {
+    return (explines
+        ("ВИСП1|be=24|УИА|1(М4)" + "\n" +
+        "ВИСП1|be=24|УИА|-2(М1)" + "\n" +
+        "ВИСП1|be=24|УИА|2(М14)"))
+}
+shadow vec1 { assert (== (array_length (vec1)) 3) }
+
+# visp.be:27-32 РАСКОЛ
+fn vec2() -> array<string> {
+    return (explines
+        ("EXT|ДИСП70.ШКИВ" + "\n" +
+        "EXT|ДИСП70.РШКИВ" + "\n" +
+        "РАСКОЛ|be=27|СЧ|0" + "\n" +
+        "EXT|ДИСП70.ШКИВ" + "\n" +
+        "РАСКОЛ|be=27|ЦИКЛ|РАСКОЛ(М1)" + "\n" +
+        "EXT|ДИСП70.РШКИВ"))
+}
+shadow vec2 { assert (== (array_length (vec2)) 6) }
+
+# visp.be:45-53 ВИСП2
+fn vec3() -> array<string> {
+    return (explines
+        ("EXT|ДИСП70.ИВ34" + "\n" +
+        "ВИСП2|be=45|УИА|3" + "\n" +
+        "ВИСП2|be=45|ПО|ВИСП10" + "\n" +
+        "ВИСП2|be=45|НЕД|0" + "\n" +
+        "ВИСП2|be=45|УИ|М1" + "\n" +
+        "ВИСП2|be=45|УИИ|М2(М1)" + "\n" +
+        "ВИСП2|be=45|ПИНО|ВИСП2А(М4)" + "\n" +
+        "ВИСП2|be=45|ПИНО|ОР(М14)" + "\n" +
+        "ВИСП2|be=45|СЛИА|64(М2)"))
+}
+shadow vec3 { assert (== (array_length (vec3)) 9) }
+
+# visp.be:301-304 РЫК
+fn vec4() -> array<string> {
+    return (explines
+        ("EXT|ДИСП70.ШКИВ" + "\n" +
+        "EXT|ДИСП70.РШКИВ" + "\n" +
+        "EXT|ДИСП70.ШКИВ" + "\n" +
+        "РЫК|be=301|ЦИКЛ|РЫК(М4)"))
+}
+shadow vec4 { assert (== (array_length (vec4)) 4) }
+
+# visp.be:283-292 ВИСП11
+fn vec5() -> array<string> {
+    return (explines
+        ("EXT|ДИСП70.Е15П1" + "\n" +
+        "EXT|ДИСП70.Е15П1" + "\n" +
+        "ВИСП11|be=283|УИ|М3" + "\n" +
+        "ВИСП11|be=283|СДА|64-8" + "\n" +
+        "EXT|ДИСП70.ВИГ11" + "\n" +
+        "EXT|ДИСП70.ШКСВМ" + "\n" +
+        "ВИСП11|be=283|НТЖ|Е48(М3)" + "\n" +
+        "EXT|ДИСП70.ШКСВМ" + "\n" +
+        "EXT|ДИСП70.ВИГ11" + "\n" +
+        "ВИСП11|be=283|ПБ|ВИСП12"))
+}
+shadow vec5 { assert (== (array_length (vec5)) 10) }
+
+# visp.be:393-395 ИЗШГП
+fn vec6() -> array<string> {
+    return (explines
+        ("ИЗШГП|be=393|УИА|1027" + "\n" +
+        "EXT|ДИСП70.ШГП" + "\n" +
+        "ИЗШГП|be=393|ПБ|ВШ"))
+}
+shadow vec6 { assert (== (array_length (vec6)) 3) }
+
+fn expected(id: int) -> array<string> {
+    if (== id 1) { return (vec1) }
+    if (== id 2) { return (vec2) }
+    if (== id 3) { return (vec3) }
+    if (== id 4) { return (vec4) }
+    if (== id 5) { return (vec5) }
+    return (vec6)
+}
+shadow expected {
+    assert (== (array_length (expected 1)) 3)
+    assert (== (array_length (expected 6)) 3)
+}
+
+fn mismatch(exp: array<string>, act: array<string>) -> int {
+    let n: int = (array_length exp)
+    if (!= n (array_length act)) { return 1 }
+    let mut i: int = 0
+    while (< i n) {
+        if (not (str_equals (at exp i) (key (at act i)))) {
+            return (+ i 2)
+        }
+        set i (+ i 1)
+    }
+    return 0
+}
+
+fn count_lines(text: string, needle: string) -> int {
+    let lines: array<string> = (str_split text "\n")
+    let mut n: int = 0
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        if (str_starts_with (at lines i) needle) { set n (+ n 1) }
+        set i (+ i 1)
+    }
+    return n
+}
+
+fn source_markers(text: string) -> int {
+    let lines: array<string> = (str_split text "\n")
+    let mut n: int = 0
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        if (and (str_starts_with (at lines i) "# COMMENT-SOURCE visp.be:")
+            (str_contains (at lines i) "visp.lst:")) { set n (+ n 1) }
+        set i (+ i 1)
+    }
+    return n
+}
+
+fn max_line(text: string) -> int {
+    let lines: array<string> = (str_split text "\n")
+    let mut m: int = 0
+    let mut i: int = 0
+    while (< i (array_length lines)) {
+        let n: int = (str_length (at lines i))
+        if (> n m) { set m n }
+        set i (+ i 1)
+    }
+    return m
+}
+shadow max_line {
+    assert (== (max_line "abc\nabcdef") 6)
+}
+
+fn read_or_empty(p: string) -> string { return (fs.read p) }
+shadow read_or_empty {
+    assert (str_contains (read_or_empty BE) "ВИСП1")
+}
+
+fn dump(id: int, arg: int) -> array<string> {
+    return (A.run_vector id arg)
+}
+
+fn main() -> int {
+    let module_text: string = (read_or_empty SRC)
+    let visp_be: string = (read_or_empty BE)
+    let visp_lst: string = (read_or_empty LST)
+    let mut bad: int = 0
+    let procs: int = (count_lines module_text "pub fn f_")
+    let shadows: int = (count_lines module_text "shadow f_")
+    let marks: int = (source_markers module_text)
+    if (!= procs 36) { set bad (+ bad 1) }
+    if (!= procs shadows) { set bad (+ bad 1) }
+    if (< marks 36) { set bad (+ bad 1) }
+    if (> (max_line module_text) 80) { set bad (+ bad 1) }
+    if (< (str_length visp_be) 1000) { set bad (+ bad 1) }
+    if (< (str_length visp_lst) 1000) { set bad (+ bad 1) }
+    (println ("COMPLETENESS|procedures=" + (int_to_string procs) +
+        "|shadows=" + (int_to_string shadows) +
+        "|COMMENT-SOURCE=" + (int_to_string marks) +
+        "|MAX_LINE=" + (int_to_string (max_line module_text))))
+
+    let cmd: string = "bash -c 'ulimit -v 2000000; timeout 300 " +
+        NANOC + " " + SRC + " -o " + EXE + "'"
+    let c: P.Output = (P.run cmd)
+    if (!= c.code 0) { set bad (+ bad 10) }
+    let run: P.Output = (P.run ("bash -c 'timeout 60 " + EXE + "'"))
+    if (!= run.code 0) { set bad (+ bad 10) }
+    if (not (str_contains run.stdout "mismatch=0")) { set bad (+ bad 1) }
+    (println ("COMPILE|exit=" + (int_to_string c.code) +
+        "|RUN|exit=" + (int_to_string run.code)))
+
+    let mut id: int = 1
+    while (<= id 6) {
+        let act: array<string> = (dump id 3)
+        let exp: array<string> = (expected id)
+        let mm: int = (mismatch exp act)
+        (println ("VECTOR|" + (int_to_string id) +
+            "|expected=" + (int_to_string (array_length exp)) +
+            "|fact=" + (int_to_string (array_length act)) +
+            "|mismatch=" + (int_to_string mm)))
+        if (!= mm 0) { set bad (+ bad 1) }
+        set id (+ id 1)
+    }
+    (println ("VISP-FULL-MANUAL CASES=6 mismatch=" + (int_to_string bad)))
+    if (== bad 0) {
+        (println "VISP-FULL-MANUAL SCENARIO PASS")
+        return 0
+    }
+    (println "VISP-FULL-MANUAL SCENARIO FAIL")
+    return 1
+}
