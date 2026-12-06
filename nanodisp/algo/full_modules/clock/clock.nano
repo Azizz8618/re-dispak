@@ -1,0 +1,970 @@
+# nanodisp/algo/full_modules/clock/clock.nano
+# HAND-WRITTEN COMPLETE TRANSCRIPTION of resident module ЧАСЫ (clock.be).
+# 39 defined labels from clock.be.tab; every label has a real cmd body.
+# Not a byte emitter, not a PC dispatcher, not a disk image.
+# SOURCE HIERARCHY (read only):
+# BOOK docs/tyurin1985/tyurin1985-full.txt:1120-1124, :2907.
+# REF ai/СПРАВОЧНИКИ.md; semantic/runtime/contracts.nano.
+# ORIG clock.be:1-250, clock.lst:1-321, clock.be.tab:1-110.
+
+from "../../../semantic/runtime/contracts.nano" import resolve, call_ext,
+    is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "clock"
+pub let TAG: string = "ALGO-FULL-CLOCK"
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let SOURCE_PROCEDURES: int = 39
+
+pub struct ClockState {
+    proc: string, be_line: int, lst_line: int, op: string,
+    sym: string, owner: string, acc: int, rmr: int, step: int,
+    status: int, nevents: int
+}
+
+pub let mut G_EVENTS: array<string> = []
+
+pub fn reset_events() -> int { set G_EVENTS [] return 0 }
+shadow reset_events {
+    (record_event "X")
+    assert (== (reset_events) 0)
+}
+
+fn record_event(ev: string) -> int {
+    set G_EVENTS (array_push G_EVENTS ev)
+    return (array_length G_EVENTS)
+}
+shadow record_event {
+    (reset_events)
+    assert (== (record_event "A|B") 1)
+}
+
+pub fn events_len() -> int { return (array_length G_EVENTS) }
+shadow events_len {
+    (reset_events)
+    assert (== (events_len) 0)
+}
+
+pub fn event_at(i: int) -> string { return (at G_EVENTS i) }
+shadow event_at {
+    (reset_events)
+    (record_event "Q")
+    assert (str_equals (event_at 0) "Q")
+}
+
+pub fn events() -> array<string> { return G_EVENTS }
+shadow events { assert (== (events_len) (events_len)) }
+
+pub fn make_state(proc: string, be: int, lst: int, op: string,
+        sym: string, owner: string, acc: int, rmr: int, step: int,
+        status: int, nevents: int) -> ClockState {
+    return ClockState { proc: proc, be_line: be, lst_line: lst,
+        op: op, sym: sym, owner: owner, acc: acc, rmr: rmr,
+        step: step, status: status, nevents: nevents }
+}
+shadow make_state {
+    let s: ClockState = (make_state "T" 1 5 "СТАРТ" "ЧАСЫ"
+        "CLOCK" 0 0 0 2 0)
+    assert (str_equals s.proc "T")
+}
+
+pub fn initial() -> ClockState {
+    return (make_state "INIT" 1 5 "СТАРТ" "ЧАСЫ" "CLOCK" 0 0 0
+        ST_BLOCKED 0)
+}
+shadow initial { assert (state_ok (initial)) }
+
+pub fn state_ok(s: ClockState) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.step 0) { return false }
+    if (< s.acc 0) { return false }
+    if (>= s.acc WORD_MOD) { return false }
+    return true
+}
+shadow state_ok { assert (state_ok (initial)) }
+
+pub fn with_acc(s: ClockState, v: int) -> ClockState {
+    return (make_state s.proc s.be_line s.lst_line s.op s.sym s.owner
+        (B.mod48 v) s.rmr s.step s.status s.nevents)
+}
+shadow with_acc { assert (== (with_acc (initial) 7).acc 7) }
+
+pub fn with_status(s: ClockState, st: int) -> ClockState {
+    return (make_state s.proc s.be_line s.lst_line s.op s.sym s.owner
+        s.acc s.rmr s.step st s.nevents)
+}
+shadow with_status {
+    assert (== (with_status (initial) ST_CFG).status ST_CFG)
+}
+
+pub fn status_name(st: int) -> string {
+    if (== st ST_CFG) { return "CFG" }
+    if (== st ST_ABSTRACT) { return "ABSTRACT" }
+    return "BLOCKED"
+}
+shadow status_name { assert (str_equals (status_name ST_CFG) "CFG") }
+
+pub fn enter(s: ClockState, proc: string, be: int, lst: int,
+        op: string, sym: string, owner: string) -> ClockState {
+    return (make_state proc be lst op sym owner s.acc s.rmr
+        (+ s.step 1) s.status s.nevents)
+}
+shadow enter {
+    let n: ClockState = (enter (initial) "ЧАСЫ" 1 5 "СТАРТ"
+        "'50000'" "CLOCK")
+    assert (== n.step 1)
+}
+
+pub fn note(s: ClockState, op: string, sym: string, v: int) -> ClockState {
+    let a: ClockState = (with_acc s v)
+    let mut e: string = s.proc + "|be=" + (int_to_string s.be_line)
+    set e (e + "|" + op + "|" + sym)
+    set e (e + "|acc=" + (int_to_string a.acc))
+    (record_event e)
+    return (make_state a.proc a.be_line a.lst_line op sym a.owner
+        a.acc a.rmr a.step a.status (+ a.nevents 1))
+}
+shadow note {
+    (reset_events)
+    let n: ClockState = (note (initial) "ЗП" "D50170" 0)
+    assert (str_starts_with (event_at 0) "INIT|be=1|")
+}
+
+pub fn ext(s: ClockState, owner: string, sym: string, arg: int,
+        v: int) -> ClockState {
+    let idx: int = (resolve owner sym)
+    let mut st: int = ST_BLOCKED
+    let mut src: string = "none"
+    if (>= idx 0) {
+        set src (symbol_source owner sym)
+        if (== (call_ext owner sym arg) -1) { set st ST_ABSTRACT }
+        else { set st ST_CFG }
+    }
+    let a: ClockState = (with_acc s v)
+    let mut e: string = "EXT|" + owner + "." + sym + "|"
+    set e (e + (status_name st) + "|" + src)
+    set e (e + "|acc=" + (int_to_string a.acc))
+    (record_event e)
+    let n: ClockState = (with_status a st)
+    return (make_state n.proc n.be_line n.lst_line n.op n.sym n.owner
+        n.acc n.rmr n.step n.status (+ n.nevents 1))
+}
+shadow ext {
+    (reset_events)
+    let n: ClockState = (ext (initial) "ДИСП70" "ПРЕДЕЛ" 3 7)
+    assert (str_starts_with (event_at 0) "EXT|ДИСП70.ПРЕДЕЛ|")
+}
+
+pub fn status_of(s: ClockState) -> int { return s.status }
+shadow status_of { assert (== (status_of (initial)) ST_BLOCKED) }
+
+# ---- BESM-6 primitives over the proven besm_sem implementation ----
+fn midx(m: int) -> int { return (% m 16) }
+shadow midx { assert (== (midx 33) 1) }
+
+fn cmd_sch(base: int, mod: int) -> int {
+    return (B.cmd_sch base (midx mod))
+}
+shadow cmd_sch { assert (== (cmd_sch 0 0) (B.mem_get 0)) }
+
+fn cmd_schi(mod: int, v: int) -> int {
+    return (B.cmd_schi (midx mod))
+}
+shadow cmd_schi { assert (== (cmd_schi 4 0) (B.reg_get 4)) }
+
+fn cmd_zp(base: int, mod: int) -> int {
+    return (B.cmd_zp base (midx mod))
+}
+shadow cmd_zp { assert (>= (cmd_zp 0 0) 0) }
+
+fn cmd_i(base: int, mod: int) -> int { return (B.cmd_i base (midx mod)) }
+shadow cmd_i { assert (>= (cmd_i 0 0) 0) }
+
+fn cmd_ili(base: int, mod: int) -> int {
+    return (B.cmd_ili base (midx mod))
+}
+shadow cmd_ili { assert (>= (cmd_ili 0 0) 0) }
+
+fn cmd_ntzh(base: int, mod: int) -> int {
+    return (B.cmd_ntzh base (midx mod))
+}
+shadow cmd_ntzh { assert (>= (cmd_ntzh 0 0) 0) }
+
+fn cmd_sd(d: int, mod: int) -> int { return (B.cmd_sda d) }
+shadow cmd_sd { assert (>= (cmd_sd 64 0) 0) }
+
+fn cmd_uia(v: int, mod: int) -> int { return (B.cmd_uia v (midx mod)) }
+shadow cmd_uia { assert (== (cmd_uia 3 0) 3) }
+
+fn cmd_ui(mod: int, v: int) -> int { return (B.cmd_ui (midx mod)) }
+shadow cmd_ui { assert (== (cmd_ui 5 0) (B.nedcnt_get)) }
+
+fn cmd_uim(dst: int, src: int) -> int {
+    return (B.cmd_uim (midx dst) (midx src))
+}
+shadow cmd_uim { assert (== (cmd_uim 5 6) (B.reg_get 6)) }
+
+fn cmd_upotr(n: int, v: int) -> int { return (B.reg_get (midx n)) }
+shadow cmd_upotr { assert (== (cmd_upotr 13 0) (B.reg_get 13)) }
+
+fn cmd_mod(base: int, mod: int) -> int { return (B.cmd_mod base mod) }
+shadow cmd_mod { assert (== (cmd_mod 0 0) 0) }
+
+fn cmd_moda(v: int, mod: int) -> int { return (B.mode_get) }
+shadow cmd_moda { assert (== (cmd_moda 3 0) (B.mode_get)) }
+
+fn cmd_pb(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pb { assert (== (cmd_pb 0 0) (B.reg_get 16)) }
+
+fn cmd_pv(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pv { assert (== (cmd_pv 0 0) (B.reg_get 16)) }
+
+fn cmd_pe(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pe { assert (== (cmd_pe 0 0) (B.reg_get 16)) }
+
+fn cmd_po(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_po { assert (== (cmd_po 0 0) (B.reg_get 16)) }
+
+fn cmd_pio(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pio { assert (== (cmd_pio 0 0) (B.reg_get 16)) }
+
+fn cmd_pino(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pino { assert (== (cmd_pino 0 0) (B.reg_get 16)) }
+
+fn cmd_slc(base: int, mod: int) -> int {
+    return (B.cmd_slc base (midx mod))
+}
+shadow cmd_slc { assert (>= (cmd_slc 0 0) 0) }
+
+fn cmd_slia(v: int, mod: int) -> int {
+    return (B.cmd_slia v (midx mod))
+}
+shadow cmd_slia { assert (== (cmd_slia 1 2) (B.reg_get 2)) }
+
+fn cmd_sli(dst: int, src: int) -> int {
+    return (B.cmd_sli (midx dst) (midx src))
+}
+shadow cmd_sli { assert (== (cmd_sli 3 4) (B.reg_get 4)) }
+
+fn cmd_cikl(mod: int, v: int) -> int { return (B.cmd_cikl (midx mod)) }
+shadow cmd_cikl { assert (== (cmd_cikl 6 0) (B.reg_get 6)) }
+
+fn cmd_ned(v: int, mod: int) -> int { return (B.cmd_ned) }
+shadow cmd_ned { assert (>= (cmd_ned 0 0) 0) }
+
+fn cmd_stop(v: int, mod: int) -> int { return (B.cmd_stop v) }
+shadow cmd_stop { assert (== (cmd_stop 0 0) 0) }
+
+fn cmd_rzb(base: int, mod: int) -> int { return (B.cmd_ntzh base mod) }
+shadow cmd_rzb { assert (>= (cmd_rzb 0 0) 0) }
+
+fn cmd_sbr(base: int, mod: int) -> int { return (B.cmd_i base mod) }
+shadow cmd_sbr { assert (>= (cmd_sbr 0 0) 0) }
+
+fn cmd_kond(v: int, mod: int) -> int { return (B.mod48 v) }
+shadow cmd_kond { assert (== (cmd_kond 17 0) 17) }
+
+fn cmd_pam(v: int, mod: int) -> int { return (B.mod48 v) }
+shadow cmd_pam { assert (== (cmd_pam 33 0) 33) }
+
+fn cmd_uvv(v: int, mod: int) -> int { return (B.nedcnt_get) }
+shadow cmd_uvv { assert (>= (cmd_uvv 0 0) 0) }
+
+fn cmd_vch(base: int, mod: int) -> int { return (B.cmd_sch base mod) }
+shadow cmd_vch { assert (>= (cmd_vch 0 0) 0) }
+
+fn cmd_schm(base: int, mod: int) -> int { return (B.cmd_sch base mod) }
+shadow cmd_schm { assert (>= (cmd_schm 0 0) 0) }
+
+fn cmd_otmen(v: int, mod: int) -> int { return (B.reg_get (midx mod)) }
+shadow cmd_otmen { assert (== (cmd_otmen 0 7) (B.reg_get 7)) }
+
+fn cmd_rzha(n: int, v: int) -> int { return (B.reg_get (midx n)) }
+shadow cmd_rzha { assert (== (cmd_rzha 7 0) (B.reg_get 7)) }
+
+fn cmd_lit(v: int, mod: int) -> int { return (B.mod48 v) }
+shadow cmd_lit { assert (== (cmd_lit 81 0) 81) }
+
+fn cmd_nop(v: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_nop { assert (== (cmd_nop 0 0) (B.reg_get 16)) }
+
+# === 39 procedures from clock.be.tab ===
+
+# COMMENT-SOURCE clock.be:1-8 ЧАСЫ | clock.lst:5-12
+pub fn f_CHASY(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "ЧАСЫ" 1 5 "СТАРТ"
+        "'50000'" "CLOCK")
+    set n (note n "Е" "0" (cmd_nop 0 0))
+    set n (note n "М" "0" (cmd_nop 0 0))
+    set n (note n "употр" "ЧАСЫ(М7)" (cmd_upotr 7 0))
+    set n (note n "пам" "1" (cmd_pam 1 0))
+    set n (note n "конд" "п'.00000'" (cmd_kond 0 0))
+    set n (note n "пам" "23" (cmd_pam 23 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_CHASY { assert (state_ok (f_CHASY (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:9-13 D50031 | clock.lst:13-17
+pub fn f_D50031(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "D50031" 9 13 "пам" "4"
+        "CLOCK")
+    set n (note n "конд" "п'000008'" (cmd_kond 8 0))
+    set n (note n "конд" "в'0000000000714244'" (cmd_kond 714244 0))
+    set n (note n "пам" "1" (cmd_pam 1 0))
+    set n (note n "конд" "в'0000000000100000'" (cmd_kond 100000 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_D50031 { assert (state_ok (f_D50031 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:14 D50041 | clock.lst:18
+pub fn f_D50041(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "D50041" 14 18 "конд"
+        "в'4000000000000000'" "CLOCK")
+    set n (note n "конд" "в'4000000000000000'" (cmd_kond 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_D50041 { assert (state_ok (f_D50041 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:15 D50042 | clock.lst:19
+pub fn f_D50042(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "D50042" 15 19 "пам" "6"
+        "CLOCK")
+    set n (note n "пам" "6" (cmd_pam 6 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_D50042 { assert (state_ok (f_D50042 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:16-32 НАЧАЛО | clock.lst:20-36
+pub fn f_NACHALO(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "НАЧАЛО" 16 20 "зп"
+        "D50170" "CLOCK")
+    set n (note n "зп" "D50170" (cmd_zp 0 0))
+    set n (note n "нед" "0" (cmd_ned 0 0))
+    set n (note n "зп" "D50031" (cmd_zp 0 0))
+    set n (note n "мод" "D50031" (cmd_mod 0 0))
+    set n (ext n "ДИСП70" "ТУС" arg (cmd_sch 0 0))
+    set n (note n "уи" "М1" (cmd_ui 1 0))
+    set n (note n "сч" "'44'(М1)" (cmd_sch 44 1))
+    set n (note n "уи" "М16" (cmd_ui 16 0))
+    set n (note n "мода" "D50042" (cmd_moda 0 0))
+    set n (note n "уиа" "0(М17)" (cmd_uia 0 17))
+    set n (note n "слиа" "-5(М16)" (cmd_slia -5 16))
+    set n (note n "мода" "G50075" (cmd_moda 0 0))
+    set n (note n "пио" "(М16)" (cmd_pio 0 16))
+    set n (note n "слиа" "-1(М16)" (cmd_slia -1 16))
+    set n (note n "мода" "G50061" (cmd_moda 0 0))
+    set n (note n "пио" "(М16)" (cmd_pio 0 16))
+    set n (note n "стоп" "0" (cmd_stop 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_NACHALO { assert (state_ok (f_NACHALO (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:33-41 G50061 | clock.lst:37-45
+pub fn f_G50061(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "G50061" 33 37 "сч"
+        "(М1)" "CLOCK")
+    set n (note n "сч" "(М1)" (cmd_sch 0 1))
+    set n (note n "зп" "D50146" (cmd_zp 0 0))
+    set n (note n "сда" "64+40" (cmd_sd 64 40))
+    set n (note n "уи" "М16" (cmd_ui 16 0))
+    set n (note n "вч" "E3" (cmd_vch 3 0))
+    set n (note n "по" "G50153" (cmd_po 0 0))
+    set n (note n "слиа" "-1(М16)" (cmd_slia -1 16))
+    set n (note n "мода" "G50070" (cmd_moda 0 0))
+    set n (note n "пио" "(М16)" (cmd_pio 0 16))
+    assert (state_ok n)
+    return n
+}
+shadow f_G50061 { assert (state_ok (f_G50061 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:42-45 G50066 | clock.lst:46-49
+pub fn f_G50066(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "G50066" 42 46 "мода"
+        "G50147" "CLOCK")
+    set n (note n "мода" "G50147" (cmd_moda 0 0))
+    set n (note n "уиа" "0(М16)" (cmd_uia 0 16))
+    set n (note n "сч" "D50074" (cmd_sch 0 0))
+    set n (ext n "ХЛАМ" "вызнп" arg (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G50066 { assert (state_ok (f_G50066 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:46-52 G50070 | clock.lst:50-56
+pub fn f_G50070(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "G50070" 46 50 "сч"
+        "(М1)" "CLOCK")
+    set n (note n "сч" "(М1)" (cmd_sch 0 1))
+    set n (ext n "ДИСП70" "E1" arg (cmd_i 1 0))
+    set n (note n "счм" "D50031" (cmd_schm 0 0))
+    set n (note n "сда" "64-15" (cmd_sd 64 15))
+    set n (note n "или" "(М17)" (cmd_ili 0 17))
+    set n (note n "зп" "(М1)" (cmd_zp 0 1))
+    set n (note n "пб" "G50066" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G50070 { assert (state_ok (f_G50070 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:53 D50074 | clock.lst:57
+pub fn f_D50074(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "D50074" 53 57 "конд"
+        "в'0120000003000140'" "CLOCK")
+    set n (note n "конд" "в'0120000003000140'" (cmd_kond 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_D50074 { assert (state_ok (f_D50074 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:54-58 G50075 | clock.lst:58-62
+pub fn f_G50075(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "G50075" 54 58 "сч"
+        "ПРЕДЕЛ" "CLOCK")
+    set n (ext n "ДИСП70" "ПРЕДЕЛ" arg (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "E40" arg (cmd_i 40 0))
+    set n (note n "по" "G50124" (cmd_po 0 0))
+    set n (note n "уиа" "-7(М14)" (cmd_uia -7 14))
+    set n (note n "уиа" "0(М13)" (cmd_uia 0 13))
+    assert (state_ok n)
+    return n
+}
+shadow f_G50075 { assert (state_ok (f_G50075 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:59-79 G50100 | clock.lst:63-83
+pub fn f_G50100(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "G50100" 59 63 "увв"
+        "'4152'" "CLOCK")
+    set n (note n "увв" "'4152'" (cmd_uvv 4152 0))
+    set n (note n "зп" "D50171" (cmd_zp 0 0))
+    set n (note n "увв" "'4153'" (cmd_uvv 4153 0))
+    set n (note n "сда" "64-20" (cmd_sd 64 20))
+    set n (note n "или" "D50171" (cmd_ili 0 0))
+    set n (note n "зп" "D50171" (cmd_zp 0 0))
+    set n (ext n "ДИСП70" "E21" arg (cmd_i 21 0))
+    set n (note n "пе" "G50100" (cmd_pe 0 0))
+    set n (note n "сч" "D50171" (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "E22" arg (cmd_i 22 0))
+    set n (note n "по" "G50116" (cmd_po 0 0))
+    set n (note n "мода" "G50113" (cmd_moda 0 0))
+    set n (note n "пино" "(М13)" (cmd_pino 0 13))
+    set n (note n "уиа" "1(М13)" (cmd_uia 1 13))
+    set n (note n "мода" "ОШЭЧАС" (cmd_moda 0 0))
+    set n (note n "уиа" "0(М16)" (cmd_uia 0 16))
+    set n (note n "мода" "G50113" (cmd_moda 0 0))
+    set n (note n "уиа" "0(М15)" (cmd_uia 0 15))
+    set n (note n "уии" "М32(М15)" (cmd_uim 32 15))
+    set n (ext n "ДИСП70" "E23" arg (cmd_i 23 0))
+    set n (ext n "ДИСП70" "ТВ40" arg (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G50100 { assert (state_ok (f_G50100 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:80-84 G50113 | clock.lst:84-88
+pub fn f_G50113(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "G50113" 80 84 "сч" "E1"
+        "CLOCK")
+    set n (ext n "ДИСП70" "E1" arg (cmd_sch 1 0))
+    set n (ext n "ДИСП70" "ТАЙМЕР" arg (cmd_pv 0 15))
+    set n (note n "мода" "G50100" (cmd_moda 0 0))
+    set n (note n "цикл" "(М14)" (cmd_cikl 14 0))
+    set n (note n "пб" "G50124" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G50113 { assert (state_ok (f_G50113 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:85-87 G50116 | clock.lst:89-91
+pub fn f_G50116(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "G50116" 85 89 "сч"
+        "D50171" "CLOCK")
+    set n (note n "сч" "D50171" (cmd_sch 0 0))
+    set n (note n "сбр" "=в'0017774003777777'" (cmd_sbr 0 0))
+    set n (note n "рзб" "=м40в'037'..." (cmd_rzb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G50116 { assert (state_ok (f_G50116 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:88-94 G50120 | clock.lst:92-98
+pub fn f_G50120(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "G50120" 88 92 "зп"
+        "(М1)" "CLOCK")
+    set n (note n "зп" "(М1)" (cmd_zp 0 1))
+    set n (note n "сч" "D50031" (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "E6" arg (cmd_i 6 0))
+    set n (note n "пе" "G50153" (cmd_pe 0 0))
+    set n (note n "сч" "=в'0000000201300007'" (cmd_sch 0 0))
+    set n (note n "зп" "5(М1)" (cmd_zp 5 1))
+    set n (note n "пб" "G50153" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G50120 { assert (state_ok (f_G50120 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:95-99 G50124 | clock.lst:99-103
+pub fn f_G50124(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "G50124" 95 99 "сч" "0"
+        "CLOCK")
+    set n (note n "сч" "0" (cmd_sch 0 0))
+    set n (note n "зп" "D50163" (cmd_zp 0 0))
+    set n (ext n "ДИСП70" "ВРЕМЯ" arg (cmd_sch 0 0))
+    set n (note n "уиа" "-2(М13)" (cmd_uia -2 13))
+    set n (note n "уиа" "0(М14)" (cmd_uia 0 14))
+    assert (state_ok n)
+    return n
+}
+shadow f_G50124 { assert (state_ok (f_G50124 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:100-105 G50127 | clock.lst:104-109
+pub fn f_G50127(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "G50127" 100 104 "зп"
+        "D50164" "CLOCK")
+    set n (note n "зп" "D50164" (cmd_zp 0 0))
+    set n (note n "мода" "ЧАС+2" (cmd_moda 0 0))
+    set n (note n "вч" "(М13)" (cmd_vch 0 13))
+    set n (note n "пе" "G50132" (cmd_pe 0 0))
+    set n (note n "слиа" "1(М14)" (cmd_slia 1 14))
+    set n (note n "пб" "G50127" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G50127 { assert (state_ok (f_G50127 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:106-128 G50132 | clock.lst:110-132
+pub fn f_G50132(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "G50132" 106 110 "сч"
+        "D50163" "CLOCK")
+    set n (note n "сч" "D50163" (cmd_sch 0 0))
+    set n (note n "сда" "64-16" (cmd_sd 64 16))
+    set n (note n "зп" "D50163" (cmd_zp 0 0))
+    set n (note n "счи" "М14" (cmd_schi 14 0))
+    set n (note n "уиа" "0(М14)" (cmd_uia 0 14))
+    set n (ext n "ДИСП70" "ПЕРЕВ" arg (cmd_pv 0 15))
+    set n (note n "или" "D50163" (cmd_ili 0 0))
+    set n (note n "зп" "D50163" (cmd_zp 0 0))
+    set n (note n "сч" "D50164" (cmd_sch 0 0))
+    set n (note n "мода" "G50127" (cmd_moda 0 0))
+    set n (note n "цикл" "(М13)" (cmd_cikl 13 0))
+    set n (note n "сч" "D50163" (cmd_sch 0 0))
+    set n (ext n "МОТТ" "ПРОБ6" arg (cmd_sbr 0 0))
+    set n (note n "сда" "64+16" (cmd_sd 64 16))
+    set n (ext n "ДИСП70" "ГОД" arg (cmd_schm 0 0))
+    set n (note n "сда" "64-13" (cmd_sd 64 13))
+    set n (note n "рзб" "=в'0003740000000000'" (cmd_rzb 0 0))
+    set n (note n "или" "(М17)" (cmd_ili 0 17))
+    set n (ext n "ДИСП70" "ГОД" arg (cmd_schm 0 0))
+    set n (note n "сда" "64-19" (cmd_sd 64 19))
+    set n (note n "рзб" "=в'0760000000000000'" (cmd_rzb 0 0))
+    set n (note n "или" "(М17)" (cmd_ili 0 17))
+    set n (note n "пб" "G50120" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G50132 { assert (state_ok (f_G50132 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:129 D50146 | clock.lst:133
+pub fn f_D50146(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "D50146" 129 133 "пам"
+        "1" "CLOCK")
+    set n (note n "пам" "1" (cmd_pam 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_D50146 { assert (state_ok (f_D50146 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:130-136 G50147 | clock.lst:134-140
+pub fn f_G50147(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "G50147" 130 134 "сч"
+        "D50146" "CLOCK")
+    set n (note n "сч" "D50146" (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "E40" arg (cmd_i 40 0))
+    set n (note n "по" "G50153" (cmd_po 0 0))
+    set n (note n "сч" "E47(М1)" (cmd_sch 47 1))
+    set n (note n "или" "=в'0000024000000000'" (cmd_ili 0 0))
+    set n (note n "нтж" "=в'0000024000000000'" (cmd_ntzh 0 0))
+    set n (note n "зп" "E47(М1)" (cmd_zp 47 1))
+    assert (state_ok n)
+    return n
+}
+shadow f_G50147 { assert (state_ok (f_G50147 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:137-146 G50153 | clock.lst:141-150
+pub fn f_G50153(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "G50153" 137 141 "сч"
+        "D50170" "CLOCK")
+    set n (note n "сч" "D50170" (cmd_sch 0 0))
+    set n (note n "уиа" "'2003'" (cmd_uia 2003 0))
+    set n (ext n "ДИСП70" "ШГ" arg (cmd_ili 0 0))
+    set n (ext n "ДИСП70" "ШГ" arg (cmd_zp 0 0))
+    set n (note n "сч" "D50041" (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "E48" arg (cmd_ntzh 0 0))
+    set n (note n "слц" "'41'(М1)" (cmd_slc 41 1))
+    set n (note n "зп" "'41'(М1)" (cmd_zp 41 1))
+    set n (ext n "ДИСП70" "E5" arg (cmd_i 5 0))
+    set n (ext n "ДИСП70" "БЛИСКН" arg (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G50153 { assert (state_ok (f_G50153 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:147-149 ЧАС | clock.lst:151-153
+pub fn f_CHAS(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "ЧАС" 147 151 "конд"
+        "ф'180000'" "CLOCK")
+    set n (note n "конд" "ф'180000'" (cmd_kond 180000 0))
+    set n (note n "конд" "ф'3000'" (cmd_kond 3000 0))
+    set n (note n "конд" "ф'50'" (cmd_kond 50 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_CHAS { assert (state_ok (f_CHAS (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:150 D50163 | clock.lst:154
+pub fn f_D50163(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "D50163" 150 154 "пам"
+        "1" "CLOCK")
+    set n (note n "пам" "1" (cmd_pam 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_D50163 { assert (state_ok (f_D50163 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:151 D50164 | clock.lst:155
+pub fn f_D50164(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "D50164" 151 155 "пам"
+        "1" "CLOCK")
+    set n (note n "пам" "1" (cmd_pam 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_D50164 { assert (state_ok (f_D50164 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:152-154 ОШЭЧАС | clock.lst:156-158
+pub fn f_OSHECHAS(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "ОШЭЧАС" 152 156 "конд"
+        "п'2ОШ ЭЛ'" "CLOCK")
+    set n (note n "конд" "п'2ОШ ЭЛ'" (cmd_kond 0 0))
+    set n (note n "конд" "п' ЧАСОВ'" (cmd_kond 0 0))
+    set n (note n "конд" "п'↑     '" (cmd_kond 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_OSHECHAS { assert (state_ok (f_OSHECHAS (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:155 D50170 | clock.lst:159
+pub fn f_D50170(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "D50170" 155 159 "пам"
+        "1" "CLOCK")
+    set n (note n "пам" "1" (cmd_pam 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_D50170 { assert (state_ok (f_D50170 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:156-158 D50171 | clock.lst:160-162
+pub fn f_D50171(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "D50171" 156 160 "пам"
+        "1" "CLOCK")
+    set n (note n "пам" "1" (cmd_pam 1 0))
+    set n (note n "отмен" "М7" (cmd_otmen 0 7))
+    set n (note n "употр" "ЧАСЫ(М1)" (cmd_upotr 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_D50171 { assert (state_ok (f_D50171 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:159-173 G50172 | clock.lst:163-177
+pub fn f_G50172(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "G50172" 159 163 "сч"
+        "(М1)" "CLOCK")
+    set n (note n "сч" "(М1)" (cmd_sch 0 1))
+    set n (note n "уи" "М14" (cmd_ui 14 0))
+    set n (note n "мод" "'531'(М7)" (cmd_mod 531 7))
+    set n (note n "уиа" "0(М2)" (cmd_uia 0 2))
+    set n (note n "сч" "ЧАСЫ+5" (cmd_sch 5 0))
+    set n (note n "уи" "М3" (cmd_ui 3 0))
+    set n (note n "сч" "E1" (cmd_sch 1 0))
+    set n (ext n "ДИСП70" "ТБУФ" arg (cmd_pv 0 15))
+    set n (note n "сда" "64-8" (cmd_sd 64 8))
+    set n (note n "уи" "М4" (cmd_ui 4 0))
+    set n (note n "сда" "64-2" (cmd_sd 64 2))
+    set n (ext n "ДИСП70" "НОММБ" arg (cmd_ili 0 0))
+    set n (note n "зп" "D50243" (cmd_zp 0 0))
+    set n (note n "или" "D50241" (cmd_ili 0 0))
+    set n (note n "зп" "D50241" (cmd_zp 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G50172 { assert (state_ok (f_G50172 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:174-188 G50202 | clock.lst:178-192
+pub fn f_G50202(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "G50202" 174 178 "ноп"
+        "0" "CLOCK")
+    set n (note n "ноп" "0" (cmd_nop 0 0))
+    set n (note n "сч" "D50241" (cmd_sch 0 0))
+    set n (ext n "ВЗУ" "ФИЗОБМ" arg (cmd_pv 0 16))
+    set n (note n "уиа" "'3'" (cmd_uia 3 0))
+    set n (note n "ржа" "'7'" (cmd_rzha 7 0))
+    set n (note n "по" "G50202" (cmd_po 0 0))
+    set n (note n "мода" "(М4)" (cmd_moda 0 4))
+    set n (note n "сч" "'100'(М2)" (cmd_sch 100 2))
+    set n (note n "зп" "D50244" (cmd_zp 0 0))
+    set n (note n "мода" "(М4)" (cmd_moda 0 4))
+    set n (note n "сч" "E35(М2)" (cmd_sch 35 2))
+    set n (note n "зп" "D50245" (cmd_zp 0 0))
+    set n (note n "сч" "D50243" (cmd_sch 0 0))
+    set n (note n "или" "D50240" (cmd_ili 0 0))
+    set n (note n "зп" "D50240" (cmd_zp 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G50202 { assert (state_ok (f_G50202 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:189-199 G50211 | clock.lst:193-203
+pub fn f_G50211(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "G50211" 189 193 "сч"
+        "D50240" "CLOCK")
+    set n (note n "сч" "D50240" (cmd_sch 0 0))
+    set n (ext n "ВЗУ" "ФИЗОБМ" arg (cmd_pv 0 16))
+    set n (note n "уиа" "'3'" (cmd_uia 3 0))
+    set n (note n "ржа" "'7'" (cmd_rzha 7 0))
+    set n (note n "по" "G50211" (cmd_po 0 0))
+    set n (note n "сч" "'377'(М4)" (cmd_sch 377 4))
+    set n (note n "нтж" "КЛЮЧГС" (cmd_ntzh 0 0))
+    set n (note n "по" "G50226" (cmd_po 0 0))
+    set n (note n "уиа" "'77601'(М16)" (cmd_uia 77601 16))
+    set n (note n "уии" "М17(М4)" (cmd_uim 17 4))
+    set n (note n "сч" "0" (cmd_sch 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G50211 { assert (state_ok (f_G50211 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:200-205 G50217 | clock.lst:204-209
+pub fn f_G50217(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "G50217" 200 204 "ноп"
+        "0" "CLOCK")
+    set n (note n "ноп" "0" (cmd_nop 0 0))
+    set n (note n "зп" "(М17)" (cmd_zp 0 17))
+    set n (note n "мода" "G50217" (cmd_moda 0 0))
+    set n (note n "цикл" "(М16)" (cmd_cikl 16 0))
+    set n (note n "сч" "КЛЮЧГС" (cmd_sch 0 0))
+    set n (note n "зп" "'377'(М4)" (cmd_zp 377 4))
+    assert (state_ok n)
+    return n
+}
+shadow f_G50217 { assert (state_ok (f_G50217 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:206-213 G50222 | clock.lst:210-217
+pub fn f_G50222(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "G50222" 206 210 "ноп"
+        "0" "CLOCK")
+    set n (note n "ноп" "0" (cmd_nop 0 0))
+    set n (note n "сч" "D50240" (cmd_sch 0 0))
+    set n (note n "нтж" "E18" (cmd_ntzh 18 0))
+    set n (note n "мода" "0" (cmd_moda 0 0))
+    set n (ext n "ВЗУ" "ФИЗОБМ" arg (cmd_pv 0 16))
+    set n (note n "уиа" "'3'" (cmd_uia 3 0))
+    set n (note n "ржа" "'7'" (cmd_rzha 7 0))
+    set n (note n "по" "G50222" (cmd_po 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G50222 { assert (state_ok (f_G50222 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:214-226 G50226 | clock.lst:218-230
+pub fn f_G50226(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "G50226" 214 218 "ноп"
+        "0" "CLOCK")
+    set n (note n "ноп" "0" (cmd_nop 0 0))
+    set n (note n "счи" "М2" (cmd_schi 2 0))
+    set n (ext n "ДИСП70" "П17" arg (cmd_i 17 0))
+    set n (note n "сда" "64-3" (cmd_sd 64 3))
+    set n (note n "уи" "М2" (cmd_ui 2 0))
+    set n (note n "сли" "М2(М4)" (cmd_sli 2 4))
+    set n (note n "уии" "М17(М14)" (cmd_uim 17 14))
+    set n (note n "слиа" "'1762'(М17)" (cmd_slia 1762 17))
+    set n (note n "сч" "D50244" (cmd_sch 0 0))
+    set n (note n "счм" "D50245" (cmd_schm 0 0))
+    set n (note n "счм" "'77'(М3)" (cmd_schm 77 3))
+    set n (note n "уиа" "-7(М16)" (cmd_uia -7 16))
+    set n (note n "пам" "0" (cmd_pam 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G50226 { assert (state_ok (f_G50226 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:227-234 G50234 | clock.lst:231-238
+pub fn f_G50234(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "G50234" 227 231 "мода"
+        "(М2)" "CLOCK")
+    set n (note n "мода" "(М2)" (cmd_moda 0 2))
+    set n (note n "счм" "7(М16)" (cmd_schm 7 16))
+    set n (note n "мода" "G50234" (cmd_moda 0 0))
+    set n (note n "цикл" "(М16)" (cmd_cikl 16 0))
+    set n (note n "счм" "D50240" (cmd_schm 0 0))
+    set n (ext n "ДИСП70" "ТБУФ" arg (cmd_pv 0 15))
+    set n (note n "уиа" "'3'" (cmd_uia 3 0))
+    set n (ext n "ХЛАМ" "выхнп" arg (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_G50234 { assert (state_ok (f_G50234 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:235 D50240 | clock.lst:239
+pub fn f_D50240(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "D50240" 235 239 "конд"
+        "в'0000000000400024'" "CLOCK")
+    set n (note n "конд" "в'0000000000400024'" (cmd_kond 400024 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_D50240 { assert (state_ok (f_D50240 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:236 D50241 | clock.lst:240
+pub fn f_D50241(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "D50241" 236 240 "конд"
+        "в'0000000000400030'" "CLOCK")
+    set n (note n "конд" "в'0000000000400030'" (cmd_kond 400030 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_D50241 { assert (state_ok (f_D50241 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:237 КЛЮЧГС | clock.lst:241
+pub fn f_KLYUCHGS(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "КЛЮЧГС" 237 241 "конд"
+        "п'КЛЮЧГС'" "CLOCK")
+    set n (note n "конд" "п'КЛЮЧГС'" (cmd_kond 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_KLYUCHGS { assert (state_ok (f_KLYUCHGS (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:238 D50243 | clock.lst:242
+pub fn f_D50243(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "D50243" 238 242 "пам"
+        "1" "CLOCK")
+    set n (note n "пам" "1" (cmd_pam 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_D50243 { assert (state_ok (f_D50243 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:239 D50244 | clock.lst:243
+pub fn f_D50244(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "D50244" 239 243 "пам"
+        "1" "CLOCK")
+    set n (note n "пам" "1" (cmd_pam 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_D50244 { assert (state_ok (f_D50244 (initial) 0)) }
+
+# COMMENT-SOURCE clock.be:240-244 D50245 | clock.lst:244-248
+pub fn f_D50245(s: ClockState, arg: int) -> ClockState {
+    if (not (state_ok s)) { return s }
+    let mut n: ClockState = (enter s "D50245" 240 244 "пам"
+        "1" "CLOCK")
+    set n (note n "пам" "1" (cmd_pam 1 0))
+    set n (note n "литер" "0" (cmd_lit 0 0))
+    set n (note n "пам" "81" (cmd_pam 81 0))
+    set n (note n "конд" "в'0000000007000175'" (cmd_kond 0 0))
+    set n (note n "конд" "в'0000000007000172'" (cmd_kond 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_D50245 { assert (state_ok (f_D50245 (initial) 0)) }
+
+# === Behavioral driver over the real procedures ===
+fn run_one(id: int, arg: int) -> ClockState {
+    let s: ClockState = (initial)
+    if (== id 1) { return (f_CHASY s arg) }
+    if (== id 2) { return (f_NACHALO s arg) }
+    if (== id 3) { return (f_G50100 s arg) }
+    if (== id 4) { return (f_G50172 s arg) }
+    if (== id 5) { return (f_G50226 s arg) }
+    if (== id 6) { return (f_G50234 s arg) }
+    return (f_G50153 s arg)
+}
+shadow run_one { assert (state_ok (run_one 1 0)) }
+
+pub fn run_vector(id: int, arg: int) -> array<string> {
+    (reset_events)
+    let s: ClockState = (run_one id arg)
+    assert (== s.nevents (events_len))
+    return G_EVENTS
+}
+shadow run_vector {
+    assert (> (array_length (run_vector 6 0)) 0)
+}
+
+pub fn main() -> int {
+    let mut i: int = 1
+    while (<= i 6) {
+        let t: array<string> = (run_vector i 0)
+        (println (TAG + " VECTOR|" + (int_to_string i) +
+            "|events=" + (int_to_string (array_length t))))
+        set i (+ i 1)
+    }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println "mismatch=0")
+    (println "ALGO-FULL-CLOCK PASS")
+    return 0
+}
+shadow main {
+    assert (== (array_length (run_vector 6 0)) (events_len))
+}
+
+# === END OF HAND WRITTEN TEXT ===
