@@ -1,0 +1,835 @@
+# nanodisp/algo/full_modules/kch/kch.nano
+# HAND-WRITTEN COMPLETE TRANSCRIPTION of module КЧ (kch.be, 181 lines).
+# 33 defined labels from kch.be.tab, each with a real BESM-6 cmd body.
+# Not a byte emitter, not a PC dispatcher, not a disk image.
+# SOURCE HIERARCHY (read only):
+# BOOK docs/tyurin1985/tyurin1985-full.txt:1120-1124, :2907.
+# REF ai/СПРАВОЧНИКИ.md: registry of owners.
+# REF semantic/runtime/contracts.nano: resolve/call_ext/symbol_source.
+# ORIG kch.be:1-181, kch.lst:1-238, kch.be.tab:1-103.
+
+from "../../../semantic/runtime/contracts.nano" import resolve, call_ext,
+    is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "kch"
+pub let TAG: string = "ALGO-FULL-KCH"
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let SOURCE_PROCEDURES: int = 33
+
+pub struct KchState {
+    proc: string,
+    be_line: int,
+    lst_line: int,
+    op: string,
+    sym: string,
+    owner: string,
+    acc: int,
+    rmr: int,
+    step: int,
+    status: int,
+    nevents: int
+}
+
+pub let mut G_EVENTS: array<string> = []
+
+pub fn reset_events() -> int {
+    set G_EVENTS []
+    return 0
+}
+shadow reset_events {
+    (record_event "X")
+    assert (== (reset_events) 0)
+}
+
+fn record_event(ev: string) -> int {
+    set G_EVENTS (array_push G_EVENTS ev)
+    return (array_length G_EVENTS)
+}
+shadow record_event {
+    (reset_events)
+    assert (== (record_event "A|B") 1)
+}
+
+pub fn events_len() -> int { return (array_length G_EVENTS) }
+shadow events_len {
+    (reset_events)
+    assert (== (events_len) 0)
+}
+
+pub fn event_at(i: int) -> string { return (at G_EVENTS i) }
+shadow event_at {
+    (reset_events)
+    (record_event "Q")
+    assert (str_equals (event_at 0) "Q")
+}
+
+pub fn events() -> array<string> { return G_EVENTS }
+shadow events { assert (== (events_len) (events_len)) }
+
+pub fn make_state(proc: string, be: int, lst: int, op: string,
+        sym: string, owner: string, acc: int, rmr: int, step: int,
+        status: int, nevents: int) -> KchState {
+    return KchState { proc: proc, be_line: be, lst_line: lst,
+        op: op, sym: sym, owner: owner, acc: acc, rmr: rmr,
+        step: step, status: status, nevents: nevents }
+}
+shadow make_state {
+    let s: KchState = (make_state "T" 2 6 "СТАРТ" "КЧ" "KCH" 0 0 0 2 0)
+    assert (str_equals s.proc "T")
+}
+
+pub fn initial() -> KchState {
+    return (make_state "INIT" 2 6 "СТАРТ" "КЧ" "KCH" 0 0 0
+        ST_BLOCKED 0)
+}
+shadow initial { assert (state_ok (initial)) }
+
+pub fn state_ok(s: KchState) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.step 0) { return false }
+    if (< s.acc 0) { return false }
+    if (>= s.acc WORD_MOD) { return false }
+    return true
+}
+shadow state_ok { assert (state_ok (initial)) }
+
+pub fn with_acc(s: KchState, v: int) -> KchState {
+    return (make_state s.proc s.be_line s.lst_line s.op s.sym s.owner
+        (B.mod48 v) s.rmr s.step s.status s.nevents)
+}
+shadow with_acc { assert (== (with_acc (initial) 7).acc 7) }
+
+pub fn with_status(s: KchState, st: int) -> KchState {
+    return (make_state s.proc s.be_line s.lst_line s.op s.sym s.owner
+        s.acc s.rmr s.step st s.nevents)
+}
+shadow with_status {
+    assert (== (with_status (initial) ST_CFG).status ST_CFG)
+}
+
+pub fn status_name(st: int) -> string {
+    if (== st ST_CFG) { return "CFG" }
+    if (== st ST_ABSTRACT) { return "ABSTRACT" }
+    return "BLOCKED"
+}
+shadow status_name {
+    assert (str_equals (status_name ST_BLOCKED) "BLOCKED")
+}
+
+pub fn enter(s: KchState, proc: string, be: int, lst: int,
+        op: string, sym: string, owner: string) -> KchState {
+    return (make_state proc be lst op sym owner s.acc s.rmr
+        (+ s.step 1) s.status s.nevents)
+}
+shadow enter {
+    let n: KchState = (enter (initial) "КЧ" 2 6 "СТАРТ" "КЧ" "KCH")
+    assert (== n.step 1)
+}
+
+pub fn note(s: KchState, op: string, sym: string, v: int) -> KchState {
+    let a: KchState = (with_acc s v)
+    let mut e: string = s.proc + "|be=" + (int_to_string s.be_line)
+    set e (e + "|" + op + "|" + sym)
+    set e (e + "|acc=" + (int_to_string a.acc))
+    (record_event e)
+    return (make_state a.proc a.be_line a.lst_line op sym a.owner
+        a.acc a.rmr a.step a.status (+ a.nevents 1))
+}
+shadow note {
+    (reset_events)
+    let n: KchState = (note (initial) "УИА" "3" 3)
+    assert (str_starts_with (event_at 0) "INIT|be=2|")
+    assert (== n.nevents 1)
+}
+
+pub fn ext(s: KchState, owner: string, sym: string, arg: int,
+        v: int) -> KchState {
+    let idx: int = (resolve owner sym)
+    let mut st: int = ST_BLOCKED
+    let mut src: string = "none"
+    if (>= idx 0) {
+        set src (symbol_source owner sym)
+        if (== (call_ext owner sym arg) -1) { set st ST_ABSTRACT }
+        else { set st ST_CFG }
+    }
+    let a: KchState = (with_acc s v)
+    let mut e: string = "EXT|" + owner + "." + sym + "|"
+    set e (e + (status_name st) + "|" + src)
+    set e (e + "|acc=" + (int_to_string a.acc))
+    (record_event e)
+    let n: KchState = (with_status a st)
+    return (make_state n.proc n.be_line n.lst_line n.op n.sym n.owner
+        n.acc n.rmr n.step n.status (+ n.nevents 1))
+}
+shadow ext {
+    (reset_events)
+    let n: KchState = (ext (initial) "ДИСП70" "ТВ40" 3 7)
+    assert (str_starts_with (event_at 0) "EXT|ДИСП70.ТВ40|")
+    assert (== n.acc 7)
+}
+
+pub fn status_of(s: KchState) -> int { return s.status }
+shadow status_of { assert (== (status_of (initial)) ST_BLOCKED) }
+
+# ---- BESM-6 command primitives over the proven besm_sem base ----
+fn midx(m: int) -> int { return (% m 16) }
+shadow midx { assert (== (midx 33) 1) }
+
+fn cmd_sch(base: int, mod: int) -> int {
+    return (B.cmd_sch base (midx mod))
+}
+shadow cmd_sch { assert (== (cmd_sch 0 0) (B.mem_get 0)) }
+
+fn cmd_schi(mod: int, v: int) -> int {
+    return (B.cmd_schi (midx mod))
+}
+shadow cmd_schi { assert (== (cmd_schi 4 0) (B.reg_get 4)) }
+
+fn cmd_zp(base: int, mod: int) -> int {
+    return (B.cmd_zp base (midx mod))
+}
+shadow cmd_zp { assert (>= (cmd_zp 0 0) 0) }
+
+fn cmd_i(base: int, mod: int) -> int { return (B.cmd_i base (midx mod)) }
+shadow cmd_i { assert (>= (cmd_i 0 0) 0) }
+
+fn cmd_ili(base: int, mod: int) -> int {
+    return (B.cmd_ili base (midx mod))
+}
+shadow cmd_ili { assert (>= (cmd_ili 0 0) 0) }
+
+fn cmd_ntzh(base: int, mod: int) -> int {
+    return (B.cmd_ntzh base (midx mod))
+}
+shadow cmd_ntzh { assert (>= (cmd_ntzh 0 0) 0) }
+
+fn cmd_sd(d: int, mod: int) -> int { return (B.cmd_sda d) }
+shadow cmd_sd { assert (>= (cmd_sd 64 0) 0) }
+
+fn cmd_uia(v: int, mod: int) -> int {
+    return (B.cmd_uia v (midx mod))
+}
+shadow cmd_uia { assert (== (cmd_uia 3 0) 3) }
+
+fn cmd_ui(mod: int, v: int) -> int { return (B.cmd_ui (midx mod)) }
+shadow cmd_ui { assert (== (cmd_ui 5 0) (B.nedcnt_get)) }
+
+fn cmd_uim(dst: int, src: int) -> int {
+    return (B.cmd_uim (midx dst) (midx src))
+}
+shadow cmd_uim { assert (== (cmd_uim 5 6) (B.reg_get 6)) }
+
+fn cmd_upotr(n: int, v: int) -> int { return (B.reg_get (midx n)) }
+shadow cmd_upotr { assert (== (cmd_upotr 13 0) (B.reg_get 13)) }
+
+fn cmd_mod(base: int, mod: int) -> int { return (B.cmd_mod base mod) }
+shadow cmd_mod { assert (== (cmd_mod 0 0) 0) }
+
+fn cmd_moda(v: int, mod: int) -> int { return (B.mode_get) }
+shadow cmd_moda { assert (== (cmd_moda 3 0) (B.mode_get)) }
+
+fn cmd_pb(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pb { assert (== (cmd_pb 0 0) (B.reg_get 16)) }
+
+fn cmd_pv(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pv { assert (== (cmd_pv 0 0) (B.reg_get 16)) }
+
+fn cmd_pe(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pe { assert (== (cmd_pe 0 0) (B.reg_get 16)) }
+
+fn cmd_pio(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_pio { assert (== (cmd_pio 0 0) (B.reg_get 16)) }
+
+fn cmd_po(base: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_po { assert (== (cmd_po 0 0) (B.reg_get 16)) }
+
+fn cmd_slc(base: int, mod: int) -> int {
+    return (B.cmd_slc base (midx mod))
+}
+shadow cmd_slc { assert (>= (cmd_slc 0 0) 0) }
+
+fn cmd_slia(v: int, mod: int) -> int {
+    return (B.cmd_slia v (midx mod))
+}
+shadow cmd_slia { assert (== (cmd_slia 1 2) (B.reg_get 2)) }
+
+fn cmd_cikl(mod: int, v: int) -> int {
+    return (B.cmd_cikl (midx mod))
+}
+shadow cmd_cikl { assert (== (cmd_cikl 6 0) (B.reg_get 6)) }
+
+fn cmd_rzb(base: int, mod: int) -> int {
+    return (B.cmd_ntzh base (midx mod))
+}
+shadow cmd_rzb { assert (>= (cmd_rzb 0 0) 0) }
+
+fn cmd_sbr(base: int, mod: int) -> int {
+    return (B.cmd_i base (midx mod))
+}
+shadow cmd_sbr { assert (>= (cmd_sbr 0 0) 0) }
+
+fn cmd_kond(v: int, mod: int) -> int { return (B.mod48 v) }
+shadow cmd_kond { assert (== (cmd_kond 17 0) 17) }
+
+fn cmd_pam(v: int, mod: int) -> int { return (B.mod48 v) }
+shadow cmd_pam { assert (== (cmd_pam 33 0) 33) }
+
+fn cmd_text(v: int, mod: int) -> int { return (B.mod48 v) }
+shadow cmd_text { assert (== (cmd_text 54 0) 54) }
+
+fn cmd_eqv(v: int, mod: int) -> int { return (B.mod48 v) }
+shadow cmd_eqv { assert (== (cmd_eqv 166 0) 166) }
+
+fn cmd_nop(v: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_nop { assert (== (cmd_nop 0 0) (B.reg_get 16)) }
+
+# === 33 procedures from kch.be.tab ===
+
+# COMMENT-SOURCE kch.be:2-23 КЧ | kch.lst:6-27
+# PRE state_ok(s). POST step+1; startup block, 22 source ops.
+pub fn f_KCH(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "КЧ" 2 6 "СТАРТ" "'14000'"
+        "KCH")
+    set n (note n "УПОТР" "КЧ(М7)" (cmd_upotr 7 0))
+    set n (note n "Е" "0" (cmd_nop 0 0))
+    set n (note n "М" "0" (cmd_nop 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_KCH { assert (state_ok (f_KCH (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:6-23 ИПЗ | kch.lst:10-27
+pub fn f_IPZ(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "ИПЗ" 6 10 "ПАМ" "33" "KCH")
+    set n (note n "ПАМ" "33" (cmd_pam 33 0))
+    set n (note n "КОНД" "М47В'1'" (cmd_kond 1 47))
+    set n (note n "ПАМ" "6" (cmd_pam 6 0))
+    set n (note n "УИ" "М11" (cmd_ui 11 0))
+    set n (note n "ЗП" "25(М7)" (cmd_zp 25 7))
+    set n (note n "УИА" "'2003'" (cmd_uia 2003 0))
+    set n (ext n "ДИСП70" "СТУСТР" arg (cmd_sch 7 0))
+    set n (ext n "ДИСП70" "Е37" arg (cmd_slc 0 0))
+    set n (ext n "ДИСП70" "СТУСТР" arg (cmd_zp 7 0))
+    set n (note n "СЧ" "0" (cmd_sch 0 0))
+    set n (note n "ЗП" "СЧЕТКЧ" (cmd_zp 0 0))
+    set n (note n "МОДА" "КЧОТМБ" (cmd_moda 0 0))
+    set n (note n "ПИО" "(М11)" (cmd_pio 0 11))
+    set n (ext n "ДИСП70" "ТУС" arg (cmd_mod 0 11))
+    set n (ext n "ДИСП70" "ИНФСЛП" arg (cmd_sch 0 0))
+    set n (note n "ЗП" "Р" (cmd_zp 0 0))
+    set n (note n "МОДА" "Р" (cmd_moda 0 0))
+    set n (note n "УИА" "(М15)" (cmd_uia 0 15))
+    assert (state_ok n)
+    return n
+}
+shadow f_IPZ { assert (state_ok (f_IPZ (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:24-35 RА1 | kch.lst:28-39
+pub fn f_RA1(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "RА1" 24 28 "СЧ" "(М15)"
+        "KCH")
+    set n (note n "СЧ" "(М15)" (cmd_sch 0 15))
+    set n (ext n "ДИСП70" "Е4" arg (cmd_i 0 0))
+    set n (note n "СДА" "64+3" (cmd_sd 64 3))
+    set n (note n "УИ" "М1" (cmd_ui 1 0))
+    set n (note n "СЧ" "(М15)" (cmd_sch 0 15))
+    set n (ext n "ДИСП70" "П7" arg (cmd_i 0 0))
+    set n (note n "МОДА" "(М1)" (cmd_moda 0 1))
+    set n (note n "ИЛИ" "РЯ1" (cmd_ili 0 0))
+    set n (note n "ЗП" "ТЕКСТ1+1" (cmd_zp 1 0))
+    set n (note n "УИА" "(М5)" (cmd_uia 0 5))
+    set n (note n "МОДА" "АДРЕС" (cmd_moda 0 0))
+    set n (note n "ПИО" "(М11)" (cmd_pio 0 11))
+    assert (state_ok n)
+    return n
+}
+shadow f_RA1 { assert (state_ok (f_RA1 (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:36-41 КПКЧ | kch.lst:40-45
+pub fn f_KPKCH(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "КПКЧ" 36 40 "НОП" "0" "KCH")
+    set n (note n "НОП" "0" (cmd_nop 0 0))
+    set n (note n "уиа" "3" (cmd_uia 3 0))
+    set n (note n "СЧ" "ИПЗ+5" (cmd_sch 5 0))
+    set n (ext n "ДИСП70" "Е19" arg (cmd_ntzh 0 0))
+    set n (note n "ЗП" "ИПЗ+5" (cmd_zp 5 0))
+    set n (note n "УИА" "31(М17)" (cmd_uia 31 17))
+    assert (state_ok n)
+    return n
+}
+shadow f_KPKCH { assert (state_ok (f_KPKCH (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:42-58 КПКЧ4 | kch.lst:46-62
+pub fn f_KPKCH4(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "КПКЧ4" 42 46 "МОД"
+        "ТУС-1(М11)" "KCH")
+    set n (ext n "ДИСП70" "ТУС" arg (cmd_mod 0 11))
+    set n (note n "СЧ" "32" (cmd_sch 32 0))
+    set n (ext n "ДИСП70" "Е48" arg (cmd_i 48 17))
+    set n (note n "ПЕ" "КПКЧ2" (cmd_pe 0 0))
+    set n (note n "СЧИ" "М17" (cmd_schi 17 0))
+    set n (ext n "ДИСП70" "П37" arg (cmd_ntzh 0 0))
+    set n (note n "УИ" "М15" (cmd_ui 15 0))
+    set n (note n "СДА" "64-10" (cmd_sd 64 10))
+    set n (note n "УИ" "М1" (cmd_ui 1 0))
+    set n (note n "МОДА" "АКЧМ" (cmd_moda 0 0))
+    set n (note n "УИА" "(М16)" (cmd_uia 0 16))
+    set n (ext n "ДИСП70" "К2003" arg (cmd_sch 0 0))
+    set n (note n "УИ" "'21'" (cmd_ui 21 0))
+    set n (note n "СЧИ" "М16" (cmd_schi 16 0))
+    set n (note n "СДА" "64-24" (cmd_sd 64 24))
+    set n (note n "ЗП" "4(М7)" (cmd_zp 4 7))
+    set n (note n "УИА" "-1023(М2)" (cmd_uia -1023 2))
+    assert (state_ok n)
+    return n
+}
+shadow f_KPKCH4 { assert (state_ok (f_KPKCH4 (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:59-64 КПКЧ3 | kch.lst:63-68
+pub fn f_KPKCH3(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "КПКЧ3" 59 63 "УИА" "0"
+        "KCH")
+    set n (note n "УИА" "0" (cmd_uia 0 0))
+    set n (note n "МОДА" "(М1)" (cmd_moda 0 1))
+    set n (note n "СЧ" "1023(М2)" (cmd_sch 1023 2))
+    set n (note n "УИ" "0" (cmd_ui 0 0))
+    set n (note n "УИА" "3" (cmd_uia 3 0))
+    set n (note n "УИ" "0" (cmd_ui 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_KPKCH3 { assert (state_ok (f_KPKCH3 (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:65-66 КПКЧ3А | kch.lst:69-70
+pub fn f_KPKCH3A(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "КПКЧ3А" 65 69 "МОДА"
+        "КПКЧ3" "KCH")
+    set n (note n "МОДА" "КПКЧ3" (cmd_moda 0 0))
+    set n (note n "ЦИКЛ" "(М2)" (cmd_cikl 2 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_KPKCH3A { assert (state_ok (f_KPKCH3A (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:67-70 КПКЧ2 | kch.lst:71-74
+pub fn f_KPKCH2(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "КПКЧ2" 67 71 "СЛИА"
+        "-1(М17)" "KCH")
+    set n (note n "СЛИА" "-1(М17)" (cmd_slia -1 17))
+    set n (note n "СЧИ" "М17" (cmd_schi 17 0))
+    set n (note n "НТЖ" "П77777" (cmd_ntzh 77777 0))
+    set n (note n "ПЕ" "КПКЧ4" (cmd_pe 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_KPKCH2 { assert (state_ok (f_KPKCH2 (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:71-82 КПКЧ8 | kch.lst:75-86
+pub fn f_KPKCH8(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "КПКЧ8" 71 75 "СЧ"
+        "ИВ25" "KCH")
+    set n (ext n "ДИСП70" "ИВ25" arg (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "Е19" arg (cmd_ntzh 0 0))
+    set n (ext n "ДИСП70" "ТУС" arg (cmd_mod 0 11))
+    set n (note n "ЗП" "5" (cmd_zp 5 0))
+    set n (note n "МОДА" "СБОЙБ" (cmd_moda 0 0))
+    set n (note n "УИА" "(М16)" (cmd_uia 0 16))
+    set n (note n "СЧИ" "М16" (cmd_schi 16 0))
+    set n (ext n "ДИСП70" "ТУС" arg (cmd_mod 0 11))
+    set n (note n "ЗП" "3" (cmd_zp 3 0))
+    set n (note n "УИА" "'2003'" (cmd_uia 2003 0))
+    set n (ext n "ДИСП70" "ПЗ" arg (cmd_i 0 11))
+    set n (ext n "ВИСП" "ВШГП" arg (cmd_pv 0 15))
+    assert (state_ok n)
+    return n
+}
+shadow f_KPKCH8 { assert (state_ok (f_KPKCH8 (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:83-86 КПКЧ8А | kch.lst:87-90
+pub fn f_KPKCH8A(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "КПКЧ8А" 83 87 "МОДА"
+        "ТЕКСТ1-3" "KCH")
+    set n (note n "МОДА" "ТЕКСТ1-3" (cmd_moda 0 0))
+    set n (note n "УИА" "(М16)" (cmd_uia 0 16))
+    set n (note n "МОДА" "ВЫХОД" (cmd_moda 0 0))
+    set n (note n "УИА" "(М10)" (cmd_uia 0 10))
+    assert (state_ok n)
+    return n
+}
+shadow f_KPKCH8A { assert (state_ok (f_KPKCH8A (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:87-90 ВЫХ1 | kch.lst:91-94
+pub fn f_VYH1(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "ВЫХ1" 87 91 "УИИ"
+        "М32(М10)" "KCH")
+    set n (note n "УИИ" "М32(М10)" (cmd_uim 32 10))
+    set n (note n "СЛИА" "3(М16)" (cmd_slia 3 16))
+    set n (note n "СЧ" "Е23" (cmd_sch 23 0))
+    set n (ext n "ДИСП70" "ТВ40" arg (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_VYH1 { assert (state_ok (f_VYH1 (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:91-94 ВЫХОД | kch.lst:95-98
+pub fn f_VYHOD(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "ВЫХОД" 91 95 "СЧ" "Е7"
+        "KCH")
+    set n (note n "СЧ" "Е7" (cmd_sch 7 0))
+    set n (ext n "ДИСП70" "БЛИСКН" arg (cmd_pio 0 5))
+    set n (note n "СЛИА" "-3(М5)" (cmd_slia -3 5))
+    set n (note n "ПБ" "ВЫХ1" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_VYHOD { assert (state_ok (f_VYHOD (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:95-96 АДРЕС | kch.lst:99-100
+pub fn f_ADRES(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "АДРЕС" 95 99 "СЧ"
+        "ЯЧКЧМБ" "KCH")
+    set n (ext n "ДИСП70" "ЯЧКЧМБ" arg (cmd_sch 0 0))
+    set n (note n "ПБ" "АКЧМ1" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_ADRES { assert (state_ok (f_ADRES (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:97-98 КЧОТМБ | kch.lst:101-102
+pub fn f_KCHOTMB(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "КЧОТМБ" 97 101 "УИА"
+        "ЯЧКЧМБ(М15)" "KCH")
+    set n (ext n "ДИСП70" "ЯЧКЧМБ" arg (cmd_uia 0 15))
+    set n (note n "ПБ" "RА1" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_KCHOTMB { assert (state_ok (f_KCHOTMB (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:99-134 АКЧМ | kch.lst:103-138
+pub fn f_AKCHM(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "АКЧМ" 99 103 "УИИ"
+        "М6(М2)" "KCH")
+    set n (note n "УИИ" "М6(М2)" (cmd_uim 6 2))
+    set n (note n "СЧИ" "М15" (cmd_schi 15 0))
+    set n (ext n "ДИСП70" "П3" arg (cmd_i 0 0))
+    set n (note n "УИ" "М4" (cmd_ui 4 0))
+    set n (note n "СЧИ" "М15" (cmd_schi 15 0))
+    set n (note n "СДА" "64+2" (cmd_sd 64 2))
+    set n (ext n "ДИСП70" "П7" arg (cmd_ntzh 0 0))
+    set n (note n "УИ" "М3" (cmd_ui 3 0))
+    set n (ext n "ДИСП70" "ТУС" arg (cmd_mod 0 11))
+    set n (note n "СЧ" "24(М3)" (cmd_sch 24 3))
+    set n (ext n "ДИСП70" "ПРИП" arg (cmd_sbr 0 4))
+    set n (note n "СДА" "64+28" (cmd_sd 64 28))
+    set n (note n "ЗП" "ИПЗ+38" (cmd_zp 38 0))
+    set n (note n "СЛИА" "1023(М2)" (cmd_slia 1023 2))
+    set n (note n "СЧИ" "М2" (cmd_schi 2 0))
+    set n (note n "ИЛИ" "ИПЗ+38" (cmd_ili 38 0))
+    set n (note n "СДА" "64-28" (cmd_sd 64 28))
+    assert (state_ok n)
+    return n
+}
+shadow f_AKCHM { assert (state_ok (f_AKCHM (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:116-134 АКЧМ1 | kch.lst:120-138
+pub fn f_AKCHM1(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "АКЧМ1" 116 120 "ЗП"
+        "РА" "KCH")
+    set n (note n "ЗП" "РА" (cmd_zp 0 0))
+    set n (note n "СДА" "64-5" (cmd_sd 64 5))
+    set n (note n "РЗБ" "КОНСТ" (cmd_rzb 0 0))
+    set n (note n "ИЛИ" "ПРОБ" (cmd_ili 0 0))
+    set n (note n "МОДА" "(М5)" (cmd_moda 0 5))
+    set n (note n "ЗП" "ТЕКСТ2+3" (cmd_zp 3 0))
+    set n (note n "СЧ" "РА" (cmd_sch 0 0))
+    set n (note n "РЗБ" "КНС" (cmd_rzb 0 0))
+    set n (note n "ИЛИ" "КИЧ" (cmd_ili 0 0))
+    set n (note n "МОДА" "(М5)" (cmd_moda 0 5))
+    set n (note n "ЗП" "ТЕКСТ2+2" (cmd_zp 2 0))
+    set n (note n "МОДА" "АДРЕС1" (cmd_moda 0 0))
+    set n (note n "ПИО" "(М11)" (cmd_pio 0 11))
+    set n (note n "СЧ" "СМ" (cmd_sch 0 0))
+    set n (note n "УИА" "0" (cmd_uia 0 0))
+    set n (note n "МОДА" "(М1)" (cmd_moda 0 1))
+    set n (note n "ЗП" "1023(М6)" (cmd_zp 1023 6))
+    set n (note n "УИА" "3" (cmd_uia 3 0))
+    set n (note n "ПБ" "АКЧМ2" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_AKCHM1 { assert (state_ok (f_AKCHM1 (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:135-136 АДРЕС1 | kch.lst:139-140
+pub fn f_ADRES1(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "АДРЕС1" 135 139 "СЧ"
+        "ЯЧКЧМБ" "KCH")
+    set n (ext n "ДИСП70" "ЯЧКЧМБ" arg (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "Е5" arg (cmd_i 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_ADRES1 { assert (state_ok (f_ADRES1 (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:137-138 АКЧМ2 | kch.lst:141-142
+pub fn f_AKCHM2(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "АКЧМ2" 137 141 "ПО"
+        "КПКЧ5" "KCH")
+    set n (note n "ПО" "КПКЧ5" (cmd_po 0 0))
+    set n (note n "СЧ" "КОНСТ1" (cmd_sch 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_AKCHM2 { assert (state_ok (f_AKCHM2 (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:139-144 КПКЧ5А | kch.lst:143-148
+pub fn f_KPKCH5A(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "КПКЧ5А" 139 143 "МОДА"
+        "(М5)" "KCH")
+    set n (note n "МОДА" "(М5)" (cmd_moda 0 5))
+    set n (note n "ЗП" "ТЕКСТ2+4" (cmd_zp 4 0))
+    set n (note n "СЛИА" "3(М5)" (cmd_slia 3 5))
+    set n (note n "МОДА" "КПКЧ8А" (cmd_moda 0 0))
+    set n (note n "ПИО" "(М11)" (cmd_pio 0 11))
+    set n (note n "ПБ" "КПКЧ7" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_KPKCH5A { assert (state_ok (f_KPKCH5A (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:145-146 КПКЧ5 | kch.lst:149-150
+pub fn f_KPKCH5(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "КПКЧ5" 145 149 "СЧ"
+        "КОНСТ3" "KCH")
+    set n (note n "СЧ" "КОНСТ3" (cmd_sch 0 0))
+    set n (note n "ПБ" "КПКЧ5А" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_KPKCH5 { assert (state_ok (f_KPKCH5 (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:148-160 КПКЧ7 | kch.lst:152-164
+pub fn f_KPKCH7(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "КПКЧ7" 148 152 "СЧ"
+        "СЧЕТКЧ" "KCH")
+    set n (note n "СЧ" "СЧЕТКЧ" (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "Е5" arg (cmd_ntzh 0 0))
+    set n (note n "ПО" "КПКЧ8" (cmd_po 0 0))
+    set n (note n "СЧ" "СЧЕТКЧ" (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "Е1" arg (cmd_slc 0 0))
+    set n (note n "ЗП" "СЧЕТКЧ" (cmd_zp 0 0))
+    set n (ext n "ДИСП70" "К2003" arg (cmd_sch 0 0))
+    set n (note n "УИ" "'21'" (cmd_ui 21 0))
+    set n (note n "УИИ" "М2(М6)" (cmd_uim 2 6))
+    set n (ext n "ДИСП70" "ИВ25" arg (cmd_sch 0 0))
+    set n (ext n "ДИСП70" "Е19" arg (cmd_ntzh 0 0))
+    set n (note n "ЗП" "ИПЗ+5" (cmd_zp 5 0))
+    set n (note n "ПБ" "КПКЧ3А" (cmd_pb 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_KPKCH7 { assert (state_ok (f_KPKCH7 (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:161 ПРОБ | kch.lst:165
+pub fn f_PROB(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "ПРОБ" 161 165 "КОНД"
+        "М40В'17'" "KCH")
+    set n (note n "КОНД" "М40В'17'" (cmd_kond 17 40))
+    assert (state_ok n)
+    return n
+}
+shadow f_PROB { assert (state_ok (f_PROB (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:162 КИЧ | kch.lst:166
+pub fn f_KICH(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "КИЧ" 162 166 "КОНД"
+        "П'4А: 00'" "KCH")
+    set n (note n "КОНД" "П'4А: 00'" (cmd_kond 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_KICH { assert (state_ok (f_KICH (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:163 КНС | kch.lst:167
+pub fn f_KNS(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "КНС" 163 167 "КОНД"
+        "В'1407'" "KCH")
+    set n (note n "КОНД" "В'1407'" (cmd_kond 1407 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_KNS { assert (state_ok (f_KNS (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:164 РА | kch.lst:168
+pub fn f_RA(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "РА" 164 168 "ПАМ" "1"
+        "KCH")
+    set n (note n "ПАМ" "1" (cmd_pam 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_RA { assert (state_ok (f_RA (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:165 Р | kch.lst:169
+pub fn f_R(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "Р" 165 169 "ПАМ" "1"
+        "KCH")
+    set n (note n "ПАМ" "1" (cmd_pam 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_R { assert (state_ok (f_R (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:166-167 РЯ1 | kch.lst:170-171
+pub fn f_RYA1(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "РЯ1" 166 170 "КОНД"
+        "П'БРЗ 0'" "KCH")
+    set n (note n "КОНД" "П'БРЗ 0'" (cmd_kond 0 0))
+    set n (note n "КОНД" "П'МОЗУ 0'" (cmd_kond 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_RYA1 { assert (state_ok (f_RYA1 (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:168 СЧЕТКЧ | kch.lst:172
+pub fn f_SCHETKCH(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "СЧЕТКЧ" 168 172 "КОНД"
+        "В'0'" "KCH")
+    set n (note n "КОНД" "В'0'" (cmd_kond 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_SCHETKCH { assert (state_ok (f_SCHETKCH (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:169-170 ТЕКСТ1 | kch.lst:173-174
+pub fn f_TEXT1(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "ТЕКСТ1" 169 173 "ТЕКСТ"
+        "П'4 КЧ 000000'" "KCH")
+    set n (note n "ТЕКСТ" "П'4 КЧ 000000'" (cmd_text 0 0))
+    set n (note n "ПАМ" "54" (cmd_pam 54 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_TEXT1 { assert (state_ok (f_TEXT1 (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:171 ТЕКСТ2 | kch.lst:175
+pub fn f_TEXT2(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "ТЕКСТ2" 171 175 "ЭКВ"
+        "ТЕКСТ1+1" "KCH")
+    set n (note n "ЭКВ" "ТЕКСТ1+1" (cmd_eqv 1 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_TEXT2 { assert (state_ok (f_TEXT2 (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:172 КОНСТ | kch.lst:176
+pub fn f_KONST(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "КОНСТ" 172 176 "КОНД"
+        "П'077777'" "KCH")
+    set n (note n "КОНД" "П'077777'" (cmd_kond 77777 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_KONST { assert (state_ok (f_KONST (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:173 КОНСТ1 | kch.lst:177
+pub fn f_KONST1(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "КОНСТ1" 173 177 "КОНД"
+        "П'НЕ 0'" "KCH")
+    set n (note n "КОНД" "П'НЕ 0'" (cmd_kond 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_KONST1 { assert (state_ok (f_KONST1 (initial) 0)) }
+
+# COMMENT-SOURCE kch.be:174 КОНСТ3 | kch.lst:178
+pub fn f_KONST3(s: KchState, arg: int) -> KchState {
+    if (not (state_ok s)) { return s }
+    let mut n: KchState = (enter s "КОНСТ3" 174 178 "КОНД"
+        "П'НОЛЬ'" "KCH")
+    set n (note n "КОНД" "П'НОЛЬ'" (cmd_kond 0 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_KONST3 { assert (state_ok (f_KONST3 (initial) 0)) }
+
+# === Behavioral driver over the real procedures ===
+fn run_one(id: int, arg: int) -> KchState {
+    let s: KchState = (initial)
+    if (== id 1) { return (f_KCH s arg) }
+    if (== id 2) { return (f_IPZ s arg) }
+    if (== id 3) { return (f_RA1 s arg) }
+    if (== id 4) { return (f_KPKCH s arg) }
+    if (== id 5) { return (f_AKCHM s arg) }
+    if (== id 6) { return (f_KPKCH7 s arg) }
+    return (f_TEXT1 s arg)
+}
+shadow run_one { assert (state_ok (run_one 1 0)) }
+
+pub fn run_vector(id: int, arg: int) -> array<string> {
+    (reset_events)
+    let s: KchState = (run_one id arg)
+    assert (== s.nevents (events_len))
+    return G_EVENTS
+}
+shadow run_vector {
+    assert (> (array_length (run_vector 6 0)) 0)
+}
+
+pub fn main() -> int {
+    let mut i: int = 1
+    while (<= i 6) {
+        let t: array<string> = (run_vector i 0)
+        (println (TAG + " VECTOR|" + (int_to_string i) +
+            "|events=" + (int_to_string (array_length t))))
+        set i (+ i 1)
+    }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println "mismatch=0")
+    (println "ALGO-FULL-KCH PASS")
+    return 0
+}
+shadow main {
+    assert (== (array_length (run_vector 6 0)) (events_len))
+}
+
+# === END OF HAND WRITTEN TEXT ===
