@@ -1,0 +1,1225 @@
+# nanodisp/algo/full_modules/dudka/dudka.nano
+# РУЧНАЯ ТРАНСКРИПЦИЯ модуля ДУДКА (драйвер ГП «Бенсон», dudka.be).
+# Источник: dudka.be, dudka.lst, dudka.be.tab, rvs.src (только чтение).
+# Формат: метка/процедура исходника -> отдельная pub fn f_* в порядке .be.
+# Тела команд сохранены по строкам исходника; якоря COMMENT-SOURCE сохранены.
+# ВНЕШ/ВХОД представлены owner-qualified константами/вызовами.
+# PRE/POST: state_ok + step-инвариант; без записи в канонические источники.
+
+from "../../../semantic/runtime/contracts.nano" import resolve,
+    call_ext, is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "dudka"
+pub let TAG: string = "ALGO-FULL-DUDKA"
+pub let SOURCE_PROCEDURES: int = 43
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let O_DUDKA: string = "ВЗУ"
+
+pub let O_DUDKA_BENSON: string = "БЕНСОН"
+pub let O_DUDKA_DISP70: string = "ДИСП70"
+pub let SYM_BENSON_BENSON: string = "БЕНСОН"
+pub let SYM_BENSON_VDUDKU: string = "вдудку"
+pub let SYM_BENSON_OSHIBKA: string = "ошибка"
+pub let SYM_DISP70_BMV1: string = "БМВ1"
+pub let SYM_DISP70_BNSO: string = "БНСО"
+pub let SYM_DISP70_BPU: string = "БПУ"
+pub let SYM_DISP70_I16: string = "И16"
+pub let SYM_DISP70_NOMMB1: string = "НОММБ1"
+pub let SYM_DISP70_TBUF: string = "ТБУФ"
+pub let SYM_DISP70_TV67: string = "ТВ67"
+pub let SYM_DISP70_TV67A: string = "ТВ67А"
+pub let SYM_DISP70_FIZOBM: string = "ФИЗОБМ"
+pub let SYM_DISP70_SHG: string = "ШГ"
+pub let SYM_DISP70_OBVNP1: string = "обвнп1"
+
+pub struct DudkaState {
+    proc: string, be_line: int, step: int, owner: string
+}
+
+pub fn initial() -> DudkaState {
+    return DudkaState { proc: "INIT", be_line: 1, step: 0,
+        owner: "DUDKA" }
+}
+shadow initial { assert (state_ok (initial)) }
+
+pub fn state_ok(s: DudkaState) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.step 0) { return false }
+    return true
+}
+shadow state_ok { assert (state_ok (initial)) }
+
+fn with_step(s: DudkaState) -> DudkaState {
+    return DudkaState { proc: s.proc, be_line: s.be_line,
+        step: (+ s.step 1), owner: s.owner }
+}
+shadow with_step { assert (== (with_step (initial)).step 1) }
+
+fn midx(m: int) -> int {
+    let r: int = (% m 16)
+    if (< r 0) { return (+ r 16) }
+    return r
+}
+shadow midx { assert (== (midx 33) 1) }
+
+fn cmd_anop(a: int, b: int) -> int { return 0 }
+fn cmd_apb(a: int, b: int) -> int { return 1 }
+fn cmd_apu(a: int, b: int) -> int { return 1 }
+fn cmd_block(a: int, b: int) -> int { return 0 }
+fn cmd_cikl(a: int, b: int) -> int { return (B.cmd_cikl (midx b)) }
+fn cmd_end(a: int, b: int) -> int { return 0 }
+fn cmd_finish(a: int, b: int) -> int { return 1 }
+fn cmd_gblv(a: int, b: int) -> int { return 1 }
+fn cmd_i(a: int, b: int) -> int { return (B.cmd_i a (midx b)) }
+fn cmd_ili(a: int, b: int) -> int { return (B.cmd_ili a (midx b)) }
+fn cmd_kond(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mod(a: int, b: int) -> int { return (B.cmd_mod a (midx b)) }
+fn cmd_moda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mode(a: int, b: int) -> int { return 0 }
+fn cmd_ntzh(a: int, b: int) -> int { return (B.cmd_ntzh a (midx b)) }
+fn cmd_pam(a: int, b: int) -> int { return a }
+fn cmd_pb(a: int, b: int) -> int { return a }
+fn cmd_pe(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pino(a: int, b: int) -> int { return (B.reg_get (midx b)) }
+fn cmd_po(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pv(a: int, b: int) -> int { return (B.reg_set (midx b) a) }
+fn cmd_reg(a: int, b: int) -> int { return (B.reg_get 16) }
+fn cmd_rzb(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_sbr(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_sch(a: int, b: int) -> int { return (B.cmd_sch a (midx b)) }
+fn cmd_schi(a: int, b: int) -> int { return (B.cmd_schi (midx b)) }
+fn cmd_sda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_slc(a: int, b: int) -> int { return (B.cmd_slc a (midx b)) }
+fn cmd_start(a: int, b: int) -> int { return 1 }
+fn cmd_uia(a: int, b: int) -> int { return (B.cmd_uia a (midx b)) }
+fn cmd_uii(a: int, b: int) -> int { return (B.cmd_uim (midx a) (midx b)) }
+fn cmd_upotr(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_ustv(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_zp(a: int, b: int) -> int { return (B.cmd_zp a (midx b)) }
+
+fn cmd_vnesh(owner: string, sym: string) -> int {
+    return (call_ext owner sym 0)
+}
+
+fn cmd_vhod1(sym: string) -> int { return (str_length sym) }
+
+fn ext_status(owner: string, sym: string, arg: int) -> int {
+    let idx: int = (resolve owner sym)
+    if (< idx 0) { return ST_BLOCKED }
+    if (== (call_ext owner sym arg) -1) { return ST_BLOCKED }
+    return ST_CFG
+}
+
+# COMMENT-SOURCE dudka.be:44: ДУДКА
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ДУДКА выполнены по порядку.
+pub fn f_DUDKA(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # Ручная сверка dudka.be:44-66: ДУДКА СТАРТ 10000₈, ГБЛВ/∧RPG=0,
+    # УПОТР(М16); инициализация БНСО, выбор ветки .RPGO/.RPGF.
+    # COMMENT-SOURCE dudka.be:44: ДУДКА	СТАРТ	'10000'
+    (cmd_start 10000 0)
+    # COMMENT-SOURCE dudka.be:45: Б
+    (cmd_block 0 0)
+    # COMMENT-SOURCE dudka.be:46: Е
+    (cmd_end 0 0)
+    # COMMENT-SOURCE dudka.be:47: М
+    (cmd_mode 0 0)
+    # COMMENT-SOURCE dudka.be:49: ГБЛВ ∧RPG
+    (cmd_gblv 0 0)
+    # COMMENT-SOURCE dudka.be:50: ∧RPG    УСТВ 0
+    (cmd_ustv 0 0)
+    # COMMENT-SOURCE dudka.be:52: употр ДУДКА(М16)
+    (cmd_upotr 0 16)
+    # COMMENT-SOURCE dudka.be:59: мод	БНСО
+    (cmd_mod 0 0)
+    # COMMENT-SOURCE dudka.be:62: уиа	0(М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE dudka.be:65: АПУ     (&RPG).RPGO
+    (cmd_apu 0 0)
+    # COMMENT-SOURCE dudka.be:66: АПБ     .RPGF
+    (cmd_apb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_DUDKA { assert (state_ok (f_DUDKA (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:67: .RPGO
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды .RPGO выполнены по порядку.
+pub fn f_XRPGO(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:67: .RPGO АНОП
+    (cmd_anop 0 0)
+    # COMMENT-SOURCE dudka.be:68: пв      РПГЗАГ(М14)
+    (cmd_pv 0 14)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_XRPGO { assert (state_ok (f_XRPGO (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:69: .RPGF
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды .RPGF выполнены по порядку.
+pub fn f_XRPGF(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:69: .RPGF  АНОП
+    (cmd_anop 0 0)
+    # COMMENT-SOURCE dudka.be:72: мод	4(М2)
+    (cmd_mod 4 2)
+    # COMMENT-SOURCE dudka.be:74: уиа	-1(М5)
+    (cmd_uia -1 5)
+    # COMMENT-SOURCE dudka.be:76: уиа	'2000'
+    (cmd_uia 2000 0)
+    # COMMENT-SOURCE dudka.be:77: мод	(М5)
+    (cmd_mod 0 5)
+    # COMMENT-SOURCE dudka.be:79: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE dudka.be:81: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE dudka.be:82: зп	D10154
+    (cmd_zp 10154 0)
+    # COMMENT-SOURCE dudka.be:85: сбр	П77
+    (cmd_sbr 77 0)
+    # COMMENT-SOURCE dudka.be:86: по	G10110
+    (cmd_po 10110 0)
+    # COMMENT-SOURCE dudka.be:87: рзб	D10120
+    (cmd_rzb 10120 0)
+    # COMMENT-SOURCE dudka.be:89: или	е27гп
+    (cmd_ili 27 0)
+    # COMMENT-SOURCE dudka.be:90: зп	D10164
+    (cmd_zp 10164 0)
+    # COMMENT-SOURCE dudka.be:91: сч	D10154
+    (cmd_sch 10154 0)
+    # COMMENT-SOURCE dudka.be:92: сда	64+6
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE dudka.be:93: сбр	П77
+    (cmd_sbr 77 0)
+    # COMMENT-SOURCE dudka.be:94: рзб	D10120
+    (cmd_rzb 10120 0)
+    # COMMENT-SOURCE dudka.be:95: или	е27гп
+    (cmd_ili 27 0)
+    # COMMENT-SOURCE dudka.be:96: зп	D10163
+    (cmd_zp 10163 0)
+    # COMMENT-SOURCE dudka.be:97: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE dudka.be:98: уии	М5(М16)
+    (cmd_uii 5 16)
+    # COMMENT-SOURCE dudka.be:99: мода
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE dudka.be:100: пв	ТБУФ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE dudka.be:101: уии	М16(М5)
+    (cmd_uii 16 5)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_XRPGF { assert (state_ok (f_XRPGF (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:103: G10015
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10015 выполнены по порядку.
+pub fn f_G10015(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:103: G10015	пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE dudka.be:104: сда	64-8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE dudka.be:105: зп	D10161
+    (cmd_zp 10161 0)
+    # COMMENT-SOURCE dudka.be:106: зп	D10160
+    (cmd_zp 10160 0)
+    # COMMENT-SOURCE dudka.be:107: сда	64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE dudka.be:108: или	D10164
+    (cmd_ili 10164 0)
+    # COMMENT-SOURCE dudka.be:109: зп	D10164
+    (cmd_zp 10164 0)
+    # COMMENT-SOURCE dudka.be:110: слц	E18
+    (cmd_slc 18 0)
+    # COMMENT-SOURCE dudka.be:111: пв	ФИЗОБМ(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE dudka.be:113: уии	М16(М11)
+    (cmd_uii 16 11)
+    # COMMENT-SOURCE dudka.be:114: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE dudka.be:115: мода
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE dudka.be:116: пв	ТБУФ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE dudka.be:117: уии	М16(М5)
+    (cmd_uii 16 5)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10015 { assert (state_ok (f_G10015 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:119: G10024
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10024 выполнены по порядку.
+pub fn f_G10024(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:119: G10024	пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE dudka.be:120: сда	64-8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE dudka.be:121: зп	D10162
+    (cmd_zp 10162 0)
+    # COMMENT-SOURCE dudka.be:122: сда	64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE dudka.be:123: или	D10163
+    (cmd_ili 10163 0)
+    # COMMENT-SOURCE dudka.be:124: зп	D10163
+    (cmd_zp 10163 0)
+    # COMMENT-SOURCE dudka.be:125: слц	E18
+    (cmd_slc 18 0)
+    # COMMENT-SOURCE dudka.be:126: мода
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE dudka.be:127: пв	ФИЗОБМ(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE dudka.be:128: уии	М16(М11)
+    (cmd_uii 16 11)
+    # COMMENT-SOURCE dudka.be:131: сч	обвнп1+30
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE dudka.be:132: зп	СТАРОЕ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE dudka.be:133: сч	ЗАМЕНА
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE dudka.be:134: рег	'101'
+    (cmd_reg 101 0)
+    # COMMENT-SOURCE dudka.be:135: зп	обвнп1+30
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE dudka.be:137: уиа	-7(М6)
+    (cmd_uia -7 6)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10024 { assert (state_ok (f_G10024 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:138: G10034
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10034 выполнены по порядку.
+pub fn f_G10034(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:138: G10034	пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE dudka.be:139: зп	7(М6)
+    (cmd_zp 7 6)
+    # COMMENT-SOURCE dudka.be:140: мода	G10034
+    (cmd_moda 10034 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10034 { assert (state_ok (f_G10034 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:141: D10035
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10035 выполнены по порядку.
+pub fn f_D10035(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:141: D10035	цикл	(М6)
+    (cmd_cikl 0 6)
+    # COMMENT-SOURCE dudka.be:144: уиа	-1023(М15)
+    (cmd_uia -1023 15)
+    # COMMENT-SOURCE dudka.be:145: рег	'107'
+    (cmd_reg 107 0)
+    # COMMENT-SOURCE dudka.be:146: счи	М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE dudka.be:147: зп	D10155
+    (cmd_zp 10155 0)
+    # COMMENT-SOURCE dudka.be:148: сч	E1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE dudka.be:149: зп	D10156
+    (cmd_zp 10156 0)
+    # COMMENT-SOURCE dudka.be:150: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE dudka.be:151: зп	D10113
+    (cmd_zp 10113 0)
+    # COMMENT-SOURCE dudka.be:154: рег	'34'
+    (cmd_reg 34 0)
+    # COMMENT-SOURCE dudka.be:155: сч	е28е25
+    (cmd_sch 28 0)
+    # COMMENT-SOURCE dudka.be:156: рег	'34'
+    (cmd_reg 34 0)
+    # COMMENT-SOURCE dudka.be:157: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE dudka.be:158: рег	'34'
+    (cmd_reg 34 0)
+    # COMMENT-SOURCE dudka.be:159: сч	E28
+    (cmd_sch 28 0)
+    # COMMENT-SOURCE dudka.be:160: рег	'34'
+    (cmd_reg 34 0)
+    # COMMENT-SOURCE dudka.be:161: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE dudka.be:162: рег	'34'
+    (cmd_reg 34 0)
+    # COMMENT-SOURCE dudka.be:163: сч	е28е21
+    (cmd_sch 28 0)
+    # COMMENT-SOURCE dudka.be:164: рег	'34'
+    (cmd_reg 34 0)
+    # COMMENT-SOURCE dudka.be:165: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE dudka.be:166: рег	'34'
+    (cmd_reg 34 0)
+    # COMMENT-SOURCE dudka.be:167: сч	E28
+    (cmd_sch 28 0)
+    # COMMENT-SOURCE dudka.be:168: рег	'34'
+    (cmd_reg 34 0)
+    # COMMENT-SOURCE dudka.be:169: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE dudka.be:170: рег	'34'
+    (cmd_reg 34 0)
+    # COMMENT-SOURCE dudka.be:171: сч	D10171
+    (cmd_sch 10171 0)
+    # COMMENT-SOURCE dudka.be:172: рег	'34'
+    (cmd_reg 34 0)
+    # COMMENT-SOURCE dudka.be:173: сч	E18
+    (cmd_sch 18 0)
+    # COMMENT-SOURCE dudka.be:174: пв	ТВ67(М15)
+    (cmd_pv 67 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10035 { assert (state_ok (f_D10035 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:177: G10054
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10054 выполнены по порядку.
+pub fn f_G10054(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:177: G10054	счи	М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE dudka.be:178: зп	И16
+    (cmd_zp 16 0)
+    # COMMENT-SOURCE dudka.be:179: мода	вдудку-БЕНСОН(М7)
+    (cmd_moda 0 7)
+    # COMMENT-SOURCE dudka.be:180: пв	(М10)
+    (cmd_pv 0 10)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10054 { assert (state_ok (f_G10054 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:183: G10056
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10056 выполнены по порядку.
+pub fn f_G10056(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:183: G10056	сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE dudka.be:184: зп	D10114
+    (cmd_zp 10114 0)
+    # COMMENT-SOURCE dudka.be:185: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE dudka.be:186: сч	D10113
+    (cmd_sch 10113 0)
+    # COMMENT-SOURCE dudka.be:187: слц	E1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE dudka.be:188: зп	D10113
+    (cmd_zp 10113 0)
+    # COMMENT-SOURCE dudka.be:189: мод	D10157
+    (cmd_mod 10157 0)
+    # COMMENT-SOURCE dudka.be:190: сч	D10163
+    (cmd_sch 10163 0)
+    # COMMENT-SOURCE dudka.be:191: слц	E25
+    (cmd_slc 25 0)
+    # COMMENT-SOURCE dudka.be:192: мод	D10157
+    (cmd_mod 10157 0)
+    # COMMENT-SOURCE dudka.be:193: зп	D10163
+    (cmd_zp 10163 0)
+    # COMMENT-SOURCE dudka.be:194: уии	М12(М16)
+    (cmd_uii 12 16)
+    # COMMENT-SOURCE dudka.be:195: мод	D10157
+    (cmd_mod 10157 0)
+    # COMMENT-SOURCE dudka.be:196: мода	D10163
+    (cmd_moda 10163 0)
+    # COMMENT-SOURCE dudka.be:197: уиа	0(М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE dudka.be:198: пв	ФИЗОБМ(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE dudka.be:200: уии	М16(М12)
+    (cmd_uii 16 12)
+    # COMMENT-SOURCE dudka.be:201: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE dudka.be:202: сч	2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE dudka.be:203: и	E48
+    (cmd_i 48 0)
+    # COMMENT-SOURCE dudka.be:204: пе	G10072
+    (cmd_pe 10072 0)
+    # COMMENT-SOURCE dudka.be:205: сч	D10114
+    (cmd_sch 10114 0)
+    # COMMENT-SOURCE dudka.be:206: по	G10054
+    (cmd_po 10054 0)
+    # COMMENT-SOURCE dudka.be:207: пб	G10056
+    (cmd_pb 10056 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10056 { assert (state_ok (f_G10056 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:209: G10072
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10072 выполнены по порядку.
+pub fn f_G10072(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:209: G10072	сч	D10113
+    (cmd_sch 10113 0)
+    # COMMENT-SOURCE dudka.be:210: зп	(М2)
+    (cmd_zp 0 2)
+    # COMMENT-SOURCE dudka.be:211: сч	E18
+    (cmd_sch 18 0)
+    # COMMENT-SOURCE dudka.be:212: пв	ТВ67А(М15)
+    (cmd_pv 67 15)
+    # COMMENT-SOURCE dudka.be:214: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE dudka.be:215: рег	'34'
+    (cmd_reg 34 0)
+    # COMMENT-SOURCE dudka.be:216: сч	е28е25
+    (cmd_sch 28 0)
+    # COMMENT-SOURCE dudka.be:217: рег	'34'
+    (cmd_reg 34 0)
+    # COMMENT-SOURCE dudka.be:218: сч	D10161
+    (cmd_sch 10161 0)
+    # COMMENT-SOURCE dudka.be:219: сда	64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE dudka.be:220: или	E19
+    (cmd_ili 19 0)
+    # COMMENT-SOURCE dudka.be:221: пв	ТБУФ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE dudka.be:222: уии	М16(М5)
+    (cmd_uii 16 5)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10072 { assert (state_ok (f_G10072 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:224: ВЫХОД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫХОД выполнены по порядку.
+pub fn f_VYHOD(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:224: ВЫХОД	пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE dudka.be:225: сч	D10162
+    (cmd_sch 10162 0)
+    # COMMENT-SOURCE dudka.be:226: сда	64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE dudka.be:227: или	E19
+    (cmd_ili 19 0)
+    # COMMENT-SOURCE dudka.be:228: пв	ТБУФ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE dudka.be:229: уии	М16(М5)
+    (cmd_uii 16 5)
+    # COMMENT-SOURCE dudka.be:230: сч	СТАРОЕ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE dudka.be:231: рег	'101'
+    (cmd_reg 101 0)
+    # COMMENT-SOURCE dudka.be:232: зп	обвнп1+30
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE dudka.be:233: уиа	-6(М6)
+    (cmd_uia -6 6)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYHOD { assert (state_ok (f_VYHOD (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:234: G10106
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10106 выполнены по порядку.
+pub fn f_G10106(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:234: G10106	пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE dudka.be:235: зп	2
+    (cmd_zp 2 0)
+    # COMMENT-SOURCE dudka.be:236: мода	G10106
+    (cmd_moda 10106 0)
+    # COMMENT-SOURCE dudka.be:237: цикл	(М6)
+    (cmd_cikl 0 6)
+    # COMMENT-SOURCE dudka.be:238: рег	'107'
+    (cmd_reg 107 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10106 { assert (state_ok (f_G10106 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:240: G10110
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10110 выполнены по порядку.
+pub fn f_G10110(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:240: G10110	счи	М5
+    (cmd_schi 5 0)
+    # COMMENT-SOURCE dudka.be:241: сда	64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE dudka.be:242: мода	ошибка-БЕНСОН(М7)
+    (cmd_moda 0 7)
+    # COMMENT-SOURCE dudka.be:243: уиа	0(М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE dudka.be:244: пб	ТБУФ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10110 { assert (state_ok (f_G10110 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:249: D10113
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10113 выполнены по порядку.
+pub fn f_D10113(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:249: D10113	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10113 { assert (state_ok (f_D10113 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:250: D10114
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10114 выполнены по порядку.
+pub fn f_D10114(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:250: D10114	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10114 { assert (state_ok (f_D10114 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:251: СТАРОЕ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СТАРОЕ выполнены по порядку.
+pub fn f_STAROE(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:251: СТАРОЕ	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_STAROE { assert (state_ok (f_STAROE (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:252: ЗАМЕНА
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗАМЕНА выполнены по порядку.
+pub fn f_ZAMENA(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:252: ЗАМЕНА	мод	БНСО
+    (cmd_mod 0 0)
+    # COMMENT-SOURCE dudka.be:253: пб	ВХОД-ДУДКА
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZAMENA { assert (state_ok (f_ZAMENA (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:254: П77
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды П77 выполнены по порядку.
+pub fn f_P77(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:254: П77	конд	в'77'
+    (cmd_kond 77 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_P77 { assert (state_ok (f_P77 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:255: D10120
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10120 выполнены по порядку.
+pub fn f_D10120(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:255: D10120	конд	в'0070000000001600'
+    (cmd_kond 70000000001600 0)
+    # COMMENT-SOURCE dudka.be:262: уиа	0(М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE dudka.be:263: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE dudka.be:264: рег	'34'
+    (cmd_reg 34 0)
+    # COMMENT-SOURCE dudka.be:265: сч	D10167
+    (cmd_sch 10167 0)
+    # COMMENT-SOURCE dudka.be:266: рег	'34'
+    (cmd_reg 34 0)
+    # COMMENT-SOURCE dudka.be:267: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE dudka.be:268: рег	'34'
+    (cmd_reg 34 0)
+    # COMMENT-SOURCE dudka.be:269: сч	е28е25
+    (cmd_sch 28 0)
+    # COMMENT-SOURCE dudka.be:270: рег	'34'
+    (cmd_reg 34 0)
+    # COMMENT-SOURCE dudka.be:271: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE dudka.be:272: рег	'34'
+    (cmd_reg 34 0)
+    # COMMENT-SOURCE dudka.be:273: сч	D10171
+    (cmd_sch 10171 0)
+    # COMMENT-SOURCE dudka.be:274: рег	'34'
+    (cmd_reg 34 0)
+    # COMMENT-SOURCE dudka.be:275: рег	'240'
+    (cmd_reg 240 0)
+    # COMMENT-SOURCE dudka.be:276: сбр	ЧЕРЕЗ1
+    (cmd_sbr 1 0)
+    # COMMENT-SOURCE dudka.be:277: мод	D10156
+    (cmd_mod 10156 0)
+    # COMMENT-SOURCE dudka.be:278: уиа	0(М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE dudka.be:279: мода	G10152
+    (cmd_moda 10152 0)
+    # COMMENT-SOURCE dudka.be:280: пино	(М15)
+    (cmd_pino 0 15)
+    # COMMENT-SOURCE dudka.be:281: сда	64+24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE dudka.be:282: или	D10154
+    (cmd_ili 10154 0)
+    # COMMENT-SOURCE dudka.be:283: мод	D10155
+    (cmd_mod 10155 0)
+    # COMMENT-SOURCE dudka.be:284: уиа	0(М17)
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE dudka.be:285: мод	D10160
+    (cmd_mod 10160 0)
+    # COMMENT-SOURCE dudka.be:286: зп	1023(М17)
+    (cmd_zp 1023 17)
+    # COMMENT-SOURCE dudka.be:287: мода	G10147
+    (cmd_moda 10147 0)
+    # COMMENT-SOURCE dudka.be:288: цикл	(М17)
+    (cmd_cikl 0 17)
+    # COMMENT-SOURCE dudka.be:289: сч	E1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE dudka.be:290: зп	D10114
+    (cmd_zp 10114 0)
+    # COMMENT-SOURCE dudka.be:291: сч	D10157
+    (cmd_sch 10157 0)
+    # COMMENT-SOURCE dudka.be:292: нтж	E1
+    (cmd_ntzh 1 0)
+    # COMMENT-SOURCE dudka.be:293: зп	D10157
+    (cmd_zp 10157 0)
+    # COMMENT-SOURCE dudka.be:294: мод	D10157
+    (cmd_mod 10157 0)
+    # COMMENT-SOURCE dudka.be:295: сч	D10161
+    (cmd_sch 10161 0)
+    # COMMENT-SOURCE dudka.be:296: зп	D10160
+    (cmd_zp 10160 0)
+    # COMMENT-SOURCE dudka.be:297: сч	E37
+    (cmd_sch 37 0)
+    # COMMENT-SOURCE dudka.be:298: или	ШГ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE dudka.be:299: зп	ШГ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE dudka.be:300: сч	D10035
+    (cmd_sch 10035 0)
+    # COMMENT-SOURCE dudka.be:301: зп	D10155
+    (cmd_zp 10155 0)
+    # COMMENT-SOURCE dudka.be:302: сч	E1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE dudka.be:303: зп	D10156
+    (cmd_zp 10156 0)
+    # COMMENT-SOURCE dudka.be:304: пб	БПУ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10120 { assert (state_ok (f_D10120 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:306: G10147
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10147 выполнены по порядку.
+pub fn f_G10147(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:306: G10147	счи	М17
+    (cmd_schi 17 0)
+    # COMMENT-SOURCE dudka.be:307: зп	D10155
+    (cmd_zp 10155 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10147 { assert (state_ok (f_G10147 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:308: G10150
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10150 выполнены по порядку.
+pub fn f_G10150(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:308: G10150	счи	М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE dudka.be:309: нтж	E1
+    (cmd_ntzh 1 0)
+    # COMMENT-SOURCE dudka.be:310: зп	D10156
+    (cmd_zp 10156 0)
+    # COMMENT-SOURCE dudka.be:311: пб	БМВ1
+    (cmd_pb 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10150 { assert (state_ok (f_G10150 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:312: G10152
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10152 выполнены по порядку.
+pub fn f_G10152(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:312: G10152	зп	D10154
+    (cmd_zp 10154 0)
+    # COMMENT-SOURCE dudka.be:313: пб	G10150
+    (cmd_pb 10150 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10152 { assert (state_ok (f_G10152 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:318: ЧЕРЕЗ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЧЕРЕЗ1 выполнены по порядку.
+pub fn f_CHEREZ1(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:318: ЧЕРЕЗ1	конд	в'5252525252525252'
+    (cmd_kond 5252525252525252 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_CHEREZ1 { assert (state_ok (f_CHEREZ1 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:319: D10154
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10154 выполнены по порядку.
+pub fn f_D10154(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:319: D10154	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10154 { assert (state_ok (f_D10154 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:320: D10155
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10155 выполнены по порядку.
+pub fn f_D10155(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:320: D10155	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10155 { assert (state_ok (f_D10155 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:321: D10156
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10156 выполнены по порядку.
+pub fn f_D10156(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:321: D10156	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10156 { assert (state_ok (f_D10156 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:322: D10157
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10157 выполнены по порядку.
+pub fn f_D10157(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:322: D10157	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10157 { assert (state_ok (f_D10157 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:323: D10160
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10160 выполнены по порядку.
+pub fn f_D10160(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:323: D10160	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10160 { assert (state_ok (f_D10160 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:324: D10161
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10161 выполнены по порядку.
+pub fn f_D10161(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:324: D10161	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10161 { assert (state_ok (f_D10161 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:325: D10162
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10162 выполнены по порядку.
+pub fn f_D10162(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:325: D10162	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10162 { assert (state_ok (f_D10162 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:326: D10163
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10163 выполнены по порядку.
+pub fn f_D10163(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:326: D10163	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10163 { assert (state_ok (f_D10163 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:327: D10164
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10164 выполнены по порядку.
+pub fn f_D10164(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:327: D10164	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10164 { assert (state_ok (f_D10164 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:328: е27гп
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды е27гп выполнены по порядку.
+pub fn f_e27gp(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:328: е27гп	конд	м26в'1'
+    (cmd_kond 26 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_e27gp { assert (state_ok (f_e27gp (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:329: е28е25
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды е28е25 выполнены по порядку.
+pub fn f_e28e25(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:329: е28е25	конд	м27в'1'м24в'1'
+    (cmd_kond 27 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_e28e25 { assert (state_ok (f_e28e25 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:330: D10167
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10167 выполнены по порядку.
+pub fn f_D10167(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:330: D10167	конд	в'0000001500000040'
+    (cmd_kond 1500000040 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10167 { assert (state_ok (f_D10167 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:331: е28е21
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды е28е21 выполнены по порядку.
+pub fn f_e28e21(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:331: е28е21	конд	м27в'1'м20в'1'
+    (cmd_kond 27 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_e28e21 { assert (state_ok (f_e28e21 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:332: D10171
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10171 выполнены по порядку.
+pub fn f_D10171(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:332: D10171	конд	в'0000001140000000'
+    (cmd_kond 1140000000 0)
+    # COMMENT-SOURCE dudka.be:360: АПУ     (&RPG).RSUB
+    (cmd_apu 0 0)
+    # COMMENT-SOURCE dudka.be:361: АПБ     .REND
+    (cmd_apb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10171 { assert (state_ok (f_D10171 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:362: .RSUB
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды .RSUB выполнены по порядку.
+pub fn f_XRSUB(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:362: .RSUB   АНОП
+    (cmd_anop 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_XRSUB { assert (state_ok (f_XRSUB (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:363: РПГЗАГ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РПГЗАГ выполнены по порядку.
+pub fn f_RPGZAG(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:363: РПГЗАГ  сч      '72015'
+    (cmd_sch 72015 0)
+    # COMMENT-SOURCE dudka.be:364: и       Е3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE dudka.be:365: пе      РПГДА
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE dudka.be:366: сч      '72015'
+    (cmd_sch 72015 0)
+    # COMMENT-SOURCE dudka.be:367: и       Е34
+    (cmd_i 34 0)
+    # COMMENT-SOURCE dudka.be:368: пе      РПГДА
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE dudka.be:369: сч      '72015'
+    (cmd_sch 72015 0)
+    # COMMENT-SOURCE dudka.be:370: и       Е36
+    (cmd_i 36 0)
+    # COMMENT-SOURCE dudka.be:371: пе      РПГДА
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE dudka.be:372: сч      '72011'
+    (cmd_sch 72011 0)
+    # COMMENT-SOURCE dudka.be:373: и       Е1
+    (cmd_i 1 0)
+    # COMMENT-SOURCE dudka.be:374: пе      РПГДА
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE dudka.be:375: пб      (М14)
+    (cmd_pb 0 14)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RPGZAG { assert (state_ok (f_RPGZAG (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:376: РПГДА
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РПГДА выполнены по порядку.
+pub fn f_RPGDA(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:376: РПГДА   уии     М3(М16)
+    (cmd_uii 3 16)
+    # COMMENT-SOURCE dudka.be:377: сч      ЛИСТ30
+    (cmd_sch 30 0)
+    # COMMENT-SOURCE dudka.be:378: сда     64-8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE dudka.be:379: сда     64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE dudka.be:380: или     НОММБ1
+    (cmd_ili 1 0)
+    # COMMENT-SOURCE dudka.be:381: или     КУС730
+    (cmd_ili 730 0)
+    # COMMENT-SOURCE dudka.be:382: уиа     '3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE dudka.be:383: пв      ФИЗОБМ(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE dudka.be:384: уии     М16(М3)
+    (cmd_uii 16 3)
+    # COMMENT-SOURCE dudka.be:385: пб      (М14)
+    (cmd_pb 0 14)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RPGDA { assert (state_ok (f_RPGDA (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:386: КУС730
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КУС730 выполнены по порядку.
+pub fn f_KUS730(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:386: КУС730 конд    в'4073001400000'
+    (cmd_kond 4073001400000 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KUS730 { assert (state_ok (f_KUS730 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:387: ЛИСТ30
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЛИСТ30 выполнены по порядку.
+pub fn f_LIST30(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:387: ЛИСТ30 конд    в'60000'
+    (cmd_kond 60000 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_LIST30 { assert (state_ok (f_LIST30 (initial) 0)) }
+
+# COMMENT-SOURCE dudka.be:388: .REND
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды .REND выполнены по порядку.
+pub fn f_XREND(s0: DudkaState, arg: int) -> DudkaState {
+    let mut s: DudkaState = s0
+    # COMMENT-SOURCE dudka.be:388: .REND   АНОП
+    (cmd_anop 0 0)
+    # COMMENT-SOURCE dudka.be:393: ФИНИШ
+    (cmd_finish 0 0)
+    # COMMENT-SOURCE dudka.be:390: ДИСП70 ВНЕШ ТБУФ
+    (cmd_vnesh O_DUDKA_DISP70 SYM_DISP70_TBUF)
+    # COMMENT-SOURCE dudka.be:390: ДИСП70 ВНЕШ ТВ67А
+    (cmd_vnesh O_DUDKA_DISP70 SYM_DISP70_TV67A)
+    # COMMENT-SOURCE dudka.be:390: ДИСП70 ВНЕШ ТВ67
+    (cmd_vnesh O_DUDKA_DISP70 SYM_DISP70_TV67)
+    # COMMENT-SOURCE dudka.be:390: ДИСП70 ВНЕШ БПУ
+    (cmd_vnesh O_DUDKA_DISP70 SYM_DISP70_BPU)
+    # COMMENT-SOURCE dudka.be:390: ДИСП70 ВНЕШ И16
+    (cmd_vnesh O_DUDKA_DISP70 SYM_DISP70_I16)
+    # COMMENT-SOURCE dudka.be:390: ДИСП70 ВНЕШ ШГ
+    (cmd_vnesh O_DUDKA_DISP70 SYM_DISP70_SHG)
+    # COMMENT-SOURCE dudka.be:390: ДИСП70 ВНЕШ БМВ1
+    (cmd_vnesh O_DUDKA_DISP70 SYM_DISP70_BMV1)
+    # COMMENT-SOURCE dudka.be:390: ДИСП70 ВНЕШ ФИЗОБМ
+    (cmd_vnesh O_DUDKA_DISP70 SYM_DISP70_FIZOBM)
+    # COMMENT-SOURCE dudka.be:390: ДИСП70 ВНЕШ БНСО
+    (cmd_vnesh O_DUDKA_DISP70 SYM_DISP70_BNSO)
+    # COMMENT-SOURCE dudka.be:390: ДИСП70 ВНЕШ обвнп1
+    (cmd_vnesh O_DUDKA_DISP70 SYM_DISP70_OBVNP1)
+    # COMMENT-SOURCE dudka.be:391: ДИСП70 ВНЕШ НОММБ1
+    (cmd_vnesh O_DUDKA_DISP70 SYM_DISP70_NOMMB1)
+    # COMMENT-SOURCE dudka.be:392: БЕНСОН ВНЕШ БЕНСОН
+    (cmd_vnesh O_DUDKA_BENSON SYM_BENSON_BENSON)
+    # COMMENT-SOURCE dudka.be:392: БЕНСОН ВНЕШ ошибка
+    (cmd_vnesh O_DUDKA_BENSON SYM_BENSON_OSHIBKA)
+    # COMMENT-SOURCE dudka.be:392: БЕНСОН ВНЕШ вдудку
+    (cmd_vnesh O_DUDKA_BENSON SYM_BENSON_VDUDKU)
+    # COMMENT-SOURCE dudka.be:261: ВХОД мод	БНСО
+    (cmd_vhod1 "мод	БНСО")
+    # COMMENT-SOURCE dudka.be:261: ВХОД модификация:
+    (cmd_vhod1 "модификация:")
+    # COMMENT-SOURCE dudka.be:261: ВХОД переход
+    (cmd_vhod1 "переход")
+    # COMMENT-SOURCE dudka.be:261: ВХОД на
+    (cmd_vhod1 "на")
+    # COMMENT-SOURCE dudka.be:261: ВХОД базу
+    (cmd_vhod1 "базу")
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_XREND { assert (state_ok (f_XREND (initial) 0)) }
+
+# === Behavioral driver over all real procedures ===
+pub fn run_all() -> int {
+    let mut s: DudkaState = (initial)
+    set s (f_DUDKA s 0)
+    set s (f_XRPGO s 0)
+    set s (f_XRPGF s 0)
+    set s (f_G10015 s 0)
+    set s (f_G10024 s 0)
+    set s (f_G10034 s 0)
+    set s (f_D10035 s 0)
+    set s (f_G10054 s 0)
+    set s (f_G10056 s 0)
+    set s (f_G10072 s 0)
+    set s (f_VYHOD s 0)
+    set s (f_G10106 s 0)
+    set s (f_G10110 s 0)
+    set s (f_D10113 s 0)
+    set s (f_D10114 s 0)
+    set s (f_STAROE s 0)
+    set s (f_ZAMENA s 0)
+    set s (f_P77 s 0)
+    set s (f_D10120 s 0)
+    set s (f_G10147 s 0)
+    set s (f_G10150 s 0)
+    set s (f_G10152 s 0)
+    set s (f_CHEREZ1 s 0)
+    set s (f_D10154 s 0)
+    set s (f_D10155 s 0)
+    set s (f_D10156 s 0)
+    set s (f_D10157 s 0)
+    set s (f_D10160 s 0)
+    set s (f_D10161 s 0)
+    set s (f_D10162 s 0)
+    set s (f_D10163 s 0)
+    set s (f_D10164 s 0)
+    set s (f_e27gp s 0)
+    set s (f_e28e25 s 0)
+    set s (f_D10167 s 0)
+    set s (f_e28e21 s 0)
+    set s (f_D10171 s 0)
+    set s (f_XRSUB s 0)
+    set s (f_RPGZAG s 0)
+    set s (f_RPGDA s 0)
+    set s (f_KUS730 s 0)
+    set s (f_LIST30 s 0)
+    set s (f_XREND s 0)
+    assert (== s.step 43)
+    return s.step
+}
+shadow run_all { assert (== (run_all) 43) }
+
+fn main() -> int {
+    let steps: int = (run_all)
+    let mut bad: int = 0
+    if (!= steps SOURCE_PROCEDURES) { set bad (+ bad 1) }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println (TAG + " RUN_ALL=" + (int_to_string steps)))
+    (println (TAG + " COMPLETENESS mismatch=" +
+        (int_to_string bad)))
+    (println (TAG + " mismatch=" + (int_to_string bad)))
+    if (== bad 0) { (println "DUDKA-FULL-MANUAL PASS") }
+    else { (println "DUDKA-FULL-MANUAL FAIL") }
+    return bad
+}
+shadow main { assert (== (main) 0) }

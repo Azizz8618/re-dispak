@@ -1,0 +1,4937 @@
+# nanodisp/algo/full_modules/pechat/pechat.nano
+# РУЧНАЯ ТРАНСКРИПЦИЯ модуля ПЕЧАТЬ (драйвер АЦПУ/печати, pechat.be).
+# Источник: pechat.be, pechat.lst, pechat.be.tab, rvs.src (только чтение).
+# Смысл: ИПП печати, буфера М1/М2/М5, ШКАРУ (АЦПУ0/1), формирование
+# и выдача зон/абзацев на печать, взаимодействие с РОБОТ/ВИСП.
+# Формат: метка/процедура исходника -> pub fn f_* в порядке .be.
+# COMMENT-SOURCE и cmd_* тела сохранены по строкам исходника.
+# ВНЕШ: БОЭК1, ВИСП, ДИСП70, КАЧКА, КИТ, РОБОТ, СОСТАВ.
+
+from "../../../semantic/runtime/contracts.nano" import resolve,
+    call_ext, is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "pechat"
+pub let TAG: string = "ALGO-FULL-PECHAT"
+pub let SOURCE_PROCEDURES: int = 189
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let O_PECHAT: string = "ВЗУ"
+
+pub let O_PECHAT_VZU: string = "ВЗУ"
+pub let O_PECHAT_DISKI: string = "ДИСКИ"
+pub let O_PECHAT_DISP70: string = "ДИСП70"
+pub let O_PECHAT_KIT: string = "КИТ"
+pub let O_PECHAT_KONFUS: string = "КОНФУС"
+pub let O_PECHAT_MOTT: string = "МОТТ"
+pub let SYM_VZU_RAZRE: string = "РАЗРЕ"
+pub let SYM_VZU_FIZZP: string = "ФИЗЗП"
+pub let SYM_VZU_FIZOBM: string = "ФИЗОБМ"
+pub let SYM_DISKI_DEQ: string = "DЕQ"
+pub let SYM_DISKI_ENQ: string = "ЕNQ"
+pub let SYM_DISP70_AZU: string = "АЗУ"
+pub let SYM_DISP70_BMV: string = "БМВ"
+pub let SYM_DISP70_BPU: string = "БПУ"
+pub let SYM_DISP70_VREMYA: string = "ВРЕМЯ"
+pub let SYM_DISP70_GOD: string = "ГОД"
+pub let SYM_DISP70_E24P13: string = "Е24П13"
+pub let SYM_DISP70_E24P16: string = "Е24П16"
+pub let SYM_DISP70_E48P37: string = "Е48П37"
+pub let SYM_DISP70_ZANOSM: string = "ЗАНОСМ"
+pub let SYM_DISP70_K2013: string = "К2013"
+pub let SYM_DISP70_KSD3: string = "КСД3"
+pub let SYM_DISP70_NOMMB: string = "НОММБ"
+pub let SYM_DISP70_NOMML1: string = "НОММЛ1"
+pub let SYM_DISP70_OTKAZN: string = "ОТКАЗН"
+pub let SYM_DISP70_OCHKUS: string = "ОЧКУС"
+pub let SYM_DISP70_P12: string = "П12"
+pub let SYM_DISP70_P140: string = "П140"
+pub let SYM_DISP70_P17: string = "П17"
+pub let SYM_DISP70_P177: string = "П177"
+pub let SYM_DISP70_P3: string = "П3"
+pub let SYM_DISP70_P37: string = "П37"
+pub let SYM_DISP70_P377: string = "П377"
+pub let SYM_DISP70_P5: string = "П5"
+pub let SYM_DISP70_P6: string = "П6"
+pub let SYM_DISP70_P60: string = "П60"
+pub let SYM_DISP70_P7: string = "П7"
+pub let SYM_DISP70_P7777: string = "П7777"
+pub let SYM_DISP70_P77777: string = "П77777"
+pub let SYM_DISP70_PEREV: string = "ПЕРЕВ"
+pub let SYM_DISP70_PREDEL: string = "ПРЕДЕЛ"
+pub let SYM_DISP70_RE3: string = "РЭ3"
+pub let SYM_DISP70_SBOIMB: string = "СБОИМБ"
+pub let SYM_DISP70_STUSTR: string = "СТУСТР"
+pub let SYM_DISP70_TAYMER: string = "ТАЙМЕР"
+pub let SYM_DISP70_TBUF: string = "ТБУФ"
+pub let SYM_DISP70_TBUF13: string = "ТБУФ13"
+pub let SYM_DISP70_TV40: string = "ТВ40"
+pub let SYM_DISP70_TV67: string = "ТВ67"
+pub let SYM_DISP70_TV67A: string = "ТВ67А"
+pub let SYM_DISP70_TUS: string = "ТУС"
+pub let SYM_DISP70_SHG: string = "ШГ"
+pub let SYM_DISP70_SHZBUDS: string = "ШЗБУДС"
+pub let SYM_DISP70_SHIFRAC: string = "ШИФРАЦ"
+pub let SYM_DISP70_SHKARU: string = "ШКАРУ"
+pub let SYM_DISP70_SHKPLAN: string = "ШКПЛАН"
+pub let SYM_KIT_E7E4: string = "Е7Е4"
+pub let SYM_KONFUS_TABLIC: string = "ТАБЛИЦ"
+pub let SYM_KONFUS_AVDW21: string = "авdw21"
+pub let SYM_KONFUS_E17DW: string = "е17dw"
+pub let SYM_KONFUS_NACHDW: string = "начdw"
+pub let SYM_KONFUS_PRKOD7: string = "пркод7"
+pub let SYM_KONFUS_SHDW21: string = "шdw21"
+pub let SYM_KONFUS_SHDW21A: string = "шdw21а"
+pub let SYM_KONFUS_SHDW21B: string = "шdw21б"
+pub let SYM_KONFUS_SHPR4K7: string = "шпр4к7"
+pub let SYM_MOTT_VT19: string = "vt19"
+
+pub struct PechatState {
+    proc: string, be_line: int, step: int, owner: string
+}
+
+pub fn initial() -> PechatState {
+    return PechatState { proc: "INIT", be_line: 1, step: 0,
+        owner: "PECHAT" }
+}
+shadow initial { assert (state_ok (initial)) }
+
+pub fn state_ok(s: PechatState) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.step 0) { return false }
+    return true
+}
+shadow state_ok { assert (state_ok (initial)) }
+
+fn with_step(s: PechatState) -> PechatState {
+    return PechatState { proc: s.proc, be_line: s.be_line,
+        step: (+ s.step 1), owner: s.owner }
+}
+shadow with_step { assert (== (with_step (initial)).step 1) }
+
+fn midx(m: int) -> int {
+    let r: int = (% m 16)
+    if (< r 0) { return (+ r 16) }
+    return r
+}
+shadow midx { assert (== (midx 33) 1) }
+
+fn cmd_adres(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_anop(a: int, b: int) -> int { return 0 }
+fn cmd_apb(a: int, b: int) -> int { return 1 }
+fn cmd_apu(a: int, b: int) -> int { return 1 }
+fn cmd_block(a: int, b: int) -> int { return 0 }
+fn cmd_ched(a: int, b: int) -> int { return (B.cmd_ched) }
+fn cmd_cikl(a: int, b: int) -> int { return (B.cmd_cikl (midx b)) }
+fn cmd_end(a: int, b: int) -> int { return 0 }
+fn cmd_eqv(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_eqv_1(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_finish(a: int, b: int) -> int { return 1 }
+fn cmd_gblv(a: int, b: int) -> int { return 1 }
+fn cmd_i(a: int, b: int) -> int { return (B.cmd_i a (midx b)) }
+fn cmd_ili(a: int, b: int) -> int { return (B.cmd_ili a (midx b)) }
+fn cmd_kond(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mod(a: int, b: int) -> int { return (B.cmd_mod a (midx b)) }
+fn cmd_moda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mode(a: int, b: int) -> int { return 0 }
+fn cmd_ned(a: int, b: int) -> int { return (B.cmd_ned) }
+fn cmd_nop(a: int, b: int) -> int { return 0 }
+fn cmd_ntzh(a: int, b: int) -> int { return (B.cmd_ntzh a (midx b)) }
+fn cmd_otmen(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_pam(a: int, b: int) -> int { return a }
+fn cmd_pb(a: int, b: int) -> int { return a }
+fn cmd_pe(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pino(a: int, b: int) -> int { return (B.reg_get (midx b)) }
+fn cmd_pio(a: int, b: int) -> int { return (B.reg_get (midx b)) }
+fn cmd_po(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pv(a: int, b: int) -> int { return (B.reg_set (midx b) a) }
+fn cmd_reg(a: int, b: int) -> int { return (B.reg_get 16) }
+fn cmd_rzb(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_rzha(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_sch(a: int, b: int) -> int { return (B.cmd_sch a (midx b)) }
+fn cmd_schi(a: int, b: int) -> int { return (B.cmd_schi (midx b)) }
+fn cmd_schim(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_sd(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_sda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_sl(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_slc(a: int, b: int) -> int { return (B.cmd_slc a (midx b)) }
+fn cmd_sli(a: int, b: int) -> int { return (B.cmd_sli (midx a) (midx b)) }
+fn cmd_slia(a: int, b: int) -> int { return (B.cmd_slia a (midx b)) }
+fn cmd_start(a: int, b: int) -> int { return 1 }
+fn cmd_text(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_ui(a: int, b: int) -> int { return (B.cmd_ui (midx b)) }
+fn cmd_uia(a: int, b: int) -> int { return (B.cmd_uia a (midx b)) }
+fn cmd_uii(a: int, b: int) -> int { return (B.cmd_uim (midx a) (midx b)) }
+fn cmd_upotr(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_ustv(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_uvv(a: int, b: int) -> int { return 0 }
+fn cmd_vch(a: int, b: int) -> int { return (B.mod48 (- a b)) }
+fn cmd_vchab(a: int, b: int) -> int { return (B.mod48 (- a b)) }
+fn cmd_vchob(a: int, b: int) -> int { return (B.mod48 (- a b)) }
+fn cmd_vstckl(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_zp(a: int, b: int) -> int { return (B.cmd_zp a (midx b)) }
+
+fn cmd_vnesh(owner: string, sym: string) -> int {
+    return (call_ext owner sym 0)
+}
+
+fn cmd_vhod1(sym: string) -> int { return (str_length sym) }
+
+fn ext_status(owner: string, sym: string, arg: int) -> int {
+    let idx: int = (resolve owner sym)
+    if (< idx 0) { return ST_BLOCKED }
+    if (== (call_ext owner sym arg) -1) { return ST_BLOCKED }
+    return ST_CFG
+}
+
+# COMMENT-SOURCE pechat.be:1: ПЕЧАТЬ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПЕЧАТЬ выполнены по порядку.
+pub fn f_PECHAT(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # Ручная сверка pechat.be:1-5: ПЕЧАТЬ СТАРТ 10000₈, Б/Е/М,
+    # ГБЛВ ∧DW21; драйвер вывода на АЦПУ.
+    # COMMENT-SOURCE pechat.be:1: ПЕЧАТЬ СТАРТ ’10000’
+    (cmd_start 10000 0)
+    # COMMENT-SOURCE pechat.be:2: Б
+    (cmd_block 0 0)
+    # COMMENT-SOURCE pechat.be:3: Е
+    (cmd_end 0 0)
+    # COMMENT-SOURCE pechat.be:4: М
+    (cmd_mode 0 0)
+    # COMMENT-SOURCE pechat.be:5: ГБЛВ ∧DW21
+    (cmd_gblv 21 0)
+    # COMMENT-SOURCE pechat.be:6: ∧DW21 УСТВ 0
+    (cmd_ustv 0 0)
+    # COMMENT-SOURCE pechat.be:27: УПОТР ПЕЧАТЬ(М7)
+    (cmd_upotr 0 7)
+    # COMMENT-SOURCE pechat.be:28: КОНД В’0’      НАЧАЛО ИПП
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE pechat.be:29: КОНД М41В’3’   Поле регис
+    (cmd_kond 41 0)
+    # COMMENT-SOURCE pechat.be:30: пам	20 ПОЛЕ упрятывания
+    (cmd_pam 20 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PECHAT { assert (state_ok (f_PECHAT (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:32: D10026
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10026 выполнены по порядку.
+pub fn f_D10026(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:32: D10026	пам	2
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10026 { assert (state_ok (f_D10026 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:33: NНПРDW
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды NНПРDW выполнены по порядку.
+pub fn f_NNPRDW(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:33: NНПРDW	пам	2
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NNPRDW { assert (state_ok (f_NNPRDW (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:34: ТСБОЙ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ТСБОЙ выполнены по порядку.
+pub fn f_TSBOY(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:34: ТСБОЙ	конд	п'4СБОЙ '
+    (cmd_kond 4 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_TSBOY { assert (state_ok (f_TSBOY (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:35: режdw1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды режdw1 выполнены по порядку.
+pub fn f_rezhdw1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:35: режdw1	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_rezhdw1 { assert (state_ok (f_rezhdw1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:36: РЗБ111
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РЗБ111 выполнены по порядку.
+pub fn f_RZB111(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:36: РЗБ111	конд	в'0000000100010001'  р
+    (cmd_kond 100010001 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RZB111 { assert (state_ok (f_RZB111 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:37: D10035
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10035 выполнены по порядку.
+pub fn f_D10035(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:37: D10035	пам	4
+    (cmd_pam 4 0)
+    # COMMENT-SOURCE pechat.be:38: конд	в'4000000000000000'  Е48
+    (cmd_kond 4000000000000000 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10035 { assert (state_ok (f_D10035 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:39: рчтбуф
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды рчтбуф выполнены по порядку.
+pub fn f_rchtbuf(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:39: рчтбуф	пам	3
+    (cmd_pam 3 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_rchtbuf { assert (state_ok (f_rchtbuf (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:40: длягрп
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды длягрп выполнены по порядку.
+pub fn f_dlyagrp(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:40: длягрп	конд	в'5000200000000004'
+    (cmd_kond 5000200000000004 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_dlyagrp { assert (state_ok (f_dlyagrp (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:41: cимвdw
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды cимвdw выполнены по порядку.
+pub fn f_cimvdw(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:41: cимвdw	пам	2 ВХОД. Использ
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_cimvdw { assert (state_ok (f_cimvdw (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:47: НАЧАЛО
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НАЧАЛО выполнены по порядку.
+pub fn f_NACHALO(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:47: НАЧАЛО	пв	начdw(М15) !В КОН
+    (cmd_pv 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NACHALO { assert (state_ok (f_NACHALO (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:51: НАЧАЦП
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НАЧАЦП выполнены по порядку.
+pub fn f_NACHACP(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:51: НАЧАЦП	уиа	'2003' <-НАЧАЛО
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE pechat.be:54: сч	ШКАРУ  Шкала Работ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:55: и	Е48П37
+    (cmd_i 48 0)
+    # COMMENT-SOURCE pechat.be:56: по	КОНЕЦ  -> ЕСЛИ В ШКАРУ.4
+    (cmd_po -48 0)
+    # COMMENT-SOURCE pechat.be:57: нед	П77777 НОМЕР РАБОТЫ - 1
+    (cmd_ned 77777 0)
+    # COMMENT-SOURCE pechat.be:58: уи	М6  уст на М6
+    (cmd_ui 6 0)
+    # COMMENT-SOURCE pechat.be:59: сч	ШКАРУ := погасил ЕДИНИ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:60: нтж	E48(М6)
+    (cmd_ntzh 48 6)
+    # COMMENT-SOURCE pechat.be:61: зп	ШКАРУ := ПОГАСИЛ ЕДИНИ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE pechat.be:62: счи	М6	НОМЕР АЦПУ ПЕЧАТИ
+    (cmd_schi 6 0)
+    # COMMENT-SOURCE pechat.be:63: сда	64-1 УМН. НА 2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:64: уи	М11  на М11 уст. удвоенн
+    (cmd_ui 11 0)
+    # COMMENT-SOURCE pechat.be:65: сли	М11(М7) М11:=М11 + база др
+    (cmd_sli 11 7)
+    # COMMENT-SOURCE pechat.be:66: нтж	E2
+    (cmd_ntzh 2 0)
+    # COMMENT-SOURCE pechat.be:67: уи	М12  М12:=2/0/6/4…22/20
+    (cmd_ui 12 0)
+    # COMMENT-SOURCE pechat.be:70: уии	М10(М6) М10=М6 (0/1/2/…/11). =0
+    (cmd_uii 10 6)
+    # COMMENT-SOURCE pechat.be:71: сли	М10(М7) М10=М10+М7.
+    (cmd_sli 10 7)
+    # COMMENT-SOURCE pechat.be:74: сч	0 ноль во всех 48 разря
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:80: зп	упсктр-П(М10) :=0 пишем в
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:83: зп	упрбф1-П(М10) упрятанно
+    (cmd_zp 1 10)
+    # COMMENT-SOURCE pechat.be:84: зп	упрм4-П(М10) упрятанное
+    (cmd_zp 4 10)
+    # COMMENT-SOURCE pechat.be:85: зп	упрбф2-П(М10) упрят. зна
+    (cmd_zp 2 10)
+    # COMMENT-SOURCE pechat.be:89: зп	упрм4а-П(М10) упрятанно
+    (cmd_zp 4 10)
+    # COMMENT-SOURCE pechat.be:90: сч	ШИФРАЦ Установим бит
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:94: или	E3(М12) =Е3/Е1 для АЦПУ-1/
+    (cmd_ili 3 12)
+    # COMMENT-SOURCE pechat.be:97: зп	ШИФРАЦ При М12 > 2 ошибк
+    (cmd_zp 12 0)
+    # COMMENT-SOURCE pechat.be:98: рег	'101' команда 002
+    (cmd_reg 101 0)
+    # COMMENT-SOURCE pechat.be:99: сч	ПРЕДЕЛ Е25
+    (cmd_sch 25 0)
+    # COMMENT-SOURCE pechat.be:100: и	E25(М6)   Е25=0 в ПРЕДЕЛ - АЦ
+    (cmd_i 25 6)
+    # COMMENT-SOURCE pechat.be:101: зп	МЕТОД-П(М10) :=0
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:104: сч	ВРЕМЯ  ЦЕНА МЛ. РАЗРЯД
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE pechat.be:107: вч	рзвре1-П(М10) =128+ВРЕМЯ-Е
+    (cmd_vch 1 10)
+    # COMMENT-SOURCE pechat.be:108: вчаб	E8 =256
+    (cmd_vchab 8 0)
+    # COMMENT-SOURCE pechat.be:109: пе	ВКЛАЦП ->ЕСЛИ 128+ВРЕМЯ-
+    (cmd_pe -128 0)
+    # COMMENT-SOURCE pechat.be:110: сч	шпр4к7(М6) ??Возможно шк
+    (cmd_sch 4 6)
+    # COMMENT-SOURCE pechat.be:111: зп	шкприк-П(М10) :=ШПР4К7(М6)
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:112: пб	ВКЛАЦП       ->ВКЛАЦП    м
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE pechat.be:114: зп	МЕТОД-П(М10) НЕ ИСКЛЮЧА
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:115: пб	ЗАНЯТО НЕ СДВИНУТЬ НИ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NACHACP { assert (state_ok (f_NACHACP (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:117: ВКЛАЦП
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВКЛАЦП выполнены по порядку.
+pub fn f_VKLACP(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:117: ВКЛАЦП	сч	E3   <-НАЧАЦП.	пр
+    (cmd_sch 3 0)
+    # COMMENT-SOURCE pechat.be:118: увв	'14'(М6) ВКЛ. АЦПУ0/АЦПУ1
+    (cmd_uvv 14 6)
+    # COMMENT-SOURCE pechat.be:119: сч	E39(М6) Е39 или Е38
+    (cmd_sch 39 6)
+    # COMMENT-SOURCE pechat.be:120: пв	ТВ67(М15) ->ТВ67 выз проц-
+    (cmd_pv 67 15)
+    # COMMENT-SOURCE pechat.be:123: сч	шdw21а(М6)  <-ТВ67. шdw21а - э
+    (cmd_sch 21 6)
+    # COMMENT-SOURCE pechat.be:126: зп	NНПРDW-П(М10) ЗП. В ЯЧ. ИП
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:127: сч	E1 признак выделить па
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE pechat.be:128: пв	ТБУФ(М15) ->ТБУФ ФУНКЦ.
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE pechat.be:131: сда	64-8 ->ТБУФ
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:132: уи	М1  :=ФИЗ. АДРЕС ПЕРВОЙ
+    (cmd_ui 1 0)
+    # COMMENT-SOURCE pechat.be:135: зп	ФАДБУФ-П(М10)
+    (cmd_zp 0 10)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VKLACP { assert (state_ok (f_VKLACP (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:138: ЗАНЯТО
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗАНЯТО выполнены по порядку.
+pub fn f_ZANYATO(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:138: ЗАНЯТО	пам	0  <-НАЧАЦП
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE pechat.be:139: сч	E37
+    (cmd_sch 37 0)
+    # COMMENT-SOURCE pechat.be:140: зп	сектрк-П(М10) сектрк[nА
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:141: сч	занац0 ПРИЗНАК ЗАНЯТО
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:142: или	занац1 ПРИЗНАК ЗАНЯТ
+    (cmd_ili 1 0)
+    # COMMENT-SOURCE pechat.be:143: пе	ДОПБУФ если яч занац0
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE pechat.be:147: мода	'1400'(М7) М5:=М7+’1400’ –
+    (cmd_moda 1400 7)
+    # COMMENT-SOURCE pechat.be:151: уиа	0(М5)  М5:=М7+’1400’
+    (cmd_uia 0 5)
+    # COMMENT-SOURCE pechat.be:155: счи	М5
+    (cmd_schi 5 0)
+    # COMMENT-SOURCE pechat.be:156: зп	занац0-П(М10) :=адр 0-й яч
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:159: пб	ФОРКУС ->ФОРКУС
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZANYATO { assert (state_ok (f_ZANYATO (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:162: ДОПБУФ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ДОПБУФ выполнены по порядку.
+pub fn f_DOPBUF(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:162: ДОПБУФ	сч	E1 <-ЗАНЯТО. Зап
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE pechat.be:163: пв	ТБУФ(М15) Дай доп. нако
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE pechat.be:164: сда	64-8  умножили на 256 и п
+    (cmd_sda 64 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_DOPBUF { assert (state_ok (f_DOPBUF (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:167: ФОРКУС
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ФОРКУС выполнены по порядку.
+pub fn f_FORKUS(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:167: ФОРКУС	уи	М5  <-ЗАНЯТО
+    (cmd_ui 5 0)
+    # COMMENT-SOURCE pechat.be:171: сда	64-2 физ номер абзаца
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:172: или	НОММБ =НОМЕР НУ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE pechat.be:173: или	КУСАЦП-П(М10) номер тр
+    (cmd_ili 0 10)
+    # COMMENT-SOURCE pechat.be:176: зп	шкусац-П(М10) :=КУС АЦПУ
+    (cmd_zp 0 10)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_FORKUS { assert (state_ok (f_FORKUS (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:178: неизв1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды неизв1 выполнены по порядку.
+pub fn f_neizv1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:178: неизв1	пам	0   <-ФОРКУС НЕ
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE pechat.be:179: мода	чисвзв
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE pechat.be:180: уиа	0(М15) М15:= адр.выхода и
+    (cmd_uia 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_neizv1 { assert (state_ok (f_neizv1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:181: чистка
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды чистка выполнены по порядку.
+pub fn f_chistka(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:181: чистка	уиа	'3' <-НЕИЗВ1
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE pechat.be:184: мода	(М15)
+    (cmd_moda 0 15)
+    # COMMENT-SOURCE pechat.be:185: пио	(М1) ->(М15)
+    (cmd_pio 0 1)
+    # COMMENT-SOURCE pechat.be:186: уиа	-рзмбуф(М16) циклить 40
+    (cmd_uia 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_chistka { assert (state_ok (f_chistka (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:188: счтчис
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды счтчис выполнены по порядку.
+pub fn f_schtchis(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:188: счтчис	сч	0 <-ЧИСТКА
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:189: мода	(М1)
+    (cmd_moda 0 1)
+    # COMMENT-SOURCE pechat.be:190: зп	рзмбуф(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE pechat.be:191: мода	счтчис
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE pechat.be:192: цикл	(М16) ->СЧТЧИС СКОЛЬК
+    (cmd_cikl 0 16)
+    # COMMENT-SOURCE pechat.be:194: зп	шкусац+2-П(М11) нулим ШК
+    (cmd_zp 2 11)
+    # COMMENT-SOURCE pechat.be:196: зп	шкусац+3-П(М11) нулим ШК
+    (cmd_zp 3 11)
+    # COMMENT-SOURCE pechat.be:198: пб	(М15) ->чисвзв
+    (cmd_pb 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_schtchis { assert (state_ok (f_schtchis (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:201: отметь
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды отметь выполнены по порядку.
+pub fn f_otmet(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:201: отметь	зп	рчтбуф-П(М10) <-в
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:202: сч	сектрк-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:203: зп	упсктр-П(М10) сектрк-П(
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:204: слц	E1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE pechat.be:205: зп	сектрк-П(М10) сектрк-П(
+    (cmd_zp 0 10)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_otmet { assert (state_ok (f_otmet (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:206: чисвзв
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды чисвзв выполнены по порядку.
+pub fn f_chisvzv(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:206: чисвзв	уиа	-5(М4) <-отметь
+    (cmd_uia -5 4)
+    # COMMENT-SOURCE pechat.be:209: уии	М2(М5) М2:=М5  адрес нак
+    (cmd_uii 2 5)
+    # COMMENT-SOURCE pechat.be:212: сч	сектрк-П(М10) изначаль
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:213: и	E3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE pechat.be:214: по	чт1п3 -> ЕСЛИ НОМЕР СЕК
+    (cmd_po 1 0)
+    # COMMENT-SOURCE pechat.be:215: пб	отраб -> 4 СЕКТОРА ТРАК
+    (cmd_pb -4 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_chisvzv { assert (state_ok (f_chisvzv (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:218: чт1п3
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды чт1п3 выполнены по порядку.
+pub fn f_cht1p3(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:218: чт1п3	уиа	0(М13)  <-ЧИСВЗВ. М1
+    (cmd_uia 0 13)
+    # COMMENT-SOURCE pechat.be:219: сч	сектрк-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:220: и	П3 номер сектора тракт
+    (cmd_i 3 0)
+    # COMMENT-SOURCE pechat.be:222: или	шкусац-П(М10) ДЛЯ АЦП-0
+    (cmd_ili 0 10)
+    # COMMENT-SOURCE pechat.be:223: пв	ФИЗОБМ(М16) прочли оче
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE pechat.be:225: сч	сектрк-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:226: и	П3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE pechat.be:227: пе	ОЧСИМВ -> ЕСЛИ не 0-Й се
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE pechat.be:228: сч	(М5) =0-Я ЯЧ 0-ГО СЕКТОРА
+    (cmd_sch 0 5)
+    # COMMENT-SOURCE pechat.be:229: и	E31 Выяснить. РИМ - РОБОТ
+    (cmd_i 31 0)
+    # COMMENT-SOURCE pechat.be:230: по	бвывdw  если 31р. 0-ЯЧ 0-Г
+    (cmd_po 31 0)
+    # COMMENT-SOURCE pechat.be:233: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:234: зп	счзнбф-П(М10) :=0
+    (cmd_zp 0 10)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_cht1p3 { assert (state_ok (f_cht1p3 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:238: ОЧСИМВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОЧСИМВ выполнены по порядку.
+pub fn f_OCHSIMV(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:238: ОЧСИМВ	ноп
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE pechat.be:239: мода	ВЫБСИМ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE pechat.be:240: пв	(М16)  ->ВЫБСИМ
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE pechat.be:241: уиа	'3'    <-ВЫБСИМ
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE pechat.be:242: по	КОНЗОН -> ЕСЛИ СИМВОЛ =
+    (cmd_po 0 0)
+    # COMMENT-SOURCE pechat.be:243: нтж	П177
+    (cmd_ntzh 177 0)
+    # COMMENT-SOURCE pechat.be:244: по	ПОВТОР ->ПОВТОР
+    (cmd_po 0 0)
+    # COMMENT-SOURCE pechat.be:246: и	E8
+    (cmd_i 8 0)
+    # COMMENT-SOURCE pechat.be:247: зп	cимвdw-П(М10)  :=8Р. символ
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:248: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:249: зп	СИ-П(М10) :=0
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:250: сч	cимвdw-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:251: по	очсим1 -> ЕСЛИ СИМВDW-П(
+    (cmd_po 1 10)
+    # COMMENT-SOURCE pechat.be:252: нтж	символ-П(М10) УДАЛИЛИ
+    (cmd_ntzh 0 10)
+    # COMMENT-SOURCE pechat.be:253: уи	М13 	М13:=СИМВОЛ 1-7РР.
+    (cmd_ui 13 0)
+    # COMMENT-SOURCE pechat.be:254: пб	ОЧСИМВ ->
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OCHSIMV { assert (state_ok (f_OCHSIMV (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:256: неисп1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды неисп1 выполнены по порядку.
+pub fn f_neisp1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:256: неисп1	сч	сектрк-П(М10) <-!!
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:259: или	E48
+    (cmd_ili 48 0)
+    # COMMENT-SOURCE pechat.be:260: зп	сектрк-П(М10) :=Е48 + СЕКТ
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:261: сч	ШКАРУ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:262: и	E24(М6)
+    (cmd_i 24 6)
+    # COMMENT-SOURCE pechat.be:263: нтж	ШКАРУ
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE pechat.be:264: зп	ШКАРУ :=ШКАРУ БЕЗ Е24(М6
+    (cmd_zp 24 6)
+    # COMMENT-SOURCE pechat.be:265: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:266: зп	ряес2-П(М10) :=0
+    (cmd_zp 2 10)
+    # COMMENT-SOURCE pechat.be:267: пб	встат
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_neisp1 { assert (state_ok (f_neisp1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:271: пркдdw
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды пркдdw выполнены по порядку.
+pub fn f_prkddw(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:271: пркдdw	сч	шdw21б <-ОЧСИМ1. ПР
+    (cmd_sch 21 0)
+    # COMMENT-SOURCE pechat.be:272: и	е17dw(М6) NKAН ИНДЕКСИРУЕТ
+    (cmd_i 17 6)
+    # COMMENT-SOURCE pechat.be:273: по	(М17) ->ПРКDW1
+    (cmd_po 0 17)
+    # COMMENT-SOURCE pechat.be:274: мода	пркод7
+    (cmd_moda 7 0)
+    # COMMENT-SOURCE pechat.be:275: пио	(М6)  если ацпу-0
+    (cmd_pio 0 6)
+    # COMMENT-SOURCE pechat.be:276: сч	cимвdw-П(М10) !! СЮДА НЕ П
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:277: и	П17
+    (cmd_i 17 0)
+    # COMMENT-SOURCE pechat.be:278: уи	М16 М16:=СИМВDW-П(М10).4-1РР
+    (cmd_ui 16 10)
+    # COMMENT-SOURCE pechat.be:279: нтж	cимвdw-П(М10) СМ.8-5
+    (cmd_ntzh 0 10)
+    # COMMENT-SOURCE pechat.be:280: сда	64+1
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:281: уи	М3 М3.7-4
+    (cmd_ui 3 0)
+    # COMMENT-SOURCE pechat.be:282: мода	(М16)
+    (cmd_moda 0 16)
+    # COMMENT-SOURCE pechat.be:283: сч	ТАБЛИЦ+5 (М16). ЯЧЕЙКИ: Т
+    (cmd_sch 5 16)
+    # COMMENT-SOURCE pechat.be:284: сда	64(М3) СДВИГ ВПРАВО НА
+    (cmd_sda 64 3)
+    # COMMENT-SOURCE pechat.be:287: и	П377 ПЕРЕКОДИРОВАЛИ СИМ
+    (cmd_i 377 0)
+    # COMMENT-SOURCE pechat.be:288: зп	cимвdw-П(М10) ПЕРЕКОДИРО
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:289: пб	(М17) >ПРКDW1
+    (cmd_pb 0 17)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_prkddw { assert (state_ok (f_prkddw (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:291: очсим1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды очсим1 выполнены по порядку.
+pub fn f_ochsim1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:291: очсим1	сч	символ-П(М10) <-О
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:292: вч	E1
+    (cmd_vch 1 0)
+    # COMMENT-SOURCE pechat.be:293: зп	cимвdw-П(М10) :=символ-П(М
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:294: вч	П140 =96(10) максимальное
+    (cmd_vch 140 0)
+    # COMMENT-SOURCE pechat.be:297: по	выдали ЕСЛИ символ-П(
+    (cmd_po 0 10)
+    # COMMENT-SOURCE pechat.be:301: мода	пркдdw ->ЕСЛИ СИМВDW-П
+    (cmd_moda 0 10)
+    # COMMENT-SOURCE pechat.be:302: пв	(М17) ->пркдdw СИМВDW-П(М10)
+    (cmd_pv 0 17)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ochsim1 { assert (state_ok (f_ochsim1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:304: пркdw1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды пркdw1 выполнены по порядку.
+pub fn f_prkdw1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:304: пркdw1	сч	cимвdw-П(М10) <-пркд
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:305: мода	шкусац+2-П(М11) *ДЛЯ А
+    (cmd_moda 2 11)
+    # COMMENT-SOURCE pechat.be:306: уиа	0(М16) М16:=А(ШКУСАЦ+2/ШК
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE pechat.be:309: уи	М17  М17:=СИМВDW-П(М10)
+    (cmd_ui 17 10)
+    # COMMENT-SOURCE pechat.be:310: вч	П60  =м17-48(10)
+    (cmd_vch 60 0)
+    # COMMENT-SOURCE pechat.be:311: пе	пркdw2 -> ЕСЛИ СИМВDW-П(М1
+    (cmd_pe 2 10)
+    # COMMENT-SOURCE pechat.be:312: слиа	1(М16) М16:=А(ШКУСАЦ+3/Ш
+    (cmd_slia 1 16)
+    # COMMENT-SOURCE pechat.be:315: уи	М17  М17:=М17-48. ИНДЕКСИРУ
+    (cmd_ui 17 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_prkdw1 { assert (state_ok (f_prkdw1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:318: пркdw2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды пркdw2 выполнены по порядку.
+pub fn f_prkdw2(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:318: пркdw2	сч	E48(М17) <-ПРКDW1. НОМ
+    (cmd_sch 48 17)
+    # COMMENT-SOURCE pechat.be:321: или	(М16) при  символ >=48
+    (cmd_ili 0 16)
+    # COMMENT-SOURCE pechat.be:325: зп	(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE pechat.be:326: сч	cимвdw-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:327: и	П37 выделили младшие 5р
+    (cmd_i 37 0)
+    # COMMENT-SOURCE pechat.be:328: сда	64-3 симвdw*8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:329: уи	М3  М3:=СИМВDW-П(М10).5-1*8.
+    (cmd_ui 3 10)
+    # COMMENT-SOURCE pechat.be:332: сли	М3(М1) М3:=М3+М1. НА М1 АД
+    (cmd_sli 3 1)
+    # COMMENT-SOURCE pechat.be:335: сч	cимвdw-П(М10) =<137(8)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:336: сда	64+5 =0/1/2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:337: вчоб	E2 =2/1/0
+    (cmd_vchob 2 0)
+    # COMMENT-SOURCE pechat.be:338: сда	64-4 =40/20/0. СИМВОЛ.7-6 * 16
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:339: зп	cимвdw-П(М10) :=40/20/0
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:343: пб	чтспец
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_prkdw2 { assert (state_ok (f_prkdw2 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:344: ПОВТОР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПОВТОР выполнены по порядку.
+pub fn f_POVTOR(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:344: ПОВТОР	мода	ВЫБСИМ <-ОЧС
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE pechat.be:345: пв	(М16) ->ВЫБСИМ
+    (cmd_pv 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_POVTOR { assert (state_ok (f_POVTOR (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:346: дальше
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды дальше выполнены по порядку.
+pub fn f_dalshe(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:346: дальше	вч	E1 <-ПОВТОР
+    (cmd_vch 1 0)
+    # COMMENT-SOURCE pechat.be:347: зп	СИ-П(М10) :=СИМВОЛ-1
+    (cmd_zp 0 10)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_dalshe { assert (state_ok (f_dalshe (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:348: чтспец
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды чтспец выполнены по порядку.
+pub fn f_chtspec(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:348: чтспец	мода	чтобщ <-ПРКDW2
+    (cmd_moda -2 0)
+    # COMMENT-SOURCE pechat.be:349: пио	(М6) ->ЧТОБЩ
+    (cmd_pio 0 6)
+    # COMMENT-SOURCE pechat.be:351: сч	шdw21б РАБОТА с АЦПУ DW-21
+    (cmd_sch 21 0)
+    # COMMENT-SOURCE pechat.be:352: и	е17dw(М6) ПРОВЕРКА NКАН DW-2
+    (cmd_i 17 6)
+    # COMMENT-SOURCE pechat.be:353: по	чтобщ если ацпу-128
+    (cmd_po -128 0)
+    # COMMENT-SOURCE pechat.be:354: счи	М13 М13=СИМВОЛ. ПРИНТЕ
+    (cmd_schi 13 0)
+    # COMMENT-SOURCE pechat.be:355: сда	64+4 =7-5РР СИМВОЛА
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:356: уи	М16 М16:=М13 / 16  (М16=0/1/2/3/4/5
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE pechat.be:357: сли	М16(М3) М16:=М16+М3
+    (cmd_sli 16 3)
+    # COMMENT-SOURCE pechat.be:360: счи	М13
+    (cmd_schi 13 0)
+    # COMMENT-SOURCE pechat.be:361: и	П17 =4-1РР СИМВОЛА
+    (cmd_i 17 0)
+    # COMMENT-SOURCE pechat.be:362: пб	чтобщ1 ->
+    (cmd_pb 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_chtspec { assert (state_ok (f_chtspec (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:366: чтобщ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды чтобщ выполнены по порядку.
+pub fn f_chtobsch(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:366: чтобщ	счи	М13 <-ЧТСПЕЦ(2). М
+    (cmd_schi 13 0)
+    # COMMENT-SOURCE pechat.be:367: и	П7 =3 младших разряда
+    (cmd_i 7 0)
+    # COMMENT-SOURCE pechat.be:368: уи	М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE pechat.be:370: сли	М16(М3) М16:= 3 МЛ.РР СИМВ
+    (cmd_sli 16 3)
+    # COMMENT-SOURCE pechat.be:373: счи	М13
+    (cmd_schi 13 0)
+    # COMMENT-SOURCE pechat.be:374: сда	64+3
+    (cmd_sda 64 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_chtobsch { assert (state_ok (f_chtobsch (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:375: чтобщ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды чтобщ1 выполнены по порядку.
+pub fn f_chtobsch1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:375: чтобщ1	нтж	П17 4 младших р
+    (cmd_ntzh 17 0)
+    # COMMENT-SOURCE pechat.be:376: слц	cимвdw-П(М10)
+    (cmd_slc 0 10)
+    # COMMENT-SOURCE pechat.be:377: уи	М17 М17:=СИМВDW-П(М10) И
+    (cmd_ui 17 10)
+    # COMMENT-SOURCE pechat.be:379: сч	E48(М17)
+    (cmd_sch 48 17)
+    # COMMENT-SOURCE pechat.be:380: или	(М16)
+    (cmd_ili 0 16)
+    # COMMENT-SOURCE pechat.be:381: зп	(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE pechat.be:382: слиа	1(М13) М13:=М13+1
+    (cmd_slia 1 13)
+    # COMMENT-SOURCE pechat.be:383: сч	СИ-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:384: по	ОЧСИМВ ->ОЧСИМВ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE pechat.be:385: пб	дальше ->
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_chtobsch1 { assert (state_ok (f_chtobsch1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:389: КОНЗОН
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КОНЗОН выполнены по порядку.
+pub fn f_KONZON(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:389: КОНЗОН	сч	E35 <-ОЧСИМВ
+    (cmd_sch 35 0)
+    # COMMENT-SOURCE pechat.be:390: уиа	'2003'
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE pechat.be:391: или	сектрк-П(М10)
+    (cmd_ili 0 10)
+    # COMMENT-SOURCE pechat.be:392: зп	сектрк-П(М10) :=Е35 ИЛИ с
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:393: пб	отраб
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KONZON { assert (state_ok (f_KONZON (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:395: отмп6
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды отмп6 выполнены по порядку.
+pub fn f_otmp6(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:395: отмп6	сч	П177 <-выдали
+    (cmd_sch 177 0)
+    # COMMENT-SOURCE pechat.be:396: зп	рчтбуф-П(М10) :=П177
+    (cmd_zp 0 10)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_otmp6 { assert (state_ok (f_otmp6 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:401: отраб
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды отраб выполнены по порядку.
+pub fn f_otrab(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:401: отраб	сч	шкусац+2-П(М11) <-ч
+    (cmd_sch 2 11)
+    # COMMENT-SOURCE pechat.be:403: чед
+    (cmd_ched 0 0)
+    # COMMENT-SOURCE pechat.be:404: зп	cимвdw-П(М10) :=ЧЕД(ШКУСА
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:405: сч	шкусац+3-П(М11)
+    (cmd_sch 3 11)
+    # COMMENT-SOURCE pechat.be:406: чед	cимвdw-П(М10) =ЧЕД(ШКУСА
+    (cmd_ched 0 10)
+    # COMMENT-SOURCE pechat.be:408: сда	64-15 СМ.22-16РР:= ЧЕД(ШКУ
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:410: или	рчтбуф-П(М10) =0/П17/П177/
+    (cmd_ili 0 10)
+    # COMMENT-SOURCE pechat.be:411: зп	рчтбуф-П(М10) :=СМ.22-16РР
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:413: сч	E34
+    (cmd_sch 34 0)
+    # COMMENT-SOURCE pechat.be:414: уиа	'2003' ЗАПРЕТ ВНЕШН ПРЕ
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE pechat.be:415: или	сектрк-П(М10) :=сектрк-
+    (cmd_ili 0 10)
+    # COMMENT-SOURCE pechat.be:416: нтж	E37
+    (cmd_ntzh 37 0)
+    # COMMENT-SOURCE pechat.be:417: или	E48
+    (cmd_ili 48 0)
+    # COMMENT-SOURCE pechat.be:418: зп	сектрк-П(М10)
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:419: сч	ВРЕМЯ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:420: зп	рзвре1-П(М10) :=ВРЕМЯ
+    (cmd_zp 1 10)
+    # COMMENT-SOURCE pechat.be:421: сч	ШКАРУ :=Е23/Е23 + ШКАРУ Д
+    (cmd_sch 23 0)
+    # COMMENT-SOURCE pechat.be:422: или	E24(М6)
+    (cmd_ili 24 6)
+    # COMMENT-SOURCE pechat.be:423: зп	ШКАРУ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE pechat.be:424: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE pechat.be:425: мода	упрят0
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE pechat.be:426: уиа	0(М17) М17:=А(упрят0) ДЛЯ
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE pechat.be:427: счи	М6
+    (cmd_schi 6 0)
+    # COMMENT-SOURCE pechat.be:428: по	отраб1 -> ЕСЛИ М6=0 (ПЕЧА
+    (cmd_po 1 0)
+    # COMMENT-SOURCE pechat.be:429: слиа	13(М17) М17:=А(упрят1) ДЛ
+    (cmd_slia 13 17)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_otrab { assert (state_ok (f_otrab (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:430: отраб1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды отраб1 выполнены по порядку.
+pub fn f_otrab1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:430: отраб1	уиа	11(М15) <-ОТРАБ. М
+    (cmd_uia 11 15)
+    # COMMENT-SOURCE pechat.be:431: счи	М14 СМ:== М14 ДЛЯ УПРЯТ
+    (cmd_schi 14 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_otrab1 { assert (state_ok (f_otrab1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:432: отраб2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды отраб2 выполнены по порядку.
+pub fn f_otrab2(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:432: отраб2	слиа	-1(М15) ->ОТРАБ2
+    (cmd_slia -1 15)
+    # COMMENT-SOURCE pechat.be:433: счим	М1(М15) УПРЯТ ОЧЕРЕД
+    (cmd_schim 1 15)
+    # COMMENT-SOURCE pechat.be:434: мода	отраб2
+    (cmd_moda 2 0)
+    # COMMENT-SOURCE pechat.be:435: пино	(М15) ->G10250
+    (cmd_pino 0 15)
+    # COMMENT-SOURCE pechat.be:436: зп	(М17) УПРЯТ М1 В СТЕК+13(8)
+    (cmd_zp 0 17)
+    # COMMENT-SOURCE pechat.be:438: сч	ВРЕМЯ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:439: зп	(М17) :=ВРЕМЯ В А(СТЕК)*13
+    (cmd_zp 0 17)
+    # COMMENT-SOURCE pechat.be:440: пб	НАЧАЦП
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_otrab2 { assert (state_ok (f_otrab2 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:442: пропус
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды пропус выполнены по порядку.
+pub fn f_propus(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:442: пропус	сч	шкприк <-КОНЕЦ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:445: сл	D10674
+    (cmd_sl 10674 0)
+    # COMMENT-SOURCE pechat.be:446: зп	D10675
+    (cmd_zp 10675 0)
+    # COMMENT-SOURCE pechat.be:447: сч	E7 заказанное время
+    (cmd_sch 7 0)
+    # COMMENT-SOURCE pechat.be:448: пв	ТАЙМЕР(М15) завели буд
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE pechat.be:449: пв	ТБУФ13(М16) через дисп70.
+    (cmd_pv 13 16)
+    # COMMENT-SOURCE pechat.be:450: уиа	'2003'
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE pechat.be:451: сч	ШКАРУ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:452: и	Е24П13
+    (cmd_i 24 0)
+    # COMMENT-SOURCE pechat.be:453: по	G10273
+    (cmd_po 10273 0)
+    # COMMENT-SOURCE pechat.be:454: сч	упрят0+12
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:455: вчаб	упрят1+12
+    (cmd_vchab 1 0)
+    # COMMENT-SOURCE pechat.be:456: вчаб	E10
+    (cmd_vchab 10 0)
+    # COMMENT-SOURCE pechat.be:457: пе	G10273
+    (cmd_pe 10273 0)
+    # COMMENT-SOURCE pechat.be:458: сч	ШКАРУ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:459: сда	64-24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:460: нед	П77777
+    (cmd_ned 77777 0)
+    # COMMENT-SOURCE pechat.be:461: уи	М6 номер ацпу
+    (cmd_ui 6 0)
+    # COMMENT-SOURCE pechat.be:462: сч	шкприк
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:463: сл	D10674
+    (cmd_sl 10674 0)
+    # COMMENT-SOURCE pechat.be:464: по	G10271
+    (cmd_po 10271 0)
+    # COMMENT-SOURCE pechat.be:465: нтж	D10675
+    (cmd_ntzh 10675 0)
+    # COMMENT-SOURCE pechat.be:466: пе	пропус
+    (cmd_pe 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_propus { assert (state_ok (f_propus (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:467: G10271
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10271 выполнены по порядку.
+pub fn f_G10271(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:467: G10271	сч	ШКАРУ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:468: нтж	E24(М6)
+    (cmd_ntzh 24 6)
+    # COMMENT-SOURCE pechat.be:469: или	Е36(М6)
+    (cmd_ili 36 6)
+    # COMMENT-SOURCE pechat.be:470: зп	ШКАРУ
+    (cmd_zp 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10271 { assert (state_ok (f_G10271 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:471: G10273
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10273 выполнены по порядку.
+pub fn f_G10273(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:471: G10273	сч	ШКАРУ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:472: сда	64-12
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:473: и	Е48П37
+    (cmd_i 48 0)
+    # COMMENT-SOURCE pechat.be:474: пе	сохран ->сохран
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE pechat.be:476: сч	ШКАРУ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:477: сда	64-24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:478: и	Е48П37
+    (cmd_i 48 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10273 { assert (state_ok (f_G10273 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:479: G10277
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10277 выполнены по порядку.
+pub fn f_G10277(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:479: G10277	по	G10277 <-G10273
+    (cmd_po 10277 0)
+    # COMMENT-SOURCE pechat.be:482: нед	П77777
+    (cmd_ned 77777 0)
+    # COMMENT-SOURCE pechat.be:483: уи	М6
+    (cmd_ui 6 0)
+    # COMMENT-SOURCE pechat.be:484: сч	ШКАРУ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:485: нтж	E24(М6)
+    (cmd_ntzh 24 6)
+    # COMMENT-SOURCE pechat.be:486: зп	ШКАРУ
+    (cmd_zp 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10277 { assert (state_ok (f_G10277 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:487: G10302
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10302 выполнены по порядку.
+pub fn f_G10302(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:487: G10302	уиа	-11(М16) <-G10277
+    (cmd_uia -11 16)
+    # COMMENT-SOURCE pechat.be:488: мода	упрят0+12 ПОСЛЕД ЯЧ П
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE pechat.be:491: уиа	0(М17)
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE pechat.be:492: счи	М6
+    (cmd_schi 6 0)
+    # COMMENT-SOURCE pechat.be:493: по	встрег -> ЕСЛИ АЦП-0
+    (cmd_po 0 0)
+    # COMMENT-SOURCE pechat.be:494: слиа	13(М17) М17:=А(УПРЯТ0)+31(8
+    (cmd_slia 13 17)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10302 { assert (state_ok (f_G10302 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:499: встрег
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды встрег выполнены по порядку.
+pub fn f_vstreg(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:499: встрег	уиа	'3'  <-G10302(2)
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE pechat.be:500: сч	(М17) =УПРЯТАННОЕ ЗНАЧЕ
+    (cmd_sch 0 17)
+    # COMMENT-SOURCE pechat.be:501: встцкл	уим	М14(М16) <-встре
+    (cmd_vstckl 14 16)
+    # COMMENT-SOURCE pechat.be:502: мода	встцкл
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE pechat.be:503: цикл	(М16) ->встцкл
+    (cmd_cikl 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_vstreg { assert (state_ok (f_vstreg (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:504: встат
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды встат выполнены по порядку.
+pub fn f_vstat(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:504: встат	пам	0  <-встцкл
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE pechat.be:505: сч	сектрк-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:506: рзб	РЗБ111
+    (cmd_rzb 111 0)
+    # COMMENT-SOURCE pechat.be:507: слц	СТУСТР+7
+    (cmd_slc 7 0)
+    # COMMENT-SOURCE pechat.be:508: зп	СТУСТР+7
+    (cmd_zp 7 0)
+    # COMMENT-SOURCE pechat.be:509: сч	сектрк-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:510: и	E47
+    (cmd_i 47 0)
+    # COMMENT-SOURCE pechat.be:511: по	гасгрп ->гасгрп
+    (cmd_po 0 0)
+    # COMMENT-SOURCE pechat.be:512: нтж	сектрк-П(М10)
+    (cmd_ntzh 0 10)
+    # COMMENT-SOURCE pechat.be:513: зп	сектрк-П(М10) :=СЕКТРК-П
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:514: сч	упрбф2-П(М10) СОДЕРЖИТ
+    (cmd_sch 2 10)
+    # COMMENT-SOURCE pechat.be:517: пе	встбуф ->встбуф
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE pechat.be:518: уии	М2(М5) М2:=М5
+    (cmd_uii 2 5)
+    # COMMENT-SOURCE pechat.be:519: уиа	-5(М4) М4:=-5
+    (cmd_uia -5 4)
+    # COMMENT-SOURCE pechat.be:520: пб	G10321 ->G10321
+    (cmd_pb 10321 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_vstat { assert (state_ok (f_vstat (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:522: встбуф
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды встбуф выполнены по порядку.
+pub fn f_vstbuf(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:522: встбуф	уи	М2 <-встат
+    (cmd_ui 2 0)
+    # COMMENT-SOURCE pechat.be:523: мод	упрм4а-П(М10)
+    (cmd_mod 4 10)
+    # COMMENT-SOURCE pechat.be:524: уиа	0(М4) М4:=упрм4а-П(М10)
+    (cmd_uia 0 4)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_vstbuf { assert (state_ok (f_vstbuf (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:525: G10321
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10321 выполнены по порядку.
+pub fn f_G10321(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:525: G10321	уиа	0(М13) <-встат
+    (cmd_uia 0 13)
+    # COMMENT-SOURCE pechat.be:526: сч	E1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE pechat.be:527: зп	рчтбуф-П(М10) :=Е1
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:528: сч	усктр1-П(М10)
+    (cmd_sch 1 10)
+    # COMMENT-SOURCE pechat.be:529: нтж	сектрк-П(М10)
+    (cmd_ntzh 0 10)
+    # COMMENT-SOURCE pechat.be:530: и	П3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE pechat.be:531: по	G10327 ->G10327
+    (cmd_po 10327 0)
+    # COMMENT-SOURCE pechat.be:533: сч	сектрк-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:534: и	E3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE pechat.be:535: пе	отраб -> ЕСЛИ сектрк-П(
+    (cmd_pe 0 10)
+    # COMMENT-SOURCE pechat.be:536: уиа	чт1п3-П(М15)
+    (cmd_uia 1 15)
+    # COMMENT-SOURCE pechat.be:537: пб	начис ->начис
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10321 { assert (state_ok (f_G10321 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:539: G10327
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10327 выполнены по порядку.
+pub fn f_G10327(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:539: G10327	уиа	ОЧСИМВ-П(М15)
+    (cmd_uia 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10327 { assert (state_ok (f_G10327 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:540: начис
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды начис выполнены по порядку.
+pub fn f_nachis(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:540: начис	сч	усктр1-П(М10)
+    (cmd_sch 1 10)
+    # COMMENT-SOURCE pechat.be:541: и	П3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE pechat.be:542: или	E37
+    (cmd_ili 37 0)
+    # COMMENT-SOURCE pechat.be:543: зп	сектрк-П(М10) := Е37+ускт
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:544: сли	М15(М7) M15:=А(ПЕЧАТЬ)+А(ч
+    (cmd_sli 15 7)
+    # COMMENT-SOURCE pechat.be:545: пб	чистка ->ЧИСТКА
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE pechat.be:547: сч	E1              зачем это
+    (cmd_sch 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_nachis { assert (state_ok (f_nachis (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:553: выдали
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды выдали выполнены по порядку.
+pub fn f_vydali(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:553: выдали	зп	рчтбуф-П(М10) <-G1
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:556: нтж	П37
+    (cmd_ntzh 37 0)
+    # COMMENT-SOURCE pechat.be:557: нтж	E3
+    (cmd_ntzh 3 0)
+    # COMMENT-SOURCE pechat.be:558: по	отметь -> ЕСЛИ рчтбуф-
+    (cmd_po 0 10)
+    # COMMENT-SOURCE pechat.be:559: нтж	П6
+    (cmd_ntzh 6 0)
+    # COMMENT-SOURCE pechat.be:560: по	отмп6 -> ЕСЛИ рчтбуф-П(
+    (cmd_po 6 10)
+    # COMMENT-SOURCE pechat.be:561: нтж	E1
+    (cmd_ntzh 1 0)
+    # COMMENT-SOURCE pechat.be:562: пе	отраб  -> ЕСЛИ рчтбуф-П
+    (cmd_pe 0 10)
+    # COMMENT-SOURCE pechat.be:563: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE pechat.be:564: уиа	0(М2) М2:=0 ЧИСЛО ЕДИНИЦ
+    (cmd_uia 0 2)
+    # COMMENT-SOURCE pechat.be:565: уиа	-2(М4) М4:=-2 НАЧНЕМ С ПО
+    (cmd_uia -2 4)
+    # COMMENT-SOURCE pechat.be:568: сч	ВРЕМЯ =ЧИСЛО ВРЕМЕННЫ
+    (cmd_sch 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_vydali { assert (state_ok (f_vydali (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:571: времпр
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды времпр выполнены по порядку.
+pub fn f_vrempr(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:571: времпр	зп	ряучет <-выдал
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE pechat.be:573: мода	час
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE pechat.be:574: вч	2(М4) М4=-2
+    (cmd_vch 2 4)
+    # COMMENT-SOURCE pechat.be:576: пе	пчтном печать номера
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE pechat.be:580: слиа	1(М2) М2:=М2+1 УВЕЛИЧИЛ
+    (cmd_slia 1 2)
+    # COMMENT-SOURCE pechat.be:582: пб	времпр
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_vrempr { assert (state_ok (f_vrempr (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:584: сохран
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды сохран выполнены по порядку.
+pub fn f_sohran(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:584: сохран	нед	П77777 <-G10273
+    (cmd_ned 77777 0)
+    # COMMENT-SOURCE pechat.be:586: уи	М6  =0/1 НОМЕР АЦП-0/1
+    (cmd_ui 6 0)
+    # COMMENT-SOURCE pechat.be:587: сч	ШКАРУ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:588: нтж	Е36(М6)
+    (cmd_ntzh 36 6)
+    # COMMENT-SOURCE pechat.be:589: зп	ШКАРУ :=ШКАРУ-Е36/Е35 ДЛ
+    (cmd_zp -36 0)
+    # COMMENT-SOURCE pechat.be:590: пб	G10302 ->
+    (cmd_pb 10302 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_sohran { assert (state_ok (f_sohran (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:594: гасгрп
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды гасгрп выполнены по порядку.
+pub fn f_gasgrp(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:594: гасгрп	сч	сектрк-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:595: и	длягрп
+    (cmd_i 0 0)
+    # COMMENT-SOURCE pechat.be:596: по	счзон
+    (cmd_po 0 0)
+    # COMMENT-SOURCE pechat.be:597: сч	E48(М6)
+    (cmd_sch 48 6)
+    # COMMENT-SOURCE pechat.be:598: или	E39(М6)
+    (cmd_ili 39 6)
+    # COMMENT-SOURCE pechat.be:599: или	МЕТОД-П(М10)
+    (cmd_ili 0 10)
+    # COMMENT-SOURCE pechat.be:600: пв	ТВ67А(М15) гашение маск
+    (cmd_pv 67 15)
+    # COMMENT-SOURCE pechat.be:601: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE pechat.be:602: счи	М1
+    (cmd_schi 1 0)
+    # COMMENT-SOURCE pechat.be:603: по	верни1 если был взят б
+    (cmd_po 1 0)
+    # COMMENT-SOURCE pechat.be:604: сда	64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:605: пв	ТБУФ(М15) вернули
+    (cmd_pv 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_gasgrp { assert (state_ok (f_gasgrp (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:608: верни1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды верни1 выполнены по порядку.
+pub fn f_verni1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:608: верни1	сч	кусвыв-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:609: по	верни2
+    (cmd_po 2 0)
+    # COMMENT-SOURCE pechat.be:610: пв	ТБУФ(М15) вернули лист
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE pechat.be:611: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:612: зп	кусвыв-П(М10)
+    (cmd_zp 0 10)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_verni1 { assert (state_ok (f_verni1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:613: верни2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды верни2 выполнены по порядку.
+pub fn f_verni2(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:613: верни2	сч	занац0-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:614: пе	запиши
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE pechat.be:615: сч	шкусац-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:616: пв	ТБУФ(М15)
+    (cmd_pv 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_verni2 { assert (state_ok (f_verni2 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:620: запиши
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды запиши выполнены по порядку.
+pub fn f_zapishi(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:620: запиши	сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:621: зп	занац0-П(М10)
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:622: сч	E3
+    (cmd_sch 3 0)
+    # COMMENT-SOURCE pechat.be:623: или	E35
+    (cmd_ili 35 0)
+    # COMMENT-SOURCE pechat.be:624: и	сектрк-П(М10)
+    (cmd_i 0 10)
+    # COMMENT-SOURCE pechat.be:625: по	выдсб
+    (cmd_po 0 0)
+    # COMMENT-SOURCE pechat.be:626: сч	ШКПЛАН
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:627: или	E3(М12)
+    (cmd_ili 3 12)
+    # COMMENT-SOURCE pechat.be:628: зп	ШКПЛАН
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE pechat.be:629: сч	сектрк-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:630: и	E3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE pechat.be:631: пе	КОНЕЦ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE pechat.be:632: сч	ШИФРАЦ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:633: нтж	E3(М12)
+    (cmd_ntzh 3 12)
+    # COMMENT-SOURCE pechat.be:634: зп	ШИФРАЦ
+    (cmd_zp 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zapishi { assert (state_ok (f_zapishi (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:635: стацпу
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды стацпу выполнены по порядку.
+pub fn f_stacpu(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:635: стацпу	пам	0 <-запиши
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE pechat.be:636: сч	П12   2р. стоп копирован
+    (cmd_sch 12 0)
+    # COMMENT-SOURCE pechat.be:638: увв	'14'(М6) управление ацп
+    (cmd_uvv 14 6)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_stacpu { assert (state_ok (f_stacpu (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:640: КОНЕЦ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КОНЕЦ выполнены по порядку.
+pub fn f_KONEC(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:640: КОНЕЦ	уиа	'2003' <-НАЧАЦП
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE pechat.be:641: сч	ШКАРУ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:642: сда	64-12
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:643: и	Е48П37
+    (cmd_i 48 0)
+    # COMMENT-SOURCE pechat.be:644: пе	сохран -> ЕСЛИ ШКАРУ.36-
+    (cmd_pe -36 0)
+    # COMMENT-SOURCE pechat.be:645: сч	ШКАРУ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:646: и	Е48П37
+    (cmd_i 48 0)
+    # COMMENT-SOURCE pechat.be:647: пе	НАЧАЦП -> ЕСЛИ ШКАРУ.48-
+    (cmd_pe -48 0)
+    # COMMENT-SOURCE pechat.be:648: сч	ШКАРУ ШКАРУ.48-37 = 0
+    (cmd_sch 48 0)
+    # COMMENT-SOURCE pechat.be:649: и	Е24П13
+    (cmd_i 24 0)
+    # COMMENT-SOURCE pechat.be:650: пе	пропус -> ЕСЛИ ШКАРУ.24-
+    (cmd_pe -24 0)
+    # COMMENT-SOURCE pechat.be:651: пв	ЗАНОСМ(М16) ШКАРУ 24-13рр
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE pechat.be:654: сч	E47  РАЗРЯД ПРОЦЕССА ПЕ
+    (cmd_sch 47 0)
+    # COMMENT-SOURCE pechat.be:655: пб	ОТКАЗН ОБРАБОТКА КОН
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KONEC { assert (state_ok (f_KONEC (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:660: бвывdw
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды бвывdw выполнены по порядку.
+pub fn f_bvyvdw(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:660: бвывdw	сч	1(М2) <- бвывdw. 1-ю
+    (cmd_sch 1 2)
+    # COMMENT-SOURCE pechat.be:661: зп	первая-П(М10)
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:662: сч	счзнбф-П(М10) ??видимо с
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:663: или	кусвыв-П(М10) КУС ката
+    (cmd_ili 0 10)
+    # COMMENT-SOURCE pechat.be:664: по	заказд -> если КУС и сч
+    (cmd_po 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_bvyvdw { assert (state_ok (f_bvyvdw (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:665: счзон
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды счзон выполнены по порядку.
+pub fn f_schzon(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:665: счзон	сч	кусвыв-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:666: пе	непуст -> ЕСЛИ не пуст
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE pechat.be:667: сч	счзнбф-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:668: по	зпупря если счзнбф-П(
+    (cmd_po 0 10)
+    # COMMENT-SOURCE pechat.be:669: нтж	E7
+    (cmd_ntzh 7 0)
+    # COMMENT-SOURCE pechat.be:670: нтж	П5
+    (cmd_ntzh 5 0)
+    # COMMENT-SOURCE pechat.be:671: пе	прибав -> ЕСЛИ  cчзнбф-
+    (cmd_pe 0 10)
+    # COMMENT-SOURCE pechat.be:672: зп	счзнбф-П(М10) :=0
+    (cmd_zp 0 10)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_schzon { assert (state_ok (f_schzon (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:673: заказд
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды заказд выполнены по порядку.
+pub fn f_zakazd(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:673: заказд	пв	ТБУФ(М15) <-G10404
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE pechat.be:674: сда	64-8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:675: уи	М14  М14= адрес листа
+    (cmd_ui 14 0)
+    # COMMENT-SOURCE pechat.be:676: сда	64-2  адрес листа в КУС
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:677: или	КУСУЧТ читать катал
+    (cmd_ili 737 0)
+    # COMMENT-SOURCE pechat.be:678: слц	НОММЛ1  + 2053 сч зон+100
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE pechat.be:679: зп	кусвыв-П(М10)
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:680: пв	ЕNQ(М15) захват этой БЭС
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE pechat.be:682: сч	кусвыв-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:683: пв	ФИЗОБМ(М16) чтение кат
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE pechat.be:684: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE pechat.be:685: пб	учетdw
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zakazd { assert (state_ok (f_zakazd (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:687: прибав
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды прибав выполнены по порядку.
+pub fn f_pribav(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:687: прибав	сч	счзнбф-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:688: слц	E1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE pechat.be:689: зп	счзнбф-П(М10)
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:690: пб	зпупря
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_pribav { assert (state_ok (f_pribav (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:694: выдсб
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды выдсб выполнены по порядку.
+pub fn f_vydsb(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:694: выдсб	мода	стацпу
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE pechat.be:695: уиа	0(М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE pechat.be:696: уиа	ТСБОЙ-П(М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE pechat.be:697: уиа	'2003'
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE pechat.be:698: сч	сектрк-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:699: и	E48
+    (cmd_i 48 0)
+    # COMMENT-SOURCE pechat.be:700: пе	ВЫДСБ1
+    (cmd_pe 1 0)
+    # COMMENT-SOURCE pechat.be:701: слиа	ТНЕТИН-ТСБОЙ(М16)
+    (cmd_slia 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_vydsb { assert (state_ok (f_vydsb (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:702: ВЫДСБ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫДСБ1 выполнены по порядку.
+pub fn f_VYDSB1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:702: ВЫДСБ1	сч	ШИФРАЦ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:703: или	E27(М12)
+    (cmd_ili 27 12)
+    # COMMENT-SOURCE pechat.be:704: зп	ШИФРАЦ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE pechat.be:705: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:706: зп	D11265-П(М10)
+    (cmd_zp 11265 10)
+    # COMMENT-SOURCE pechat.be:707: счи	М6
+    (cmd_schi 6 0)
+    # COMMENT-SOURCE pechat.be:708: сда	64-8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:709: или	АЦПУ0
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE pechat.be:710: зп	ТСБОЙ+1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE pechat.be:711: пб	авdw21 !В КОНФУС ПРИ АВО
+    (cmd_pb 21 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYDSB1 { assert (state_ok (f_VYDSB1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:712: ВЫДОПТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫДОПТ выполнены по порядку.
+pub fn f_VYDOPT(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:712: ВЫДОПТ	уии	М32(М15)
+    (cmd_uii 32 15)
+    # COMMENT-SOURCE pechat.be:713: сли	М16(М7)
+    (cmd_sli 16 7)
+    # COMMENT-SOURCE pechat.be:714: сч	E23
+    (cmd_sch 23 0)
+    # COMMENT-SOURCE pechat.be:715: пб	ТВ40
+    (cmd_pb 40 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYDOPT { assert (state_ok (f_VYDOPT (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:717: ВЫБСИМ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫБСИМ выполнены по порядку.
+pub fn f_VYBSIM(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:717: ВЫБСИМ	сч	2(М2) <-ОЧСИМВ
+    (cmd_sch 2 2)
+    # COMMENT-SOURCE pechat.be:718: мода	5(М4)
+    (cmd_moda 5 4)
+    # COMMENT-SOURCE pechat.be:719: сд	ДВБАЙТ СДВИГ ВПРАВО Н
+    (cmd_sd 40 0)
+    # COMMENT-SOURCE pechat.be:722: и	П377
+    (cmd_i 377 0)
+    # COMMENT-SOURCE pechat.be:723: зп	символ-П(М10) :=48-9
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:724: мода	(М16)
+    (cmd_moda 0 16)
+    # COMMENT-SOURCE pechat.be:725: цикл	(М4) ->ОЧСИМВ
+    (cmd_cikl 0 4)
+    # COMMENT-SOURCE pechat.be:726: слиа	1(М2) М2:= СЛЕД СЛОВО Т
+    (cmd_slia 1 2)
+    # COMMENT-SOURCE pechat.be:727: уиа	-5(М4) М4:=-5 – ВЫБИРАТЬ
+    (cmd_uia -5 4)
+    # COMMENT-SOURCE pechat.be:730: пб	(М16) ->ОЧСИМВ
+    (cmd_pb 0 16)
+    # COMMENT-SOURCE pechat.be:731: отмен   (М7)
+    (cmd_otmen 0 7)
+    # COMMENT-SOURCE pechat.be:736: употр   ПЕЧАТЬ(М17)
+    (cmd_upotr 0 17)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYBSIM { assert (state_ok (f_VYBSIM (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:737: НОЛЬ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НОЛЬ выполнены по порядку.
+pub fn f_NOL(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:737: НОЛЬ	слиа	-10(М16)
+    (cmd_slia -10 16)
+    # COMMENT-SOURCE pechat.be:738: мод	ТУС-1+'2'
+    (cmd_mod -1 0)
+    # COMMENT-SOURCE pechat.be:739: уиа	0(М17)
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE pechat.be:740: счи	М3
+    (cmd_schi 3 0)
+    # COMMENT-SOURCE pechat.be:741: уии	М3(М16)
+    (cmd_uii 3 16)
+    # COMMENT-SOURCE pechat.be:742: сли	М16(М17)
+    (cmd_sli 16 17)
+    # COMMENT-SOURCE pechat.be:743: зп	ИР3
+    (cmd_zp 3 0)
+    # COMMENT-SOURCE pechat.be:744: сч	шкприк-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:745: по	G10452
+    (cmd_po 10452 0)
+    # COMMENT-SOURCE pechat.be:746: слц	П77777
+    (cmd_slc 77777 0)
+    # COMMENT-SOURCE pechat.be:747: зп	шкприк-П(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE pechat.be:748: пб	G10463
+    (cmd_pb 10463 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NOL { assert (state_ok (f_NOL (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:750: G10452
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10452 выполнены по порядку.
+pub fn f_G10452(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:750: G10452	сч	E48(М3)
+    (cmd_sch 48 3)
+    # COMMENT-SOURCE pechat.be:751: пв	ТВ67(М15)
+    (cmd_pv 67 15)
+    # COMMENT-SOURCE pechat.be:752: сч	NНПРDW-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:753: нтж	шdw21а(М3)
+    (cmd_ntzh 21 3)
+    # COMMENT-SOURCE pechat.be:754: по	G10456
+    (cmd_po 10456 0)
+    # COMMENT-SOURCE pechat.be:755: сч	сектрк-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:756: или	E47
+    (cmd_ili 47 0)
+    # COMMENT-SOURCE pechat.be:757: зп	сектрк-П(М16)
+    (cmd_zp 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10452 { assert (state_ok (f_G10452 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:758: G10456
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10456 выполнены по порядку.
+pub fn f_G10456(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:758: G10456	сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:759: зп	NНПРDW-П(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE pechat.be:760: сч	E34
+    (cmd_sch 34 0)
+    # COMMENT-SOURCE pechat.be:761: или	Е36
+    (cmd_ili 36 0)
+    # COMMENT-SOURCE pechat.be:762: и	сектрк-П(М16)
+    (cmd_i 0 16)
+    # COMMENT-SOURCE pechat.be:763: пе	G10465
+    (cmd_pe 10465 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10456 { assert (state_ok (f_G10456 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:764: G10461
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10461 выполнены по порядку.
+pub fn f_G10461(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:764: G10461	сч	сектрк-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:765: и	E37
+    (cmd_i 37 0)
+    # COMMENT-SOURCE pechat.be:766: по	G10650
+    (cmd_po 10650 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10461 { assert (state_ok (f_G10461 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:767: G10463
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10463 выполнены по порядку.
+pub fn f_G10463(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:767: G10463	пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE pechat.be:768: мод	ИР3
+    (cmd_mod 3 0)
+    # COMMENT-SOURCE pechat.be:769: уиа	0(М3)
+    (cmd_uia 0 3)
+    # COMMENT-SOURCE pechat.be:770: пб	БМВ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10463 { assert (state_ok (f_G10463 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:771: G10465
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10465 выполнены по порядку.
+pub fn f_G10465(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:771: G10465	сч	сектрк-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:772: и	E46
+    (cmd_i 46 0)
+    # COMMENT-SOURCE pechat.be:773: пе	G10461
+    (cmd_pe 10461 0)
+    # COMMENT-SOURCE pechat.be:774: увв	'4031'
+    (cmd_uvv 4031 0)
+    # COMMENT-SOURCE pechat.be:775: и	E24(М3)
+    (cmd_i 24 3)
+    # COMMENT-SOURCE pechat.be:776: пе	G10463
+    (cmd_pe 10463 0)
+    # COMMENT-SOURCE pechat.be:777: сч	сектрк-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:778: слц	E42
+    (cmd_slc 42 0)
+    # COMMENT-SOURCE pechat.be:779: зп	сектрк-П(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE pechat.be:780: пб	G10463
+    (cmd_pb 10463 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10465 { assert (state_ok (f_G10465 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:781: СИАЦПУ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СИАЦПУ выполнены по порядку.
+pub fn f_SIACPU(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:781: СИАЦПУ	слиа	-1(М16)
+    (cmd_slia -1 16)
+    # COMMENT-SOURCE pechat.be:782: мод	ТУС-1+'2'
+    (cmd_mod -1 0)
+    # COMMENT-SOURCE pechat.be:783: уиа	0(М17)
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE pechat.be:784: счи	М3
+    (cmd_schi 3 0)
+    # COMMENT-SOURCE pechat.be:785: уии	М3(М16)
+    (cmd_uii 3 16)
+    # COMMENT-SOURCE pechat.be:786: сли	М16(М17)
+    (cmd_sli 16 17)
+    # COMMENT-SOURCE pechat.be:787: зп	ИР3
+    (cmd_zp 3 0)
+    # COMMENT-SOURCE pechat.be:788: сч	NНПРDW-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:789: зп	РЭ3
+    (cmd_zp 3 0)
+    # COMMENT-SOURCE pechat.be:790: слц	E1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE pechat.be:791: зп	NНПРDW-П(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE pechat.be:792: ржа	'3'
+    (cmd_rzha 3 0)
+    # COMMENT-SOURCE pechat.be:793: сч	сектрк-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:794: и	Е36
+    (cmd_i 36 0)
+    # COMMENT-SOURCE pechat.be:795: по	G10611
+    (cmd_po 10611 0)
+    # COMMENT-SOURCE pechat.be:796: увв	'4031'
+    (cmd_uvv 4031 0)
+    # COMMENT-SOURCE pechat.be:797: и	E24(М3)
+    (cmd_i 24 3)
+    # COMMENT-SOURCE pechat.be:798: по	протяж          идет прот
+    (cmd_po 0 0)
+    # COMMENT-SOURCE pechat.be:799: сч	сектрк-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:800: или	КСД3
+    (cmd_ili 3 0)
+    # COMMENT-SOURCE pechat.be:801: нтж	КСД3
+    (cmd_ntzh 3 0)
+    # COMMENT-SOURCE pechat.be:802: зп	сектрк-П(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE pechat.be:803: увв	'4031'
+    (cmd_uvv 4031 0)
+    # COMMENT-SOURCE pechat.be:804: и	E20(М3)
+    (cmd_i 20 3)
+    # COMMENT-SOURCE pechat.be:805: по	G10530
+    (cmd_po 10530 0)
+    # COMMENT-SOURCE pechat.be:806: сч	сектрк-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:807: или	E30
+    (cmd_ili 30 0)
+    # COMMENT-SOURCE pechat.be:808: зп	сектрк-П(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE pechat.be:809: пб	G10530
+    (cmd_pb 10530 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SIACPU { assert (state_ok (f_SIACPU (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:810: G10511
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10511 выполнены по порядку.
+pub fn f_G10511(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:810: G10511	сч	сектрк-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:811: нтж	Е36
+    (cmd_ntzh 36 0)
+    # COMMENT-SOURCE pechat.be:812: зп	сектрк-П(М16)
+    (cmd_zp 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10511 { assert (state_ok (f_G10511 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:813: G10513
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10513 выполнены по порядку.
+pub fn f_G10513(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:813: G10513	пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE pechat.be:814: сч	сектрк-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:815: и	E30
+    (cmd_i 30 0)
+    # COMMENT-SOURCE pechat.be:816: по	G10517
+    (cmd_po 10517 0)
+    # COMMENT-SOURCE pechat.be:817: нтж	сектрк-П(М16)
+    (cmd_ntzh 0 16)
+    # COMMENT-SOURCE pechat.be:818: зп	сектрк-П(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE pechat.be:819: сч	Е7Е4
+    (cmd_sch 7 0)
+    # COMMENT-SOURCE pechat.be:820: вч	D11322-П(М16)
+    (cmd_vch 11322 16)
+    # COMMENT-SOURCE pechat.be:821: зп	D11265-П(М16)
+    (cmd_zp 11265 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10513 { assert (state_ok (f_G10513 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:822: G10517
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10517 выполнены по порядку.
+pub fn f_G10517(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:822: G10517	сч	D11265-П(М16)
+    (cmd_sch 11265 16)
+    # COMMENT-SOURCE pechat.be:823: нтж	Е7Е4
+    (cmd_ntzh 7 0)
+    # COMMENT-SOURCE pechat.be:824: пе	G10521
+    (cmd_pe 10521 0)
+    # COMMENT-SOURCE pechat.be:825: зп	D11265-П(М16)
+    (cmd_zp 11265 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10517 { assert (state_ok (f_G10517 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:826: G10521
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10521 выполнены по порядку.
+pub fn f_G10521(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:826: G10521	сч	ряес1-П(М16)
+    (cmd_sch 1 16)
+    # COMMENT-SOURCE pechat.be:827: нтж	П177
+    (cmd_ntzh 177 0)
+    # COMMENT-SOURCE pechat.be:828: пе	G10546
+    (cmd_pe 10546 0)
+    # COMMENT-SOURCE pechat.be:829: сч	D11265-П(М16)
+    (cmd_sch 11265 16)
+    # COMMENT-SOURCE pechat.be:830: пе	G10550
+    (cmd_pe 10550 0)
+    # COMMENT-SOURCE pechat.be:831: зп	ряес1-П(М16)
+    (cmd_zp 1 16)
+    # COMMENT-SOURCE pechat.be:832: сч	МЕТОД-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:833: по	G10530
+    (cmd_po 10530 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10521 { assert (state_ok (f_G10521 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:834: G10525
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10525 выполнены по порядку.
+pub fn f_G10525(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:834: G10525	сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:835: зп	D11245-П(М16)
+    (cmd_zp 11245 16)
+    # COMMENT-SOURCE pechat.be:836: сч	сектрк-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:837: нтж	Е36
+    (cmd_ntzh 36 0)
+    # COMMENT-SOURCE pechat.be:838: зп	сектрк-П(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE pechat.be:839: пб	G10650
+    (cmd_pb 10650 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10525 { assert (state_ok (f_G10525 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:840: G10530
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10530 выполнены по порядку.
+pub fn f_G10530(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:840: G10530	сч	ПРЕДЕЛ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:841: и	E47
+    (cmd_i 47 0)
+    # COMMENT-SOURCE pechat.be:842: по	G10535
+    (cmd_po 10535 0)
+    # COMMENT-SOURCE pechat.be:843: сч	D10026-П(М16)
+    (cmd_sch 10026 16)
+    # COMMENT-SOURCE pechat.be:844: слц	E1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE pechat.be:845: зп	D10026-П(М16)
+    (cmd_zp 10026 16)
+    # COMMENT-SOURCE pechat.be:846: нтж	шdw21(М3)
+    (cmd_ntzh 21 3)
+    # COMMENT-SOURCE pechat.be:847: пе	протяж
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE pechat.be:848: зп	D10026-П(М16)
+    (cmd_zp 10026 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10530 { assert (state_ok (f_G10530 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:849: G10535
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10535 выполнены по порядку.
+pub fn f_G10535(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:849: G10535	пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE pechat.be:850: сч	ряес1-П(М16)
+    (cmd_sch 1 16)
+    # COMMENT-SOURCE pechat.be:851: пе	П3(М17)
+    (cmd_pe 3 17)
+    # COMMENT-SOURCE pechat.be:852: сч	ПРЕДЕЛ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:853: и	E47
+    (cmd_i 47 0)
+    # COMMENT-SOURCE pechat.be:854: пе	G10511
+    (cmd_pe 10511 0)
+    # COMMENT-SOURCE pechat.be:855: сч	D10026-П(М16)
+    (cmd_sch 10026 16)
+    # COMMENT-SOURCE pechat.be:856: слц	E1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE pechat.be:857: зп	D10026-П(М16)
+    (cmd_zp 10026 16)
+    # COMMENT-SOURCE pechat.be:858: нтж	П12
+    (cmd_ntzh 12 0)
+    # COMMENT-SOURCE pechat.be:859: пе	протяж
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE pechat.be:860: зп	D10026-П(М16)
+    (cmd_zp 10026 16)
+    # COMMENT-SOURCE pechat.be:861: пб	G10511
+    (cmd_pb 10511 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10535 { assert (state_ok (f_G10535 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:863: G10543
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10543 выполнены по порядку.
+pub fn f_G10543(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:863: G10543	мод	ИР2
+    (cmd_mod 2 0)
+    # COMMENT-SOURCE pechat.be:864: уиа	0(М2)
+    (cmd_uia 0 2)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10543 { assert (state_ok (f_G10543 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:865: протяж
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды протяж выполнены по порядку.
+pub fn f_protyazh(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:865: протяж	мод	ИР3
+    (cmd_mod 3 0)
+    # COMMENT-SOURCE pechat.be:866: уиа	0(М3)
+    (cmd_uia 0 3)
+    # COMMENT-SOURCE pechat.be:867: пб	БМВ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_protyazh { assert (state_ok (f_protyazh (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:869: G10546
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10546 выполнены по порядку.
+pub fn f_G10546(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:869: G10546	сч	ряес1-П(М16)
+    (cmd_sch 1 16)
+    # COMMENT-SOURCE pechat.be:870: по	протяж
+    (cmd_po 0 0)
+    # COMMENT-SOURCE pechat.be:871: вч	E1
+    (cmd_vch 1 0)
+    # COMMENT-SOURCE pechat.be:872: зп	ряес1-П(М16)
+    (cmd_zp 1 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10546 { assert (state_ok (f_G10546 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:873: G10550
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10550 выполнены по порядку.
+pub fn f_G10550(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:873: G10550	сч	МЕТОД-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:874: пе	G10552
+    (cmd_pe 10552 0)
+    # COMMENT-SOURCE pechat.be:875: сч	E1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE pechat.be:876: увв	'14'(М3)
+    (cmd_uvv 14 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10550 { assert (state_ok (f_G10550 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:877: G10552
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10552 выполнены по порядку.
+pub fn f_G10552(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:877: G10552	сч	сектрк-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:878: или	Е36
+    (cmd_ili 36 0)
+    # COMMENT-SOURCE pechat.be:879: зп	сектрк-П(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE pechat.be:880: СЧ АЗУ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:881: СЛЦ Е25
+    (cmd_slc 25 0)
+    # COMMENT-SOURCE pechat.be:882: ЗП АЗУ          КОЛ-ВО СТРОК
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE pechat.be:883: сч	D11265-П(М16)
+    (cmd_sch 11265 16)
+    # COMMENT-SOURCE pechat.be:884: слц	E1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE pechat.be:885: зп	D11265-П(М16)
+    (cmd_zp 11265 16)
+    # COMMENT-SOURCE pechat.be:886: сч	МЕТОД-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:887: по	протяж
+    (cmd_po 0 0)
+    # COMMENT-SOURCE pechat.be:888: мода	G10571
+    (cmd_moda 10571 0)
+    # COMMENT-SOURCE pechat.be:889: уиа	0(М15)
+    (cmd_uia 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10552 { assert (state_ok (f_G10552 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:890: G10561
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10561 выполнены по порядку.
+pub fn f_G10561(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:890: G10561	пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE pechat.be:891: сч	E11
+    (cmd_sch 11 0)
+    # COMMENT-SOURCE pechat.be:892: увв	'70'(М3)
+    (cmd_uvv 70 3)
+    # COMMENT-SOURCE pechat.be:893: сда	64+56
+    (cmd_sda 64 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10561 { assert (state_ok (f_G10561 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:894: взв1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды взв1 выполнены по порядку.
+pub fn f_vzv1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:894: взв1	пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE pechat.be:895: увв	'4070'
+    (cmd_uvv 4070 0)
+    # COMMENT-SOURCE pechat.be:896: уи
+    (cmd_ui 0 0)
+    # COMMENT-SOURCE pechat.be:897: зп	D11254-П(М16)
+    (cmd_zp 11254 16)
+    # COMMENT-SOURCE pechat.be:898: сч	E10
+    (cmd_sch 10 0)
+    # COMMENT-SOURCE pechat.be:899: увв	'70'(М3)
+    (cmd_uvv 70 3)
+    # COMMENT-SOURCE pechat.be:900: сда	64+56
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:901: сч	D11254-П(М16)
+    (cmd_sch 11254 16)
+    # COMMENT-SOURCE pechat.be:902: и	E10(М3)
+    (cmd_i 10 3)
+    # COMMENT-SOURCE pechat.be:903: по	(М15)
+    (cmd_po 0 15)
+    # COMMENT-SOURCE pechat.be:904: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:905: зп	ряес2-П(М16)
+    (cmd_zp 2 16)
+    # COMMENT-SOURCE pechat.be:906: пб	конраб
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_vzv1 { assert (state_ok (f_vzv1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:908: G10571
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10571 выполнены по порядку.
+pub fn f_G10571(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:908: G10571	сч	К2013
+    (cmd_sch 2013 0)
+    # COMMENT-SOURCE pechat.be:909: увв	'70'(М3)
+    (cmd_uvv 70 3)
+    # COMMENT-SOURCE pechat.be:910: сда	64+56
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:911: мода	протяж
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE pechat.be:912: уиа	0(М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE pechat.be:913: пб	взв1
+    (cmd_pb 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10571 { assert (state_ok (f_G10571 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:914: G10574
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10574 выполнены по порядку.
+pub fn f_G10574(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:914: G10574	слиа	-31(М16)
+    (cmd_slia -31 16)
+    # COMMENT-SOURCE pechat.be:915: мод	ТУС-1+'2'
+    (cmd_mod -1 0)
+    # COMMENT-SOURCE pechat.be:916: уиа	0(М17)
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE pechat.be:917: счи	М3
+    (cmd_schi 3 0)
+    # COMMENT-SOURCE pechat.be:918: уии	М3(М16)
+    (cmd_uii 3 16)
+    # COMMENT-SOURCE pechat.be:919: сли	М16(М17)
+    (cmd_sli 16 17)
+    # COMMENT-SOURCE pechat.be:920: зп	ИР3
+    (cmd_zp 3 0)
+    # COMMENT-SOURCE pechat.be:921: мода	G10561
+    (cmd_moda 10561 0)
+    # COMMENT-SOURCE pechat.be:922: пв	(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE pechat.be:923: сч	E18(М3)
+    (cmd_sch 18 3)
+    # COMMENT-SOURCE pechat.be:924: пв	ТВ67(М15)
+    (cmd_pv 67 15)
+    # COMMENT-SOURCE pechat.be:925: сч	сектрк-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:926: и	E34
+    (cmd_i 34 0)
+    # COMMENT-SOURCE pechat.be:927: по	G10607
+    (cmd_po 10607 0)
+    # COMMENT-SOURCE pechat.be:928: нтж	сектрк-П(М16)
+    (cmd_ntzh 0 16)
+    # COMMENT-SOURCE pechat.be:929: или	Е36
+    (cmd_ili 36 0)
+    # COMMENT-SOURCE pechat.be:930: зп	сектрк-П(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE pechat.be:931: сч	рчтбуф-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:932: и	П7777
+    (cmd_i 7777 0)
+    # COMMENT-SOURCE pechat.be:933: зп	ряес1-П(М16)
+    (cmd_zp 1 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10574 { assert (state_ok (f_G10574 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:934: G10607
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10607 выполнены по порядку.
+pub fn f_G10607(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:934: G10607	пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE pechat.be:935: сч	ряес1-П(М16)
+    (cmd_sch 1 16)
+    # COMMENT-SOURCE pechat.be:936: зп	ряес2-П(М16)
+    (cmd_zp 2 16)
+    # COMMENT-SOURCE pechat.be:937: по	G10525
+    (cmd_po 10525 0)
+    # COMMENT-SOURCE pechat.be:938: пб	G10517
+    (cmd_pb 10517 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10607 { assert (state_ok (f_G10607 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:939: G10611
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10611 выполнены по порядку.
+pub fn f_G10611(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:939: G10611	счи	М2
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE pechat.be:940: зп	ИР2
+    (cmd_zp 2 0)
+    # COMMENT-SOURCE pechat.be:941: сч	сектрк-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:942: и	E34
+    (cmd_i 34 0)
+    # COMMENT-SOURCE pechat.be:943: по	G10521
+    (cmd_po 10521 0)
+    # COMMENT-SOURCE pechat.be:944: уиа	0(М2)
+    (cmd_uia 0 2)
+    # COMMENT-SOURCE pechat.be:945: сч	РЭ3
+    (cmd_sch 3 0)
+    # COMMENT-SOURCE pechat.be:946: уи	М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE pechat.be:947: вч	П60
+    (cmd_vch 60 0)
+    # COMMENT-SOURCE pechat.be:948: пе	G10620
+    (cmd_pe 10620 0)
+    # COMMENT-SOURCE pechat.be:949: слиа	1(М2)
+    (cmd_slia 1 2)
+    # COMMENT-SOURCE pechat.be:950: уи	М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE pechat.be:951: вч	П60
+    (cmd_vch 60 0)
+    # COMMENT-SOURCE pechat.be:952: по	G10543
+    (cmd_po 10543 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10611 { assert (state_ok (f_G10611 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:953: G10620
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10620 выполнены по порядку.
+pub fn f_G10620(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:953: G10620	сч	E48(М15)
+    (cmd_sch 48 15)
+    # COMMENT-SOURCE pechat.be:954: мода	(М3)
+    (cmd_moda 0 3)
+    # COMMENT-SOURCE pechat.be:955: мода	шкусац+2-П(М16)
+    (cmd_moda 2 16)
+    # COMMENT-SOURCE pechat.be:956: и	(М2)
+    (cmd_i 0 2)
+    # COMMENT-SOURCE pechat.be:957: по	G10662
+    (cmd_po 10662 0)
+    # COMMENT-SOURCE pechat.be:958: сч	РЭ3
+    (cmd_sch 3 0)
+    # COMMENT-SOURCE pechat.be:959: и	П37
+    (cmd_i 37 0)
+    # COMMENT-SOURCE pechat.be:960: сда	64-3
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:961: слц	ФАДБУФ-П(М16)
+    (cmd_slc 0 16)
+    # COMMENT-SOURCE pechat.be:962: уи	М2
+    (cmd_ui 2 0)
+    # COMMENT-SOURCE pechat.be:963: сч	РЭ3
+    (cmd_sch 3 0)
+    # COMMENT-SOURCE pechat.be:964: сда	64+5
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:965: сда	64-4
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:966: уи	М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE pechat.be:967: счи	М1
+    (cmd_schi 1 0)
+    # COMMENT-SOURCE pechat.be:968: зп	РЭ3
+    (cmd_zp 3 0)
+    # COMMENT-SOURCE pechat.be:969: уиа	-7(М1)
+    (cmd_uia -7 1)
+    # COMMENT-SOURCE pechat.be:970: счи	М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE pechat.be:971: и	E1
+    (cmd_i 1 0)
+    # COMMENT-SOURCE pechat.be:972: пе	МОЛОТ1
+    (cmd_pe 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10620 { assert (state_ok (f_G10620 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:973: МОЛОТ0
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МОЛОТ0 выполнены по порядку.
+pub fn f_MOLOT0(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:973: МОЛОТ0	мода	7(М1)
+    (cmd_moda 7 1)
+    # COMMENT-SOURCE pechat.be:974: сч	(М2)
+    (cmd_sch 0 2)
+    # COMMENT-SOURCE pechat.be:975: сда	64(М15)
+    (cmd_sda 64 15)
+    # COMMENT-SOURCE pechat.be:976: увв	'47'(М1)
+    (cmd_uvv 47 1)
+    # COMMENT-SOURCE pechat.be:977: уи
+    (cmd_ui 0 0)
+    # COMMENT-SOURCE pechat.be:978: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:979: увв
+    (cmd_uvv 0 0)
+    # COMMENT-SOURCE pechat.be:980: мода	МОЛОТ0
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE pechat.be:981: цикл	(М1)
+    (cmd_cikl 0 1)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MOLOT0 { assert (state_ok (f_MOLOT0 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:982: G10637
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10637 выполнены по порядку.
+pub fn f_G10637(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:982: G10637	пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE pechat.be:983: мод	РЭ3
+    (cmd_mod 3 0)
+    # COMMENT-SOURCE pechat.be:984: уиа	0(М1)
+    (cmd_uia 0 1)
+    # COMMENT-SOURCE pechat.be:985: мод	ИР2
+    (cmd_mod 2 0)
+    # COMMENT-SOURCE pechat.be:986: уиа	0(М2)
+    (cmd_uia 0 2)
+    # COMMENT-SOURCE pechat.be:987: сч	рчтбуф-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:988: вч	E16
+    (cmd_vch 16 0)
+    # COMMENT-SOURCE pechat.be:989: зп	рчтбуф-П(М16)
+    (cmd_zp 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10637 { assert (state_ok (f_G10637 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:990: G10643
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10643 выполнены по порядку.
+pub fn f_G10643(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:990: G10643	пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE pechat.be:991: зп	ряес1-П(М16)
+    (cmd_zp 1 16)
+    # COMMENT-SOURCE pechat.be:992: и	Е24П16
+    (cmd_i 24 0)
+    # COMMENT-SOURCE pechat.be:993: пе	протяж
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE pechat.be:994: сч	сектрк-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:995: нтж	E34
+    (cmd_ntzh 34 0)
+    # COMMENT-SOURCE pechat.be:996: или	Е36
+    (cmd_ili 36 0)
+    # COMMENT-SOURCE pechat.be:997: зп	сектрк-П(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE pechat.be:998: и	E3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE pechat.be:999: пе	G10521
+    (cmd_pe 10521 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10643 { assert (state_ok (f_G10643 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1000: G10650
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10650 выполнены по порядку.
+pub fn f_G10650(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1000: G10650	пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE pechat.be:1001: сч	сектрк-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:1002: нтж	E48
+    (cmd_ntzh 48 0)
+    # COMMENT-SOURCE pechat.be:1003: или	E37
+    (cmd_ili 37 0)
+    # COMMENT-SOURCE pechat.be:1004: зп	сектрк-П(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE pechat.be:1005: сч	ШКАРУ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1006: нтж	E24(М3)
+    (cmd_ntzh 24 3)
+    # COMMENT-SOURCE pechat.be:1007: или	Е36(М3)
+    (cmd_ili 36 3)
+    # COMMENT-SOURCE pechat.be:1008: зп	ШКАРУ
+    (cmd_zp 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10650 { assert (state_ok (f_G10650 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1009: конраб
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды конраб выполнены по порядку.
+pub fn f_konrab(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1009: конраб	мод	ИР3
+    (cmd_mod 3 0)
+    # COMMENT-SOURCE pechat.be:1010: уиа	0(М3)
+    (cmd_uia 0 3)
+    # COMMENT-SOURCE pechat.be:1011: сч	ШЗБУДС
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1012: и	E47
+    (cmd_i 47 0)
+    # COMMENT-SOURCE pechat.be:1013: по	БМВ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE pechat.be:1014: нтж	ШЗБУДС
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE pechat.be:1015: зп	ШЗБУДС
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE pechat.be:1016: сч	ШГ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1017: или	E47
+    (cmd_ili 47 0)
+    # COMMENT-SOURCE pechat.be:1018: зп	ШГ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE pechat.be:1019: пб	БПУ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_konrab { assert (state_ok (f_konrab (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1021: G10662
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10662 выполнены по порядку.
+pub fn f_G10662(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1021: G10662	сч	рчтбуф-П(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE pechat.be:1022: мод	ИР2
+    (cmd_mod 2 0)
+    # COMMENT-SOURCE pechat.be:1023: уиа	0(М2)
+    (cmd_uia 0 2)
+    # COMMENT-SOURCE pechat.be:1024: пб	G10643
+    (cmd_pb 10643 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10662 { assert (state_ok (f_G10662 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1025: МОЛОТ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МОЛОТ1 выполнены по порядку.
+pub fn f_MOLOT1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1025: МОЛОТ1	мода	7(М1)
+    (cmd_moda 7 1)
+    # COMMENT-SOURCE pechat.be:1026: сч	(М2)
+    (cmd_sch 0 2)
+    # COMMENT-SOURCE pechat.be:1027: сда	64(М15)
+    (cmd_sda 64 15)
+    # COMMENT-SOURCE pechat.be:1028: увв	'57'(М1)
+    (cmd_uvv 57 1)
+    # COMMENT-SOURCE pechat.be:1029: уи
+    (cmd_ui 0 0)
+    # COMMENT-SOURCE pechat.be:1030: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1031: увв
+    (cmd_uvv 0 0)
+    # COMMENT-SOURCE pechat.be:1032: мода	МОЛОТ1
+    (cmd_moda 1 0)
+    # COMMENT-SOURCE pechat.be:1033: цикл	(М1)
+    (cmd_cikl 0 1)
+    # COMMENT-SOURCE pechat.be:1034: пб	G10637
+    (cmd_pb 10637 0)
+    # COMMENT-SOURCE pechat.be:1035: отмен   (М17)
+    (cmd_otmen 0 17)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MOLOT1 { assert (state_ok (f_MOLOT1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1039: рзвре1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды рзвре1 выполнены по порядку.
+pub fn f_rzvre1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1039: рзвре1	конд	в'0000000077777777' и
+    (cmd_kond 77777777 0)
+    # COMMENT-SOURCE pechat.be:1040: конд	в'0000000077777777' рзб ВРЕ
+    (cmd_kond 77777777 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_rzvre1 { assert (state_ok (f_rzvre1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1041: шкприк
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды шкприк выполнены по порядку.
+pub fn f_shkprik(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1041: шкприк	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_shkprik { assert (state_ok (f_shkprik (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1042: D10674
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10674 выполнены по порядку.
+pub fn f_D10674(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1042: D10674	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10674 { assert (state_ok (f_D10674 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1043: D10675
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10675 выполнены по порядку.
+pub fn f_D10675(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1043: D10675	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10675 { assert (state_ok (f_D10675 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1044: ФАДБУФ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ФАДБУФ выполнены по порядку.
+pub fn f_FADBUF(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1044: ФАДБУФ	пам	2 адр буферов
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_FADBUF { assert (state_ok (f_FADBUF (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1045: ИР3
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ИР3 выполнены по порядку.
+pub fn f_IR3(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1045: ИР3	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_IR3 { assert (state_ok (f_IR3 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1046: ряес1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ряес1 выполнены по порядку.
+pub fn f_ryaes1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1046: ряес1	пам	2
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ryaes1 { assert (state_ok (f_ryaes1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1047: символ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды символ выполнены по порядку.
+pub fn f_simvol(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1047: символ	пам	2
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_simvol { assert (state_ok (f_simvol (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1048: e31учт
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды e31учт выполнены по порядку.
+pub fn f_e31ucht(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1048: e31учт	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_e31ucht { assert (state_ok (f_e31ucht (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1049: тконуч
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды тконуч выполнены по порядку.
+pub fn f_tkonuch(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1049: тконуч	пам	1
+    (cmd_pam 1 0)
+    # COMMENT-SOURCE pechat.be:1050: конд	п'0ЛПОЖЧ'м40в'240'
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE pechat.be:1051: конд	п'00ФШУЖ'м40в'246'м32в'247
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE pechat.be:1052: конд	п'ОЬЦ0МЙ'м16в'257'
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE pechat.be:1053: конд	п'ТУПГ00'м8в'266'в'142'
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_tkonuch { assert (state_ok (f_tkonuch (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1057: ТЕККНЦ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ТЕККНЦ выполнены по порядку.
+pub fn f_TEKKNC(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1057: ТЕККНЦ НОП
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE pechat.be:1058: КОНД П’00БЧРФ’М40В’261’М
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE pechat.be:1059: КОНД П’/000ЮГ’М24В’271’М16
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE pechat.be:1060: КОНД П’Н/0000’М16В’300’М8В
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE pechat.be:1061: КОНД П’11 11 ’
+    (cmd_kond 11 0)
+    # COMMENT-SOURCE pechat.be:1062: КОНД П’110000’М24В’32’М16В
+    (cmd_kond 110000 0)
+    # COMMENT-SOURCE pechat.be:1063: конд	м40в'177'м32в'142'м24в'006'м
+    (cmd_kond 40 0)
+    # COMMENT-SOURCE pechat.be:1064: пам	1
+    (cmd_pam 1 0)
+    # COMMENT-SOURCE pechat.be:1070: употр   ПЕЧАТЬ(М7)
+    (cmd_upotr 0 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_TEKKNC { assert (state_ok (f_TEKKNC (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1071: пчтном
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды пчтном выполнены по порядку.
+pub fn f_pchtnom(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1071: пчтном	сч	типтик <-времп
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1072: сда	64-16
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:1073: зп	типтик
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE pechat.be:1074: счи	М2
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE pechat.be:1075: пв	ПЕРЕВ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE pechat.be:1076: или	типтик
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE pechat.be:1077: зп	типтик
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE pechat.be:1078: сч	ряучет
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1079: уиа	0(М2)
+    (cmd_uia 0 2)
+    # COMMENT-SOURCE pechat.be:1080: мода	времпр
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE pechat.be:1081: цикл	(М4) ->времпр
+    (cmd_cikl 0 4)
+    # COMMENT-SOURCE pechat.be:1082: сч	типтик
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1083: рзб	РЗБВРЕ
+    (cmd_rzb 0 0)
+    # COMMENT-SOURCE pechat.be:1084: слц	ТВРЕ1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE pechat.be:1085: зп	ТЕККНЦ+3
+    (cmd_zp 3 0)
+    # COMMENT-SOURCE pechat.be:1086: сч	типтик
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1087: сда	64-32
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:1088: слц	ТВРЕ2
+    (cmd_slc 2 0)
+    # COMMENT-SOURCE pechat.be:1089: зп	ТЕККНЦ+4
+    (cmd_zp 4 0)
+    # COMMENT-SOURCE pechat.be:1090: уии	М2(М6)
+    (cmd_uii 2 6)
+    # COMMENT-SOURCE pechat.be:1091: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1092: зп	счзнбф-П(М10)
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:1093: зп	тконуч
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE pechat.be:1094: сч	E31
+    (cmd_sch 31 0)
+    # COMMENT-SOURCE pechat.be:1095: зп	e31учт
+    (cmd_zp 31 0)
+    # COMMENT-SOURCE pechat.be:1096: сч	ГОД
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1097: и	П7
+    (cmd_i 7 0)
+    # COMMENT-SOURCE pechat.be:1098: слц	E1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE pechat.be:1099: сда	64-24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:1100: или	ТНЭВМ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE pechat.be:1101: зп	ТЕККНЦ+2
+    (cmd_zp 2 0)
+    # COMMENT-SOURCE pechat.be:1102: счи	М2
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE pechat.be:1103: слц	E1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE pechat.be:1104: сда	64-32
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:1105: или	ТНАЦП
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE pechat.be:1106: зп	ТЕККНЦ+1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE pechat.be:1107: уиа	-12(М16)
+    (cmd_uia -12 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_pchtnom { assert (state_ok (f_pchtnom (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1108: цикпчт
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды цикпчт выполнены по порядку.
+pub fn f_cikpcht(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1108: цикпчт	мода	12(М16)
+    (cmd_moda 12 16)
+    # COMMENT-SOURCE pechat.be:1109: сч	e31учт
+    (cmd_sch 31 0)
+    # COMMENT-SOURCE pechat.be:1110: мода	12(М16)
+    (cmd_moda 12 16)
+    # COMMENT-SOURCE pechat.be:1111: зп	(М5)
+    (cmd_zp 0 5)
+    # COMMENT-SOURCE pechat.be:1112: мода	цикпчт
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE pechat.be:1113: цикл	(М16) цикл 13 раз?
+    (cmd_cikl 0 16)
+    # COMMENT-SOURCE pechat.be:1114: сч	первая-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:1115: пе	спецоб сюда не перехо
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE pechat.be:1116: уии	М2(М5)
+    (cmd_uii 2 5)
+    # COMMENT-SOURCE pechat.be:1117: слиа	4(М2)
+    (cmd_slia 4 2)
+    # COMMENT-SOURCE pechat.be:1118: зп	1(М2)
+    (cmd_zp 1 2)
+    # COMMENT-SOURCE pechat.be:1119: пб	заверш
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_cikpcht { assert (state_ok (f_cikpcht (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1123: спецоб
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды спецоб выполнены по порядку.
+pub fn f_specob(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1123: спецоб	сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1124: зп	первая-П(М10)
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:1125: пв	ТБУФ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE pechat.be:1126: сда	64-8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:1127: уи	М2
+    (cmd_ui 2 0)
+    # COMMENT-SOURCE pechat.be:1128: сда	64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:1129: или	КУСУЧТ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE pechat.be:1130: слц	НОММЛ1 диск 2053
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE pechat.be:1131: зп	рфизоб
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE pechat.be:1132: пв	ЕNQ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE pechat.be:1133: сч	рфизоб
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1134: пв	ФИЗОБМ(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE pechat.be:1135: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE pechat.be:1136: сч	ГОД
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1137: и	П7
+    (cmd_i 7 0)
+    # COMMENT-SOURCE pechat.be:1138: уи	М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE pechat.be:1139: сли	М16(М2)
+    (cmd_sli 16 2)
+    # COMMENT-SOURCE pechat.be:1140: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1141: зп	СТУСТР+9(М16)
+    (cmd_zp 9 16)
+    # COMMENT-SOURCE pechat.be:1142: сч	рфизоб
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1143: пв	ФИЗЗП(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE pechat.be:1144: сч	рфизоб
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1145: пв	DЕQ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE pechat.be:1146: сч	рфизоб
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1147: пв	ТБУФ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE pechat.be:1148: уии	М2(М5)
+    (cmd_uii 2 5)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_specob { assert (state_ok (f_specob (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1150: заверш
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды заверш выполнены по порядку.
+pub fn f_zaversh(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1150: заверш	уиа	-5(М4)
+    (cmd_uia -5 4)
+    # COMMENT-SOURCE pechat.be:1151: пб	зпупря
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zaversh { assert (state_ok (f_zaversh (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1152: ряучет
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ряучет выполнены по порядку.
+pub fn f_ryauchet(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1152: ряучет	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ryauchet { assert (state_ok (f_ryauchet (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1153: типтик
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды типтик выполнены по порядку.
+pub fn f_tiptik(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1153: типтик	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_tiptik { assert (state_ok (f_tiptik (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1154: час
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды час выполнены по порядку.
+pub fn f_chas(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1154: час	конд	в'0000000000537440'
+    (cmd_kond 537440 0)
+    # COMMENT-SOURCE pechat.be:1156: конд	в'0000000000005670'
+    (cmd_kond 5670 0)
+    # COMMENT-SOURCE pechat.be:1158: конд	В’0000000000000062’
+    (cmd_kond 62 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_chas { assert (state_ok (f_chas (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1160: РЗБВРЕ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РЗБВРЕ выполнены по порядку.
+pub fn f_RZBVRE(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1160: РЗБВРЕ	конд	в'7777740077777400'
+    (cmd_kond 7777740077777400 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RZBVRE { assert (state_ok (f_RZBVRE (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1161: КУСУЧТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КУСУЧТ выполнены по порядку.
+pub fn f_KUSUCHT(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1161: КУСУЧТ	конд	в'0000063700400000'
+    (cmd_kond 63700400000 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KUSUCHT { assert (state_ok (f_KUSUCHT (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1162: рфизоб
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды рфизоб выполнены по порядку.
+pub fn f_rfizob(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1162: рфизоб	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_rfizob { assert (state_ok (f_rfizob (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1167: учетdw
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды учетdw выполнены по порядку.
+pub fn f_uchetdw(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1167: учетdw	счи	М2 <-G10413. М2=АДРЕ
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE pechat.be:1168: зп	абуфdw-П(М10) :=М2
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:1169: счи	М4 =-5
+    (cmd_schi 4 0)
+    # COMMENT-SOURCE pechat.be:1170: пб	учтdw1
+    (cmd_pb 1 0)
+    # COMMENT-SOURCE pechat.be:1171: конд	в'0300601403006142'
+    (cmd_kond 300601403006142 0)
+    # COMMENT-SOURCE pechat.be:1173: АПУ     (&DW21).DW21
+    (cmd_apu 21 0)
+    # COMMENT-SOURCE pechat.be:1175: конд	м40в'130'м32в'177'м24в'037'м
+    (cmd_kond 40 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_uchetdw { assert (state_ok (f_uchetdw (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1176: шифр1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды шифр1 выполнены по порядку.
+pub fn f_shifr1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1176: шифр1	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_shifr1 { assert (state_ok (f_shifr1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1177: шифр2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды шифр2 выполнены по порядку.
+pub fn f_shifr2(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1177: шифр2	пам	1
+    (cmd_pam 1 0)
+    # COMMENT-SOURCE pechat.be:1178: конд	м40в'261'м32в'262'м24в'263'м
+    (cmd_kond 40 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_shifr2 { assert (state_ok (f_shifr2 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1180: тучdw1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды тучdw1 выполнены по порядку.
+pub fn f_tuchdw1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1180: тучdw1	конд	в'5560040100200674'
+    (cmd_kond 5560040100200674 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_tuchdw1 { assert (state_ok (f_tuchdw1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1181: тучdw2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды тучdw2 выполнены по порядку.
+pub fn f_tuchdw2(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1181: тучdw2	конд	м40в'275'м32в'042'м2
+    (cmd_kond 40 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_tuchdw2 { assert (state_ok (f_tuchdw2 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1182: часмин
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды часмин выполнены по порядку.
+pub fn f_chasmin(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1182: часмин	конд	п'11 11 '
+    (cmd_kond 11 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_chasmin { assert (state_ok (f_chasmin (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1183: тучdw3
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды тучdw3 выполнены по порядку.
+pub fn f_tuchdw3(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1183: тучdw3	конд	в'0020071363000401'
+    (cmd_kond 20071363000401 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_tuchdw3 { assert (state_ok (f_tuchdw3 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1184: тучdw4
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды тучdw4 выполнены по порядку.
+pub fn f_tuchdw4(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1184: тучdw4	конд	п'.00.00'
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE pechat.be:1185: конд	м40в'326'м32в'325'м24в'130'м
+    (cmd_kond 40 0)
+    # COMMENT-SOURCE pechat.be:1186: АПБ	.АЦ128
+    (cmd_apb 128 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_tuchdw4 { assert (state_ok (f_tuchdw4 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1188: .DW21
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды .DW21 выполнены по порядку.
+pub fn f_XDW21(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1188: .DW21 АНОП
+    (cmd_anop 0 0)
+    # COMMENT-SOURCE pechat.be:1189: пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_XDW21 { assert (state_ok (f_XDW21 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1190: шифр1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды шифр1 выполнены по порядку.
+pub fn f_shifr1_1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1190: шифр1	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_shifr1_1 { assert (state_ok (f_shifr1_1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1191: шифр2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды шифр2 выполнены по порядку.
+pub fn f_shifr2_1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1191: шифр2	пам	1
+    (cmd_pam 1 0)
+    # COMMENT-SOURCE pechat.be:1192: пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_shifr2_1 { assert (state_ok (f_shifr2_1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1194: тучdw1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды тучdw1 выполнены по порядку.
+pub fn f_tuchdw1_1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1194: тучdw1	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_tuchdw1_1 { assert (state_ok (f_tuchdw1_1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1195: тучdw2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды тучdw2 выполнены по порядку.
+pub fn f_tuchdw2_1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1195: тучdw2	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_tuchdw2_1 { assert (state_ok (f_tuchdw2_1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1196: часмин
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды часмин выполнены по порядку.
+pub fn f_chasmin_1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1196: часмин пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_chasmin_1 { assert (state_ok (f_chasmin_1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1197: тучdw3
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды тучdw3 выполнены по порядку.
+pub fn f_tuchdw3_1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1197: тучdw3	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_tuchdw3_1 { assert (state_ok (f_tuchdw3_1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1198: тучdw4
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды тучdw4 выполнены по порядку.
+pub fn f_tuchdw4_1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1198: тучdw4	пам	1
+    (cmd_pam 1 0)
+    # COMMENT-SOURCE pechat.be:1199: пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_tuchdw4_1 { assert (state_ok (f_tuchdw4_1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1200: .АЦ128
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды .АЦ128 выполнены по порядку.
+pub fn f_XAC128(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1200: .АЦ128 АНОП
+    (cmd_anop 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_XAC128 { assert (state_ok (f_XAC128 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1202: учбуф1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды учбуф1 выполнены по порядку.
+pub fn f_uchbuf1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1202: учбуф1	сч	E1 <-учтбуф
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE pechat.be:1203: пб	учтбуф
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_uchbuf1 { assert (state_ok (f_uchbuf1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1205: учтdw1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды учтdw1 выполнены по порядку.
+pub fn f_uchtdw1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1205: учтdw1	сда	64-15 <-учетdw. 30-16Р
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:1206: или	абуфdw-П(М10) 15-1рр= АДР
+    (cmd_ili 0 10)
+    # COMMENT-SOURCE pechat.be:1207: зп	абуфdw-П(М10) :=М4 В 30-16РР
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:1208: сч	первая-П(М10) = 1-Я ЯЧ ПЕ
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:1209: зп	ряучет := 1-Я ЯЧ ПЕЧАТА
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE pechat.be:1210: рзб	ПРОБ6 48-25РР ПО 4РР РАС
+    (cmd_rzb 6 0)
+    # COMMENT-SOURCE pechat.be:1211: слц	ЕДИНИЦ 6 СИМВОЛОВ УВ
+    (cmd_slc 6 0)
+    # COMMENT-SOURCE pechat.be:1212: зп	шифр1 :=ПЕРВЫЕ 6 ЦИФР Ш
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE pechat.be:1213: сч	ряучет
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1214: сда	64-24 24-01РР ПО 4РР
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:1215: рзб	ПРОБ6 РАСТЯНУЛИ В 6 С
+    (cmd_rzb 6 0)
+    # COMMENT-SOURCE pechat.be:1216: слц	ЕДИНИЦ СЛЕД 6 СИМВОЛ
+    (cmd_slc 6 0)
+    # COMMENT-SOURCE pechat.be:1217: зп	шифр2 :=ВТОРЫЕ 6 ЦИФР Ш
+    (cmd_zp 2 0)
+    # COMMENT-SOURCE pechat.be:1218: уиа	0(М2) М2=0
+    (cmd_uia 0 2)
+    # COMMENT-SOURCE pechat.be:1219: уиа	-2(М4) М4==-2
+    (cmd_uia -2 4)
+    # COMMENT-SOURCE pechat.be:1220: сч	ГОД
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1221: и	П7 3-1РР ЯЧ ГОД ИЗ ДИСП70
+    (cmd_i 7 0)
+    # COMMENT-SOURCE pechat.be:1222: уи	М16 М16= NБЭСМ
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE pechat.be:1223: сда	64-16 СДВИНУЛИ В 24-17РР
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:1224: слц	D11235 +1 В 17РР К NБЭСМ
+    (cmd_slc 11235 0)
+    # COMMENT-SOURCE pechat.be:1225: зп	тучdw2 := КАКОЙ-ТО ТЕКСТ
+    (cmd_zp 2 0)
+    # COMMENT-SOURCE pechat.be:1226: сли	М16(М14) М16:= NБЭСМ + АДР
+    (cmd_sli 16 14)
+    # COMMENT-SOURCE pechat.be:1227: сч	'1761'(М16) ЛИСТ КАТАЛОГА
+    (cmd_sch 1761 16)
+    # COMMENT-SOURCE pechat.be:1228: слц	E1 +1
+    (cmd_slc 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_uchtdw1 { assert (state_ok (f_uchtdw1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1229: учтбуф
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды учтбуф выполнены по порядку.
+pub fn f_uchtbuf(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1229: учтбуф	зп	'1761'(М16) <-учбуф1
+    (cmd_zp 1761 16)
+    # COMMENT-SOURCE pechat.be:1232: зп	D10035-П(М10) D10035-П(М10):= ’17
+    (cmd_zp 10035 10)
+    # COMMENT-SOURCE pechat.be:1233: и	E13
+    (cmd_i 13 0)
+    # COMMENT-SOURCE pechat.be:1234: пе	учбуф1 -> ЕСЛИ ’1761’(М16
+    (cmd_pe 1 16)
+    # COMMENT-SOURCE pechat.be:1237: сч	'1761'(М16)
+    (cmd_sch 1761 16)
+    # COMMENT-SOURCE pechat.be:1238: пв	ПЕРЕВ(М15) ?? В ДИСП70: ПЕ
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE pechat.be:1239: сда	64-8 4 ДЕСЯТИЧ ЦИФРЫ СД
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:1240: слц	D11236 + ИХ С 1 И ДОБАВИЛ
+    (cmd_slc 11236 0)
+    # COMMENT-SOURCE pechat.be:1241: зп	тучdw1 :=КАКОЙ-ТО ТЕКСТ
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE pechat.be:1242: сч	ВРЕМЯ ВРЕМЯ ИЗ ДИСП70.
+    (cmd_sch 70 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_uchtbuf { assert (state_ok (f_uchtbuf (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1243: учвре
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды учвре выполнены по порядку.
+pub fn f_uchvre(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1243: учвре	зп	ряучет <-учвре
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE pechat.be:1244: мода	час ЧАС=537440ТИК
+    (cmd_moda 537440 0)
+    # COMMENT-SOURCE pechat.be:1245: вч	2(М4) М4=-2: ЧАС
+    (cmd_vch 2 4)
+    # COMMENT-SOURCE pechat.be:1246: пе	учвре1 -> ЕСЛИ < 0
+    (cmd_pe 1 0)
+    # COMMENT-SOURCE pechat.be:1247: слиа	1(М2) М2:=М2+1 (ЧИСЛО ЧА
+    (cmd_slia 1 2)
+    # COMMENT-SOURCE pechat.be:1248: пб	учвре -> ПРОДОЛЖ.ПОДСЧ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_uchvre { assert (state_ok (f_uchvre (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1249: учвре1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды учвре1 выполнены по порядку.
+pub fn f_uchvre1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1249: учвре1	сч	типтик <-учвре.
+    (cmd_sch -2 0)
+    # COMMENT-SOURCE pechat.be:1250: сда	64-16
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:1251: зп	типтик := ОСВ. МЕСТО ДЛ
+    (cmd_zp 2 0)
+    # COMMENT-SOURCE pechat.be:1252: счи	М2 М2 = ЧИСЛО ЕДИНИЦ В
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE pechat.be:1253: пв	ПЕРЕВ(М15) ПЕРЕВ. 2 СИМВ
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE pechat.be:1254: или	типтик
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE pechat.be:1255: зп	типтик := ЗНАЧЕНИЕ ТЕК
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE pechat.be:1256: сч	ряучет ОСТАТОК Т ПОСЛ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1257: уиа	0(М2) М2:= 0 ЕДИНИЦ ДЛЯ С
+    (cmd_uia 0 2)
+    # COMMENT-SOURCE pechat.be:1258: мода	учвре
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE pechat.be:1259: цикл	(М4) ->учвре
+    (cmd_cikl 0 4)
+    # COMMENT-SOURCE pechat.be:1260: сч	типтик учвре=6 ЦИФР: 2
+    (cmd_sch 6 0)
+    # COMMENT-SOURCE pechat.be:1263: рзб	РЗБВРЕ 48-33Р=ЧАС
+    (cmd_rzb 48 0)
+    # COMMENT-SOURCE pechat.be:1264: слц	ТВРЕ1 4 ЦИФРЫ=+1(ЧАС
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE pechat.be:1265: зп	часмин := 2 СИМВ ЧАС
+    (cmd_zp 2 0)
+    # COMMENT-SOURCE pechat.be:1266: сч	типтик
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1267: сда	64-32
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:1268: слц	прбсек 2 ЦИФРЫ=+1(СЕКУ
+    (cmd_slc 2 0)
+    # COMMENT-SOURCE pechat.be:1270: зп	тучdw3 := 2 СИМВ СЕКУНДА
+    (cmd_zp 3 0)
+    # COMMENT-SOURCE pechat.be:1271: сч	ГОД !! УЗНАТЬ РАЗРЯДЫ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1272: сда	64-13 35-1РР ГОД СДИНУЛИ
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:1273: рзб	рбтdw1 дни даты
+    (cmd_rzb 1 0)
+    # COMMENT-SOURCE pechat.be:1274: слц	тучdw3
+    (cmd_slc 3 0)
+    # COMMENT-SOURCE pechat.be:1275: зп	тучdw3 := ДОБАВИЛИ ЧТО-Т
+    (cmd_zp 3 0)
+    # COMMENT-SOURCE pechat.be:1276: сч	ГОД
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1277: сда	64-19 29-29РР
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:1278: рзб	рбтdw2 месяц + цифры д
+    (cmd_rzb 2 0)
+    # COMMENT-SOURCE pechat.be:1281: слц	D11240 + .. В 48-41 И 24-17РР
+    (cmd_slc 11240 0)
+    # COMMENT-SOURCE pechat.be:1282: зп	тучdw4 := ДОБАВИЛИ 3 ЦИФ
+    (cmd_zp 4 0)
+    # COMMENT-SOURCE pechat.be:1285: сч	ГОД
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1286: сда	64+16
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:1287: и	П17 20-17РР ЕЩе ОДНА ЦИФРУ
+    (cmd_i 17 0)
+    # COMMENT-SOURCE pechat.be:1288: сда	64-8 СДВИНУЛИ В 12-9РР
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:1289: слц	тучdw4 + К ТРеМ ЦИФРАМ
+    (cmd_slc 4 0)
+    # COMMENT-SOURCE pechat.be:1290: слц	ЕДИНИЦ 6 СИМВОЛОВ УВ
+    (cmd_slc 6 0)
+    # COMMENT-SOURCE pechat.be:1291: зп	тучdw4 := 4 ЦИФРЫ ИЗ 29-17Р
+    (cmd_zp 4 0)
+    # COMMENT-SOURCE pechat.be:1292: уии	М2(М14) М2:= АДРЕС ЛИСТА
+    (cmd_uii 2 14)
+    # COMMENT-SOURCE pechat.be:1293: уиа	-14(М16) М16:= ЦИКЛ ПОВТО
+    (cmd_uia -14 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_uchvre1 { assert (state_ok (f_uchvre1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1294: пердрв
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды пердрв выполнены по порядку.
+pub fn f_perdrv(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1294: пердрв	мода	14(М16) <-учвре1
+    (cmd_moda 14 16)
+    # COMMENT-SOURCE pechat.be:1297: сч	учетdw С яч. учетdw ПО я
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE pechat.be:1298: мода	14(М16) В ПЕРВЫЕ 15 ЯЧЕ
+    (cmd_moda 14 16)
+    # COMMENT-SOURCE pechat.be:1299: зп	(М2)  ЛИСТА ??С КАТ. ВЫВО
+    (cmd_zp 0 2)
+    # COMMENT-SOURCE pechat.be:1300: мода	пердрв ->пердрв. КОН
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE pechat.be:1301: цикл	(М16) КОНЕЦ ЦИКЛА ПЕР
+    (cmd_cikl 0 16)
+    # COMMENT-SOURCE pechat.be:1302: уиа	-5(М4) М4:-5
+    (cmd_uia -5 4)
+    # COMMENT-SOURCE pechat.be:1303: сч	кусвыв-П(М10) КУС КАТАЛ
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:1304: пв	DЕQ(М15) ОСВОБОДИЛИ ДИС
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE pechat.be:1305: пб	прибав
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_perdrv { assert (state_ok (f_perdrv (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1307: непуст
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды непуст выполнены по порядку.
+pub fn f_nepust(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1307: непуст	сч	(М14) КОНЕЦ ЦИКЛ
+    (cmd_sch 0 14)
+    # COMMENT-SOURCE pechat.be:1308: по	бфдисw -> ЕСЛИ 0-Я ЯЧ. ЛИ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE pechat.be:1309: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1310: зп	(М14) :=0
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE pechat.be:1311: уии	М2(М14) М2:=М14 – АДРЕС Л
+    (cmd_uii 2 14)
+    # COMMENT-SOURCE pechat.be:1312: слиа	1(М2) М2:=М2+1 – АДРЕС Я
+    (cmd_slia 1 2)
+    # COMMENT-SOURCE pechat.be:1313: уиа	-5(М4) НОМЕР БАЙТА
+    (cmd_uia -5 4)
+    # COMMENT-SOURCE pechat.be:1314: пб	зпупря ->
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_nepust { assert (state_ok (f_nepust (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1317: бфдисw
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды бфдисw выполнены по порядку.
+pub fn f_bfdisw(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1317: бфдисw	сч	абуфdw-П(М10) <-НЕ
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:1318: уи	М2 М2:=АБУФDW-П(М10).15-1РР
+    (cmd_ui 2 10)
+    # COMMENT-SOURCE pechat.be:1319: сда	64+15
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE pechat.be:1320: уи	М4 М4:=АБУФDW-П(М10).30-16РР
+    (cmd_ui 4 10)
+    # COMMENT-SOURCE pechat.be:1321: сч	кусвыв-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:1322: пв	ЕNQ(М15) ЗАХВАТ ДИСКА С
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE pechat.be:1323: сч	кусвыв-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:1324: пв	ФИЗОБМ(М16) ЧТЕНИЕ КАТ
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE pechat.be:1325: сч	ГОД
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1326: и	П7
+    (cmd_i 7 0)
+    # COMMENT-SOURCE pechat.be:1327: уи	М16 М16:=ГОД.3-1РР. НОМЕР
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE pechat.be:1328: сли	М16(М14) М16:=М16+М14.
+    (cmd_sli 16 14)
+    # COMMENT-SOURCE pechat.be:1331: сч	D10035-П(М10) =УПРЯТАННОЕ
+    (cmd_sch 10035 10)
+    # COMMENT-SOURCE pechat.be:1332: зп	'1761'(М16) :=ВОССТАНОВИЛИ
+    (cmd_zp 1761 16)
+    # COMMENT-SOURCE pechat.be:1333: сч	кусвыв-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:1334: пв	ФИЗЗП(М16) ЗАПИСАЛИ ИЗ
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE pechat.be:1337: сч	кусвыв-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:1338: пв	DЕQ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE pechat.be:1339: сч	кусвыв-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:1340: пв	ТБУФ(М15) ОСВОБОДИЛИ З
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE pechat.be:1342: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE pechat.be:1343: зп	кусвыв-П(М10) :=0
+    (cmd_zp 0 10)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_bfdisw { assert (state_ok (f_bfdisw (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1344: зпупря
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды зпупря выполнены по порядку.
+pub fn f_zpuprya(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1344: зпупря	мода	ОЧСИМВ <-счз
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE pechat.be:1345: уиа	0(М15) М15:=ОЧСИМВ. ВЫХО
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE pechat.be:1346: сч	упрбф1-П(М10) УПРЯТАННО
+    (cmd_sch 1 10)
+    # COMMENT-SOURCE pechat.be:1347: зп	упрбф2-П(М10) :=упрбф1-П(
+    (cmd_zp 2 10)
+    # COMMENT-SOURCE pechat.be:1348: сч	упрм4-П(М10) УПРЯТАННОЕ
+    (cmd_sch 4 10)
+    # COMMENT-SOURCE pechat.be:1349: зп	упрм4а-П(М10) :=упрм4-П(М1
+    (cmd_zp 4 10)
+    # COMMENT-SOURCE pechat.be:1350: сч	упсктр-П(М10) УПРЯТАНН
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:1351: зп	усктр1-П(М10) :=упсктр-П(
+    (cmd_zp 1 10)
+    # COMMENT-SOURCE pechat.be:1352: сч	сектрк-П(М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE pechat.be:1353: зп	упсктр-П(М10) :=сектрк-П
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE pechat.be:1354: счи	М2
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE pechat.be:1355: зп	упрбф1-П(М10) :=М2
+    (cmd_zp 1 10)
+    # COMMENT-SOURCE pechat.be:1356: счи	М4
+    (cmd_schi 4 0)
+    # COMMENT-SOURCE pechat.be:1357: зп	упрм4-П(М10) :=М4
+    (cmd_zp 4 10)
+    # COMMENT-SOURCE pechat.be:1358: уиа	0(М13) М13:=0
+    (cmd_uia 0 13)
+    # COMMENT-SOURCE pechat.be:1359: пб	чистка ->
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zpuprya { assert (state_ok (f_zpuprya (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1360: ТНЕТИН
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ТНЕТИН выполнены по порядку.
+pub fn f_TNETIN(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1360: ТНЕТИН	текст	п'4НЕТ ИНТЕ
+    (cmd_text 4 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_TNETIN { assert (state_ok (f_TNETIN (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1361: режdw2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды режdw2 выполнены по порядку.
+pub fn f_rezhdw2(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1361: режdw2	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_rezhdw2 { assert (state_ok (f_rezhdw2 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1362: ТДКОИ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ТДКОИ выполнены по порядку.
+pub fn f_TDKOI(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1362: ТДКОИ НОП
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE pechat.be:1363: КОНД Х'8F08F18F28F3'      0 1 2 3
+    (cmd_kond 8 0)
+    # COMMENT-SOURCE pechat.be:1364: КОНД Х'8F48F58F68F7'      4 5 6 7
+    (cmd_kond 8 0)
+    # COMMENT-SOURCE pechat.be:1365: КОНД Х'8F88F984E860'      8 9 + -
+    (cmd_kond 8 0)
+    # COMMENT-SOURCE pechat.be:1366: КОНД Х'86186B84B840'      /
+    (cmd_kond 86186 0)
+    # COMMENT-SOURCE pechat.be:1367: КОНД Х'8C587C84D85D'      E ↑ ( )
+    (cmd_kond 8 0)
+    # COMMENT-SOURCE pechat.be:1368: КОНД Х'85C87E85E84A'      Х = ; [
+    (cmd_kond 85 0)
+    # COMMENT-SOURCE pechat.be:1369: КОНД Х'85A85C87F87D'      ] * ' '
+    (cmd_kond 85 0)
+    # COMMENT-SOURCE pechat.be:1370: КОНД Х'87B84C86E87A'      ≠ < > :
+    (cmd_kond 87 0)
+    # COMMENT-SOURCE pechat.be:1371: КОНД Х'8C18BA8C28BF'      А Б В Г
+    (cmd_kond 8 0)
+    # COMMENT-SOURCE pechat.be:1372: КОНД Х'8BC8C58EC8FA'      Д Е Ж З
+    (cmd_kond 8 0)
+    # COMMENT-SOURCE pechat.be:1373: КОНД Х'8CB8CC8D28CE'      И Й К Л
+    (cmd_kond 8 0)
+    # COMMENT-SOURCE pechat.be:1374: КОНД Х'8D48C88D68DC'      М Н О П
+    (cmd_kond 8 0)
+    # COMMENT-SOURCE pechat.be:1375: КОНД Х'8D78C38E38EB'      Р С Т У
+    (cmd_kond 8 0)
+    # COMMENT-SOURCE pechat.be:1376: КОНД Х'8BE8E78BB8FE'      Ф Х Ц Ч
+    (cmd_kond 8 0)
+    # COMMENT-SOURCE pechat.be:1377: КОНД Х'8FB8FD8EF8EE'      Ш Щ Ы Ь
+    (cmd_kond 8 0)
+    # COMMENT-SOURCE pechat.be:1378: КОНД Х'8FC8B88DD8C4'      Э Ю Я D
+    (cmd_kond 8 0)
+    # COMMENT-SOURCE pechat.be:1379: КОНД Х'8C68C78C98D1'      F G I J
+    (cmd_kond 8 0)
+    # COMMENT-SOURCE pechat.be:1380: КОНД Х'8D38D58D88D9'      L N Q R
+    (cmd_kond 8 0)
+    # COMMENT-SOURCE pechat.be:1381: КОНД Х'8E28E48E58E6'      S U V W
+    (cmd_kond 8 0)
+    # COMMENT-SOURCE pechat.be:1382: КОНД Х'8E986D84C86E'      Z НАДЧ <
+    (cmd_kond 8 0)
+    # COMMENT-SOURCE pechat.be:1383: КОНД Х'86A85085D85F'      V ∧ ) ОТ
+    (cmd_kond 86 0)
+    # COMMENT-SOURCE pechat.be:1384: КОНД Х'86087E86C85B'      : = % ◇
+    (cmd_kond 86087 0)
+    # COMMENT-SOURCE pechat.be:1385: КОНД Х'86A86086D84F'      I -
+    (cmd_kond 86 0)
+    # COMMENT-SOURCE pechat.be:1386: КОНД Х'87F87D86F87D'
+    (cmd_kond 87 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_TDKOI { assert (state_ok (f_TDKOI (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1387: упрбф1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды упрбф1 выполнены по порядку.
+pub fn f_uprbf1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1387: упрбф1	пам	2
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_uprbf1 { assert (state_ok (f_uprbf1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1388: упрбф2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды упрбф2 выполнены по порядку.
+pub fn f_uprbf2(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1388: упрбф2	пам	2
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_uprbf2 { assert (state_ok (f_uprbf2 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1389: упрм4
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды упрм4 выполнены по порядку.
+pub fn f_uprm4(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1389: упрм4	пам	2
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_uprm4 { assert (state_ok (f_uprm4 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1390: упрм4а
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды упрм4а выполнены по порядку.
+pub fn f_uprm4a(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1390: упрм4а	пам	2
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_uprm4a { assert (state_ok (f_uprm4a (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1391: упсктр
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды упсктр выполнены по порядку.
+pub fn f_upsktr(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1391: упсктр	пам	2
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_upsktr { assert (state_ok (f_upsktr (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1392: усктр1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды усктр1 выполнены по порядку.
+pub fn f_usktr1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1392: усктр1	пам	2
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_usktr1 { assert (state_ok (f_usktr1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1394: ДВБАЙТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ДВБАЙТ выполнены по порядку.
+pub fn f_DVBAYT(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1394: ДВБАЙТ НОП .             СДВИГ
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE pechat.be:1395: КОНД М41В’150’
+    (cmd_kond 41 0)
+    # COMMENT-SOURCE pechat.be:1396: КОНД М41В’140’
+    (cmd_kond 41 0)
+    # COMMENT-SOURCE pechat.be:1397: КОНД М41В’130’
+    (cmd_kond 41 0)
+    # COMMENT-SOURCE pechat.be:1398: КОНД М41В’120’
+    (cmd_kond 41 0)
+    # COMMENT-SOURCE pechat.be:1399: КОНД М41В’110’
+    (cmd_kond 41 0)
+    # COMMENT-SOURCE pechat.be:1400: КОНД М41В’100’
+    (cmd_kond 41 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_DVBAYT { assert (state_ok (f_DVBAYT (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1402: рбтdw1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды рбтdw1 выполнены по порядку.
+pub fn f_rbtdw1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1402: рбтdw1	конд	п'00003 '
+    (cmd_kond 3 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_rbtdw1 { assert (state_ok (f_rbtdw1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1403: рбтdw2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды рбтdw2 выполнены по порядку.
+pub fn f_rbtdw2(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1403: рбтdw2	конд	п'01 00 '
+    (cmd_kond 1 0)
+    # COMMENT-SOURCE pechat.be:1404: пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_rbtdw2 { assert (state_ok (f_rbtdw2 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1405: ЕДИНИЦ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЕДИНИЦ выполнены по порядку.
+pub fn f_EDINIC(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1405: ЕДИНИЦ	конд	п'111111'
+    (cmd_kond 111111 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_EDINIC { assert (state_ok (f_EDINIC (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1406: ПРОБ6
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПРОБ6 выполнены по порядку.
+pub fn f_PROB6(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1406: ПРОБ6	конд	п'      '
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PROB6 { assert (state_ok (f_PROB6 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1409: КУСАЦП
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КУСАЦП выполнены по порядку.
+pub fn f_KUSACP(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1409: КУСАЦП НОП
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE pechat.be:1410: КОНД М17В’1’М2В’20’    20 Т
+    (cmd_kond 17 0)
+    # COMMENT-SOURCE pechat.be:1411: КОНД М17В’1’М2В’22’    22 Т
+    (cmd_kond 17 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KUSACP { assert (state_ok (f_KUSACP (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1413: шкусац
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды шкусац выполнены по порядку.
+pub fn f_shkusac(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1413: шкусац	пам	6
+    (cmd_pam 6 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_shkusac { assert (state_ok (f_shkusac (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1414: абуфdw
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды абуфdw выполнены по порядку.
+pub fn f_abufdw(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1414: абуфdw	пам	2
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_abufdw { assert (state_ok (f_abufdw (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1415: СИ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СИ выполнены по порядку.
+pub fn f_SI(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1415: СИ	пам	2
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SI { assert (state_ok (f_SI (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1416: ИР2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ИР2 выполнены по порядку.
+pub fn f_IR2(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1416: ИР2	пам	1
+    (cmd_pam 1 0)
+    # COMMENT-SOURCE pechat.be:1418: увв	'4100'
+    (cmd_uvv 4100 0)
+    # COMMENT-SOURCE pechat.be:1419: пб	vt19
+    (cmd_pb 19 0)
+    # COMMENT-SOURCE pechat.be:1421: мод	ТУС-1+'2'
+    (cmd_mod -1 0)
+    # COMMENT-SOURCE pechat.be:1422: пб	G10574-П
+    (cmd_pb 10574 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_IR2 { assert (state_ok (f_IR2 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1423: ТНАЦП
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ТНАЦП выполнены по порядку.
+pub fn f_TNACP(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1423: ТНАЦП КОНД П’/000ЮГ’М24В
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_TNACP { assert (state_ok (f_TNACP (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1424: ТНЭВМ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ТНЭВМ выполнены по порядку.
+pub fn f_TNEVM(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1424: ТНЭВМ КОНД П’Н/0000’М16В’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_TNEVM { assert (state_ok (f_TNEVM (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1425: ТВРЕ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ТВРЕ1 выполнены по порядку.
+pub fn f_TVRE1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1425: ТВРЕ1 КОНД П’11 11 ’
+    (cmd_kond 11 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_TVRE1 { assert (state_ok (f_TVRE1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1426: ТВРЕ2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ТВРЕ2 выполнены по порядку.
+pub fn f_TVRE2(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1426: ТВРЕ2 КОНД П’110000’М24В’32
+    (cmd_kond 110000 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_TVRE2 { assert (state_ok (f_TVRE2 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1427: кусвыв
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды кусвыв выполнены по порядку.
+pub fn f_kusvyv(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1427: кусвыв	пам	2
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_kusvyv { assert (state_ok (f_kusvyv (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1429: D11235
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D11235 выполнены по порядку.
+pub fn f_D11235(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1429: D11235	конд	м40в'275'м32в'042'м24в
+    (cmd_kond 40 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D11235 { assert (state_ok (f_D11235 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1430: D11236
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D11236 выполнены по порядку.
+pub fn f_D11236(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1430: D11236	конд	п'011110'м40в'267'в'274'
+    (cmd_kond 11110 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D11236 { assert (state_ok (f_D11236 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1432: прбсек
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды прбсек выполнены по порядку.
+pub fn f_prbsek(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1432: прбсек	конд	п'110011'м24в'313'
+    (cmd_kond 110011 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_prbsek { assert (state_ok (f_prbsek (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1433: D11240
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D11240 выполнены по порядку.
+pub fn f_D11240(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1433: D11240	конд	п'.00.00'
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D11240 { assert (state_ok (f_D11240 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1435: занац0
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды занац0 выполнены по порядку.
+pub fn f_zanac0(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1435: занац0	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zanac0 { assert (state_ok (f_zanac0 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1436: занац1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды занац1 выполнены по порядку.
+pub fn f_zanac1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1436: занац1	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zanac1 { assert (state_ok (f_zanac1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1437: МЕТОД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МЕТОД выполнены по порядку.
+pub fn f_METOD(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1437: МЕТОД	пам	2       0 - АЦПУ-128
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_METOD { assert (state_ok (f_METOD (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1438: D11245
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D11245 выполнены по порядку.
+pub fn f_D11245(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1438: D11245	пам	4
+    (cmd_pam 4 0)
+    # COMMENT-SOURCE pechat.be:1439: конд	п'000041'
+    (cmd_kond 41 0)
+    # COMMENT-SOURCE pechat.be:1440: конд	п'00008F'
+    (cmd_kond 8 0)
+    # COMMENT-SOURCE pechat.be:1441: пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D11245 { assert (state_ok (f_D11245 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1442: D11254
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D11254 выполнены по порядку.
+pub fn f_D11254(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1442: D11254	пам	2
+    (cmd_pam 2 0)
+    # COMMENT-SOURCE pechat.be:1443: пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D11254 { assert (state_ok (f_D11254 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1444: первая
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды первая выполнены по порядку.
+pub fn f_pervaya(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1444: первая	пам	2
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_pervaya { assert (state_ok (f_pervaya (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1445: счзнбф
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды счзнбф выполнены по порядку.
+pub fn f_schznbf(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1445: счзнбф	пам	2
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_schznbf { assert (state_ok (f_schznbf (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1446: сектрк
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды сектрк выполнены по порядку.
+pub fn f_sektrk(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1446: сектрк	пам	2
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_sektrk { assert (state_ok (f_sektrk (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1447: D11265
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D11265 выполнены по порядку.
+pub fn f_D11265(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1447: D11265	пам	2
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D11265 { assert (state_ok (f_D11265 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1448: упрят0
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды упрят0 выполнены по порядку.
+pub fn f_upryat0(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1448: упрят0	пам	13 поле упрят.
+    (cmd_pam 13 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_upryat0 { assert (state_ok (f_upryat0 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1450: упрят1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды упрят1 выполнены по порядку.
+pub fn f_upryat1(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1450: упрят1	пам	13 поле упрят.
+    (cmd_pam 13 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_upryat1 { assert (state_ok (f_upryat1 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1452: АЦПУ0
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АЦПУ0 выполнены по порядку.
+pub fn f_ACPU0(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1452: АЦПУ0 КОНД П’АЦПУ0↑’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ACPU0 { assert (state_ok (f_ACPU0 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1453: D11322
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D11322 выполнены по порядку.
+pub fn f_D11322(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1453: D11322	пам	2
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D11322 { assert (state_ok (f_D11322 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1454: ряес2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ряес2 выполнены по порядку.
+pub fn f_ryaes2(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1454: ряес2	пам	2
+    (cmd_pam 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ryaes2 { assert (state_ok (f_ryaes2 (initial) 0)) }
+
+# COMMENT-SOURCE pechat.be:1455: П
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды П выполнены по порядку.
+pub fn f_P(s0: PechatState, arg: int) -> PechatState {
+    let mut s: PechatState = s0
+    # COMMENT-SOURCE pechat.be:1455: П ЭКВ ПЕЧАТЬ
+    (cmd_eqv 0 0)
+    # COMMENT-SOURCE pechat.be:1456: эквив (рзмбуф
+    (cmd_eqv_1 0 0)
+    # COMMENT-SOURCE pechat.be:1458: АДРЕС П+’1400’
+    (cmd_adres 1400 0)
+    # COMMENT-SOURCE pechat.be:1459: ПАМ 256
+    (cmd_pam 256 0)
+    # COMMENT-SOURCE pechat.be:1482: ФИНИШ
+    (cmd_finish 0 0)
+    # COMMENT-SOURCE pechat.be:1470: ВЗУ ВНЕШ РАЗРЕ
+    (cmd_vnesh O_PECHAT_VZU SYM_VZU_RAZRE)
+    # COMMENT-SOURCE pechat.be:1470: ВЗУ ВНЕШ ФИЗОБМ
+    (cmd_vnesh O_PECHAT_VZU SYM_VZU_FIZOBM)
+    # COMMENT-SOURCE pechat.be:1470: ВЗУ ВНЕШ ФИЗЗП
+    (cmd_vnesh O_PECHAT_VZU SYM_VZU_FIZZP)
+    # COMMENT-SOURCE pechat.be:1471: ДИСКИ ВНЕШ DЕQ
+    (cmd_vnesh O_PECHAT_DISKI SYM_DISKI_DEQ)
+    # COMMENT-SOURCE pechat.be:1471: ДИСКИ ВНЕШ ЕNQ
+    (cmd_vnesh O_PECHAT_DISKI SYM_DISKI_ENQ)
+    # COMMENT-SOURCE pechat.be:1472: ДИСП70 ВНЕШ ПЕРЕВ
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_PEREV)
+    # COMMENT-SOURCE pechat.be:1472: ДИСП70 ВНЕШ ЗАНОСМ
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_ZANOSM)
+    # COMMENT-SOURCE pechat.be:1472: ДИСП70 ВНЕШ ТБУФ13
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_TBUF13)
+    # COMMENT-SOURCE pechat.be:1472: ДИСП70 ВНЕШ ТБУФ
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_TBUF)
+    # COMMENT-SOURCE pechat.be:1472: ДИСП70 ВНЕШ ТВ67А
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_TV67A)
+    # COMMENT-SOURCE pechat.be:1472: ДИСП70 ВНЕШ ТВ67
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_TV67)
+    # COMMENT-SOURCE pechat.be:1472: ДИСП70 ВНЕШ БПУ
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_BPU)
+    # COMMENT-SOURCE pechat.be:1472: ДИСП70 ВНЕШ ТАЙМЕР
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_TAYMER)
+    # COMMENT-SOURCE pechat.be:1473: ДИСП70 ВНЕШ БМВ
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_BMV)
+    # COMMENT-SOURCE pechat.be:1473: ДИСП70 ВНЕШ ОТКАЗН
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_OTKAZN)
+    # COMMENT-SOURCE pechat.be:1473: ДИСП70 ВНЕШ ШЗБУДС
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_SHZBUDS)
+    # COMMENT-SOURCE pechat.be:1473: ДИСП70 ВНЕШ РЭ3
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_RE3)
+    # COMMENT-SOURCE pechat.be:1473: ДИСП70 ВНЕШ ПРЕДЕЛ
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_PREDEL)
+    # COMMENT-SOURCE pechat.be:1473: ДИСП70 ВНЕШ ВРЕМЯ
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_VREMYA)
+    # COMMENT-SOURCE pechat.be:1473: ДИСП70 ВНЕШ АЗУ
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_AZU)
+    # COMMENT-SOURCE pechat.be:1474: ДИСП70 ВНЕШ П7
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_P7)
+    # COMMENT-SOURCE pechat.be:1474: ДИСП70 ВНЕШ ШКПЛАН
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_SHKPLAN)
+    # COMMENT-SOURCE pechat.be:1474: ДИСП70 ВНЕШ НОММЛ1
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_NOMML1)
+    # COMMENT-SOURCE pechat.be:1474: ДИСП70 ВНЕШ НОММБ
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_NOMMB)
+    # COMMENT-SOURCE pechat.be:1474: ДИСП70 ВНЕШ ШИФРАЦ
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_SHIFRAC)
+    # COMMENT-SOURCE pechat.be:1474: ДИСП70 ВНЕШ П12
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_P12)
+    # COMMENT-SOURCE pechat.be:1474: ДИСП70 ВНЕШ Е48П37
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_E48P37)
+    # COMMENT-SOURCE pechat.be:1474: ДИСП70 ВНЕШ К2013
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_K2013)
+    # COMMENT-SOURCE pechat.be:1475: ДИСП70 ВНЕШ П377
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_P377)
+    # COMMENT-SOURCE pechat.be:1475: ДИСП70 ВНЕШ П177
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_P177)
+    # COMMENT-SOURCE pechat.be:1475: ДИСП70 ВНЕШ П140
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_P140)
+    # COMMENT-SOURCE pechat.be:1475: ДИСП70 ВНЕШ П60
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_P60)
+    # COMMENT-SOURCE pechat.be:1475: ДИСП70 ВНЕШ П37
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_P37)
+    # COMMENT-SOURCE pechat.be:1475: ДИСП70 ВНЕШ П3
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_P3)
+    # COMMENT-SOURCE pechat.be:1475: ДИСП70 ВНЕШ Е24П13
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_E24P13)
+    # COMMENT-SOURCE pechat.be:1475: ДИСП70 ВНЕШ Е24П16
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_E24P16)
+    # COMMENT-SOURCE pechat.be:1476: ДИСП70 ВНЕШ ШГ
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_SHG)
+    # COMMENT-SOURCE pechat.be:1476: ДИСП70 ВНЕШ П17
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_P17)
+    # COMMENT-SOURCE pechat.be:1476: ДИСП70 ВНЕШ П5
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_P5)
+    # COMMENT-SOURCE pechat.be:1476: ДИСП70 ВНЕШ П6
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_P6)
+    # COMMENT-SOURCE pechat.be:1476: ДИСП70 ВНЕШ П7777
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_P7777)
+    # COMMENT-SOURCE pechat.be:1476: ДИСП70 ВНЕШ ГОД
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_GOD)
+    # COMMENT-SOURCE pechat.be:1476: ДИСП70 ВНЕШ ТВ40
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_TV40)
+    # COMMENT-SOURCE pechat.be:1476: ДИСП70 ВНЕШ ШКАРУ
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_SHKARU)
+    # COMMENT-SOURCE pechat.be:1476: ДИСП70 ВНЕШ СБОИМБ
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_SBOIMB)
+    # COMMENT-SOURCE pechat.be:1477: ДИСП70 ВНЕШ ТУС
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_TUS)
+    # COMMENT-SOURCE pechat.be:1477: ДИСП70 ВНЕШ П77777
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_P77777)
+    # COMMENT-SOURCE pechat.be:1477: ДИСП70 ВНЕШ КСД3
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_KSD3)
+    # COMMENT-SOURCE pechat.be:1477: ДИСП70 ВНЕШ СТУСТР
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_STUSTR)
+    # COMMENT-SOURCE pechat.be:1477: ДИСП70 ВНЕШ ОЧКУС
+    (cmd_vnesh O_PECHAT_DISP70 SYM_DISP70_OCHKUS)
+    # COMMENT-SOURCE pechat.be:1478: КИТ ВНЕШ Е7Е4
+    (cmd_vnesh O_PECHAT_KIT SYM_KIT_E7E4)
+    # COMMENT-SOURCE pechat.be:1479: МОТТ ВНЕШ vt19
+    (cmd_vnesh O_PECHAT_MOTT SYM_MOTT_VT19)
+    # COMMENT-SOURCE pechat.be:1480: КОНФУС ВНЕШ начdw
+    (cmd_vnesh O_PECHAT_KONFUS SYM_KONFUS_NACHDW)
+    # COMMENT-SOURCE pechat.be:1480: КОНФУС ВНЕШ авdw21
+    (cmd_vnesh O_PECHAT_KONFUS SYM_KONFUS_AVDW21)
+    # COMMENT-SOURCE pechat.be:1480: КОНФУС ВНЕШ пркод7
+    (cmd_vnesh O_PECHAT_KONFUS SYM_KONFUS_PRKOD7)
+    # COMMENT-SOURCE pechat.be:1480: КОНФУС ВНЕШ шdw21
+    (cmd_vnesh O_PECHAT_KONFUS SYM_KONFUS_SHDW21)
+    # COMMENT-SOURCE pechat.be:1480: КОНФУС ВНЕШ шdw21а
+    (cmd_vnesh O_PECHAT_KONFUS SYM_KONFUS_SHDW21A)
+    # COMMENT-SOURCE pechat.be:1480: КОНФУС ВНЕШ шdw21б
+    (cmd_vnesh O_PECHAT_KONFUS SYM_KONFUS_SHDW21B)
+    # COMMENT-SOURCE pechat.be:1480: КОНФУС ВНЕШ е17dw
+    (cmd_vnesh O_PECHAT_KONFUS SYM_KONFUS_E17DW)
+    # COMMENT-SOURCE pechat.be:1481: КОНФУС ВНЕШ шпр4к7
+    (cmd_vnesh O_PECHAT_KONFUS SYM_KONFUS_SHPR4K7)
+    # COMMENT-SOURCE pechat.be:1481: КОНФУС ВНЕШ ТАБЛИЦ
+    (cmd_vnesh O_PECHAT_KONFUS SYM_KONFUS_TABLIC)
+    # COMMENT-SOURCE pechat.be:1461: ВХОД ВЫДОПТ
+    (cmd_vhod1 "ВЫДОПТ")
+    # COMMENT-SOURCE pechat.be:1461: ВХОД СИАЦПУ
+    (cmd_vhod1 "СИАЦПУ")
+    # COMMENT-SOURCE pechat.be:1461: ВХОД НОЛЬ
+    (cmd_vhod1 "НОЛЬ")
+    # COMMENT-SOURCE pechat.be:1461: ВХОД режdw1
+    (cmd_vhod1 "режdw1")
+    # COMMENT-SOURCE pechat.be:1461: ВХОД режdw2
+    (cmd_vhod1 "режdw2")
+    # COMMENT-SOURCE pechat.be:1461: ВХОД cимвdw
+    (cmd_vhod1 "cимвdw")
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_P { assert (state_ok (f_P (initial) 0)) }
+
+# === Behavioral driver over all real procedures ===
+pub fn run_all() -> int {
+    let mut s: PechatState = (initial)
+    set s (f_PECHAT s 0)
+    set s (f_D10026 s 0)
+    set s (f_NNPRDW s 0)
+    set s (f_TSBOY s 0)
+    set s (f_rezhdw1 s 0)
+    set s (f_RZB111 s 0)
+    set s (f_D10035 s 0)
+    set s (f_rchtbuf s 0)
+    set s (f_dlyagrp s 0)
+    set s (f_cimvdw s 0)
+    set s (f_NACHALO s 0)
+    set s (f_NACHACP s 0)
+    set s (f_VKLACP s 0)
+    set s (f_ZANYATO s 0)
+    set s (f_DOPBUF s 0)
+    set s (f_FORKUS s 0)
+    set s (f_neizv1 s 0)
+    set s (f_chistka s 0)
+    set s (f_schtchis s 0)
+    set s (f_otmet s 0)
+    set s (f_chisvzv s 0)
+    set s (f_cht1p3 s 0)
+    set s (f_OCHSIMV s 0)
+    set s (f_neisp1 s 0)
+    set s (f_prkddw s 0)
+    set s (f_ochsim1 s 0)
+    set s (f_prkdw1 s 0)
+    set s (f_prkdw2 s 0)
+    set s (f_POVTOR s 0)
+    set s (f_dalshe s 0)
+    set s (f_chtspec s 0)
+    set s (f_chtobsch s 0)
+    set s (f_chtobsch1 s 0)
+    set s (f_KONZON s 0)
+    set s (f_otmp6 s 0)
+    set s (f_otrab s 0)
+    set s (f_otrab1 s 0)
+    set s (f_otrab2 s 0)
+    set s (f_propus s 0)
+    set s (f_G10271 s 0)
+    set s (f_G10273 s 0)
+    set s (f_G10277 s 0)
+    set s (f_G10302 s 0)
+    set s (f_vstreg s 0)
+    set s (f_vstat s 0)
+    set s (f_vstbuf s 0)
+    set s (f_G10321 s 0)
+    set s (f_G10327 s 0)
+    set s (f_nachis s 0)
+    set s (f_vydali s 0)
+    set s (f_vrempr s 0)
+    set s (f_sohran s 0)
+    set s (f_gasgrp s 0)
+    set s (f_verni1 s 0)
+    set s (f_verni2 s 0)
+    set s (f_zapishi s 0)
+    set s (f_stacpu s 0)
+    set s (f_KONEC s 0)
+    set s (f_bvyvdw s 0)
+    set s (f_schzon s 0)
+    set s (f_zakazd s 0)
+    set s (f_pribav s 0)
+    set s (f_vydsb s 0)
+    set s (f_VYDSB1 s 0)
+    set s (f_VYDOPT s 0)
+    set s (f_VYBSIM s 0)
+    set s (f_NOL s 0)
+    set s (f_G10452 s 0)
+    set s (f_G10456 s 0)
+    set s (f_G10461 s 0)
+    set s (f_G10463 s 0)
+    set s (f_G10465 s 0)
+    set s (f_SIACPU s 0)
+    set s (f_G10511 s 0)
+    set s (f_G10513 s 0)
+    set s (f_G10517 s 0)
+    set s (f_G10521 s 0)
+    set s (f_G10525 s 0)
+    set s (f_G10530 s 0)
+    set s (f_G10535 s 0)
+    set s (f_G10543 s 0)
+    set s (f_protyazh s 0)
+    set s (f_G10546 s 0)
+    set s (f_G10550 s 0)
+    set s (f_G10552 s 0)
+    set s (f_G10561 s 0)
+    set s (f_vzv1 s 0)
+    set s (f_G10571 s 0)
+    set s (f_G10574 s 0)
+    set s (f_G10607 s 0)
+    set s (f_G10611 s 0)
+    set s (f_G10620 s 0)
+    set s (f_MOLOT0 s 0)
+    set s (f_G10637 s 0)
+    set s (f_G10643 s 0)
+    set s (f_G10650 s 0)
+    set s (f_konrab s 0)
+    set s (f_G10662 s 0)
+    set s (f_MOLOT1 s 0)
+    set s (f_rzvre1 s 0)
+    set s (f_shkprik s 0)
+    set s (f_D10674 s 0)
+    set s (f_D10675 s 0)
+    set s (f_FADBUF s 0)
+    set s (f_IR3 s 0)
+    set s (f_ryaes1 s 0)
+    set s (f_simvol s 0)
+    set s (f_e31ucht s 0)
+    set s (f_tkonuch s 0)
+    set s (f_TEKKNC s 0)
+    set s (f_pchtnom s 0)
+    set s (f_cikpcht s 0)
+    set s (f_specob s 0)
+    set s (f_zaversh s 0)
+    set s (f_ryauchet s 0)
+    set s (f_tiptik s 0)
+    set s (f_chas s 0)
+    set s (f_RZBVRE s 0)
+    set s (f_KUSUCHT s 0)
+    set s (f_rfizob s 0)
+    set s (f_uchetdw s 0)
+    set s (f_shifr1 s 0)
+    set s (f_shifr2 s 0)
+    set s (f_tuchdw1 s 0)
+    set s (f_tuchdw2 s 0)
+    set s (f_chasmin s 0)
+    set s (f_tuchdw3 s 0)
+    set s (f_tuchdw4 s 0)
+    set s (f_XDW21 s 0)
+    set s (f_shifr1_1 s 0)
+    set s (f_shifr2_1 s 0)
+    set s (f_tuchdw1_1 s 0)
+    set s (f_tuchdw2_1 s 0)
+    set s (f_chasmin_1 s 0)
+    set s (f_tuchdw3_1 s 0)
+    set s (f_tuchdw4_1 s 0)
+    set s (f_XAC128 s 0)
+    set s (f_uchbuf1 s 0)
+    set s (f_uchtdw1 s 0)
+    set s (f_uchtbuf s 0)
+    set s (f_uchvre s 0)
+    set s (f_uchvre1 s 0)
+    set s (f_perdrv s 0)
+    set s (f_nepust s 0)
+    set s (f_bfdisw s 0)
+    set s (f_zpuprya s 0)
+    set s (f_TNETIN s 0)
+    set s (f_rezhdw2 s 0)
+    set s (f_TDKOI s 0)
+    set s (f_uprbf1 s 0)
+    set s (f_uprbf2 s 0)
+    set s (f_uprm4 s 0)
+    set s (f_uprm4a s 0)
+    set s (f_upsktr s 0)
+    set s (f_usktr1 s 0)
+    set s (f_DVBAYT s 0)
+    set s (f_rbtdw1 s 0)
+    set s (f_rbtdw2 s 0)
+    set s (f_EDINIC s 0)
+    set s (f_PROB6 s 0)
+    set s (f_KUSACP s 0)
+    set s (f_shkusac s 0)
+    set s (f_abufdw s 0)
+    set s (f_SI s 0)
+    set s (f_IR2 s 0)
+    set s (f_TNACP s 0)
+    set s (f_TNEVM s 0)
+    set s (f_TVRE1 s 0)
+    set s (f_TVRE2 s 0)
+    set s (f_kusvyv s 0)
+    set s (f_D11235 s 0)
+    set s (f_D11236 s 0)
+    set s (f_prbsek s 0)
+    set s (f_D11240 s 0)
+    set s (f_zanac0 s 0)
+    set s (f_zanac1 s 0)
+    set s (f_METOD s 0)
+    set s (f_D11245 s 0)
+    set s (f_D11254 s 0)
+    set s (f_pervaya s 0)
+    set s (f_schznbf s 0)
+    set s (f_sektrk s 0)
+    set s (f_D11265 s 0)
+    set s (f_upryat0 s 0)
+    set s (f_upryat1 s 0)
+    set s (f_ACPU0 s 0)
+    set s (f_D11322 s 0)
+    set s (f_ryaes2 s 0)
+    set s (f_P s 0)
+    assert (== s.step 189)
+    return s.step
+}
+shadow run_all { assert (== (run_all) 189) }
+
+fn main() -> int {
+    let steps: int = (run_all)
+    let mut bad: int = 0
+    if (!= steps SOURCE_PROCEDURES) { set bad (+ bad 1) }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println (TAG + " RUN_ALL=" + (int_to_string steps)))
+    (println (TAG + " COMPLETENESS mismatch=" +
+        (int_to_string bad)))
+    (println (TAG + " mismatch=" + (int_to_string bad)))
+    if (== bad 0) { (println "PECHAT-FULL-MANUAL PASS") }
+    else { (println "PECHAT-FULL-MANUAL FAIL") }
+    return bad
+}
+shadow main { assert (== (main) 0) }

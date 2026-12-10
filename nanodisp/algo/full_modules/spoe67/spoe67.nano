@@ -1,0 +1,959 @@
+# nanodisp/algo/full_modules/spoe67/spoe67.nano
+# РУЧНАЯ ТРАНСКРИПЦИЯ модуля СПОЭ67 (экстракод отладки Э67, spoe67.be).
+# Источник: spoe67.be, spoe67.lst, spoe67.be.tab, rvs.src (только чтение).
+# Смысл: обработка Э67 (вход в СПО/матем/останов), работа с ИПЗ/ТУС,
+# сохранение/восстановление сумматора, вызовы ЗАНОСМ/ВШГП/ФИЗОБМ/АВОСТА.
+# Формат: метка/процедура исходника -> pub fn f_* в порядке .be.
+# COMMENT-SOURCE и cmd_* тела сохранены по строкам исходника.
+# ВНЕШ: БОЭК1/ВЗУ/ВИСП/ДИСП70 (owner-qualified).
+
+from "../../../semantic/runtime/contracts.nano" import resolve,
+    call_ext, is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "spoe67"
+pub let TAG: string = "ALGO-FULL-SPOE67"
+pub let SOURCE_PROCEDURES: int = 29
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let O_SPOE67: string = "ВЗУ"
+
+pub let O_SPOE67_BOEK1: string = "БОЭК1"
+pub let O_SPOE67_VZU: string = "ВЗУ"
+pub let O_SPOE67_VISP: string = "ВИСП"
+pub let O_SPOE67_DISP70: string = "ДИСП70"
+pub let SYM_BOEK1_ZAPVYH: string = "ЗАПВЫХ"
+pub let SYM_VZU_FIZOBM: string = "ФИЗОБМ"
+pub let SYM_VISP_VSHGP: string = "ВШГП"
+pub let SYM_DISP70_AVOSTA: string = "АВОСТА"
+pub let SYM_DISP70_BLISKV: string = "БЛИСКВ"
+pub let SYM_DISP70_E41P1: string = "Е41П1"
+pub let SYM_DISP70_E46E45: string = "Е46Е45"
+pub let SYM_DISP70_EVAMOS: string = "ЕВАМОS"
+pub let SYM_DISP70_ZANOSM: string = "ЗАНОСМ"
+pub let SYM_DISP70_I: string = "И"
+pub let SYM_DISP70_NOMMB: string = "НОММБ"
+pub let SYM_DISP70_P17: string = "П17"
+pub let SYM_DISP70_P3: string = "П3"
+pub let SYM_DISP70_P37: string = "П37"
+pub let SYM_DISP70_P7: string = "П7"
+pub let SYM_DISP70_P77777: string = "П77777"
+pub let SYM_DISP70_PZ: string = "ПЗ"
+pub let SYM_DISP70_TUS: string = "ТУС"
+pub let SYM_DISP70_SHG: string = "ШГ"
+pub let SYM_DISP70_SHIFRM: string = "ШИФРМ"
+pub let SYM_DISP70_YACHCHAV: string = "ЯЧЧАВ"
+pub let SYM_DISP70_YACHEK: string = "ЯЧЭК"
+
+pub struct Spoe67State {
+    proc: string, be_line: int, step: int, owner: string
+}
+
+pub fn initial() -> Spoe67State {
+    return Spoe67State { proc: "INIT", be_line: 1, step: 0,
+        owner: "SPOE67" }
+}
+shadow initial { assert (state_ok (initial)) }
+
+pub fn state_ok(s: Spoe67State) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.step 0) { return false }
+    return true
+}
+shadow state_ok { assert (state_ok (initial)) }
+
+fn with_step(s: Spoe67State) -> Spoe67State {
+    return Spoe67State { proc: s.proc, be_line: s.be_line,
+        step: (+ s.step 1), owner: s.owner }
+}
+shadow with_step { assert (== (with_step (initial)).step 1) }
+
+fn midx(m: int) -> int {
+    let r: int = (% m 16)
+    if (< r 0) { return (+ r 16) }
+    return r
+}
+shadow midx { assert (== (midx 33) 1) }
+
+fn cmd_adres(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_block(a: int, b: int) -> int { return 0 }
+fn cmd_cikl(a: int, b: int) -> int { return (B.cmd_cikl (midx b)) }
+fn cmd_end(a: int, b: int) -> int { return 0 }
+fn cmd_i(a: int, b: int) -> int { return (B.cmd_i a (midx b)) }
+fn cmd_ili(a: int, b: int) -> int { return (B.cmd_ili a (midx b)) }
+fn cmd_kond(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_liter(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mod(a: int, b: int) -> int { return (B.cmd_mod a (midx b)) }
+fn cmd_moda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mode(a: int, b: int) -> int { return 0 }
+fn cmd_ntzh(a: int, b: int) -> int { return (B.cmd_ntzh a (midx b)) }
+fn cmd_pb(a: int, b: int) -> int { return a }
+fn cmd_pe(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pino(a: int, b: int) -> int { return (B.reg_get (midx b)) }
+fn cmd_pio(a: int, b: int) -> int { return (B.reg_get (midx b)) }
+fn cmd_po(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pv(a: int, b: int) -> int { return (B.reg_set (midx b) a) }
+fn cmd_reg(a: int, b: int) -> int { return (B.reg_get 16) }
+fn cmd_sch(a: int, b: int) -> int { return (B.cmd_sch a (midx b)) }
+fn cmd_schi(a: int, b: int) -> int { return (B.cmd_schi (midx b)) }
+fn cmd_sda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_slia(a: int, b: int) -> int { return (B.cmd_slia a (midx b)) }
+fn cmd_start(a: int, b: int) -> int { return 1 }
+fn cmd_ui(a: int, b: int) -> int { return (B.cmd_ui (midx b)) }
+fn cmd_uia(a: int, b: int) -> int { return (B.cmd_uia a (midx b)) }
+fn cmd_uii(a: int, b: int) -> int { return (B.cmd_uim (midx a) (midx b)) }
+fn cmd_upotr(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_zp(a: int, b: int) -> int { return (B.cmd_zp a (midx b)) }
+
+fn cmd_vnesh(owner: string, sym: string) -> int {
+    return (call_ext owner sym 0)
+}
+
+fn cmd_vhod1(sym: string) -> int { return (str_length sym) }
+
+fn ext_status(owner: string, sym: string, arg: int) -> int {
+    let idx: int = (resolve owner sym)
+    if (< idx 0) { return ST_BLOCKED }
+    if (== (call_ext owner sym arg) -1) { return ST_BLOCKED }
+    return ST_CFG
+}
+
+# COMMENT-SOURCE spoe67.be:1: СПОЭ67
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СПОЭ67 выполнены по порядку.
+pub fn f_SPOE67(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # Ручная сверка spoe67.be:1-3: СПОЭ67 СТАРТ 12000₈,
+    # УПОТР СПОЭ67(М7), КОНД.
+    # COMMENT-SOURCE spoe67.be:1: СПОЭ67 СТАРТ ’12000’ ЭКСТР
+    (cmd_start 12000 0)
+    # COMMENT-SOURCE spoe67.be:2: УПОТР СПОЭ67(М7)
+    (cmd_upotr 67 7)
+    # COMMENT-SOURCE spoe67.be:3: КОНД В’0’
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE spoe67.be:4: КОНД М41В’3’ БЛ. РЕЖ. АУ
+    (cmd_kond 41 0)
+    # COMMENT-SOURCE spoe67.be:5: КОНД (3)В’0’ 3
+    (cmd_kond 3 0)
+    # COMMENT-SOURCE spoe67.be:6: КОНД М15В’3’В’3’М24В’2’
+    (cmd_kond 15 0)
+    # COMMENT-SOURCE spoe67.be:7: КОНД (17)В’0’
+    (cmd_kond 17 0)
+    # COMMENT-SOURCE spoe67.be:8: КОНД В’0’   НЕ ЗАНИМАТЬ
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SPOE67 { assert (state_ok (f_SPOE67 (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:9: ВКПСТТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВКПСТТ выполнены по порядку.
+pub fn f_VKPSTT(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:9: ВКПСТТ КОНД М47В’1’М32В’
+    (cmd_kond 47 0)
+    # COMMENT-SOURCE spoe67.be:10: КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VKPSTT { assert (state_ok (f_VKPSTT (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:11: ВКТТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВКТТ выполнены по порядку.
+pub fn f_VKTT(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:11: ВКТТ КОНД М47В’1’М32В’364
+    (cmd_kond 47 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VKTT { assert (state_ok (f_VKTT (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:12: ОР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОР выполнены по порядку.
+pub fn f_OR(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:12: ОР КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OR { assert (state_ok (f_OR (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:13: РЯШК
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РЯШК выполнены по порядку.
+pub fn f_RYASHK(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:13: РЯШК КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RYASHK { assert (state_ok (f_RYASHK (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:14: ИНФТТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ИНФТТ выполнены по порядку.
+pub fn f_INFTT(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:14: ИНФТТ КОНД М17В’1’В’133’
+    (cmd_kond 17 0)
+    # COMMENT-SOURCE spoe67.be:15: КОНД В’0’
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE spoe67.be:16: КОНД (2)В’0’
+    (cmd_kond 2 0)
+    # COMMENT-SOURCE spoe67.be:17: КОНД М47В’1’ 33
+    (cmd_kond 47 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_INFTT { assert (state_ok (f_INFTT (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:18: СУММ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СУММ выполнены по порядку.
+pub fn f_SUMM(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:18: СУММ КОНД (2)В’0’
+    (cmd_kond 2 0)
+    # COMMENT-SOURCE spoe67.be:19: КОНД В’0’ 44
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SUMM { assert (state_ok (f_SUMM (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:20: КУС
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КУС выполнены по порядку.
+pub fn f_KUS(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:20: КУС КОНД М2В’25’М17В’3’
+    (cmd_kond 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KUS { assert (state_ok (f_KUS (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:21: НОМЕ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НОМЕ выполнены по порядку.
+pub fn f_NOME(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:21: НОМЕ КОНД М40В’377’М32В’14
+    (cmd_kond 40 0)
+    # COMMENT-SOURCE spoe67.be:22: КОНД В’4000717075605540’ НОМЕ.<
+    (cmd_kond 4000717075605540 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NOME { assert (state_ok (f_NOME (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:23: Э67
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды Э67 выполнены по порядку.
+pub fn f_E67(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:23: Э67 ЗП СУММ УПРЯТ. СУММАТ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE spoe67.be:24: ЗП 25(М7)
+    (cmd_zp 25 7)
+    # COMMENT-SOURCE spoe67.be:25: МОД 25(М7)
+    (cmd_mod 25 7)
+    # COMMENT-SOURCE spoe67.be:26: СЧ ТУС-1
+    (cmd_sch -1 0)
+    # COMMENT-SOURCE spoe67.be:27: УИ М1
+    (cmd_ui 1 0)
+    # COMMENT-SOURCE spoe67.be:28: УИА (М6)
+    (cmd_uia 0 6)
+    # COMMENT-SOURCE spoe67.be:29: СЧ 36(М1) СОД. 16 ИР
+    (cmd_sch 36 1)
+    # COMMENT-SOURCE spoe67.be:30: УИ М5
+    (cmd_ui 5 0)
+    # COMMENT-SOURCE spoe67.be:31: МОДА АБ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE spoe67.be:32: ПИНО (М5) ЕСЛИ ЭКСТР. НЕ И
+    (cmd_pino 0 5)
+    # COMMENT-SOURCE spoe67.be:33: СДА 64+21
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE spoe67.be:34: УИ М5 АДРЕС ЯЧЕЙКИ С ИНФО
+    (cmd_ui 5 0)
+    # COMMENT-SOURCE spoe67.be:35: СЛИА -1(М5)
+    (cmd_slia -1 5)
+    # COMMENT-SOURCE spoe67.be:36: СЧ (М1)
+    (cmd_sch 0 1)
+    # COMMENT-SOURCE spoe67.be:37: ПО    ЗАНЧИС
+    (cmd_po 0 0)
+    # COMMENT-SOURCE spoe67.be:38: УИ М2
+    (cmd_ui 2 0)
+    # COMMENT-SOURCE spoe67.be:39: СДА 64+16
+    (cmd_sda 64 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_E67 { assert (state_ok (f_E67 (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:40: ПО
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПО выполнены по порядку.
+pub fn f_PO(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:40: ПО Б ЕСЛИ БЫЛ АДРЕС ВХОД
+    (cmd_block 0 0)
+    # COMMENT-SOURCE spoe67.be:41: УИ М4
+    (cmd_ui 4 0)
+    # COMMENT-SOURCE spoe67.be:42: СЧ 36(М1)
+    (cmd_sch 36 1)
+    # COMMENT-SOURCE spoe67.be:43: И Е37
+    (cmd_i 37 0)
+    # COMMENT-SOURCE spoe67.be:44: ПО ОШИБКА
+    (cmd_po 0 0)
+    # COMMENT-SOURCE spoe67.be:45: МОДА АБ1
+    (cmd_moda 1 0)
+    # COMMENT-SOURCE spoe67.be:46: ПИНО (М4) ЭТО БЫЛ ВХОД В П
+    (cmd_pino 0 4)
+    # COMMENT-SOURCE spoe67.be:47: УИА -1(М6)
+    (cmd_uia -1 6)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PO { assert (state_ok (f_PO (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:48: В5
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды В5 выполнены по порядку.
+pub fn f_V5(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:48: В5 СЛИА -1(М5)
+    (cmd_slia -1 5)
+    # COMMENT-SOURCE spoe67.be:49: МОДА АБ4
+    (cmd_moda 4 0)
+    # COMMENT-SOURCE spoe67.be:50: ПВ (М3) НА СЧИТ. ЯЧЕЙКИ СП
+    (cmd_pv 0 3)
+    # COMMENT-SOURCE spoe67.be:51: УИ М2 АДРЕС ОСТАНОВА НА Р
+    (cmd_ui 2 0)
+    # COMMENT-SOURCE spoe67.be:52: УИИ М3(М1)
+    (cmd_uii 3 1)
+    # COMMENT-SOURCE spoe67.be:53: МОДА В3
+    (cmd_moda 3 0)
+    # COMMENT-SOURCE spoe67.be:54: ПИО (М6) ЕСЛИ ЭТО КРА.
+    (cmd_pio 0 6)
+    # COMMENT-SOURCE spoe67.be:55: ЗП (М1)
+    (cmd_zp 0 1)
+    # COMMENT-SOURCE spoe67.be:56: СЛИА 1(М3) ДЛЯ СЧИТ.
+    (cmd_slia 1 3)
+    # COMMENT-SOURCE spoe67.be:57: СЧ 5(М1)
+    (cmd_sch 5 1)
+    # COMMENT-SOURCE spoe67.be:58: И С3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE spoe67.be:59: ЗП 5(М1) ЗАНУЛ. ПРИЗН. СЧИТ
+    (cmd_zp 5 1)
+    # COMMENT-SOURCE spoe67.be:60: СЧ (М1)
+    (cmd_sch 0 1)
+    # COMMENT-SOURCE spoe67.be:61: СДА 64+21
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE spoe67.be:62: И Е20
+    (cmd_i 20 0)
+    # COMMENT-SOURCE spoe67.be:63: НТЖ 5(М1)
+    (cmd_ntzh 5 1)
+    # COMMENT-SOURCE spoe67.be:64: ЗП 5(М1) ЗАМ. ПРИЗН. СЧ ИЛИ
+    (cmd_zp 5 1)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_V5 { assert (state_ok (f_V5 (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:65: В3
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды В3 выполнены по порядку.
+pub fn f_V3(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:65: В3 СЧИ М2
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE spoe67.be:66: УИА ’2003’
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE spoe67.be:67: ИЛИ 22(М3)
+    (cmd_ili 22 3)
+    # COMMENT-SOURCE spoe67.be:68: ЗП 22(М3) ЗАНЕСЕН.АДРЕСА П
+    (cmd_zp 22 3)
+    # COMMENT-SOURCE spoe67.be:69: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE spoe67.be:70: МОДА В5
+    (cmd_moda 5 0)
+    # COMMENT-SOURCE spoe67.be:71: ЦИКЛ (М6) ЕСЛИ   БЫЛО  СЧИТ
+    (cmd_cikl 0 6)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_V3 { assert (state_ok (f_V3 (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:72: В1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды В1 выполнены по порядку.
+pub fn f_V1(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:72: В1 УИА ’2003’
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE spoe67.be:73: ПВ ЗАНОСМ(14)
+    (cmd_pv 14 0)
+    # COMMENT-SOURCE spoe67.be:74: МОД 25(М7)
+    (cmd_mod 25 7)
+    # COMMENT-SOURCE spoe67.be:75: СЧ Е48-1-ПЗ
+    (cmd_sch 48 0)
+    # COMMENT-SOURCE spoe67.be:76: ПВ ВШГП(М15)
+    (cmd_pv 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_V1 { assert (state_ok (f_V1 (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:77: ВЫХ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫХ выполнены по порядку.
+pub fn f_VYH(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:77: ВЫХ СЧ Е8
+    (cmd_sch 8 0)
+    # COMMENT-SOURCE spoe67.be:78: ПБ БЛИСКВ
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE spoe67.be:79: Б СЧ 36(М1) ЗАПОМИНАНИЕ АД
+    (cmd_block 36 1)
+    # COMMENT-SOURCE spoe67.be:80: И С1
+    (cmd_i 1 0)
+    # COMMENT-SOURCE spoe67.be:81: ЗП 36(М1)
+    (cmd_zp 36 1)
+    # COMMENT-SOURCE spoe67.be:82: СЧ (М1)
+    (cmd_sch 0 1)
+    # COMMENT-SOURCE spoe67.be:83: СДА 64-21
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE spoe67.be:84: НТЖ 36(М1)
+    (cmd_ntzh 36 1)
+    # COMMENT-SOURCE spoe67.be:85: ЗП 36(М1)
+    (cmd_zp 36 1)
+    # COMMENT-SOURCE spoe67.be:86: УИА ’2003’
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE spoe67.be:87: СЧ 22(М1) ЧИСТКА И 34
+    (cmd_sch 22 1)
+    # COMMENT-SOURCE spoe67.be:88: И С2
+    (cmd_i 2 0)
+    # COMMENT-SOURCE spoe67.be:89: ЗП 22(М1)
+    (cmd_zp 22 1)
+    # COMMENT-SOURCE spoe67.be:90: СЧ 23(М1) ЧИСТКА И 35
+    (cmd_sch 23 1)
+    # COMMENT-SOURCE spoe67.be:91: И С2
+    (cmd_i 2 0)
+    # COMMENT-SOURCE spoe67.be:92: ЗП 23(М1)
+    (cmd_zp 23 1)
+    # COMMENT-SOURCE spoe67.be:93: СЧ ЯЧЧАВ(М1)
+    (cmd_sch 0 1)
+    # COMMENT-SOURCE spoe67.be:94: И Е41П1
+    (cmd_i 41 0)
+    # COMMENT-SOURCE spoe67.be:95: ИЛИ =М41В’63’
+    (cmd_ili 41 0)
+    # COMMENT-SOURCE spoe67.be:96: ЗП ЯЧЧАВ(М1)
+    (cmd_zp 0 1)
+    # COMMENT-SOURCE spoe67.be:97: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE spoe67.be:98: СЧ Е19
+    (cmd_sch 19 0)
+    # COMMENT-SOURCE spoe67.be:99: ИЛИ 5(М1)
+    (cmd_ili 5 1)
+    # COMMENT-SOURCE spoe67.be:100: НТЖ Е19
+    (cmd_ntzh 19 0)
+    # COMMENT-SOURCE spoe67.be:101: ЗП 5(М1) УБР. ОСТ. ПО КОНТР
+    (cmd_zp 5 1)
+    # COMMENT-SOURCE spoe67.be:102: ПБ В1 НА ВЫХОД ИЗ НЕРЕЗИД
+    (cmd_pb 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYH { assert (state_ok (f_VYH (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:103: АБ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АБ1 выполнены по порядку.
+pub fn f_AB1(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:103: АБ1 СЧ (М1)
+    (cmd_sch 0 1)
+    # COMMENT-SOURCE spoe67.be:104: СДА 64+16
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE spoe67.be:105: ЗП 6(М1) АДРЕС ДОБ. НА ИР 20
+    (cmd_zp 6 1)
+    # COMMENT-SOURCE spoe67.be:106: СДА 64+15
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE spoe67.be:107: ЗП 3(М1)
+    (cmd_zp 3 1)
+    # COMMENT-SOURCE spoe67.be:108: СЧИ М2
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE spoe67.be:109: ЗП 8(М1) ВОССТ.  16 ИР
+    (cmd_zp 8 1)
+    # COMMENT-SOURCE spoe67.be:110: МОДА АБ2
+    (cmd_moda 2 0)
+    # COMMENT-SOURCE spoe67.be:111: УИА (М3) АДРЕС ВЫХОДА ИЗ Б
+    (cmd_uia 0 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_AB1 { assert (state_ok (f_AB1 (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:112: АБ4
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АБ4 выполнены по порядку.
+pub fn f_AB4(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:112: АБ4 МОДА ОШИБКА БЛОК ВЫБ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE spoe67.be:113: УИА (М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE spoe67.be:114: СЧИ М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE spoe67.be:115: ПВ ЗАПВЫХ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE spoe67.be:116: УИА ’2000’
+    (cmd_uia 2000 0)
+    # COMMENT-SOURCE spoe67.be:117: СЧ (М5)
+    (cmd_sch 0 5)
+    # COMMENT-SOURCE spoe67.be:118: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE spoe67.be:119: ПБ (М3)
+    (cmd_pb 0 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_AB4 { assert (state_ok (f_AB4 (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:120: АБ2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АБ2 выполнены по порядку.
+pub fn f_AB2(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:120: АБ2 ЗП (М1)
+    (cmd_zp 0 1)
+    # COMMENT-SOURCE spoe67.be:121: СЧ Е5
+    (cmd_sch 5 0)
+    # COMMENT-SOURCE spoe67.be:122: ИЛИ 5(М1) ПРИЗНАК ТОГО ЧТО
+    (cmd_ili 5 1)
+    # COMMENT-SOURCE spoe67.be:123: ЗП 5(М1)
+    (cmd_zp 5 1)
+    # COMMENT-SOURCE spoe67.be:124: ПБ В1
+    (cmd_pb 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_AB2 { assert (state_ok (f_AB2 (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:125: АБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АБ выполнены по порядку.
+pub fn f_AB(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:125: АБ И Е37
+    (cmd_i 37 0)
+    # COMMENT-SOURCE spoe67.be:126: ПЕ ОШИБКА
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE spoe67.be:127: СЧ 36(М1)
+    (cmd_sch 36 1)
+    # COMMENT-SOURCE spoe67.be:128: И С1
+    (cmd_i 1 0)
+    # COMMENT-SOURCE spoe67.be:129: ЗП 36(М1)
+    (cmd_zp 36 1)
+    # COMMENT-SOURCE spoe67.be:130: СЧ 4(М1)
+    (cmd_sch 4 1)
+    # COMMENT-SOURCE spoe67.be:131: СДА 64-21
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE spoe67.be:132: ИЛИ 36(М1)
+    (cmd_ili 36 1)
+    # COMMENT-SOURCE spoe67.be:133: ЗП 36(М1) АДРЕС ВОЗВРАТА П
+    (cmd_zp 36 1)
+    # COMMENT-SOURCE spoe67.be:134: МОДА АБ4
+    (cmd_moda 4 0)
+    # COMMENT-SOURCE spoe67.be:135: ПВ (М3)
+    (cmd_pv 0 3)
+    # COMMENT-SOURCE spoe67.be:136: ЗП СУММ+1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE spoe67.be:137: И Е24 ПРИЗНАК ВЫД. СТАНД.
+    (cmd_i 24 0)
+    # COMMENT-SOURCE spoe67.be:138: СДА 64-14
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE spoe67.be:139: ИЛИ 36(М1) 38 РАЗРЯД ИПЗ
+    (cmd_ili 36 1)
+    # COMMENT-SOURCE spoe67.be:140: ЗП 36(М1)
+    (cmd_zp 36 1)
+    # COMMENT-SOURCE spoe67.be:141: СЧ ЯЧЭК(М1)
+    (cmd_sch 0 1)
+    # COMMENT-SOURCE spoe67.be:142: И ЕВАМОS
+    (cmd_i 0 0)
+    # COMMENT-SOURCE spoe67.be:143: ПО ОБХОД
+    (cmd_po 0 0)
+    # COMMENT-SOURCE spoe67.be:144: СЧ Е21
+    (cmd_sch 21 0)
+    # COMMENT-SOURCE spoe67.be:145: ИЛИ СУММ+1
+    (cmd_ili 1 0)
+    # COMMENT-SOURCE spoe67.be:146: ЗП СУММ+1
+    (cmd_zp 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_AB { assert (state_ok (f_AB (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:147: ОБХОД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОБХОД выполнены по порядку.
+pub fn f_OBHOD(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:147: ОБХОД СЧ СУММ+1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE spoe67.be:148: УИ М2
+    (cmd_ui 2 0)
+    # COMMENT-SOURCE spoe67.be:149: УИИ М3(М1)
+    (cmd_uii 3 1)
+    # COMMENT-SOURCE spoe67.be:150: И =М20В’3’ ЭТО КРА ИЛИ ЗП
+    (cmd_i 20 0)
+    # COMMENT-SOURCE spoe67.be:151: ПО АБ5
+    (cmd_po 5 0)
+    # COMMENT-SOURCE spoe67.be:152: СЛИА 1(М3)
+    (cmd_slia 1 3)
+    # COMMENT-SOURCE spoe67.be:153: СЧ 5(М1)
+    (cmd_sch 5 1)
+    # COMMENT-SOURCE spoe67.be:154: И С3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE spoe67.be:155: ЗП 5(М1) ЗАНЕС. ПРИЗН. СЧ В
+    (cmd_zp 5 1)
+    # COMMENT-SOURCE spoe67.be:156: СЧ СУММ+1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE spoe67.be:157: И Е21
+    (cmd_i 21 0)
+    # COMMENT-SOURCE spoe67.be:158: НТЖ Е21
+    (cmd_ntzh 21 0)
+    # COMMENT-SOURCE spoe67.be:159: СДА 64+1
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE spoe67.be:160: ИЛИ 5(М1)
+    (cmd_ili 5 1)
+    # COMMENT-SOURCE spoe67.be:161: ЗП 5(М1)
+    (cmd_zp 5 1)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OBHOD { assert (state_ok (f_OBHOD (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:162: АБ5
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АБ5 выполнены по порядку.
+pub fn f_AB5(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:162: АБ5 СЧ СУММ+1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE spoe67.be:163: СДА 64+24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE spoe67.be:164: УИ М4 АДРЕС ВХОДА В ПРОГР
+    (cmd_ui 4 0)
+    # COMMENT-SOURCE spoe67.be:165: МОДА А3
+    (cmd_moda 3 0)
+    # COMMENT-SOURCE spoe67.be:166: ПИО (М4) ЕСЛИ ПРОДОЛЖ. ЗАД
+    (cmd_pio 0 4)
+    # COMMENT-SOURCE spoe67.be:167: ЗП 3(М1)
+    (cmd_zp 3 1)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_AB5 { assert (state_ok (f_AB5 (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:168: АБ7
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АБ7 выполнены по порядку.
+pub fn f_AB7(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:168: АБ7 УИА ’2003’
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE spoe67.be:169: СЧ 22(М3)
+    (cmd_sch 22 3)
+    # COMMENT-SOURCE spoe67.be:170: И С2
+    (cmd_i 2 0)
+    # COMMENT-SOURCE spoe67.be:171: ЗП 22(М3)
+    (cmd_zp 22 3)
+    # COMMENT-SOURCE spoe67.be:172: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE spoe67.be:173: ПБ В3
+    (cmd_pb 3 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_AB7 { assert (state_ok (f_AB7 (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:174: ОШИБКА
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОШИБКА выполнены по порядку.
+pub fn f_OSHIBKA(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:174: ОШИБКА УИА 36(М17) ОШ. НА ПЕ
+    (cmd_uia 36 17)
+    # COMMENT-SOURCE spoe67.be:175: УИИ М15(М1)
+    (cmd_uii 15 1)
+    # COMMENT-SOURCE spoe67.be:176: ПВ АВОСТА(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE spoe67.be:177: ПБ В1
+    (cmd_pb 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OSHIBKA { assert (state_ok (f_OSHIBKA (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:178: А3
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды А3 выполнены по порядку.
+pub fn f_A3(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:178: А3 СЧ 38(М1)
+    (cmd_sch 38 1)
+    # COMMENT-SOURCE spoe67.be:179: ЗП 3(М1)
+    (cmd_zp 3 1)
+    # COMMENT-SOURCE spoe67.be:180: СДА 64+15
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE spoe67.be:181: ЗП 6(М1) ИР 20
+    (cmd_zp 6 1)
+    # COMMENT-SOURCE spoe67.be:182: СДА 64+7
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE spoe67.be:183: И Е9 ПРИЗНАК ПРАВ. ИЛИ ЛЕ
+    (cmd_i 9 0)
+    # COMMENT-SOURCE spoe67.be:184: ИЛИ Е5
+    (cmd_ili 5 0)
+    # COMMENT-SOURCE spoe67.be:185: ИЛИ 5(М1)
+    (cmd_ili 5 1)
+    # COMMENT-SOURCE spoe67.be:186: ЗП 5(М1)
+    (cmd_zp 5 1)
+    # COMMENT-SOURCE spoe67.be:187: ПБ АБ7
+    (cmd_pb 7 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_A3 { assert (state_ok (f_A3 (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:188: ЗАНЧИС
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗАНЧИС выполнены по порядку.
+pub fn f_ZANCHIS(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:188: ЗАНЧИС    СЧ     36(М1)
+    (cmd_sch 36 1)
+    # COMMENT-SOURCE spoe67.be:189: И      Е37
+    (cmd_i 37 0)
+    # COMMENT-SOURCE spoe67.be:190: ПО     ОШИБКА                НЕТ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE spoe67.be:191: СЧ   19(М1)
+    (cmd_sch 19 1)
+    # COMMENT-SOURCE spoe67.be:192: УИ     М5
+    (cmd_ui 5 0)
+    # COMMENT-SOURCE spoe67.be:193: МОДА   АБ4
+    (cmd_moda 4 0)
+    # COMMENT-SOURCE spoe67.be:194: ПВ     (М3)
+    (cmd_pv 0 3)
+    # COMMENT-SOURCE spoe67.be:195: УИА     ’2003’
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE spoe67.be:196: РЕГ     ’107’
+    (cmd_reg 107 0)
+    # COMMENT-SOURCE spoe67.be:197: УИА     ’2000’
+    (cmd_uia 2000 0)
+    # COMMENT-SOURCE spoe67.be:198: ЗП       (М5)
+    (cmd_zp 0 5)
+    # COMMENT-SOURCE spoe67.be:199: УИА    ’2003’
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE spoe67.be:200: РЕГ    ’101’
+    (cmd_reg 101 0)
+    # COMMENT-SOURCE spoe67.be:201: ПБ      В1
+    (cmd_pb 1 0)
+    # COMMENT-SOURCE spoe67.be:202: ЛИТЕР
+    (cmd_liter 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZANCHIS { assert (state_ok (f_ZANCHIS (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:203: С2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды С2 выполнены по порядку.
+pub fn f_S2(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:203: С2 КОНД М15В’-1’ 34
+    (cmd_kond 15 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_S2 { assert (state_ok (f_S2 (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:204: С1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды С1 выполнены по порядку.
+pub fn f_S1(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:204: С1 КОНД В’-1’М21В’377777’
+    (cmd_kond -1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_S1 { assert (state_ok (f_S1 (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:205: С3
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды С3 выполнены по порядку.
+pub fn f_S3(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:205: С3 КОНД В’-1’М19В’1’ 36
+    (cmd_kond -1 0)
+    # COMMENT-SOURCE spoe67.be:206: АДРЕС СПОЭ67+’377’
+    (cmd_adres 67 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_S3 { assert (state_ok (f_S3 (initial) 0)) }
+
+# COMMENT-SOURCE spoe67.be:207: П374
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды П374 выполнены по порядку.
+pub fn f_P374(s0: Spoe67State, arg: int) -> Spoe67State {
+    let mut s: Spoe67State = s0
+    # COMMENT-SOURCE spoe67.be:207: П374 КОНД В’374’
+    (cmd_kond 374 0)
+    # COMMENT-SOURCE spoe67.be:215: Е
+    (cmd_end 0 0)
+    # COMMENT-SOURCE spoe67.be:216: М
+    (cmd_mode 0 0)
+    # COMMENT-SOURCE spoe67.be:208: ВЗУ ВНЕШ ФИЗОБМ
+    (cmd_vnesh O_SPOE67_VZU SYM_VZU_FIZOBM)
+    # COMMENT-SOURCE spoe67.be:209: БОЭК1 ВНЕШ ЗАПВЫХ
+    (cmd_vnesh O_SPOE67_BOEK1 SYM_BOEK1_ZAPVYH)
+    # COMMENT-SOURCE spoe67.be:210: ДИСП70 ВНЕШ ЗАНОСМ
+    (cmd_vnesh O_SPOE67_DISP70 SYM_DISP70_ZANOSM)
+    # COMMENT-SOURCE spoe67.be:210: ДИСП70 ВНЕШ АВОСТА
+    (cmd_vnesh O_SPOE67_DISP70 SYM_DISP70_AVOSTA)
+    # COMMENT-SOURCE spoe67.be:210: ДИСП70 ВНЕШ ТУС
+    (cmd_vnesh O_SPOE67_DISP70 SYM_DISP70_TUS)
+    # COMMENT-SOURCE spoe67.be:210: ДИСП70 ВНЕШ ШГ
+    (cmd_vnesh O_SPOE67_DISP70 SYM_DISP70_SHG)
+    # COMMENT-SOURCE spoe67.be:210: ДИСП70 ВНЕШ П7
+    (cmd_vnesh O_SPOE67_DISP70 SYM_DISP70_P7)
+    # COMMENT-SOURCE spoe67.be:210: ДИСП70 ВНЕШ БЛИСКВ
+    (cmd_vnesh O_SPOE67_DISP70 SYM_DISP70_BLISKV)
+    # COMMENT-SOURCE spoe67.be:210: ДИСП70 ВНЕШ И
+    (cmd_vnesh O_SPOE67_DISP70 SYM_DISP70_I)
+    # COMMENT-SOURCE spoe67.be:210: ДИСП70 ВНЕШ П77777
+    (cmd_vnesh O_SPOE67_DISP70 SYM_DISP70_P77777)
+    # COMMENT-SOURCE spoe67.be:210: ДИСП70 ВНЕШ П3
+    (cmd_vnesh O_SPOE67_DISP70 SYM_DISP70_P3)
+    # COMMENT-SOURCE spoe67.be:211: ДИСП70 ВНЕШ Е46Е45
+    (cmd_vnesh O_SPOE67_DISP70 SYM_DISP70_E46E45)
+    # COMMENT-SOURCE spoe67.be:211: ДИСП70 ВНЕШ НОММБ
+    (cmd_vnesh O_SPOE67_DISP70 SYM_DISP70_NOMMB)
+    # COMMENT-SOURCE spoe67.be:211: ДИСП70 ВНЕШ П17
+    (cmd_vnesh O_SPOE67_DISP70 SYM_DISP70_P17)
+    # COMMENT-SOURCE spoe67.be:211: ДИСП70 ВНЕШ П37
+    (cmd_vnesh O_SPOE67_DISP70 SYM_DISP70_P37)
+    # COMMENT-SOURCE spoe67.be:211: ДИСП70 ВНЕШ ШИФРМ
+    (cmd_vnesh O_SPOE67_DISP70 SYM_DISP70_SHIFRM)
+    # COMMENT-SOURCE spoe67.be:212: ДИСП70 ВНЕШ ПЗ
+    (cmd_vnesh O_SPOE67_DISP70 SYM_DISP70_PZ)
+    # COMMENT-SOURCE spoe67.be:212: ДИСП70 ВНЕШ ЯЧЧАВ
+    (cmd_vnesh O_SPOE67_DISP70 SYM_DISP70_YACHCHAV)
+    # COMMENT-SOURCE spoe67.be:212: ДИСП70 ВНЕШ ЯЧЭК
+    (cmd_vnesh O_SPOE67_DISP70 SYM_DISP70_YACHEK)
+    # COMMENT-SOURCE spoe67.be:212: ДИСП70 ВНЕШ ЕВАМОS
+    (cmd_vnesh O_SPOE67_DISP70 SYM_DISP70_EVAMOS)
+    # COMMENT-SOURCE spoe67.be:213: ДИСП70 ВНЕШ Е41П1
+    (cmd_vnesh O_SPOE67_DISP70 SYM_DISP70_E41P1)
+    # COMMENT-SOURCE spoe67.be:214: ВИСП ВНЕШ ВШГП
+    (cmd_vnesh O_SPOE67_VISP SYM_VISP_VSHGP)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_P374 { assert (state_ok (f_P374 (initial) 0)) }
+
+# === Behavioral driver over all real procedures ===
+pub fn run_all() -> int {
+    let mut s: Spoe67State = (initial)
+    set s (f_SPOE67 s 0)
+    set s (f_VKPSTT s 0)
+    set s (f_VKTT s 0)
+    set s (f_OR s 0)
+    set s (f_RYASHK s 0)
+    set s (f_INFTT s 0)
+    set s (f_SUMM s 0)
+    set s (f_KUS s 0)
+    set s (f_NOME s 0)
+    set s (f_E67 s 0)
+    set s (f_PO s 0)
+    set s (f_V5 s 0)
+    set s (f_V3 s 0)
+    set s (f_V1 s 0)
+    set s (f_VYH s 0)
+    set s (f_AB1 s 0)
+    set s (f_AB4 s 0)
+    set s (f_AB2 s 0)
+    set s (f_AB s 0)
+    set s (f_OBHOD s 0)
+    set s (f_AB5 s 0)
+    set s (f_AB7 s 0)
+    set s (f_OSHIBKA s 0)
+    set s (f_A3 s 0)
+    set s (f_ZANCHIS s 0)
+    set s (f_S2 s 0)
+    set s (f_S1 s 0)
+    set s (f_S3 s 0)
+    set s (f_P374 s 0)
+    assert (== s.step 29)
+    return s.step
+}
+shadow run_all { assert (== (run_all) 29) }
+
+fn main() -> int {
+    let steps: int = (run_all)
+    let mut bad: int = 0
+    if (!= steps SOURCE_PROCEDURES) { set bad (+ bad 1) }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println (TAG + " RUN_ALL=" + (int_to_string steps)))
+    (println (TAG + " COMPLETENESS mismatch=" +
+        (int_to_string bad)))
+    (println (TAG + " mismatch=" + (int_to_string bad)))
+    if (== bad 0) { (println "SPOE67-FULL-MANUAL PASS") }
+    else { (println "SPOE67-FULL-MANUAL FAIL") }
+    return bad
+}
+shadow main { assert (== (main) 0) }

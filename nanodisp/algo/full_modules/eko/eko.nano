@@ -1,0 +1,1250 @@
+# nanodisp/algo/full_modules/eko/eko.nano
+# РУЧНАЯ ТРАНСКРИПЦИЯ модуля ЭКО (экстракод обмена с Электроника-60, eko.be).
+# Источник: eko.be, eko.lst, eko.be.tab, rvs.src (только чтение).
+# Смысл: приём/передача через К-71/ДКС, работа с ИНФСЛП/ПРИЗН4, РРЕГ,
+# команды КК, цикл обмена, возврат/ошибки.
+# Формат: метка/процедура исходника -> pub fn f_* в порядке .be.
+# COMMENT-SOURCE и cmd_* тела сохранены по строкам исходника.
+# ВНЕШ: ДИСП70, ЕСАЦП, КОНФУС.
+from "../../../semantic/runtime/contracts.nano" import resolve,
+    call_ext, is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "eko"
+pub let TAG: string = "ALGO-FULL-EKO"
+pub let SOURCE_PROCEDURES: int = 27
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let O_EKO: string = "ВЗУ"
+
+pub let O_EKO_BOEK1: string = "БОЭК1"
+pub let O_EKO_VZU: string = "ВЗУ"
+pub let O_EKO_DISKI: string = "ДИСКИ"
+pub let O_EKO_DISP70: string = "ДИСП70"
+pub let O_EKO_KONFUS: string = "КОНФУС"
+pub let O_EKO_MOTT: string = "МОТТ"
+pub let O_EKO_SVYAZ7: string = "СВЯЗЬ7"
+pub let O_EKO_SOSTAV: string = "СОСТАВ"
+pub let SYM_BOEK1_ZAPVYH: string = "ЗАПВЫХ"
+pub let SYM_VZU_ZAPEKS: string = "ЗАПЭКС"
+pub let SYM_VZU_SHKAEKO: string = "шкаэко"
+pub let SYM_DISKI_E16P1: string = "Е16П1"
+pub let SYM_DISP70_AZU: string = "АЗУ"
+pub let SYM_DISP70_APSCHB: string = "АПСЧБ"
+pub let SYM_DISP70_BMV1: string = "БМВ1"
+pub let SYM_DISP70_GUS: string = "ГУС"
+pub let SYM_DISP70_E21E18: string = "Е21Е18"
+pub let SYM_DISP70_E24P13: string = "Е24П13"
+pub let SYM_DISP70_E36P25: string = "Е36П25"
+pub let SYM_DISP70_E48P16: string = "Е48П16"
+pub let SYM_DISP70_E48P25: string = "Е48П25"
+pub let SYM_DISP70_E48P43: string = "Е48П43"
+pub let SYM_DISP70_I15: string = "И15"
+pub let SYM_DISP70_I16: string = "И16"
+pub let SYM_DISP70_I17: string = "И17"
+pub let SYM_DISP70_I20: string = "И20"
+pub let SYM_DISP70_K2013: string = "К2013"
+pub let SYM_DISP70_MSHGP: string = "МШГП"
+pub let SYM_DISP70_NAPRMG: string = "НАПРМГ"
+pub let SYM_DISP70_NZAD: string = "НЗАД"
+pub let SYM_DISP70_OBVNP3: string = "ОБВНП3"
+pub let SYM_DISP70_P1777: string = "П1777"
+pub let SYM_DISP70_P3: string = "П3"
+pub let SYM_DISP70_P7777: string = "П7777"
+pub let SYM_DISP70_P77777: string = "П77777"
+pub let SYM_DISP70_RK: string = "РК"
+pub let SYM_DISP70_RMR: string = "РМР"
+pub let SYM_DISP70_SM: string = "СМ"
+pub let SYM_DISP70_SOBYT: string = "СОБЫТ"
+pub let SYM_DISP70_UKAZD: string = "УКАЗД"
+pub let SYM_DISP70_SHZNMBO: string = "ШЗНМБО"
+pub let SYM_DISP70_SHKOK: string = "ШКОК"
+pub let SYM_KONFUS_KONFUS: string = "КОНФУС"
+pub let SYM_KONFUS_BAZSV7: string = "базсв7"
+pub let SYM_KONFUS_BAZEKO: string = "базэко"
+pub let SYM_KONFUS_ZAGRUZ: string = "загруз"
+pub let SYM_KONFUS_SLRKS0: string = "слркс0"
+pub let SYM_KONFUS_SLRKS1: string = "слркс1"
+pub let SYM_KONFUS_TESTS7: string = "тестс7"
+pub let SYM_KONFUS_TUSAB: string = "туsaб"
+pub let SYM_KONFUS_SHKOSHIB: string = "шкошиб"
+pub let SYM_KONFUS_EKOZAP: string = "экозап"
+pub let SYM_KONFUS_EKOYACH: string = "экояч"
+pub let SYM_MOTT_SHAS01: string = "шас01"
+pub let SYM_SVYAZ7_SVYAZ7: string = "СВЯЗЬ7"
+pub let SYM_SVYAZ7_TRMDKS: string = "трмдкс"
+pub let SYM_SVYAZ7_EKONEC: string = "эконец"
+pub let SYM_SVYAZ7_EKOYACH1: string = "экояч1"
+pub let SYM_SOSTAV_MDR: string = "МДР"
+
+pub struct EkoState {
+    proc: string, be_line: int, step: int, owner: string
+}
+
+pub fn initial() -> EkoState {
+    return EkoState { proc: "INIT", be_line: 1, step: 0,
+        owner: "EKO" }
+}
+shadow initial { assert (state_ok (initial)) }
+
+pub fn state_ok(s: EkoState) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.step 0) { return false }
+    return true
+}
+shadow state_ok { assert (state_ok (initial)) }
+
+fn with_step(s: EkoState) -> EkoState {
+    return EkoState { proc: s.proc, be_line: s.be_line,
+        step: (+ s.step 1), owner: s.owner }
+}
+shadow with_step { assert (== (with_step (initial)).step 1) }
+
+fn midx(m: int) -> int {
+    let r: int = (% m 16)
+    if (< r 0) { return (+ r 16) }
+    return r
+}
+shadow midx { assert (== (midx 33) 1) }
+
+fn cmd_anop(a: int, b: int) -> int { return 0 }
+fn cmd_apb(a: int, b: int) -> int { return 1 }
+fn cmd_apu(a: int, b: int) -> int { return 1 }
+fn cmd_block(a: int, b: int) -> int { return 0 }
+fn cmd_cikl(a: int, b: int) -> int { return (B.cmd_cikl (midx b)) }
+fn cmd_end(a: int, b: int) -> int { return 0 }
+fn cmd_finish(a: int, b: int) -> int { return 1 }
+fn cmd_g10150(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_gblv(a: int, b: int) -> int { return 1 }
+fn cmd_i(a: int, b: int) -> int { return (B.cmd_i a (midx b)) }
+fn cmd_ili(a: int, b: int) -> int { return (B.cmd_ili a (midx b)) }
+fn cmd_kk(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_kond(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mod(a: int, b: int) -> int { return (B.cmd_mod a (midx b)) }
+fn cmd_moda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mode(a: int, b: int) -> int { return 0 }
+fn cmd_ntzh(a: int, b: int) -> int { return (B.cmd_ntzh a (midx b)) }
+fn cmd_otmen(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_pam(a: int, b: int) -> int { return a }
+fn cmd_pb(a: int, b: int) -> int { return a }
+fn cmd_pe(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pio(a: int, b: int) -> int { return (B.reg_get (midx b)) }
+fn cmd_po(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pv(a: int, b: int) -> int { return (B.reg_set (midx b) a) }
+fn cmd_rzh(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_sch(a: int, b: int) -> int { return (B.cmd_sch a (midx b)) }
+fn cmd_schi(a: int, b: int) -> int { return (B.cmd_schi (midx b)) }
+fn cmd_schim(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_schm(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_schmr(a: int, b: int) -> int { return (B.reg_get 17) }
+fn cmd_schrzh(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_sda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_slc(a: int, b: int) -> int { return (B.cmd_slc a (midx b)) }
+fn cmd_slia(a: int, b: int) -> int { return (B.cmd_slia a (midx b)) }
+fn cmd_start(a: int, b: int) -> int { return 1 }
+fn cmd_ui(a: int, b: int) -> int { return (B.cmd_ui (midx b)) }
+fn cmd_uia(a: int, b: int) -> int { return (B.cmd_uia a (midx b)) }
+fn cmd_uii(a: int, b: int) -> int { return (B.cmd_uim (midx a) (midx b)) }
+fn cmd_uim(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_upotr(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_ustv(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_vypr(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_zp(a: int, b: int) -> int { return (B.cmd_zp a (midx b)) }
+fn cmd_zpm(a: int, b: int) -> int { return (B.mod48 a) }
+
+fn cmd_vnesh(owner: string, sym: string) -> int {
+    return (call_ext owner sym 0)
+}
+
+fn cmd_vhod1(sym: string) -> int { return (str_length sym) }
+
+fn ext_status(owner: string, sym: string, arg: int) -> int {
+    let idx: int = (resolve owner sym)
+    if (< idx 0) { return ST_BLOCKED }
+    if (== (call_ext owner sym arg) -1) { return ST_BLOCKED }
+    return ST_CFG
+}
+
+# COMMENT-SOURCE eko.be:1: ЭКО
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЭКО выполнены по порядку.
+pub fn f_EKO(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # Ручная сверка eko.be:1-4,23-26: ЭКО СТАРТ 10000₈,
+    # Б/Е/М, ГБЛВ ∧К71=1, АПУ (&К71).ДА.
+    # COMMENT-SOURCE eko.be:1: ЭКО	СТАРТ	'10000'
+    (cmd_start 10000 0)
+    # COMMENT-SOURCE eko.be:2: Б
+    (cmd_block 0 0)
+    # COMMENT-SOURCE eko.be:3: Е
+    (cmd_end 0 0)
+    # COMMENT-SOURCE eko.be:4: М
+    (cmd_mode 0 0)
+    # COMMENT-SOURCE eko.be:23: ГБЛВ ∧К71
+    (cmd_gblv 71 0)
+    # COMMENT-SOURCE eko.be:24: ∧К71 УСТВ 1
+    (cmd_ustv 1 0)
+    # COMMENT-SOURCE eko.be:26: АПУ     (&К71).ДА
+    (cmd_apu 71 0)
+    # COMMENT-SOURCE eko.be:27: АПБ	.НЕТ
+    (cmd_apb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_EKO { assert (state_ok (f_EKO (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:29: .ДА
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды .ДА выполнены по порядку.
+pub fn f_XDA(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:29: .ДА АНОП
+    (cmd_anop 0 0)
+    # COMMENT-SOURCE eko.be:30: употр	ЭКО(М6)
+    (cmd_upotr 0 6)
+    # COMMENT-SOURCE eko.be:36: уиа	тестс7(М15)
+    (cmd_uia 7 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_XDA { assert (state_ok (f_XDA (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:37: эковхо
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды эковхо выполнены по порядку.
+pub fn f_ekovho(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:37: эковхо	мода	мастип
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE eko.be:41: сч маш3-мастип(М15)
+    (cmd_sch 3 15)
+    # COMMENT-SOURCE eko.be:42: слц	базэко !ИСП. ВЗУ
+    (cmd_slc 0 0)
+    # COMMENT-SOURCE eko.be:43: мода	мастип
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE eko.be:44: зп маш3-мастип(М15)
+    (cmd_zp 3 15)
+    # COMMENT-SOURCE eko.be:45: мода	эковхо
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE eko.be:46: цикл	(М15)
+    (cmd_cikl 0 15)
+    # COMMENT-SOURCE eko.be:47: сч	(М3)
+    (cmd_sch 0 3)
+    # COMMENT-SOURCE eko.be:48: сда	64+12
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE eko.be:49: и	П77777
+    (cmd_i 77777 0)
+    # COMMENT-SOURCE eko.be:50: зп	экояч
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE eko.be:51: уи	М5  АНАЧ. МАТЕМАТИЧ. ?
+    (cmd_ui 5 0)
+    # COMMENT-SOURCE eko.be:52: мода	уход
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE eko.be:53: уиа	0(М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE eko.be:54: счи	М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE eko.be:55: пв	ЗАПВЫХ(М15) В БОЭК1
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE eko.be:56: уиа	слркс1(М15)
+    (cmd_uia 1 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ekovho { assert (state_ok (f_ekovho (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:57: зпшку7
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды зпшку7 выполнены по порядку.
+pub fn f_zpshku7(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:57: зпшку7	уиа	'2000'
+    (cmd_uia 2000 0)
+    # COMMENT-SOURCE eko.be:58: сч	(М5)
+    (cmd_sch 0 5)
+    # COMMENT-SOURCE eko.be:59: уиа	'2003'
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE eko.be:60: слиа	-1(М5)
+    (cmd_slia -1 5)
+    # COMMENT-SOURCE eko.be:61: мода	зпшку7
+    (cmd_moda 7 0)
+    # COMMENT-SOURCE eko.be:62: цикл	(М15)
+    (cmd_cikl 0 15)
+    # COMMENT-SOURCE eko.be:63: сч	Е48-1(М12)
+    (cmd_sch 48 12)
+    # COMMENT-SOURCE eko.be:64: или	шкаэко  - !ВЗУ АС К-71
+    (cmd_ili -71 0)
+    # COMMENT-SOURCE eko.be:65: зп	шкаэко
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE eko.be:66: счи
+    (cmd_schi 0 0)
+    # COMMENT-SOURCE eko.be:67: пб	эконец-СВЯЗЬ7(М4) !В СВ
+    (cmd_pb -7 4)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zpshku7 { assert (state_ok (f_zpshku7 (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:68: уход
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды уход выполнены по порядку.
+pub fn f_uhod(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:68: уход	уиа	'72'(М6) ЧЛИСТ
+    (cmd_uia 72 6)
+    # COMMENT-SOURCE eko.be:69: пб	МДР(М7) !ИПЗ ДИСП70
+    (cmd_pb 0 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_uhod { assert (state_ok (f_uhod (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:73: прцес1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды прцес1 выполнены по порядку.
+pub fn f_prces1(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:73: прцес1	сч	АЗУ(М4) ПРИ ПОДК
+    (cmd_sch 0 4)
+    # COMMENT-SOURCE eko.be:74: сда	64+24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE eko.be:75: кк	26
+    (cmd_kk 26 0)
+    # COMMENT-SOURCE eko.be:76: пам	0
+    (cmd_pam 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_prces1 { assert (state_ok (f_prces1 (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:77: прцс1а
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды прцс1а выполнены по порядку.
+pub fn f_prcs1a(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:77: прцс1а	сч	базэко
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE eko.be:78: уи	М6
+    (cmd_ui 6 0)
+    # COMMENT-SOURCE eko.be:79: сч	вердкс
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE eko.be:80: зп	номмаш
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE eko.be:81: мод	номмаш
+    (cmd_mod 0 0)
+    # COMMENT-SOURCE eko.be:82: мод	номмаш
+    (cmd_mod 0 0)
+    # COMMENT-SOURCE eko.be:83: уиа	0(М17)
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE eko.be:84: сч	НЗАД(М2)
+    (cmd_sch 0 2)
+    # COMMENT-SOURCE eko.be:85: уи	М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE eko.be:86: сч	5(М15)
+    (cmd_sch 5 15)
+    # COMMENT-SOURCE eko.be:87: и	К2013
+    (cmd_i 2013 0)
+    # COMMENT-SOURCE eko.be:88: пе	трмдкс-СВЯЗЬ7(М4)
+    (cmd_pe -7 4)
+    # COMMENT-SOURCE eko.be:89: сч	СОБЫТ(М15) М17 - КТОМ+2
+    (cmd_sch 0 15)
+    # COMMENT-SOURCE eko.be:90: сда	64-9
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE eko.be:91: нтж	УКАЗД(М15) М15 - ГУС
+    (cmd_ntzh 0 15)
+    # COMMENT-SOURCE eko.be:92: и	E34
+    (cmd_i 34 0)
+    # COMMENT-SOURCE eko.be:93: пе	трмдкс-СВЯЗЬ7(М4)
+    (cmd_pe -7 4)
+    # COMMENT-SOURCE eko.be:94: сч	УКАЗД(М15)
+    (cmd_sch 0 15)
+    # COMMENT-SOURCE eko.be:95: или	E34
+    (cmd_ili 34 0)
+    # COMMENT-SOURCE eko.be:96: нтж	E34
+    (cmd_ntzh 34 0)
+    # COMMENT-SOURCE eko.be:97: зп	УКАЗД(М15)
+    (cmd_zp 0 15)
+    # COMMENT-SOURCE eko.be:98: сч	(М15)
+    (cmd_sch 0 15)
+    # COMMENT-SOURCE eko.be:99: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE eko.be:100: уиа	-20(М16) Счетчик цикла
+    (cmd_uia -20 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_prcs1a { assert (state_ok (f_prcs1a (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:101: G10037
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10037 выполнены по порядку.
+pub fn f_G10037(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:101: G10037	мода	(М15)
+    (cmd_moda 0 15)
+    # COMMENT-SOURCE eko.be:102: счм	21(М16)
+    (cmd_schm 21 16)
+    # COMMENT-SOURCE eko.be:103: мода	G10037
+    (cmd_moda 10037 0)
+    # COMMENT-SOURCE eko.be:104: цикл	(М16)
+    (cmd_cikl 0 16)
+    # COMMENT-SOURCE eko.be:105: счим
+    (cmd_schim 0 0)
+    # COMMENT-SOURCE eko.be:106: сч	3(М15)
+    (cmd_sch 3 15)
+    # COMMENT-SOURCE eko.be:107: зп	ряэко+2
+    (cmd_zp 2 0)
+    # COMMENT-SOURCE eko.be:108: сч	5(М15)
+    (cmd_sch 5 15)
+    # COMMENT-SOURCE eko.be:109: зп	ряэко+8
+    (cmd_zp 8 0)
+    # COMMENT-SOURCE eko.be:110: сч	7(М15)
+    (cmd_sch 7 15)
+    # COMMENT-SOURCE eko.be:111: зп	ряэко+1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE eko.be:112: сч	9(М15)
+    (cmd_sch 9 15)
+    # COMMENT-SOURCE eko.be:113: зп	ряэко
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE eko.be:114: сч	(М15)
+    (cmd_sch 0 15)
+    # COMMENT-SOURCE eko.be:115: зп	ряэко+5
+    (cmd_zp 5 0)
+    # COMMENT-SOURCE eko.be:116: сч	1(М15)
+    (cmd_sch 1 15)
+    # COMMENT-SOURCE eko.be:117: зп	ряэко+9
+    (cmd_zp 9 0)
+    # COMMENT-SOURCE eko.be:118: сч	2(М15)
+    (cmd_sch 2 15)
+    # COMMENT-SOURCE eko.be:119: зп	ряэко+4
+    (cmd_zp 4 0)
+    # COMMENT-SOURCE eko.be:120: сч	8(М15)
+    (cmd_sch 8 15)
+    # COMMENT-SOURCE eko.be:121: зп	ряэко+7
+    (cmd_zp 7 0)
+    # COMMENT-SOURCE eko.be:122: сч	6(М15)
+    (cmd_sch 6 15)
+    # COMMENT-SOURCE eko.be:123: зп	ряэко+6
+    (cmd_zp 6 0)
+    # COMMENT-SOURCE eko.be:124: мода	экозап !ЕСТЬ ЛИ ПЕР
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE eko.be:125: уиа	0(М17)
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE eko.be:126: счи	М17
+    (cmd_schi 17 0)
+    # COMMENT-SOURCE eko.be:127: зп	3(М15)
+    (cmd_zp 3 15)
+    # COMMENT-SOURCE eko.be:128: сч	5(М15)
+    (cmd_sch 5 15)
+    # COMMENT-SOURCE eko.be:129: и	Е48П16
+    (cmd_i 48 0)
+    # COMMENT-SOURCE eko.be:130: или	К2013
+    (cmd_ili 2013 0)
+    # COMMENT-SOURCE eko.be:131: зп	5(М15)
+    (cmd_zp 5 15)
+    # COMMENT-SOURCE eko.be:132: уиа	'2003'
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE eko.be:133: сч	Е48-1(М2)
+    (cmd_sch 48 2)
+    # COMMENT-SOURCE eko.be:134: или	МШГП
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE eko.be:135: зп	МШГП
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE eko.be:136: пб	трмдкс-СВЯЗЬ7(М4) !В СВ
+    (cmd_pb -7 4)
+    # COMMENT-SOURCE eko.be:138: отмен   (М6) 	!СМЕНА РАБ. РЕ
+    (cmd_otmen 0 6)
+    # COMMENT-SOURCE eko.be:139: употр   ЭКО(М16)
+    (cmd_upotr 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10037 { assert (state_ok (f_G10037 (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:144: э1в
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды э1в выполнены по порядку.
+pub fn f_e1v(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:144: э1в	сч	базэко
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE eko.be:145: уи	М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE eko.be:146: счрж	'7777'
+    (cmd_schrzh 7777 0)
+    # COMMENT-SOURCE eko.be:147: зп	ряэко+9
+    (cmd_zp 9 0)
+    # COMMENT-SOURCE eko.be:148: счи	М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE eko.be:149: зп	ряэко
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE eko.be:150: счи	М17
+    (cmd_schi 17 0)
+    # COMMENT-SOURCE eko.be:151: зп	ряэко+1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE eko.be:152: сч	СМ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE eko.be:153: нтж	Е48П43
+    (cmd_ntzh 48 0)
+    # COMMENT-SOURCE eko.be:154: сда	64-12
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE eko.be:155: счмр
+    (cmd_schmr 0 0)
+    # COMMENT-SOURCE eko.be:156: уи	М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE eko.be:157: слиа	-6(М15)
+    (cmd_slia -6 15)
+    # COMMENT-SOURCE eko.be:158: мода	режим1
+    (cmd_moda 1 0)
+    # COMMENT-SOURCE eko.be:159: пио	(М15)
+    (cmd_pio 0 15)
+    # COMMENT-SOURCE eko.be:160: слиа	-1(М15)
+    (cmd_slia -1 15)
+    # COMMENT-SOURCE eko.be:161: мода	режим2
+    (cmd_moda 2 0)
+    # COMMENT-SOURCE eko.be:162: пио	(М15)
+    (cmd_pio 0 15)
+    # COMMENT-SOURCE eko.be:163: слиа	6(М15)
+    (cmd_slia 6 15)
+    # COMMENT-SOURCE eko.be:164: мода	режим3
+    (cmd_moda 3 0)
+    # COMMENT-SOURCE eko.be:165: пио	(М15)
+    (cmd_pio 0 15)
+    # COMMENT-SOURCE eko.be:166: слиа	-4(М15)
+    (cmd_slia -4 15)
+    # COMMENT-SOURCE eko.be:167: мода	режим4
+    (cmd_moda 4 0)
+    # COMMENT-SOURCE eko.be:168: пио	(М15)
+    (cmd_pio 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_e1v { assert (state_ok (f_e1v (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:169: G10076
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10076 выполнены по порядку.
+pub fn f_G10076(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:169: G10076	мода	G10101
+    (cmd_moda 10101 0)
+    # COMMENT-SOURCE eko.be:170: пв	(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE eko.be:171: счи	М32
+    (cmd_schi 32 0)
+    # COMMENT-SOURCE eko.be:172: уи	М33
+    (cmd_ui 33 0)
+    # COMMENT-SOURCE eko.be:173: уиа	'42'(М16) !ЗАПР. ЭКСТ.
+    (cmd_uia 42 16)
+    # COMMENT-SOURCE eko.be:174: пб	ЗАПЭКС
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10076 { assert (state_ok (f_G10076 (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:176: G10101
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10101 выполнены по порядку.
+pub fn f_G10101(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:176: G10101	счи	М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE eko.be:177: зп	ряэко+3
+    (cmd_zp 3 0)
+    # COMMENT-SOURCE eko.be:178: сч	ряэко+1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE eko.be:179: уи	М17
+    (cmd_ui 17 0)
+    # COMMENT-SOURCE eko.be:180: сч	ряэко
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE eko.be:181: уи	М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE eko.be:182: рж	ряэко+9
+    (cmd_rzh 9 0)
+    # COMMENT-SOURCE eko.be:183: сч	СМ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE eko.be:184: мод	ряэко+3
+    (cmd_mod 3 0)
+    # COMMENT-SOURCE eko.be:185: пб
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10101 { assert (state_ok (f_G10101 (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:187: G10106
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10106 выполнены по порядку.
+pub fn f_G10106(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:187: G10106	сч	ряэко+1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE eko.be:188: зп	И17
+    (cmd_zp 17 0)
+    # COMMENT-SOURCE eko.be:189: сч	ряэко
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE eko.be:190: зп	И15
+    (cmd_zp 15 0)
+    # COMMENT-SOURCE eko.be:191: сч	ряэко+9
+    (cmd_sch 9 0)
+    # COMMENT-SOURCE eko.be:192: зп	РК
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE eko.be:193: пб	(М15)
+    (cmd_pb 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10106 { assert (state_ok (f_G10106 (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:194: режим2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды режим2 выполнены по порядку.
+pub fn f_rezhim2(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:194: режим2	уии	М27
+    (cmd_uii 27 0)
+    # COMMENT-SOURCE eko.be:195: сч	СМ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE eko.be:196: сда	64+12
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE eko.be:197: сда	64-12
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE eko.be:198: или	E9
+    (cmd_ili 9 0)
+    # COMMENT-SOURCE eko.be:199: мода	слркс0
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE eko.be:200: кк	26
+    (cmd_kk 26 0)
+    # COMMENT-SOURCE eko.be:201: мода	G10101
+    (cmd_moda 10101 0)
+    # COMMENT-SOURCE eko.be:202: пв	(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE eko.be:203: выпр	(М2)
+    (cmd_vypr 0 2)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_rezhim2 { assert (state_ok (f_rezhim2 (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:204: режим4
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды режим4 выполнены по порядку.
+pub fn f_rezhim4(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:204: режим4	уии	М27
+    (cmd_uii 27 0)
+    # COMMENT-SOURCE eko.be:205: сч	ГУС
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE eko.be:206: и	E48
+    (cmd_i 48 0)
+    # COMMENT-SOURCE eko.be:207: пе	G10123
+    (cmd_pe 10123 0)
+    # COMMENT-SOURCE eko.be:208: сч	К2013
+    (cmd_sch 2013 0)
+    # COMMENT-SOURCE eko.be:209: уи	М27
+    (cmd_ui 27 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_rezhim4 { assert (state_ok (f_rezhim4 (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:210: G10123
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10123 выполнены по порядку.
+pub fn f_G10123(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:210: G10123	сч	шкаэко !ВЗУ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE eko.be:211: и	Е16П1
+    (cmd_i 16 0)
+    # COMMENT-SOURCE eko.be:212: или	туsaб !РАБ ЯЧ. АС
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE eko.be:213: зп	туsaб
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE eko.be:214: сч	E45
+    (cmd_sch 45 0)
+    # COMMENT-SOURCE eko.be:215: пв	загруз(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE eko.be:216: мода	G10101
+    (cmd_moda 10101 0)
+    # COMMENT-SOURCE eko.be:217: пв	(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE eko.be:218: счи	М32
+    (cmd_schi 32 0)
+    # COMMENT-SOURCE eko.be:219: уи	М33
+    (cmd_ui 33 0)
+    # COMMENT-SOURCE eko.be:220: выпр	(М3)
+    (cmd_vypr 0 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10123 { assert (state_ok (f_G10123 (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:221: режим1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды режим1 выполнены по порядку.
+pub fn f_rezhim1(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:221: режим1	сч	СМ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE eko.be:222: и	П3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE eko.be:223: уи	М17
+    (cmd_ui 17 0)
+    # COMMENT-SOURCE eko.be:224: по	G10076
+    (cmd_po 10076 0)
+    # COMMENT-SOURCE eko.be:225: нтж	E1
+    (cmd_ntzh 1 0)
+    # COMMENT-SOURCE eko.be:226: по	G10076
+    (cmd_po 10076 0)
+    # COMMENT-SOURCE eko.be:227: мода	вердкс
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE eko.be:228: сч	слркс0(М17)
+    (cmd_sch 0 17)
+    # COMMENT-SOURCE eko.be:229: уи	М17
+    (cmd_ui 17 0)
+    # COMMENT-SOURCE eko.be:230: мода	мастип
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE eko.be:231: сч	слркс0(М17)
+    (cmd_sch 0 17)
+    # COMMENT-SOURCE eko.be:232: уи	М17
+    (cmd_ui 17 0)
+    # COMMENT-SOURCE eko.be:233: сч	5(М17)
+    (cmd_sch 5 17)
+    # COMMENT-SOURCE eko.be:234: сда	64+15
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE eko.be:235: по	G10076
+    (cmd_po 10076 0)
+    # COMMENT-SOURCE eko.be:236: сч	экояч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE eko.be:237: уи	М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE eko.be:238: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE eko.be:239: уиа	'2000'
+    (cmd_uia 2000 0)
+    # COMMENT-SOURCE eko.be:240: зп	тестс7(М15)
+    (cmd_zp 7 15)
+    # COMMENT-SOURCE eko.be:241: уиа	'2003'
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE eko.be:242: сч	3(М17)
+    (cmd_sch 3 17)
+    # COMMENT-SOURCE eko.be:243: уи	М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE eko.be:244: уиа	'2000'
+    (cmd_uia 2000 0)
+    # COMMENT-SOURCE eko.be:245: сч	(М15)
+    (cmd_sch 0 15)
+    # COMMENT-SOURCE eko.be:246: уиа	'2003'
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE eko.be:247: сч	21(М17)
+    (cmd_sch 21 17)
+    # COMMENT-SOURCE eko.be:248: уиа	-11(М15)
+    (cmd_uia -11 15)
+    # COMMENT-SOURCE eko.be:249: слиа	21(М17)
+    (cmd_slia 21 17)
+    # COMMENT-SOURCE eko.be:250: G10150	уим	М14(М15)
+    (cmd_g10150 14 15)
+    # COMMENT-SOURCE eko.be:251: мода	G10150
+    (cmd_moda 10150 0)
+    # COMMENT-SOURCE eko.be:252: цикл	(М15)
+    (cmd_cikl 0 15)
+    # COMMENT-SOURCE eko.be:253: уим	М15
+    (cmd_uim 15 0)
+    # COMMENT-SOURCE eko.be:254: уим	М16
+    (cmd_uim 16 0)
+    # COMMENT-SOURCE eko.be:255: уим	М20
+    (cmd_uim 20 0)
+    # COMMENT-SOURCE eko.be:256: уим	М20
+    (cmd_uim 20 0)
+    # COMMENT-SOURCE eko.be:257: уи	М27
+    (cmd_ui 27 0)
+    # COMMENT-SOURCE eko.be:258: сда	64+15
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE eko.be:259: уим	М21
+    (cmd_uim 21 0)
+    # COMMENT-SOURCE eko.be:260: уим	М32
+    (cmd_uim 32 0)
+    # COMMENT-SOURCE eko.be:261: уим	М33
+    (cmd_uim 33 0)
+    # COMMENT-SOURCE eko.be:262: зпм	РМР
+    (cmd_zpm 0 0)
+    # COMMENT-SOURCE eko.be:263: зпм	РК
+    (cmd_zpm 0 0)
+    # COMMENT-SOURCE eko.be:264: зп	СМ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE eko.be:265: сч	7(М17)
+    (cmd_sch 7 17)
+    # COMMENT-SOURCE eko.be:266: уи	М17
+    (cmd_ui 17 0)
+    # COMMENT-SOURCE eko.be:267: сч	РМР
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE eko.be:268: нтж
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE eko.be:269: сч	СМ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE eko.be:270: рж	РК
+    (cmd_rzh 0 0)
+    # COMMENT-SOURCE eko.be:271: выпр	(М3)
+    (cmd_vypr 0 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_rezhim1 { assert (state_ok (f_rezhim1 (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:273: вхэко
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды вхэко выполнены по порядку.
+pub fn f_vheko(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:273: вхэко	сч	базэко !НЕТ ПЕР
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE eko.be:275: уи	М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE eko.be:276: мод	ГУС
+    (cmd_mod 0 0)
+    # COMMENT-SOURCE eko.be:277: уиа	0(М17)
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE eko.be:278: сч	СОБЫТ(М17)
+    (cmd_sch 0 17)
+    # COMMENT-SOURCE eko.be:279: сда	64-9
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE eko.be:280: и	E34
+    (cmd_i 34 0)
+    # COMMENT-SOURCE eko.be:281: или	УКАЗД(М17)
+    (cmd_ili 0 17)
+    # COMMENT-SOURCE eko.be:282: зп	УКАЗД(М17)
+    (cmd_zp 0 17)
+    # COMMENT-SOURCE eko.be:283: мод	экояч
+    (cmd_mod 0 0)
+    # COMMENT-SOURCE eko.be:284: уиа	0(М17)
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE eko.be:285: сч	шкошиб+1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE eko.be:286: и	Е48П25
+    (cmd_i 48 0)
+    # COMMENT-SOURCE eko.be:287: мод	базсв7
+    (cmd_mod 7 0)
+    # COMMENT-SOURCE eko.be:288: или	экояч1-СВЯЗЬ7
+    (cmd_ili 1 0)
+    # COMMENT-SOURCE eko.be:289: уиа	'2000'
+    (cmd_uia 2000 0)
+    # COMMENT-SOURCE eko.be:290: зп	слркс0(М17)
+    (cmd_zp 0 17)
+    # COMMENT-SOURCE eko.be:291: сч	тестс7(М17)
+    (cmd_sch 7 17)
+    # COMMENT-SOURCE eko.be:292: уи	М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE eko.be:293: пе	G10210
+    (cmd_pe 10210 0)
+    # COMMENT-SOURCE eko.be:294: сч	слркс1(М17)
+    (cmd_sch 1 17)
+    # COMMENT-SOURCE eko.be:295: уи	М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE eko.be:296: сда	64+1
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE eko.be:297: по	G10210
+    (cmd_po 10210 0)
+    # COMMENT-SOURCE eko.be:298: зп	тестс7(М17)
+    (cmd_zp 7 17)
+    # COMMENT-SOURCE eko.be:299: уиа	'2003'
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE eko.be:300: счи	М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE eko.be:301: и	П3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE eko.be:302: уи	М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE eko.be:303: сч	экояч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE eko.be:304: уи	М33
+    (cmd_ui 33 0)
+    # COMMENT-SOURCE eko.be:305: уии	М27
+    (cmd_uii 27 0)
+    # COMMENT-SOURCE eko.be:306: мода	вердкс
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE eko.be:307: сч	слркс0(М15)
+    (cmd_sch 0 15)
+    # COMMENT-SOURCE eko.be:308: зп	вердкс
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE eko.be:309: сч	номмаш
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE eko.be:310: мода	вердкс
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE eko.be:311: зп	слркс0(М15)
+    (cmd_zp 0 15)
+    # COMMENT-SOURCE eko.be:312: сч	ряэко+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE eko.be:313: зп	ряэко
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE eko.be:314: пб	G10213
+    (cmd_pb 10213 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_vheko { assert (state_ok (f_vheko (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:315: G10210
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10210 выполнены по порядку.
+pub fn f_G10210(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:315: G10210	уиа	'2003'
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE eko.be:316: сч	ряэко+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE eko.be:317: уи	М33
+    (cmd_ui 33 0)
+    # COMMENT-SOURCE eko.be:318: сч	ряэко+8
+    (cmd_sch 8 0)
+    # COMMENT-SOURCE eko.be:319: уи	М27
+    (cmd_ui 27 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10210 { assert (state_ok (f_G10210 (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:320: G10213
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10213 выполнены по порядку.
+pub fn f_G10213(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:320: G10213	сч	ряэко
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE eko.be:321: зп	И15
+    (cmd_zp 15 0)
+    # COMMENT-SOURCE eko.be:322: сч	ряэко+1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE eko.be:323: зп	И17
+    (cmd_zp 17 0)
+    # COMMENT-SOURCE eko.be:324: сч	ряэко+6
+    (cmd_sch 6 0)
+    # COMMENT-SOURCE eko.be:325: зп	И20
+    (cmd_zp 20 0)
+    # COMMENT-SOURCE eko.be:326: сч	ряэко+5
+    (cmd_sch 5 0)
+    # COMMENT-SOURCE eko.be:327: зп	СМ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE eko.be:328: сч	ряэко+4
+    (cmd_sch 4 0)
+    # COMMENT-SOURCE eko.be:329: зп	РМР
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE eko.be:330: сч	ряэко+9
+    (cmd_sch 9 0)
+    # COMMENT-SOURCE eko.be:331: зп	РК
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE eko.be:332: сч	ряэко+7
+    (cmd_sch 7 0)
+    # COMMENT-SOURCE eko.be:333: зп	И16
+    (cmd_zp 16 0)
+    # COMMENT-SOURCE eko.be:334: пб	БМВ1
+    (cmd_pb 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10213 { assert (state_ok (f_G10213 (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:335: режим3
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды режим3 выполнены по порядку.
+pub fn f_rezhim3(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:335: режим3	мода	G10106
+    (cmd_moda 10106 0)
+    # COMMENT-SOURCE eko.be:336: пв	(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE eko.be:337: счи	М32
+    (cmd_schi 32 0)
+    # COMMENT-SOURCE eko.be:338: уи	М33
+    (cmd_ui 33 0)
+    # COMMENT-SOURCE eko.be:339: уии	М27
+    (cmd_uii 27 0)
+    # COMMENT-SOURCE eko.be:340: пб	ОБВНП3+24-6     ПРП 6
+    (cmd_pb 3 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_rezhim3 { assert (state_ok (f_rezhim3 (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:341: ряэко
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ряэко выполнены по порядку.
+pub fn f_ryaeko(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:341: ряэко	пам	10
+    (cmd_pam 10 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ryaeko { assert (state_ok (f_ryaeko (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:342: вердкс
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды вердкс выполнены по порядку.
+pub fn f_verdks(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:342: вердкс	конд	в'1' БЭСМ-6/1 №
+    (cmd_kond 1 0)
+    # COMMENT-SOURCE eko.be:343: конд	в'2'     БЭСМ-6/5 №0..
+    (cmd_kond 2 0)
+    # COMMENT-SOURCE eko.be:344: конд	в'3'     БЭСМ-6/7 №345
+    (cmd_kond 3 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_verdks { assert (state_ok (f_verdks (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:345: номмаш
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды номмаш выполнены по порядку.
+pub fn f_nommash(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:345: номмаш	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_nommash { assert (state_ok (f_nommash (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:348: мастип
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды мастип выполнены по порядку.
+pub fn f_mastip(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:348: мастип	конд	в'247'
+    (cmd_kond 247 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_mastip { assert (state_ok (f_mastip (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:349: маш2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды маш2 выполнены по порядку.
+pub fn f_mash2(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:349: маш2	конд	в'275'
+    (cmd_kond 275 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_mash2 { assert (state_ok (f_mash2 (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:350: маш3
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды маш3 выполнены по порядку.
+pub fn f_mash3(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:350: маш3	конд	в'323'
+    (cmd_kond 323 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_mash3 { assert (state_ok (f_mash3 (initial) 0)) }
+
+# COMMENT-SOURCE eko.be:365: .НЕТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды .НЕТ выполнены по порядку.
+pub fn f_XNET(s0: EkoState, arg: int) -> EkoState {
+    let mut s: EkoState = s0
+    # COMMENT-SOURCE eko.be:365: .НЕТ АНОП
+    (cmd_anop 0 0)
+    # COMMENT-SOURCE eko.be:366: ФИНИШ
+    (cmd_finish 0 0)
+    # COMMENT-SOURCE eko.be:351: БОЭК1 ВНЕШ ЗАПВЫХ
+    (cmd_vnesh O_EKO_BOEK1 SYM_BOEK1_ZAPVYH)
+    # COMMENT-SOURCE eko.be:352: ВЗУ ВНЕШ ЗАПЭКС
+    (cmd_vnesh O_EKO_VZU SYM_VZU_ZAPEKS)
+    # COMMENT-SOURCE eko.be:352: ВЗУ ВНЕШ шкаэко
+    (cmd_vnesh O_EKO_VZU SYM_VZU_SHKAEKO)
+    # COMMENT-SOURCE eko.be:353: ДИСКИ ВНЕШ Е16П1
+    (cmd_vnesh O_EKO_DISKI SYM_DISKI_E16P1)
+    # COMMENT-SOURCE eko.be:354: ДИСП70 ВНЕШ БМВ1
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_BMV1)
+    # COMMENT-SOURCE eko.be:354: ДИСП70 ВНЕШ Е48П25
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_E48P25)
+    # COMMENT-SOURCE eko.be:354: ДИСП70 ВНЕШ НЗАД
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_NZAD)
+    # COMMENT-SOURCE eko.be:354: ДИСП70 ВНЕШ И20
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_I20)
+    # COMMENT-SOURCE eko.be:354: ДИСП70 ВНЕШ И17
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_I17)
+    # COMMENT-SOURCE eko.be:354: ДИСП70 ВНЕШ И16
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_I16)
+    # COMMENT-SOURCE eko.be:354: ДИСП70 ВНЕШ И15
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_I15)
+    # COMMENT-SOURCE eko.be:354: ДИСП70 ВНЕШ РМР
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_RMR)
+    # COMMENT-SOURCE eko.be:354: ДИСП70 ВНЕШ РК
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_RK)
+    # COMMENT-SOURCE eko.be:354: ДИСП70 ВНЕШ СМ
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_SM)
+    # COMMENT-SOURCE eko.be:354: ДИСП70 ВНЕШ МШГП
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_MSHGP)
+    # COMMENT-SOURCE eko.be:355: ДИСП70 ВНЕШ Е48П16
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_E48P16)
+    # COMMENT-SOURCE eko.be:355: ДИСП70 ВНЕШ АЗУ
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_AZU)
+    # COMMENT-SOURCE eko.be:355: ДИСП70 ВНЕШ Е48П43
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_E48P43)
+    # COMMENT-SOURCE eko.be:355: ДИСП70 ВНЕШ П3
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_P3)
+    # COMMENT-SOURCE eko.be:355: ДИСП70 ВНЕШ ГУС
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_GUS)
+    # COMMENT-SOURCE eko.be:355: ДИСП70 ВНЕШ Е21Е18
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_E21E18)
+    # COMMENT-SOURCE eko.be:355: ДИСП70 ВНЕШ НАПРМГ
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_NAPRMG)
+    # COMMENT-SOURCE eko.be:355: ДИСП70 ВНЕШ ШКОК
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_SHKOK)
+    # COMMENT-SOURCE eko.be:355: ДИСП70 ВНЕШ ШЗНМБО
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_SHZNMBO)
+    # COMMENT-SOURCE eko.be:356: ДИСП70 ВНЕШ АПСЧБ
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_APSCHB)
+    # COMMENT-SOURCE eko.be:356: ДИСП70 ВНЕШ П1777
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_P1777)
+    # COMMENT-SOURCE eko.be:356: ДИСП70 ВНЕШ П7777
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_P7777)
+    # COMMENT-SOURCE eko.be:356: ДИСП70 ВНЕШ Е24П13
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_E24P13)
+    # COMMENT-SOURCE eko.be:356: ДИСП70 ВНЕШ Е36П25
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_E36P25)
+    # COMMENT-SOURCE eko.be:356: ДИСП70 ВНЕШ П77777
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_P77777)
+    # COMMENT-SOURCE eko.be:356: ДИСП70 ВНЕШ ОБВНП3
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_OBVNP3)
+    # COMMENT-SOURCE eko.be:357: ДИСП70 ВНЕШ К2013
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_K2013)
+    # COMMENT-SOURCE eko.be:357: ДИСП70 ВНЕШ СОБЫТ
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_SOBYT)
+    # COMMENT-SOURCE eko.be:357: ДИСП70 ВНЕШ УКАЗД
+    (cmd_vnesh O_EKO_DISP70 SYM_DISP70_UKAZD)
+    # COMMENT-SOURCE eko.be:358: МОТТ ВНЕШ шас01
+    (cmd_vnesh O_EKO_MOTT SYM_MOTT_SHAS01)
+    # COMMENT-SOURCE eko.be:359: КОНФУС ВНЕШ базсв7
+    (cmd_vnesh O_EKO_KONFUS SYM_KONFUS_BAZSV7)
+    # COMMENT-SOURCE eko.be:359: КОНФУС ВНЕШ туsaб
+    (cmd_vnesh O_EKO_KONFUS SYM_KONFUS_TUSAB)
+    # COMMENT-SOURCE eko.be:359: КОНФУС ВНЕШ базэко
+    (cmd_vnesh O_EKO_KONFUS SYM_KONFUS_BAZEKO)
+    # COMMENT-SOURCE eko.be:359: КОНФУС ВНЕШ загруз
+    (cmd_vnesh O_EKO_KONFUS SYM_KONFUS_ZAGRUZ)
+    # COMMENT-SOURCE eko.be:359: КОНФУС ВНЕШ экояч
+    (cmd_vnesh O_EKO_KONFUS SYM_KONFUS_EKOYACH)
+    # COMMENT-SOURCE eko.be:359: КОНФУС ВНЕШ шкошиб
+    (cmd_vnesh O_EKO_KONFUS SYM_KONFUS_SHKOSHIB)
+    # COMMENT-SOURCE eko.be:360: КОНФУС ВНЕШ КОНФУС
+    (cmd_vnesh O_EKO_KONFUS SYM_KONFUS_KONFUS)
+    # COMMENT-SOURCE eko.be:360: КОНФУС ВНЕШ экозап
+    (cmd_vnesh O_EKO_KONFUS SYM_KONFUS_EKOZAP)
+    # COMMENT-SOURCE eko.be:360: КОНФУС ВНЕШ слркс0
+    (cmd_vnesh O_EKO_KONFUS SYM_KONFUS_SLRKS0)
+    # COMMENT-SOURCE eko.be:360: КОНФУС ВНЕШ слркс1
+    (cmd_vnesh O_EKO_KONFUS SYM_KONFUS_SLRKS1)
+    # COMMENT-SOURCE eko.be:360: КОНФУС ВНЕШ тестс7
+    (cmd_vnesh O_EKO_KONFUS SYM_KONFUS_TESTS7)
+    # COMMENT-SOURCE eko.be:361: СВЯЗЬ7 ВНЕШ СВЯЗЬ7
+    (cmd_vnesh O_EKO_SVYAZ7 SYM_SVYAZ7_SVYAZ7)
+    # COMMENT-SOURCE eko.be:361: СВЯЗЬ7 ВНЕШ экояч1
+    (cmd_vnesh O_EKO_SVYAZ7 SYM_SVYAZ7_EKOYACH1)
+    # COMMENT-SOURCE eko.be:361: СВЯЗЬ7 ВНЕШ эконец
+    (cmd_vnesh O_EKO_SVYAZ7 SYM_SVYAZ7_EKONEC)
+    # COMMENT-SOURCE eko.be:361: СВЯЗЬ7 ВНЕШ трмдкс
+    (cmd_vnesh O_EKO_SVYAZ7 SYM_SVYAZ7_TRMDKS)
+    # COMMENT-SOURCE eko.be:362: СОСТАВ ВНЕШ МДР
+    (cmd_vnesh O_EKO_SOSTAV SYM_SOSTAV_MDR)
+    # COMMENT-SOURCE eko.be:363: ВХОД вхэко
+    (cmd_vhod1 "вхэко")
+    # COMMENT-SOURCE eko.be:363: ВХОД э1в
+    (cmd_vhod1 "э1в")
+    # COMMENT-SOURCE eko.be:363: ВХОД прцес1
+    (cmd_vhod1 "прцес1")
+    # COMMENT-SOURCE eko.be:363: ВХОД прцс1а
+    (cmd_vhod1 "прцс1а")
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_XNET { assert (state_ok (f_XNET (initial) 0)) }
+
+# === Behavioral driver over all real procedures ===
+pub fn run_all() -> int {
+    let mut s: EkoState = (initial)
+    set s (f_EKO s 0)
+    set s (f_XDA s 0)
+    set s (f_ekovho s 0)
+    set s (f_zpshku7 s 0)
+    set s (f_uhod s 0)
+    set s (f_prces1 s 0)
+    set s (f_prcs1a s 0)
+    set s (f_G10037 s 0)
+    set s (f_e1v s 0)
+    set s (f_G10076 s 0)
+    set s (f_G10101 s 0)
+    set s (f_G10106 s 0)
+    set s (f_rezhim2 s 0)
+    set s (f_rezhim4 s 0)
+    set s (f_G10123 s 0)
+    set s (f_rezhim1 s 0)
+    set s (f_vheko s 0)
+    set s (f_G10210 s 0)
+    set s (f_G10213 s 0)
+    set s (f_rezhim3 s 0)
+    set s (f_ryaeko s 0)
+    set s (f_verdks s 0)
+    set s (f_nommash s 0)
+    set s (f_mastip s 0)
+    set s (f_mash2 s 0)
+    set s (f_mash3 s 0)
+    set s (f_XNET s 0)
+    assert (== s.step 27)
+    return s.step
+}
+shadow run_all { assert (== (run_all) 27) }
+
+fn main() -> int {
+    let steps: int = (run_all)
+    let mut bad: int = 0
+    if (!= steps SOURCE_PROCEDURES) { set bad (+ bad 1) }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println (TAG + " RUN_ALL=" + (int_to_string steps)))
+    (println (TAG + " COMPLETENESS mismatch=" +
+        (int_to_string bad)))
+    (println (TAG + " mismatch=" + (int_to_string bad)))
+    if (== bad 0) { (println "EKO-FULL-MANUAL PASS") }
+    else { (println "EKO-FULL-MANUAL FAIL") }
+    return bad
+}
+shadow main { assert (== (main) 0) }

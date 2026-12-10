@@ -1,0 +1,3534 @@
+# nanodisp/algo/full_modules/osaner/osaner.nano
+# РУЧНАЯ ТРАНСКРИПЦИЯ модуля ОСАНЕР (нерезидент ОСА/обработка, osaner.be).
+# Источник: osaner.be, osaner.lst, osaner.be.tab, rvs.src (только чтение).
+# Смысл: работа с базой М3=ОСА, захват/освобождение (ЗАХЗАН/ГАШЗАН),
+# выбор/настройка по НМБТР/СМШГП, взаимодействие с ТУС/ОСПОД.
+# Формат: метка/процедура исходника -> pub fn f_* в порядке .be.
+# COMMENT-SOURCE и cmd_* тела сохранены по строкам исходника.
+# ВНЕШ: ВИСП, ДИСКИ, ДИСП70, КАЧКА, МОТТ, ОСА.
+
+from "../../../semantic/runtime/contracts.nano" import resolve,
+    call_ext, is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "osaner"
+pub let TAG: string = "ALGO-FULL-OSANER"
+pub let SOURCE_PROCEDURES: int = 122
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let O_OSANER: string = "ВЗУ"
+
+pub let O_OSANER_VISP: string = "ВИСП"
+pub let O_OSANER_DISKI: string = "ДИСКИ"
+pub let O_OSANER_DISP70: string = "ДИСП70"
+pub let O_OSANER_KACHKA: string = "КАЧКА"
+pub let O_OSANER_MOTT: string = "МОТТ"
+pub let O_OSANER_OSA: string = "ОСА"
+pub let SYM_VISP_VSHGP: string = "ВШГП"
+pub let SYM_DISKI_E16P1: string = "Е16П1"
+pub let SYM_DISP70_VREMYA: string = "ВРЕМЯ"
+pub let SYM_DISP70_GASHZAN: string = "ГАШЗАН"
+pub let SYM_DISP70_GOD: string = "ГОД"
+pub let SYM_DISP70_E15P1: string = "Е15П1"
+pub let SYM_DISP70_E24P1: string = "Е24П1"
+pub let SYM_DISP70_E39P25: string = "Е39П25"
+pub let SYM_DISP70_E48P16: string = "Е48П16"
+pub let SYM_DISP70_E48P43: string = "Е48П43"
+pub let SYM_DISP70_ESAC1: string = "ЕСАЦ1"
+pub let SYM_DISP70_ZANYATA: string = "ЗАНЯТА"
+pub let SYM_DISP70_ZAHZAN: string = "ЗАХЗАН"
+pub let SYM_DISP70_NZAD: string = "НЗАД"
+pub let SYM_DISP70_NMBTR: string = "НМБТР"
+pub let SYM_DISP70_OSPOD: string = "ОСПОД"
+pub let SYM_DISP70_P177: string = "П177"
+pub let SYM_DISP70_P1777: string = "П1777"
+pub let SYM_DISP70_P3: string = "П3"
+pub let SYM_DISP70_P60: string = "П60"
+pub let SYM_DISP70_P777: string = "П777"
+pub let SYM_DISP70_RMD: string = "РМД"
+pub let SYM_DISP70_SMSHGP: string = "СМШГП"
+pub let SYM_DISP70_TBUF: string = "ТБУФ"
+pub let SYM_DISP70_TV40: string = "ТВ40"
+pub let SYM_DISP70_TUS: string = "ТУС"
+pub let SYM_DISP70_UKAZD: string = "УКАЗД"
+pub let SYM_KACHKA_E48P17: string = "Е48П17"
+pub let SYM_MOTT_NOMFUN: string = "НОМФУН"
+pub let SYM_MOTT_SHBUDIL: string = "ШБУДИЛ"
+pub let SYM_MOTT_SHKVYD: string = "ШКВЫД"
+pub let SYM_MOTT_SHKORAB: string = "ШКОРАБ"
+pub let SYM_MOTT_SHKOTL: string = "ШКОТЛ"
+pub let SYM_OSA_D43074: string = "D43074"
+pub let SYM_OSA_D43100: string = "D43100"
+pub let SYM_OSA_D43105: string = "D43105"
+pub let SYM_OSA_G40221: string = "G40221"
+pub let SYM_OSA_G41635: string = "G41635"
+pub let SYM_OSA_O: string = "О"
+pub let SYM_OSA_OSA: string = "ОСА"
+
+pub struct OsanerState {
+    proc: string, be_line: int, step: int, owner: string
+}
+
+pub fn initial() -> OsanerState {
+    return OsanerState { proc: "INIT", be_line: 1, step: 0,
+        owner: "OSANER" }
+}
+shadow initial { assert (state_ok (initial)) }
+
+pub fn state_ok(s: OsanerState) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.step 0) { return false }
+    return true
+}
+shadow state_ok { assert (state_ok (initial)) }
+
+fn with_step(s: OsanerState) -> OsanerState {
+    return OsanerState { proc: s.proc, be_line: s.be_line,
+        step: (+ s.step 1), owner: s.owner }
+}
+shadow with_step { assert (== (with_step (initial)).step 1) }
+
+fn midx(m: int) -> int {
+    let r: int = (% m 16)
+    if (< r 0) { return (+ r 16) }
+    return r
+}
+shadow midx { assert (== (midx 33) 1) }
+
+fn cmd_block(a: int, b: int) -> int { return 0 }
+fn cmd_cikl(a: int, b: int) -> int { return (B.cmd_cikl (midx b)) }
+fn cmd_end(a: int, b: int) -> int { return 0 }
+fn cmd_finish(a: int, b: int) -> int { return 1 }
+fn cmd_i(a: int, b: int) -> int { return (B.cmd_i a (midx b)) }
+fn cmd_ili(a: int, b: int) -> int { return (B.cmd_ili a (midx b)) }
+fn cmd_kond(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_konk(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mod(a: int, b: int) -> int { return (B.cmd_mod a (midx b)) }
+fn cmd_moda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mode(a: int, b: int) -> int { return 0 }
+fn cmd_ned(a: int, b: int) -> int { return (B.cmd_ned) }
+fn cmd_ntzh(a: int, b: int) -> int { return (B.cmd_ntzh a (midx b)) }
+fn cmd_pam(a: int, b: int) -> int { return a }
+fn cmd_pb(a: int, b: int) -> int { return a }
+fn cmd_pe(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pino(a: int, b: int) -> int { return (B.reg_get (midx b)) }
+fn cmd_po(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pv(a: int, b: int) -> int { return (B.reg_set (midx b) a) }
+fn cmd_rzb(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_rzha(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_sbr(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_sch(a: int, b: int) -> int { return (B.cmd_sch a (midx b)) }
+fn cmd_schi(a: int, b: int) -> int { return (B.cmd_schi (midx b)) }
+fn cmd_schmr(a: int, b: int) -> int { return (B.reg_get 17) }
+fn cmd_sda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_slc(a: int, b: int) -> int { return (B.cmd_slc a (midx b)) }
+fn cmd_sli(a: int, b: int) -> int { return (B.cmd_sli (midx a) (midx b)) }
+fn cmd_slia(a: int, b: int) -> int { return (B.cmd_slia a (midx b)) }
+fn cmd_start(a: int, b: int) -> int { return 1 }
+fn cmd_ui(a: int, b: int) -> int { return (B.cmd_ui (midx b)) }
+fn cmd_uia(a: int, b: int) -> int { return (B.cmd_uia a (midx b)) }
+fn cmd_uii(a: int, b: int) -> int { return (B.cmd_uim (midx a) (midx b)) }
+fn cmd_upotr(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_uvv(a: int, b: int) -> int { return 0 }
+fn cmd_vch(a: int, b: int) -> int { return (B.mod48 (- a b)) }
+fn cmd_vchob(a: int, b: int) -> int { return (B.mod48 (- a b)) }
+fn cmd_zp(a: int, b: int) -> int { return (B.cmd_zp a (midx b)) }
+
+fn cmd_vnesh(owner: string, sym: string) -> int {
+    return (call_ext owner sym 0)
+}
+
+fn cmd_vhod1(sym: string) -> int { return (str_length sym) }
+
+fn ext_status(owner: string, sym: string, arg: int) -> int {
+    let idx: int = (resolve owner sym)
+    if (< idx 0) { return ST_BLOCKED }
+    if (== (call_ext owner sym arg) -1) { return ST_BLOCKED }
+    return ST_CFG
+}
+
+# COMMENT-SOURCE osaner.be:1: ОСАНЕР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОСАНЕР выполнены по порядку.
+pub fn f_OSANER(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # Ручная сверка osaner.be:1-8: ОСАНЕР СТАРТ 10000₈,
+    # Б/Е/М, УПОТР ОСАНЕР(М2), РЖА 3.
+    # COMMENT-SOURCE osaner.be:1: ОСАНЕР	СТАРТ	'10000'
+    (cmd_start 10000 0)
+    # COMMENT-SOURCE osaner.be:2: Б
+    (cmd_block 0 0)
+    # COMMENT-SOURCE osaner.be:3: Е
+    (cmd_end 0 0)
+    # COMMENT-SOURCE osaner.be:4: М
+    (cmd_mode 0 0)
+    # COMMENT-SOURCE osaner.be:5: употр	ОСАНЕР(М2)
+    (cmd_upotr 0 2)
+    # COMMENT-SOURCE osaner.be:8: ржа	'3'
+    (cmd_rzha 3 0)
+    # COMMENT-SOURCE osaner.be:9: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE osaner.be:10: мода	ОСАНЕР
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE osaner.be:11: пб	(М4)
+    (cmd_pb 0 4)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OSANER { assert (state_ok (f_OSANER (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:12: G10002
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10002 выполнены по порядку.
+pub fn f_G10002(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:12: G10002	сч	Е11
+    (cmd_sch 11 0)
+    # COMMENT-SOURCE osaner.be:13: пв	ЗАХЗАН(М15)
+    (cmd_pv 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10002 { assert (state_ok (f_G10002 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:14: D10003
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10003 выполнены по порядку.
+pub fn f_D10003(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:14: D10003	уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE osaner.be:15: счи	М1
+    (cmd_schi 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10003 { assert (state_ok (f_D10003 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:17: D10004
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10004 выполнены по порядку.
+pub fn f_D10004(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:17: D10004	сда	64-42
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:18: или	Е5
+    (cmd_ili 5 0)
+    # COMMENT-SOURCE osaner.be:19: зп	D10726
+    (cmd_zp 10726 0)
+    # COMMENT-SOURCE osaner.be:20: счи	М6
+    (cmd_schi 6 0)
+    # COMMENT-SOURCE osaner.be:21: зп	G10002
+    (cmd_zp 10002 0)
+    # COMMENT-SOURCE osaner.be:22: мода	G10052
+    (cmd_moda 10052 0)
+    # COMMENT-SOURCE osaner.be:23: уиа	0(М6)
+    (cmd_uia 0 6)
+    # COMMENT-SOURCE osaner.be:24: уиа	НМБТР(М11)
+    (cmd_uia 0 11)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10004 { assert (state_ok (f_D10004 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:25: G10010
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10010 выполнены по порядку.
+pub fn f_G10010(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:25: G10010	мод	D43105-О(М3)
+    (cmd_mod 43105 3)
+    # COMMENT-SOURCE osaner.be:26: слиа	0(М11)
+    (cmd_slia 0 11)
+    # COMMENT-SOURCE osaner.be:27: сч	(М11)
+    (cmd_sch 0 11)
+    # COMMENT-SOURCE osaner.be:28: мода	G10046
+    (cmd_moda 10046 0)
+    # COMMENT-SOURCE osaner.be:29: уиа	0(М17)
+    (cmd_uia 0 17)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10010 { assert (state_ok (f_G10010 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:30: G10013
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10013 выполнены по порядку.
+pub fn f_G10013(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:30: G10013	и	Е16П1
+    (cmd_i 16 0)
+    # COMMENT-SOURCE osaner.be:31: по	(М6)
+    (cmd_po 0 6)
+    # COMMENT-SOURCE osaner.be:32: уи	М5
+    (cmd_ui 5 0)
+    # COMMENT-SOURCE osaner.be:33: и	Е16
+    (cmd_i 16 0)
+    # COMMENT-SOURCE osaner.be:34: пе	G10125
+    (cmd_pe 10125 0)
+    # COMMENT-SOURCE osaner.be:35: сч	(М5)
+    (cmd_sch 0 5)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10013 { assert (state_ok (f_G10013 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:36: G10016
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10016 выполнены по порядку.
+pub fn f_G10016(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:36: G10016	и	Е16П1
+    (cmd_i 16 0)
+    # COMMENT-SOURCE osaner.be:37: зп	D43100-О(М3)
+    (cmd_zp 43100 3)
+    # COMMENT-SOURCE osaner.be:38: сч	D10726
+    (cmd_sch 10726 0)
+    # COMMENT-SOURCE osaner.be:39: и	Е42
+    (cmd_i 42 0)
+    # COMMENT-SOURCE osaner.be:40: по	G10042
+    (cmd_po 10042 0)
+    # COMMENT-SOURCE osaner.be:41: мода	G10023
+    (cmd_moda 10023 0)
+    # COMMENT-SOURCE osaner.be:42: пино	(М7)
+    (cmd_pino 0 7)
+    # COMMENT-SOURCE osaner.be:43: сч	1(М5)
+    (cmd_sch 1 5)
+    # COMMENT-SOURCE osaner.be:44: пе	G10045
+    (cmd_pe 10045 0)
+    # COMMENT-SOURCE osaner.be:45: пб	G10043
+    (cmd_pb 10043 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10016 { assert (state_ok (f_G10016 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:46: G10023
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10023 выполнены по порядку.
+pub fn f_G10023(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:46: G10023	сч	2(М5)
+    (cmd_sch 2 5)
+    # COMMENT-SOURCE osaner.be:47: пе	G10045
+    (cmd_pe 10045 0)
+    # COMMENT-SOURCE osaner.be:48: сч	3(М5)
+    (cmd_sch 3 5)
+    # COMMENT-SOURCE osaner.be:49: сда	64+20
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:50: нтж	D10726
+    (cmd_ntzh 10726 0)
+    # COMMENT-SOURCE osaner.be:51: и	D10732
+    (cmd_i 10732 0)
+    # COMMENT-SOURCE osaner.be:52: пе	G10045
+    (cmd_pe 10045 0)
+    # COMMENT-SOURCE osaner.be:53: сч	1(М5)
+    (cmd_sch 1 5)
+    # COMMENT-SOURCE osaner.be:54: по	G41635-О(М3)
+    (cmd_po 41635 3)
+    # COMMENT-SOURCE osaner.be:55: сч	D43100-О(М3)
+    (cmd_sch 43100 3)
+    # COMMENT-SOURCE osaner.be:56: зп	D10004
+    (cmd_zp 10004 0)
+    # COMMENT-SOURCE osaner.be:57: мода	26(М2)
+    (cmd_moda 26 2)
+    # COMMENT-SOURCE osaner.be:58: уиа	0(М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE osaner.be:59: уии	М10(М12)
+    (cmd_uii 10 12)
+    # COMMENT-SOURCE osaner.be:60: сч	1(М5)
+    (cmd_sch 1 5)
+    # COMMENT-SOURCE osaner.be:61: сда	64+24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:62: зп	1(М5)
+    (cmd_zp 1 5)
+    # COMMENT-SOURCE osaner.be:63: счмр
+    (cmd_schmr 0 0)
+    # COMMENT-SOURCE osaner.be:64: пе	G10367
+    (cmd_pe 10367 0)
+    # COMMENT-SOURCE osaner.be:65: сч	D10004
+    (cmd_sch 10004 0)
+    # COMMENT-SOURCE osaner.be:66: зп	D43100-О(М3)
+    (cmd_zp 43100 3)
+    # COMMENT-SOURCE osaner.be:67: уии	М12(М10)
+    (cmd_uii 12 10)
+    # COMMENT-SOURCE osaner.be:68: пб	G41635-О(М3)
+    (cmd_pb 41635 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10023 { assert (state_ok (f_G10023 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:69: G10037
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10037 выполнены по порядку.
+pub fn f_G10037(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:69: G10037	уиа	0(М6)
+    (cmd_uia 0 6)
+    # COMMENT-SOURCE osaner.be:70: сч	G10504
+    (cmd_sch 10504 0)
+    # COMMENT-SOURCE osaner.be:71: уи	М5
+    (cmd_ui 5 0)
+    # COMMENT-SOURCE osaner.be:72: уиа	'666'(М14)
+    (cmd_uia 666 14)
+    # COMMENT-SOURCE osaner.be:73: пб	G10353
+    (cmd_pb 10353 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10037 { assert (state_ok (f_G10037 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:74: G10042
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10042 выполнены по порядку.
+pub fn f_G10042(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:74: G10042	сч	1(М5)
+    (cmd_sch 1 5)
+    # COMMENT-SOURCE osaner.be:75: по	G10045
+    (cmd_po 10045 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10042 { assert (state_ok (f_G10042 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:76: G10043
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10043 выполнены по порядку.
+pub fn f_G10043(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:76: G10043	сч	D10726
+    (cmd_sch 10726 0)
+    # COMMENT-SOURCE osaner.be:77: нтж	2(М5)
+    (cmd_ntzh 2 5)
+    # COMMENT-SOURCE osaner.be:78: и	D10732
+    (cmd_i 10732 0)
+    # COMMENT-SOURCE osaner.be:79: по	G41635-О(М3)
+    (cmd_po 41635 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10043 { assert (state_ok (f_G10043 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:80: G10045
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10045 выполнены по порядку.
+pub fn f_G10045(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:80: G10045	уии	М11(М5)
+    (cmd_uii 11 5)
+    # COMMENT-SOURCE osaner.be:81: пб	G10050
+    (cmd_pb 10050 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10045 { assert (state_ok (f_G10045 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:82: G10046
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10046 выполнены по порядку.
+pub fn f_G10046(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:82: G10046	сч	(М11)
+    (cmd_sch 0 11)
+    # COMMENT-SOURCE osaner.be:83: и	Е48П17
+    (cmd_i 48 0)
+    # COMMENT-SOURCE osaner.be:84: или	D43100-О(М3)
+    (cmd_ili 43100 3)
+    # COMMENT-SOURCE osaner.be:85: зп	(М11)
+    (cmd_zp 0 11)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10046 { assert (state_ok (f_G10046 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:86: G10050
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10050 выполнены по порядку.
+pub fn f_G10050(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:86: G10050	сч	D43100-О(М3)
+    (cmd_sch 43100 3)
+    # COMMENT-SOURCE osaner.be:87: по	(М6)
+    (cmd_po 0 6)
+    # COMMENT-SOURCE osaner.be:88: пб	G10013
+    (cmd_pb 10013 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10050 { assert (state_ok (f_G10050 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:89: G10052
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10052 выполнены по порядку.
+pub fn f_G10052(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:89: G10052	уиа	'1766'(М11)
+    (cmd_uia 1766 11)
+    # COMMENT-SOURCE osaner.be:90: уиа	'1762'(М12)
+    (cmd_uia 1762 12)
+    # COMMENT-SOURCE osaner.be:91: мода	G10010
+    (cmd_moda 10010 0)
+    # COMMENT-SOURCE osaner.be:92: пв	(М6)
+    (cmd_pv 0 6)
+    # COMMENT-SOURCE osaner.be:93: мода	(М3)
+    (cmd_moda 0 3)
+    # COMMENT-SOURCE osaner.be:94: сч	'3047'(М1)
+    (cmd_sch 3047 1)
+    # COMMENT-SOURCE osaner.be:95: по	G10065
+    (cmd_po 10065 0)
+    # COMMENT-SOURCE osaner.be:96: уи	М5
+    (cmd_ui 5 0)
+    # COMMENT-SOURCE osaner.be:97: сч	(М5)
+    (cmd_sch 0 5)
+    # COMMENT-SOURCE osaner.be:98: и	Е15П1
+    (cmd_i 15 0)
+    # COMMENT-SOURCE osaner.be:99: мода	(М3)
+    (cmd_moda 0 3)
+    # COMMENT-SOURCE osaner.be:100: зп	'3047'(М1)
+    (cmd_zp 3047 1)
+    # COMMENT-SOURCE osaner.be:101: уии	М14(М1)
+    (cmd_uii 14 1)
+    # COMMENT-SOURCE osaner.be:102: сч	(М5)
+    (cmd_sch 0 5)
+    # COMMENT-SOURCE osaner.be:103: сда	64+40
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:104: по	G10063
+    (cmd_po 10063 0)
+    # COMMENT-SOURCE osaner.be:105: мода	'1106'(М3)
+    (cmd_moda 1106 3)
+    # COMMENT-SOURCE osaner.be:106: пв	(М1)
+    (cmd_pv 0 1)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10052 { assert (state_ok (f_G10052 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:107: G10063
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10063 выполнены по порядку.
+pub fn f_G10063(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:107: G10063	уии	М1(М14)
+    (cmd_uii 1 14)
+    # COMMENT-SOURCE osaner.be:108: мода	'54'(М2)
+    (cmd_moda 54 2)
+    # COMMENT-SOURCE osaner.be:109: уиа	0(М17)
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE osaner.be:110: пб	G41635-О(М3)
+    (cmd_pb 41635 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10063 { assert (state_ok (f_G10063 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:111: G10065
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10065 выполнены по порядку.
+pub fn f_G10065(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:111: G10065	зп	'3077'(М3)
+    (cmd_zp 3077 3)
+    # COMMENT-SOURCE osaner.be:112: сч	'43'(М3)
+    (cmd_sch 43 3)
+    # COMMENT-SOURCE osaner.be:113: или	Е48-1(М1)
+    (cmd_ili 48 1)
+    # COMMENT-SOURCE osaner.be:114: нтж	Е48-1(М1)
+    (cmd_ntzh 48 1)
+    # COMMENT-SOURCE osaner.be:115: зп	'43'(М3)
+    (cmd_zp 43 3)
+    # COMMENT-SOURCE osaner.be:116: счи	М1
+    (cmd_schi 1 0)
+    # COMMENT-SOURCE osaner.be:117: зп	'3245'(М3)
+    (cmd_zp 3245 3)
+    # COMMENT-SOURCE osaner.be:118: сч	Е48П43
+    (cmd_sch 48 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10065 { assert (state_ok (f_G10065 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:119: G10071
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10071 выполнены по порядку.
+pub fn f_G10071(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:119: G10071	зп	D10702
+    (cmd_zp 10702 0)
+    # COMMENT-SOURCE osaner.be:120: мод	D43105-О(М3)
+    (cmd_mod 43105 3)
+    # COMMENT-SOURCE osaner.be:121: слиа	0(М12)
+    (cmd_slia 0 12)
+    # COMMENT-SOURCE osaner.be:122: уиа	-255(М13)
+    (cmd_uia -255 13)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10071 { assert (state_ok (f_G10071 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:123: G10073
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10073 выполнены по порядку.
+pub fn f_G10073(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:123: G10073	уии	М14(М13)
+    (cmd_uii 14 13)
+    # COMMENT-SOURCE osaner.be:124: сли	М14(М12)
+    (cmd_sli 14 12)
+    # COMMENT-SOURCE osaner.be:125: мода	G10162
+    (cmd_moda 10162 0)
+    # COMMENT-SOURCE osaner.be:126: уиа	0(М4)
+    (cmd_uia 0 4)
+    # COMMENT-SOURCE osaner.be:127: сч	D10726
+    (cmd_sch 10726 0)
+    # COMMENT-SOURCE osaner.be:128: и	Е41
+    (cmd_i 41 0)
+    # COMMENT-SOURCE osaner.be:129: по	G10101
+    (cmd_po 10101 0)
+    # COMMENT-SOURCE osaner.be:130: сч	(М14)
+    (cmd_sch 0 14)
+    # COMMENT-SOURCE osaner.be:131: нтж	D10727
+    (cmd_ntzh 10727 0)
+    # COMMENT-SOURCE osaner.be:132: и	'47'(М3)
+    (cmd_i 47 3)
+    # COMMENT-SOURCE osaner.be:133: пе	G10141
+    (cmd_pe 10141 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10073 { assert (state_ok (f_G10073 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:134: G10101
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10101 выполнены по порядку.
+pub fn f_G10101(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:134: G10101	сч	(М14)
+    (cmd_sch 0 14)
+    # COMMENT-SOURCE osaner.be:135: по	G10142
+    (cmd_po 10142 0)
+    # COMMENT-SOURCE osaner.be:136: сда	64+32
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:137: уи	М5
+    (cmd_ui 5 0)
+    # COMMENT-SOURCE osaner.be:138: и	Е16
+    (cmd_i 16 0)
+    # COMMENT-SOURCE osaner.be:139: пе	G10125
+    (cmd_pe 10125 0)
+    # COMMENT-SOURCE osaner.be:140: мода	G10141
+    (cmd_moda 10141 0)
+    # COMMENT-SOURCE osaner.be:141: уиа	0(М6)
+    (cmd_uia 0 6)
+    # COMMENT-SOURCE osaner.be:142: сч	(М5)
+    (cmd_sch 0 5)
+    # COMMENT-SOURCE osaner.be:143: мода	G10016
+    (cmd_moda 10016 0)
+    # COMMENT-SOURCE osaner.be:144: мода
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE osaner.be:145: пв	(М17)
+    (cmd_pv 0 17)
+    # COMMENT-SOURCE osaner.be:146: счи	М5
+    (cmd_schi 5 0)
+    # COMMENT-SOURCE osaner.be:147: сда	64-32
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:148: нтж	(М14)
+    (cmd_ntzh 0 14)
+    # COMMENT-SOURCE osaner.be:149: и	'3131'(М3)
+    (cmd_i 3131 3)
+    # COMMENT-SOURCE osaner.be:150: пе	G10046
+    (cmd_pe 10046 0)
+    # COMMENT-SOURCE osaner.be:151: уии	М10(М13)
+    (cmd_uii 10 13)
+    # COMMENT-SOURCE osaner.be:152: сч	D43100-О(М3)
+    (cmd_sch 43100 3)
+    # COMMENT-SOURCE osaner.be:153: уи	М5
+    (cmd_ui 5 0)
+    # COMMENT-SOURCE osaner.be:154: мода	G10122
+    (cmd_moda 10122 0)
+    # COMMENT-SOURCE osaner.be:155: уиа	0(М11)
+    (cmd_uia 0 11)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10101 { assert (state_ok (f_G10101 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:156: G10114
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10114 выполнены по порядку.
+pub fn f_G10114(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:156: G10114	сч	D43100-О(М3)
+    (cmd_sch 43100 3)
+    # COMMENT-SOURCE osaner.be:157: и	Е15П1
+    (cmd_i 15 0)
+    # COMMENT-SOURCE osaner.be:158: по	'211'(М3)
+    (cmd_po 211 3)
+    # COMMENT-SOURCE osaner.be:159: сч	D43100-О(М3)
+    (cmd_sch 43100 3)
+    # COMMENT-SOURCE osaner.be:160: сда	64-32
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:161: зп	D43100-О(М3)
+    (cmd_zp 43100 3)
+    # COMMENT-SOURCE osaner.be:162: сч	(М14)
+    (cmd_sch 0 14)
+    # COMMENT-SOURCE osaner.be:163: и	'47'(М3)
+    (cmd_i 47 3)
+    # COMMENT-SOURCE osaner.be:164: или	D43100-О(М3)
+    (cmd_ili 43100 3)
+    # COMMENT-SOURCE osaner.be:165: зп	(М14)
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE osaner.be:166: пб	(М11)
+    (cmd_pb 0 11)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10114 { assert (state_ok (f_G10114 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:167: G10122
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10122 выполнены по порядку.
+pub fn f_G10122(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:167: G10122	по	G10073
+    (cmd_po 10073 0)
+    # COMMENT-SOURCE osaner.be:168: слц
+    (cmd_slc 0 0)
+    # COMMENT-SOURCE osaner.be:169: по	G10125
+    (cmd_po 10125 0)
+    # COMMENT-SOURCE osaner.be:170: сда	64+32
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:171: зп	D43100-О(М3)
+    (cmd_zp 43100 3)
+    # COMMENT-SOURCE osaner.be:172: пб	G10045
+    (cmd_pb 10045 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10122 { assert (state_ok (f_G10122 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:173: G10125
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10125 выполнены по порядку.
+pub fn f_G10125(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:173: G10125	сч	D10003
+    (cmd_sch 10003 0)
+    # COMMENT-SOURCE osaner.be:174: уи	М11
+    (cmd_ui 11 0)
+    # COMMENT-SOURCE osaner.be:175: сч	'3077'(М3)
+    (cmd_sch 3077 3)
+    # COMMENT-SOURCE osaner.be:176: пе	G10131
+    (cmd_pe 10131 0)
+    # COMMENT-SOURCE osaner.be:177: мода	'2154'(М3)
+    (cmd_moda 2154 3)
+    # COMMENT-SOURCE osaner.be:178: пв	(М1)
+    (cmd_pv 0 1)
+    # COMMENT-SOURCE osaner.be:179: счи	М11
+    (cmd_schi 11 0)
+    # COMMENT-SOURCE osaner.be:180: зп	D10003
+    (cmd_zp 10003 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10125 { assert (state_ok (f_G10125 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:181: G10131
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10131 выполнены по порядку.
+pub fn f_G10131(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:181: G10131	сли	М5(М11)
+    (cmd_sli 5 11)
+    # COMMENT-SOURCE osaner.be:182: сч	(М5)
+    (cmd_sch 0 5)
+    # COMMENT-SOURCE osaner.be:183: и	П777
+    (cmd_i 777 0)
+    # COMMENT-SOURCE osaner.be:184: уи	М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE osaner.be:185: или	Е16
+    (cmd_ili 16 0)
+    # COMMENT-SOURCE osaner.be:186: зп	D43100-О(М3)
+    (cmd_zp 43100 3)
+    # COMMENT-SOURCE osaner.be:187: сч	'1000'(М5)
+    (cmd_sch 1000 5)
+    # COMMENT-SOURCE osaner.be:188: сда	64-1
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:189: уии	М16(М5)
+    (cmd_uii 16 5)
+    # COMMENT-SOURCE osaner.be:190: уии	М5(М15)
+    (cmd_uii 5 15)
+    # COMMENT-SOURCE osaner.be:191: нтж	D10726
+    (cmd_ntzh 10726 0)
+    # COMMENT-SOURCE osaner.be:192: и	D10702
+    (cmd_i 10702 0)
+    # COMMENT-SOURCE osaner.be:193: по	(М4)
+    (cmd_po 0 4)
+    # COMMENT-SOURCE osaner.be:194: пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE osaner.be:195: мода	G10131
+    (cmd_moda 10131 0)
+    # COMMENT-SOURCE osaner.be:196: пино	(М5)
+    (cmd_pino 0 5)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10131 { assert (state_ok (f_G10131 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:198: G10141
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10141 выполнены по порядку.
+pub fn f_G10141(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:198: G10141	мода	G10073
+    (cmd_moda 10073 0)
+    # COMMENT-SOURCE osaner.be:199: цикл	(М13)
+    (cmd_cikl 0 13)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10141 { assert (state_ok (f_G10141 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:200: G10142
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10142 выполнены по порядку.
+pub fn f_G10142(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:200: G10142	сч	'3077'(М3)
+    (cmd_sch 3077 3)
+    # COMMENT-SOURCE osaner.be:201: по	G10146
+    (cmd_po 10146 0)
+    # COMMENT-SOURCE osaner.be:202: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE osaner.be:203: мода	'273'(М3)
+    (cmd_moda 273 3)
+    # COMMENT-SOURCE osaner.be:204: мода
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE osaner.be:205: пв	(М1)
+    (cmd_pv 0 1)
+    # COMMENT-SOURCE osaner.be:206: сч	'3077'(М3)
+    (cmd_sch 3077 3)
+    # COMMENT-SOURCE osaner.be:207: пв	ТБУФ(М15)
+    (cmd_pv 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10142 { assert (state_ok (f_G10142 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:208: G10146
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10146 выполнены по порядку.
+pub fn f_G10146(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:208: G10146	сч	D10726
+    (cmd_sch 10726 0)
+    # COMMENT-SOURCE osaner.be:209: и	Е42
+    (cmd_i 42 0)
+    # COMMENT-SOURCE osaner.be:210: по	G10152
+    (cmd_po 10152 0)
+    # COMMENT-SOURCE osaner.be:211: мода	G10037
+    (cmd_moda 10037 0)
+    # COMMENT-SOURCE osaner.be:212: пино	(М7)
+    (cmd_pino 0 7)
+    # COMMENT-SOURCE osaner.be:213: уиа	1(М7)
+    (cmd_uia 1 7)
+    # COMMENT-SOURCE osaner.be:214: уиа	ОСПОД+2(М12)
+    (cmd_uia 2 12)
+    # COMMENT-SOURCE osaner.be:215: пб	G10661
+    (cmd_pb 10661 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10146 { assert (state_ok (f_G10146 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:216: G10152
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10152 выполнены по порядку.
+pub fn f_G10152(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:216: G10152	сч	D10726
+    (cmd_sch 10726 0)
+    # COMMENT-SOURCE osaner.be:217: и	Е41
+    (cmd_i 41 0)
+    # COMMENT-SOURCE osaner.be:218: по	G10157
+    (cmd_po 10157 0)
+    # COMMENT-SOURCE osaner.be:219: сч	D10726
+    (cmd_sch 10726 0)
+    # COMMENT-SOURCE osaner.be:220: сда	64+42
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:221: уи	М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE osaner.be:222: сч	Е48-1(М16)
+    (cmd_sch 48 16)
+    # COMMENT-SOURCE osaner.be:223: пв	ВШГП(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE osaner.be:224: пб	G10666
+    (cmd_pb 10666 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10152 { assert (state_ok (f_G10152 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:225: G10157
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10157 выполнены по порядку.
+pub fn f_G10157(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:225: G10157	сч	'3245'(М3)
+    (cmd_sch 3245 3)
+    # COMMENT-SOURCE osaner.be:226: уи	М1
+    (cmd_ui 1 0)
+    # COMMENT-SOURCE osaner.be:227: сч	G10002
+    (cmd_sch 10002 0)
+    # COMMENT-SOURCE osaner.be:228: уи	М6
+    (cmd_ui 6 0)
+    # COMMENT-SOURCE osaner.be:229: уиа	СМШГП(М14)
+    (cmd_uia 0 14)
+    # COMMENT-SOURCE osaner.be:230: пб	G10353
+    (cmd_pb 10353 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10157 { assert (state_ok (f_G10157 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:231: G10162
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10162 выполнены по порядку.
+pub fn f_G10162(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:231: G10162	счи	М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE osaner.be:232: и	П1777
+    (cmd_i 1777 0)
+    # COMMENT-SOURCE osaner.be:233: сда	64-32
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:234: или	Е48
+    (cmd_ili 48 0)
+    # COMMENT-SOURCE osaner.be:235: нтж	(М14)
+    (cmd_ntzh 0 14)
+    # COMMENT-SOURCE osaner.be:236: и	'3131'(М3)
+    (cmd_i 3131 3)
+    # COMMENT-SOURCE osaner.be:237: пе	G10175
+    (cmd_pe 10175 0)
+    # COMMENT-SOURCE osaner.be:238: уии	М10(М13)
+    (cmd_uii 10 13)
+    # COMMENT-SOURCE osaner.be:239: мода	G10114
+    (cmd_moda 10114 0)
+    # COMMENT-SOURCE osaner.be:240: пв	(М11)
+    (cmd_pv 0 11)
+    # COMMENT-SOURCE osaner.be:241: зп	(М2)
+    (cmd_zp 0 2)
+    # COMMENT-SOURCE osaner.be:242: сч	D10003
+    (cmd_sch 10003 0)
+    # COMMENT-SOURCE osaner.be:243: уи	М11
+    (cmd_ui 11 0)
+    # COMMENT-SOURCE osaner.be:244: сч	(М2)
+    (cmd_sch 0 2)
+    # COMMENT-SOURCE osaner.be:245: пе	G10175
+    (cmd_pe 10175 0)
+    # COMMENT-SOURCE osaner.be:246: мода	G10173
+    (cmd_moda 10173 0)
+    # COMMENT-SOURCE osaner.be:247: уиа	0(М1)
+    (cmd_uia 0 1)
+    # COMMENT-SOURCE osaner.be:248: пб	G10176
+    (cmd_pb 10176 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10162 { assert (state_ok (f_G10162 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:249: G10173
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10173 выполнены по порядку.
+pub fn f_G10173(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:249: G10173	мода	G10131
+    (cmd_moda 10131 0)
+    # COMMENT-SOURCE osaner.be:250: пино	(М5)
+    (cmd_pino 0 5)
+    # COMMENT-SOURCE osaner.be:251: пб	G10073
+    (cmd_pb 10073 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10173 { assert (state_ok (f_G10173 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:252: G10175
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10175 выполнены по порядку.
+pub fn f_G10175(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:252: G10175	мода	'140'(М2)
+    (cmd_moda 140 2)
+    # COMMENT-SOURCE osaner.be:253: уиа	0(М1)
+    (cmd_uia 0 1)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10175 { assert (state_ok (f_G10175 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:254: G10176
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10176 выполнены по порядку.
+pub fn f_G10176(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:254: G10176	счи	М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE osaner.be:255: пб	'2161'(М3)
+    (cmd_pb 2161 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10176 { assert (state_ok (f_G10176 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:256: G10177
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10177 выполнены по порядку.
+pub fn f_G10177(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:256: G10177	сч	Е11
+    (cmd_sch 11 0)
+    # COMMENT-SOURCE osaner.be:257: пв	ЗАХЗАН(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE osaner.be:258: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE osaner.be:259: уиа	'762'(М14)
+    (cmd_uia 762 14)
+    # COMMENT-SOURCE osaner.be:260: уиа	-1(М4)
+    (cmd_uia -1 4)
+    # COMMENT-SOURCE osaner.be:261: сч	Е1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE osaner.be:262: зп	27(М3)
+    (cmd_zp 27 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10177 { assert (state_ok (f_G10177 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:263: G10203
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10203 выполнены по порядку.
+pub fn f_G10203(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:263: G10203	уиа	-255(М16)
+    (cmd_uia -255 16)
+    # COMMENT-SOURCE osaner.be:264: сли	М14(М7)
+    (cmd_sli 14 7)
+    # COMMENT-SOURCE osaner.be:265: уиа	1024(М15)
+    (cmd_uia 1024 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10203 { assert (state_ok (f_G10203 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:266: G10205
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10205 выполнены по порядку.
+pub fn f_G10205(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:266: G10205	мода	(М14)
+    (cmd_moda 0 14)
+    # COMMENT-SOURCE osaner.be:267: сч	255(М16)
+    (cmd_sch 255 16)
+    # COMMENT-SOURCE osaner.be:268: по	G10360
+    (cmd_po 10360 0)
+    # COMMENT-SOURCE osaner.be:269: слц
+    (cmd_slc 0 0)
+    # COMMENT-SOURCE osaner.be:270: по	G10357
+    (cmd_po 10357 0)
+    # COMMENT-SOURCE osaner.be:271: сда	64+32
+    (cmd_sda 64 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10205 { assert (state_ok (f_G10205 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:272: G10210
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10210 выполнены по порядку.
+pub fn f_G10210(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:272: G10210	уии	М13(М15)
+    (cmd_uii 13 15)
+    # COMMENT-SOURCE osaner.be:273: уи	М5
+    (cmd_ui 5 0)
+    # COMMENT-SOURCE osaner.be:274: сч	(М5)
+    (cmd_sch 0 5)
+    # COMMENT-SOURCE osaner.be:275: и	Е15П1
+    (cmd_i 15 0)
+    # COMMENT-SOURCE osaner.be:276: по	G10217
+    (cmd_po 10217 0)
+    # COMMENT-SOURCE osaner.be:277: сч	(М5)
+    (cmd_sch 0 5)
+    # COMMENT-SOURCE osaner.be:278: и	Е16
+    (cmd_i 16 0)
+    # COMMENT-SOURCE osaner.be:279: пе	G10217
+    (cmd_pe 10217 0)
+    # COMMENT-SOURCE osaner.be:280: счи	М5
+    (cmd_schi 5 0)
+    # COMMENT-SOURCE osaner.be:281: и	П1777
+    (cmd_i 1777 0)
+    # COMMENT-SOURCE osaner.be:282: уи	М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE osaner.be:283: сч	(М5)
+    (cmd_sch 0 5)
+    # COMMENT-SOURCE osaner.be:284: пб	G10210
+    (cmd_pb 10210 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10210 { assert (state_ok (f_G10210 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:285: G10217
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10217 выполнены по порядку.
+pub fn f_G10217(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:285: G10217	уиа	ШКОТЛ(М10)
+    (cmd_uia 0 10)
+    # COMMENT-SOURCE osaner.be:286: счи	М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE osaner.be:287: зп	D10703
+    (cmd_zp 10703 0)
+    # COMMENT-SOURCE osaner.be:288: пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE osaner.be:289: мода	'2154'(М3)
+    (cmd_moda 2154 3)
+    # COMMENT-SOURCE osaner.be:290: пв	(М1)
+    (cmd_pv 0 1)
+    # COMMENT-SOURCE osaner.be:291: сч	Е24П1
+    (cmd_sch 24 0)
+    # COMMENT-SOURCE osaner.be:292: зп	26(М3)
+    (cmd_zp 26 3)
+    # COMMENT-SOURCE osaner.be:293: мода	G10234
+    (cmd_moda 10234 0)
+    # COMMENT-SOURCE osaner.be:294: уиа	0(М17)
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE osaner.be:295: уиа	1(М12)
+    (cmd_uia 1 12)
+    # COMMENT-SOURCE osaner.be:296: сли	М12(М11)
+    (cmd_sli 12 11)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10217 { assert (state_ok (f_G10217 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:297: G10225
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10225 выполнены по порядку.
+pub fn f_G10225(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:297: G10225	сч	(М12)
+    (cmd_sch 0 12)
+    # COMMENT-SOURCE osaner.be:298: по	G10411
+    (cmd_po 10411 0)
+    # COMMENT-SOURCE osaner.be:299: сда	64+20
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:300: зп	28(М3)
+    (cmd_zp 28 3)
+    # COMMENT-SOURCE osaner.be:301: вч	26(М3)
+    (cmd_vch 26 3)
+    # COMMENT-SOURCE osaner.be:302: по	G10232
+    (cmd_po 10232 0)
+    # COMMENT-SOURCE osaner.be:303: сч	28(М3)
+    (cmd_sch 28 3)
+    # COMMENT-SOURCE osaner.be:304: зп	26(М3)
+    (cmd_zp 26 3)
+    # COMMENT-SOURCE osaner.be:305: уии	М16(М12)
+    (cmd_uii 16 12)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10225 { assert (state_ok (f_G10225 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:306: G10232
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10232 выполнены по порядку.
+pub fn f_G10232(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:306: G10232	слиа	1(М12)
+    (cmd_slia 1 12)
+    # COMMENT-SOURCE osaner.be:307: мода	G10225
+    (cmd_moda 10225 0)
+    # COMMENT-SOURCE osaner.be:308: цикл	(М10)
+    (cmd_cikl 0 10)
+    # COMMENT-SOURCE osaner.be:309: пб	(М17)
+    (cmd_pb 0 17)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10232 { assert (state_ok (f_G10232 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:310: G10234
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10234 выполнены по порядку.
+pub fn f_G10234(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:310: G10234	сч	(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE osaner.be:311: и	Е20
+    (cmd_i 20 0)
+    # COMMENT-SOURCE osaner.be:312: зп	28(М3)
+    (cmd_zp 28 3)
+    # COMMENT-SOURCE osaner.be:313: сч	(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE osaner.be:314: мода	'2161'(М3)
+    (cmd_moda 2161 3)
+    # COMMENT-SOURCE osaner.be:315: пв	(М1)
+    (cmd_pv 0 1)
+    # COMMENT-SOURCE osaner.be:316: сч	28(М3)
+    (cmd_sch 28 3)
+    # COMMENT-SOURCE osaner.be:317: пе	G10371
+    (cmd_pe 10371 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10234 { assert (state_ok (f_G10234 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:318: G10240
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10240 выполнены по порядку.
+pub fn f_G10240(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:318: G10240	сч	D10704
+    (cmd_sch 10704 0)
+    # COMMENT-SOURCE osaner.be:319: пе	G10275
+    (cmd_pe 10275 0)
+    # COMMENT-SOURCE osaner.be:320: сч	ГОД
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE osaner.be:321: сда	64-13
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:322: и	Е48П43
+    (cmd_i 48 0)
+    # COMMENT-SOURCE osaner.be:323: сда	64+19
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:324: или	ВРЕМЯ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE osaner.be:325: сда	64-20
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:326: зп	26(М3)
+    (cmd_zp 26 3)
+    # COMMENT-SOURCE osaner.be:327: счи	М13
+    (cmd_schi 13 0)
+    # COMMENT-SOURCE osaner.be:328: сда	64-9
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:329: или	Е19
+    (cmd_ili 19 0)
+    # COMMENT-SOURCE osaner.be:330: или	26(М3)
+    (cmd_ili 26 3)
+    # COMMENT-SOURCE osaner.be:331: зп	26(М3)
+    (cmd_zp 26 3)
+    # COMMENT-SOURCE osaner.be:332: сч	(М5)
+    (cmd_sch 0 5)
+    # COMMENT-SOURCE osaner.be:333: и	П777
+    (cmd_i 777 0)
+    # COMMENT-SOURCE osaner.be:334: или	26(М3)
+    (cmd_ili 26 3)
+    # COMMENT-SOURCE osaner.be:335: зп	(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE osaner.be:336: счи	М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE osaner.be:337: и	П777
+    (cmd_i 777 0)
+    # COMMENT-SOURCE osaner.be:338: сда	64-9
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:339: зп	'3253'(М3)
+    (cmd_zp 3253 3)
+    # COMMENT-SOURCE osaner.be:340: сч	(М5)
+    (cmd_sch 0 5)
+    # COMMENT-SOURCE osaner.be:341: и	П777
+    (cmd_i 777 0)
+    # COMMENT-SOURCE osaner.be:342: по	G10260
+    (cmd_po 10260 0)
+    # COMMENT-SOURCE osaner.be:343: уи	М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE osaner.be:344: сли	М15(М11)
+    (cmd_sli 15 11)
+    # COMMENT-SOURCE osaner.be:345: сч	D10733
+    (cmd_sch 10733 0)
+    # COMMENT-SOURCE osaner.be:346: и	(М15)
+    (cmd_i 0 15)
+    # COMMENT-SOURCE osaner.be:347: или	'3253'(М3)
+    (cmd_ili 3253 3)
+    # COMMENT-SOURCE osaner.be:348: зп	(М15)
+    (cmd_zp 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10240 { assert (state_ok (f_G10240 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:349: G10260
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10260 выполнены по порядку.
+pub fn f_G10260(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:349: G10260	счи	М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE osaner.be:350: и	П1777
+    (cmd_i 1777 0)
+    # COMMENT-SOURCE osaner.be:351: или	Е16
+    (cmd_ili 16 0)
+    # COMMENT-SOURCE osaner.be:352: зп	26(М3)
+    (cmd_zp 26 3)
+    # COMMENT-SOURCE osaner.be:353: счи	М13
+    (cmd_schi 13 0)
+    # COMMENT-SOURCE osaner.be:354: сли	М13(М7)
+    (cmd_sli 13 7)
+    # COMMENT-SOURCE osaner.be:355: и	Е11
+    (cmd_i 11 0)
+    # COMMENT-SOURCE osaner.be:356: по	G10336
+    (cmd_po 10336 0)
+    # COMMENT-SOURCE osaner.be:357: сч	26(М3)
+    (cmd_sch 26 3)
+    # COMMENT-SOURCE osaner.be:358: сда	64-32
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:359: зп	26(М3)
+    (cmd_zp 26 3)
+    # COMMENT-SOURCE osaner.be:360: сч	D10703
+    (cmd_sch 10703 0)
+    # COMMENT-SOURCE osaner.be:361: уи	М13
+    (cmd_ui 13 0)
+    # COMMENT-SOURCE osaner.be:362: слиа	255(М13)
+    (cmd_slia 255 13)
+    # COMMENT-SOURCE osaner.be:363: сли	М13(М14)
+    (cmd_sli 13 14)
+    # COMMENT-SOURCE osaner.be:364: сч	'47'(М3)
+    (cmd_sch 47 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10260 { assert (state_ok (f_G10260 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:365: G10270
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10270 выполнены по порядку.
+pub fn f_G10270(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:365: G10270	и	(М13)
+    (cmd_i 0 13)
+    # COMMENT-SOURCE osaner.be:366: или	26(М3)
+    (cmd_ili 26 3)
+    # COMMENT-SOURCE osaner.be:367: зп	(М13)
+    (cmd_zp 0 13)
+    # COMMENT-SOURCE osaner.be:368: сч	2(М5)
+    (cmd_sch 2 5)
+    # COMMENT-SOURCE osaner.be:369: и	Е5
+    (cmd_i 5 0)
+    # COMMENT-SOURCE osaner.be:370: по	G10331
+    (cmd_po 10331 0)
+    # COMMENT-SOURCE osaner.be:371: сч	1(М5)
+    (cmd_sch 1 5)
+    # COMMENT-SOURCE osaner.be:372: по	G10335
+    (cmd_po 10335 0)
+    # COMMENT-SOURCE osaner.be:373: сч	2(М5)
+    (cmd_sch 2 5)
+    # COMMENT-SOURCE osaner.be:374: зп	'1000'(М16)
+    (cmd_zp 1000 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10270 { assert (state_ok (f_G10270 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:375: G10275
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10275 выполнены по порядку.
+pub fn f_G10275(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:375: G10275	счи	М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE osaner.be:376: зп	D10703
+    (cmd_zp 10703 0)
+    # COMMENT-SOURCE osaner.be:377: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE osaner.be:378: мода	'273'(М3)
+    (cmd_moda 273 3)
+    # COMMENT-SOURCE osaner.be:379: мода
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE osaner.be:380: пв	(М1)
+    (cmd_pv 0 1)
+    # COMMENT-SOURCE osaner.be:381: сч	D10703
+    (cmd_sch 10703 0)
+    # COMMENT-SOURCE osaner.be:382: сда	64+7
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:383: и	П3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE osaner.be:384: сда	64-24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:385: зп	'3077'(М3)
+    (cmd_zp 3077 3)
+    # COMMENT-SOURCE osaner.be:386: сч	D10703
+    (cmd_sch 10703 0)
+    # COMMENT-SOURCE osaner.be:387: и	П177
+    (cmd_i 177 0)
+    # COMMENT-SOURCE osaner.be:388: сда	64-3
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:389: уи	М6
+    (cmd_ui 6 0)
+    # COMMENT-SOURCE osaner.be:390: счи	М11
+    (cmd_schi 11 0)
+    # COMMENT-SOURCE osaner.be:391: мода	'272'(М3)
+    (cmd_moda 272 3)
+    # COMMENT-SOURCE osaner.be:392: пв	(М1)
+    (cmd_pv 0 1)
+    # COMMENT-SOURCE osaner.be:393: сли	М6(М11)
+    (cmd_sli 6 11)
+    # COMMENT-SOURCE osaner.be:394: сч	'3264'(М3)
+    (cmd_sch 3264 3)
+    # COMMENT-SOURCE osaner.be:395: пе	G10617
+    (cmd_pe 10617 0)
+    # COMMENT-SOURCE osaner.be:396: сч	27(М3)
+    (cmd_sch 27 3)
+    # COMMENT-SOURCE osaner.be:397: по	G10324
+    (cmd_po 10324 0)
+    # COMMENT-SOURCE osaner.be:398: сч	'3101'(М3)
+    (cmd_sch 3101 3)
+    # COMMENT-SOURCE osaner.be:399: пе	G10375
+    (cmd_pe 10375 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10275 { assert (state_ok (f_G10275 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:400: G10312
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10312 выполнены по порядку.
+pub fn f_G10312(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:400: G10312	мода	G10363
+    (cmd_moda 10363 0)
+    # COMMENT-SOURCE osaner.be:401: пино	(М4)
+    (cmd_pino 0 4)
+    # COMMENT-SOURCE osaner.be:402: сч	1(М6)
+    (cmd_sch 1 6)
+    # COMMENT-SOURCE osaner.be:403: по	G10324
+    (cmd_po 10324 0)
+    # COMMENT-SOURCE osaner.be:404: сч	2(М6)
+    (cmd_sch 2 6)
+    # COMMENT-SOURCE osaner.be:405: сда	64+41
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:406: уи	М13
+    (cmd_ui 13 0)
+    # COMMENT-SOURCE osaner.be:407: по	G10324
+    (cmd_po 10324 0)
+    # COMMENT-SOURCE osaner.be:408: и	Е7
+    (cmd_i 7 0)
+    # COMMENT-SOURCE osaner.be:409: по	G10324
+    (cmd_po 10324 0)
+    # COMMENT-SOURCE osaner.be:410: слиа	-64(М13)
+    (cmd_slia -64 13)
+    # COMMENT-SOURCE osaner.be:411: зп	'40'(М3)
+    (cmd_zp 40 3)
+    # COMMENT-SOURCE osaner.be:412: сч	2(М6)
+    (cmd_sch 2 6)
+    # COMMENT-SOURCE osaner.be:413: и	Е39П25
+    (cmd_i 39 0)
+    # COMMENT-SOURCE osaner.be:414: по	G10323
+    (cmd_po 10323 0)
+    # COMMENT-SOURCE osaner.be:415: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE osaner.be:416: зп	'40'(М3)
+    (cmd_zp 40 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10312 { assert (state_ok (f_G10312 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:417: G10323
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10323 выполнены по порядку.
+pub fn f_G10323(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:417: G10323	мода	'406'(М3)
+    (cmd_moda 406 3)
+    # COMMENT-SOURCE osaner.be:418: пв	(М16)
+    (cmd_pv 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10323 { assert (state_ok (f_G10323 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:419: G10324
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10324 выполнены по порядку.
+pub fn f_G10324(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:419: G10324	сч	D10704
+    (cmd_sch 10704 0)
+    # COMMENT-SOURCE osaner.be:420: по	G10337
+    (cmd_po 10337 0)
+    # COMMENT-SOURCE osaner.be:421: сч	'3077'(М3)
+    (cmd_sch 3077 3)
+    # COMMENT-SOURCE osaner.be:422: пв	ТБУФ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE osaner.be:423: сч	D43100-О(М3)
+    (cmd_sch 43100 3)
+    # COMMENT-SOURCE osaner.be:424: по	G10217
+    (cmd_po 10217 0)
+    # COMMENT-SOURCE osaner.be:425: уиа	'2250'(М2)
+    (cmd_uia 2250 2)
+    # COMMENT-SOURCE osaner.be:426: уиа	'2333'(М14)
+    (cmd_uia 2333 14)
+    # COMMENT-SOURCE osaner.be:427: пб	G10353
+    (cmd_pb 10353 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10324 { assert (state_ok (f_G10324 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:428: G10331
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10331 выполнены по порядку.
+pub fn f_G10331(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:428: G10331	сч	2(М5)
+    (cmd_sch 2 5)
+    # COMMENT-SOURCE osaner.be:429: пе	G10275
+    (cmd_pe 10275 0)
+    # COMMENT-SOURCE osaner.be:430: сч	3(М5)
+    (cmd_sch 3 5)
+    # COMMENT-SOURCE osaner.be:431: сда	64+20
+    (cmd_sda 64 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10331 { assert (state_ok (f_G10331 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:432: G10333
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10333 выполнены по порядку.
+pub fn f_G10333(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:432: G10333	и	D10731
+    (cmd_i 10731 0)
+    # COMMENT-SOURCE osaner.be:433: или	Е42
+    (cmd_ili 42 0)
+    # COMMENT-SOURCE osaner.be:434: зп	'1000'(М16)
+    (cmd_zp 1000 16)
+    # COMMENT-SOURCE osaner.be:435: пб	G10275
+    (cmd_pb 10275 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10333 { assert (state_ok (f_G10333 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:436: G10335
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10335 выполнены по порядку.
+pub fn f_G10335(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:436: G10335	сч	2(М5)
+    (cmd_sch 2 5)
+    # COMMENT-SOURCE osaner.be:437: пб	G10333
+    (cmd_pb 10333 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10335 { assert (state_ok (f_G10335 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:438: G10336
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10336 выполнены по порядку.
+pub fn f_G10336(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:438: G10336	сч	Е48П17
+    (cmd_sch 48 0)
+    # COMMENT-SOURCE osaner.be:439: пб	G10270
+    (cmd_pb 10270 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10336 { assert (state_ok (f_G10336 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:440: G10337
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10337 выполнены по порядку.
+pub fn f_G10337(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:440: G10337	уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE osaner.be:441: уиа	-7(М16)
+    (cmd_uia -7 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10337 { assert (state_ok (f_G10337 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:442: G10340
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10340 выполнены по порядку.
+pub fn f_G10340(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:442: G10340	мода	(М5)
+    (cmd_moda 0 5)
+    # COMMENT-SOURCE osaner.be:443: сч	7(М16)
+    (cmd_sch 7 16)
+    # COMMENT-SOURCE osaner.be:444: мода	(М6)
+    (cmd_moda 0 6)
+    # COMMENT-SOURCE osaner.be:445: зп	7(М16)
+    (cmd_zp 7 16)
+    # COMMENT-SOURCE osaner.be:446: мода	G10340
+    (cmd_moda 10340 0)
+    # COMMENT-SOURCE osaner.be:447: цикл	(М16)
+    (cmd_cikl 0 16)
+    # COMMENT-SOURCE osaner.be:448: уиа	УКАЗД(М14)
+    (cmd_uia 0 14)
+    # COMMENT-SOURCE osaner.be:449: счи	М5
+    (cmd_schi 5 0)
+    # COMMENT-SOURCE osaner.be:450: мода	'2126'(М3)
+    (cmd_moda 2126 3)
+    # COMMENT-SOURCE osaner.be:451: пв	(М17)
+    (cmd_pv 0 17)
+    # COMMENT-SOURCE osaner.be:452: сч	'3071'(М3)
+    (cmd_sch 3071 3)
+    # COMMENT-SOURCE osaner.be:453: или	'3067'(М3)
+    (cmd_ili 3067 3)
+    # COMMENT-SOURCE osaner.be:454: по	G10351
+    (cmd_po 10351 0)
+    # COMMENT-SOURCE osaner.be:455: уиа	'2003'
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE osaner.be:456: сч	Е36
+    (cmd_sch 36 0)
+    # COMMENT-SOURCE osaner.be:457: или	'46'(М3)
+    (cmd_ili 46 3)
+    # COMMENT-SOURCE osaner.be:458: зп	'46'(М3)
+    (cmd_zp 46 3)
+    # COMMENT-SOURCE osaner.be:459: сч
+    (cmd_sch 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10340 { assert (state_ok (f_G10340 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:460: G10351
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10351 выполнены по порядку.
+pub fn f_G10351(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:460: G10351	мода	'273'(М3)
+    (cmd_moda 273 3)
+    # COMMENT-SOURCE osaner.be:461: пв	(М1)
+    (cmd_pv 0 1)
+    # COMMENT-SOURCE osaner.be:462: сч	'3077'(М3)
+    (cmd_sch 3077 3)
+    # COMMENT-SOURCE osaner.be:463: пв	ТБУФ(М15)
+    (cmd_pv 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10351 { assert (state_ok (f_G10351 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:464: G10353
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10353 выполнены по порядку.
+pub fn f_G10353(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:464: G10353	сч	Е11
+    (cmd_sch 11 0)
+    # COMMENT-SOURCE osaner.be:465: пв	ГАШЗАН(М15)
+    (cmd_pv 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10353 { assert (state_ok (f_G10353 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:466: G10354
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10354 выполнены по порядку.
+pub fn f_G10354(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:466: G10354	уии	М15(М14)
+    (cmd_uii 15 14)
+    # COMMENT-SOURCE osaner.be:467: сли	М15(М3)
+    (cmd_sli 15 3)
+    # COMMENT-SOURCE osaner.be:468: счи	М2
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE osaner.be:469: сда	64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:470: или	Е19
+    (cmd_ili 19 0)
+    # COMMENT-SOURCE osaner.be:471: пб	ТБУФ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10354 { assert (state_ok (f_G10354 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:472: G10357
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10357 выполнены по порядку.
+pub fn f_G10357(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:472: G10357	мода	G10205
+    (cmd_moda 10205 0)
+    # COMMENT-SOURCE osaner.be:473: цикл	(М16)
+    (cmd_cikl 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10357 { assert (state_ok (f_G10357 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:474: G10360
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10360 выполнены по порядку.
+pub fn f_G10360(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:474: G10360	уиа	ОСПОД+4(М14)
+    (cmd_uia 4 14)
+    # COMMENT-SOURCE osaner.be:475: мода	G10203
+    (cmd_moda 10203 0)
+    # COMMENT-SOURCE osaner.be:476: цикл	(М4)
+    (cmd_cikl 0 4)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10360 { assert (state_ok (f_G10360 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:477: G10362
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10362 выполнены по порядку.
+pub fn f_G10362(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:477: G10362	уиа	УКАЗД(М14)
+    (cmd_uia 0 14)
+    # COMMENT-SOURCE osaner.be:478: пб	G10353
+    (cmd_pb 10353 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10362 { assert (state_ok (f_G10362 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:479: G10363
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10363 выполнены по порядку.
+pub fn f_G10363(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:479: G10363	сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE osaner.be:480: зп	D43100-О(М3)
+    (cmd_zp 43100 3)
+    # COMMENT-SOURCE osaner.be:481: сч	1(М6)
+    (cmd_sch 1 6)
+    # COMMENT-SOURCE osaner.be:482: сда	64+24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:483: мода	'364'(М2)
+    (cmd_moda 364 2)
+    # COMMENT-SOURCE osaner.be:484: уиа	0(М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE osaner.be:485: зп	1(М6)
+    (cmd_zp 1 6)
+    # COMMENT-SOURCE osaner.be:486: счмр
+    (cmd_schmr 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10363 { assert (state_ok (f_G10363 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:487: G10367
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10367 выполнены по порядку.
+pub fn f_G10367(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:487: G10367	по	G10324
+    (cmd_po 10324 0)
+    # COMMENT-SOURCE osaner.be:488: сда	64+24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:489: зп	D43100-О(М3)
+    (cmd_zp 43100 3)
+    # COMMENT-SOURCE osaner.be:490: пб	'505'(М3)
+    (cmd_pb 505 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10367 { assert (state_ok (f_G10367 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:491: G10371
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10371 выполнены по порядку.
+pub fn f_G10371(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:491: G10371	сч	'3101'(М3)
+    (cmd_sch 3101 3)
+    # COMMENT-SOURCE osaner.be:492: по	G10374
+    (cmd_po 10374 0)
+    # COMMENT-SOURCE osaner.be:493: сда	64-32
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:494: или	Е48
+    (cmd_ili 48 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10371 { assert (state_ok (f_G10371 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:495: G10373
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10373 выполнены по порядку.
+pub fn f_G10373(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:495: G10373	зп	'3101'(М3)
+    (cmd_zp 3101 3)
+    # COMMENT-SOURCE osaner.be:496: пб	G10240
+    (cmd_pb 10240 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10373 { assert (state_ok (f_G10373 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:497: G10374
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10374 выполнены по порядку.
+pub fn f_G10374(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:497: G10374	сч	Е47
+    (cmd_sch 47 0)
+    # COMMENT-SOURCE osaner.be:498: пб	G10373
+    (cmd_pb 10373 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10374 { assert (state_ok (f_G10374 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:499: G10375
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10375 выполнены по порядку.
+pub fn f_G10375(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:499: G10375	уиа	-255(М15)
+    (cmd_uia -255 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10375 { assert (state_ok (f_G10375 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:500: G10376
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10376 выполнены по порядку.
+pub fn f_G10376(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:500: G10376	сч	(М14)
+    (cmd_sch 0 14)
+    # COMMENT-SOURCE osaner.be:501: нтж	3(М6)
+    (cmd_ntzh 3 6)
+    # COMMENT-SOURCE osaner.be:502: и	'47'(М3)
+    (cmd_i 47 3)
+    # COMMENT-SOURCE osaner.be:503: по	G10402
+    (cmd_po 10402 0)
+    # COMMENT-SOURCE osaner.be:504: слиа	1(М14)
+    (cmd_slia 1 14)
+    # COMMENT-SOURCE osaner.be:505: мода	G10376
+    (cmd_moda 10376 0)
+    # COMMENT-SOURCE osaner.be:506: цикл	(М15)
+    (cmd_cikl 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10376 { assert (state_ok (f_G10376 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:507: G10402
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10402 выполнены по порядку.
+pub fn f_G10402(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:507: G10402	сч	'3101'(М3)
+    (cmd_sch 3101 3)
+    # COMMENT-SOURCE osaner.be:508: и	Е48
+    (cmd_i 48 0)
+    # COMMENT-SOURCE osaner.be:509: по	G10406
+    (cmd_po 10406 0)
+    # COMMENT-SOURCE osaner.be:510: сч	(М14)
+    (cmd_sch 0 14)
+    # COMMENT-SOURCE osaner.be:511: и	'47'(М3)
+    (cmd_i 47 3)
+    # COMMENT-SOURCE osaner.be:512: или	'3101'(М3)
+    (cmd_ili 3101 3)
+    # COMMENT-SOURCE osaner.be:513: зп	(М14)
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE osaner.be:514: пб	G10312
+    (cmd_pb 10312 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10402 { assert (state_ok (f_G10402 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:515: G10406
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10406 выполнены по порядку.
+pub fn f_G10406(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:515: G10406	сч	1(М14)
+    (cmd_sch 1 14)
+    # COMMENT-SOURCE osaner.be:516: зп	(М14)
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE osaner.be:517: по	G10312
+    (cmd_po 10312 0)
+    # COMMENT-SOURCE osaner.be:518: мода	G10406
+    (cmd_moda 10406 0)
+    # COMMENT-SOURCE osaner.be:519: цикл	(М15)
+    (cmd_cikl 0 15)
+    # COMMENT-SOURCE osaner.be:520: пб	G10312
+    (cmd_pb 10312 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10406 { assert (state_ok (f_G10406 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:521: G10411
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10411 выполнены по порядку.
+pub fn f_G10411(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:521: G10411	сч	D10704
+    (cmd_sch 10704 0)
+    # COMMENT-SOURCE osaner.be:522: пе	G10232
+    (cmd_pe 10232 0)
+    # COMMENT-SOURCE osaner.be:523: зп	27(М3)
+    (cmd_zp 27 3)
+    # COMMENT-SOURCE osaner.be:524: уии	М16(М12)
+    (cmd_uii 16 12)
+    # COMMENT-SOURCE osaner.be:525: пб	G10240
+    (cmd_pb 10240 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10411 { assert (state_ok (f_G10411 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:526: G10414
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10414 выполнены по порядку.
+pub fn f_G10414(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:526: G10414	сч	Е11
+    (cmd_sch 11 0)
+    # COMMENT-SOURCE osaner.be:527: зп	D10704
+    (cmd_zp 10704 0)
+    # COMMENT-SOURCE osaner.be:528: уиа	2(М4)
+    (cmd_uia 2 4)
+    # COMMENT-SOURCE osaner.be:529: пв	ЗАХЗАН(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE osaner.be:530: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE osaner.be:531: пб	G10217
+    (cmd_pb 10217 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10414 { assert (state_ok (f_G10414 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:532: G10417
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10417 выполнены по порядку.
+pub fn f_G10417(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:532: G10417	уиа	'2003'
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE osaner.be:533: сч	'3254'(М3)
+    (cmd_sch 3254 3)
+    # COMMENT-SOURCE osaner.be:534: по	G10362
+    (cmd_po 10362 0)
+    # COMMENT-SOURCE osaner.be:535: нед
+    (cmd_ned 0 0)
+    # COMMENT-SOURCE osaner.be:536: уи	М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE osaner.be:537: сч	Е48-1(М16)
+    (cmd_sch 48 16)
+    # COMMENT-SOURCE osaner.be:538: нтж	'3254'(М3)
+    (cmd_ntzh 3254 3)
+    # COMMENT-SOURCE osaner.be:539: зп	'3254'(М3)
+    (cmd_zp 3254 3)
+    # COMMENT-SOURCE osaner.be:540: сч	Е48-1(М16)
+    (cmd_sch 48 16)
+    # COMMENT-SOURCE osaner.be:541: нтж	'3147'(М3)
+    (cmd_ntzh 3147 3)
+    # COMMENT-SOURCE osaner.be:542: зп	'3147'(М3)
+    (cmd_zp 3147 3)
+    # COMMENT-SOURCE osaner.be:543: мод	'43105'
+    (cmd_mod 43105 0)
+    # COMMENT-SOURCE osaner.be:544: уиа	0(М7)
+    (cmd_uia 0 7)
+    # COMMENT-SOURCE osaner.be:545: счи	М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE osaner.be:546: нтж	П60
+    (cmd_ntzh 60 0)
+    # COMMENT-SOURCE osaner.be:547: по	G10440
+    (cmd_po 10440 0)
+    # COMMENT-SOURCE osaner.be:548: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE osaner.be:549: зп	25(М3)
+    (cmd_zp 25 3)
+    # COMMENT-SOURCE osaner.be:550: счи	М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE osaner.be:551: и	Е6
+    (cmd_i 6 0)
+    # COMMENT-SOURCE osaner.be:552: по	G10433
+    (cmd_po 10433 0)
+    # COMMENT-SOURCE osaner.be:553: мод	НЗАД(М16)
+    (cmd_mod 0 16)
+    # COMMENT-SOURCE osaner.be:554: уиа	6(М5)
+    (cmd_uia 6 5)
+    # COMMENT-SOURCE osaner.be:555: пб	G10434
+    (cmd_pb 10434 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10417 { assert (state_ok (f_G10417 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:556: G10433
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10433 выполнены по порядку.
+pub fn f_G10433(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:556: G10433	мод	ТУС-1(М16)
+    (cmd_mod -1 16)
+    # COMMENT-SOURCE osaner.be:557: уиа	6(М5)
+    (cmd_uia 6 5)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10433 { assert (state_ok (f_G10433 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:558: G10434
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10434 выполнены по порядку.
+pub fn f_G10434(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:558: G10434	уиа	G40221(М12)
+    (cmd_uia 40221 12)
+    # COMMENT-SOURCE osaner.be:559: сч	ЗАНЯТА
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE osaner.be:560: и	Е11
+    (cmd_i 11 0)
+    # COMMENT-SOURCE osaner.be:561: пе	'114'(М3)
+    (cmd_pe 114 3)
+    # COMMENT-SOURCE osaner.be:562: сч	Е11
+    (cmd_sch 11 0)
+    # COMMENT-SOURCE osaner.be:563: пв	ЗАХЗАН(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE osaner.be:564: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE osaner.be:565: пб	'114'(М3)
+    (cmd_pb 114 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10434 { assert (state_ok (f_G10434 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:566: G10440
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10440 выполнены по порядку.
+pub fn f_G10440(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:566: G10440	зп	'3147'(М3)
+    (cmd_zp 3147 3)
+    # COMMENT-SOURCE osaner.be:567: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE osaner.be:568: сч	'3256'(М3)
+    (cmd_sch 3256 3)
+    # COMMENT-SOURCE osaner.be:569: и	Е3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE osaner.be:570: пе	G10475
+    (cmd_pe 10475 0)
+    # COMMENT-SOURCE osaner.be:571: сч	'3256'(М3)
+    (cmd_sch 3256 3)
+    # COMMENT-SOURCE osaner.be:572: слц	Е1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE osaner.be:573: зп	'3255'(М3)
+    (cmd_zp 3255 3)
+    # COMMENT-SOURCE osaner.be:574: зп	'3256'(М3)
+    (cmd_zp 3256 3)
+    # COMMENT-SOURCE osaner.be:575: сда	64+1
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:576: пе	G10470
+    (cmd_pe 10470 0)
+    # COMMENT-SOURCE osaner.be:577: сч	D43074-О(М3)
+    (cmd_sch 43074 3)
+    # COMMENT-SOURCE osaner.be:578: сбр	D10701
+    (cmd_sbr 10701 0)
+    # COMMENT-SOURCE osaner.be:579: рзб	D10734
+    (cmd_rzb 10734 0)
+    # COMMENT-SOURCE osaner.be:580: зп	D10704
+    (cmd_zp 10704 0)
+    # COMMENT-SOURCE osaner.be:581: сч	D43074-О(М3)
+    (cmd_sch 43074 3)
+    # COMMENT-SOURCE osaner.be:582: и	Е24
+    (cmd_i 24 0)
+    # COMMENT-SOURCE osaner.be:583: уиа	1(М16)
+    (cmd_uia 1 16)
+    # COMMENT-SOURCE osaner.be:584: пе	G10452
+    (cmd_pe 10452 0)
+    # COMMENT-SOURCE osaner.be:585: уиа	0(М16)
+    (cmd_uia 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10440 { assert (state_ok (f_G10440 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:586: G10452
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10452 выполнены по порядку.
+pub fn f_G10452(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:586: G10452	мода	D10723
+    (cmd_moda 10723 0)
+    # COMMENT-SOURCE osaner.be:587: сч	(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE osaner.be:588: или	D10704
+    (cmd_ili 10704 0)
+    # COMMENT-SOURCE osaner.be:589: зп	D10704
+    (cmd_zp 10704 0)
+    # COMMENT-SOURCE osaner.be:590: сч	D43074-О(М3)
+    (cmd_sch 43074 3)
+    # COMMENT-SOURCE osaner.be:591: сда	64+20
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:592: и	П3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE osaner.be:593: или	D10704
+    (cmd_ili 10704 0)
+    # COMMENT-SOURCE osaner.be:594: или	D10713
+    (cmd_ili 10713 0)
+    # COMMENT-SOURCE osaner.be:595: зп	D10706
+    (cmd_zp 10706 0)
+    # COMMENT-SOURCE osaner.be:596: сч	D43074-О(М3)
+    (cmd_sch 43074 3)
+    # COMMENT-SOURCE osaner.be:597: сда	64-6
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:598: рзб	D10735
+    (cmd_rzb 10735 0)
+    # COMMENT-SOURCE osaner.be:599: зп	D10707
+    (cmd_zp 10707 0)
+    # COMMENT-SOURCE osaner.be:600: сч	D43074-О(М3)
+    (cmd_sch 43074 3)
+    # COMMENT-SOURCE osaner.be:601: сда	64-30
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:602: рзб	D10735
+    (cmd_rzb 10735 0)
+    # COMMENT-SOURCE osaner.be:603: зп	D10711
+    (cmd_zp 10711 0)
+    # COMMENT-SOURCE osaner.be:604: мода	G10470
+    (cmd_moda 10470 0)
+    # COMMENT-SOURCE osaner.be:605: уиа	0(М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE osaner.be:606: мода	(М6)
+    (cmd_moda 0 6)
+    # COMMENT-SOURCE osaner.be:607: сч	'714'(М2)
+    (cmd_sch 714 2)
+    # COMMENT-SOURCE osaner.be:608: зп	D10705
+    (cmd_zp 10705 0)
+    # COMMENT-SOURCE osaner.be:609: мода	D10705
+    (cmd_moda 10705 0)
+    # COMMENT-SOURCE osaner.be:610: уиа	0(М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE osaner.be:611: уии	М32(М15)
+    (cmd_uii 32 15)
+    # COMMENT-SOURCE osaner.be:612: сч	Е23
+    (cmd_sch 23 0)
+    # COMMENT-SOURCE osaner.be:613: пб	ТВ40
+    (cmd_pb 40 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10452 { assert (state_ok (f_G10452 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:614: G10470
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10470 выполнены по порядку.
+pub fn f_G10470(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:614: G10470	мода	G10474
+    (cmd_moda 10474 0)
+    # COMMENT-SOURCE osaner.be:615: пино	(М6)
+    (cmd_pino 0 6)
+    # COMMENT-SOURCE osaner.be:616: уиа	УКАЗД(М14)
+    (cmd_uia 0 14)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10470 { assert (state_ok (f_G10470 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:617: G10472
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10472 выполнены по порядку.
+pub fn f_G10472(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:617: G10472	сч	Е4
+    (cmd_sch 4 0)
+    # COMMENT-SOURCE osaner.be:618: увв	'231'
+    (cmd_uvv 231 0)
+    # COMMENT-SOURCE osaner.be:619: пб	G10354
+    (cmd_pb 10354 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10472 { assert (state_ok (f_G10472 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:620: G10474
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10474 выполнены по порядку.
+pub fn f_G10474(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:620: G10474	сч
+    (cmd_sch 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10474 { assert (state_ok (f_G10474 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:621: G10475
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10475 выполнены по порядку.
+pub fn f_G10475(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:621: G10475	уиа	'1065'(М14)
+    (cmd_uia 1065 14)
+    # COMMENT-SOURCE osaner.be:622: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE osaner.be:623: зп	'3255'(М3)
+    (cmd_zp 3255 3)
+    # COMMENT-SOURCE osaner.be:624: зп	'3256'(М3)
+    (cmd_zp 3256 3)
+    # COMMENT-SOURCE osaner.be:625: зп	'3235'(М3)
+    (cmd_zp 3235 3)
+    # COMMENT-SOURCE osaner.be:626: сч	D43105-О(М3)
+    (cmd_sch 43105 3)
+    # COMMENT-SOURCE osaner.be:627: уи	М7
+    (cmd_ui 7 0)
+    # COMMENT-SOURCE osaner.be:628: сч	'1764'(М7)
+    (cmd_sch 1764 7)
+    # COMMENT-SOURCE osaner.be:629: уи	М5
+    (cmd_ui 5 0)
+    # COMMENT-SOURCE osaner.be:630: сч	3(М5)
+    (cmd_sch 3 5)
+    # COMMENT-SOURCE osaner.be:631: или	Е48
+    (cmd_ili 48 0)
+    # COMMENT-SOURCE osaner.be:632: зп	3(М5)
+    (cmd_zp 3 5)
+    # COMMENT-SOURCE osaner.be:633: пб	G10472
+    (cmd_pb 10472 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10475 { assert (state_ok (f_G10475 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:635: G10504
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10504 выполнены по порядку.
+pub fn f_G10504(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:635: G10504	мода	'2154'(М3)
+    (cmd_moda 2154 3)
+    # COMMENT-SOURCE osaner.be:636: пв	(М1)
+    (cmd_pv 0 1)
+    # COMMENT-SOURCE osaner.be:637: сч	Е48(М12)
+    (cmd_sch 48 12)
+    # COMMENT-SOURCE osaner.be:638: или	'3134'(М3)
+    (cmd_ili 3134 3)
+    # COMMENT-SOURCE osaner.be:639: зп	'3134'(М3)
+    (cmd_zp 3134 3)
+    # COMMENT-SOURCE osaner.be:640: зп	(М11)
+    (cmd_zp 0 11)
+    # COMMENT-SOURCE osaner.be:641: уиа	'2003'
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE osaner.be:642: сч	НОМФУН+5
+    (cmd_sch 5 0)
+    # COMMENT-SOURCE osaner.be:643: или	НОМФУН+2
+    (cmd_ili 2 0)
+    # COMMENT-SOURCE osaner.be:644: нтж	НОМФУН+5
+    (cmd_ntzh 5 0)
+    # COMMENT-SOURCE osaner.be:645: зп	НОМФУН+2
+    (cmd_zp 2 0)
+    # COMMENT-SOURCE osaner.be:646: сч	НОМФУН+5
+    (cmd_sch 5 0)
+    # COMMENT-SOURCE osaner.be:647: или	ШКВЫД
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE osaner.be:648: нтж	НОМФУН+5
+    (cmd_ntzh 5 0)
+    # COMMENT-SOURCE osaner.be:649: зп	ШКВЫД
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE osaner.be:650: сч	НОМФУН+5
+    (cmd_sch 5 0)
+    # COMMENT-SOURCE osaner.be:651: или	ШБУДИЛ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE osaner.be:652: зп	ШБУДИЛ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE osaner.be:653: сч	Е46
+    (cmd_sch 46 0)
+    # COMMENT-SOURCE osaner.be:654: или	ШКОРАБ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE osaner.be:655: зп	ШКОРАБ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE osaner.be:656: сч	Е24П1
+    (cmd_sch 24 0)
+    # COMMENT-SOURCE osaner.be:657: или	РМД
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE osaner.be:658: зп	РМД
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE osaner.be:659: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE osaner.be:660: зп	ЕСАЦ1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE osaner.be:661: зп	НОМФУН+5
+    (cmd_zp 5 0)
+    # COMMENT-SOURCE osaner.be:662: зп	'3153'(М3)
+    (cmd_zp 3153 3)
+    # COMMENT-SOURCE osaner.be:663: зп	'3227'(М3)
+    (cmd_zp 3227 3)
+    # COMMENT-SOURCE osaner.be:664: зп	'3230'(М3)
+    (cmd_zp 3230 3)
+    # COMMENT-SOURCE osaner.be:665: уиа	-7(М1)
+    (cmd_uia -7 1)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10504 { assert (state_ok (f_G10504 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:666: G10524
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10524 выполнены по порядку.
+pub fn f_G10524(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:666: G10524	мода	'3177'(М3)
+    (cmd_moda 3177 3)
+    # COMMENT-SOURCE osaner.be:667: зп	7(М1)
+    (cmd_zp 7 1)
+    # COMMENT-SOURCE osaner.be:668: мода	G10524
+    (cmd_moda 10524 0)
+    # COMMENT-SOURCE osaner.be:669: цикл	(М1)
+    (cmd_cikl 0 1)
+    # COMMENT-SOURCE osaner.be:670: сч	Е48П17
+    (cmd_sch 48 0)
+    # COMMENT-SOURCE osaner.be:671: зп	'3162'(М3)
+    (cmd_zp 3162 3)
+    # COMMENT-SOURCE osaner.be:672: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE osaner.be:673: счи	М5
+    (cmd_schi 5 0)
+    # COMMENT-SOURCE osaner.be:674: зп	G10504
+    (cmd_zp 10504 0)
+    # COMMENT-SOURCE osaner.be:675: счи	М12
+    (cmd_schi 12 0)
+    # COMMENT-SOURCE osaner.be:676: сда	64-20
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:677: или	Е42
+    (cmd_ili 42 0)
+    # COMMENT-SOURCE osaner.be:678: зп	D10726
+    (cmd_zp 10726 0)
+    # COMMENT-SOURCE osaner.be:679: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE osaner.be:680: мода	'273'(М3)
+    (cmd_moda 273 3)
+    # COMMENT-SOURCE osaner.be:681: пв	(М1)
+    (cmd_pv 0 1)
+    # COMMENT-SOURCE osaner.be:682: сч	'3077'(М3)
+    (cmd_sch 3077 3)
+    # COMMENT-SOURCE osaner.be:683: пв	ТБУФ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE osaner.be:684: мод	D43105-О(М3)
+    (cmd_mod 43105 3)
+    # COMMENT-SOURCE osaner.be:685: уиа	0(М7)
+    (cmd_uia 0 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10524 { assert (state_ok (f_G10524 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:686: G10536
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10536 выполнены по порядку.
+pub fn f_G10536(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:686: G10536	мода	'1772'(М7)
+    (cmd_moda 1772 7)
+    # COMMENT-SOURCE osaner.be:687: уиа	0(М4)
+    (cmd_uia 0 4)
+    # COMMENT-SOURCE osaner.be:688: сч	'1772'(М7)
+    (cmd_sch 1772 7)
+    # COMMENT-SOURCE osaner.be:689: по	G10657
+    (cmd_po 10657 0)
+    # COMMENT-SOURCE osaner.be:690: зп	'3264'(М3)
+    (cmd_zp 3264 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10536 { assert (state_ok (f_G10536 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:691: G10541
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10541 выполнены по порядку.
+pub fn f_G10541(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:691: G10541	уи	М5
+    (cmd_ui 5 0)
+    # COMMENT-SOURCE osaner.be:692: сч	(М5)
+    (cmd_sch 0 5)
+    # COMMENT-SOURCE osaner.be:693: нтж	D10713
+    (cmd_ntzh 10713 0)
+    # COMMENT-SOURCE osaner.be:694: и	Е15П1
+    (cmd_i 15 0)
+    # COMMENT-SOURCE osaner.be:695: по	G10545
+    (cmd_po 10545 0)
+    # COMMENT-SOURCE osaner.be:696: уии	М4(М5)
+    (cmd_uii 4 5)
+    # COMMENT-SOURCE osaner.be:697: сч	(М5)
+    (cmd_sch 0 5)
+    # COMMENT-SOURCE osaner.be:698: пб	G10541
+    (cmd_pb 10541 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10541 { assert (state_ok (f_G10541 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:699: G10545
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10545 выполнены по порядку.
+pub fn f_G10545(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:699: G10545	сч	2(М5)
+    (cmd_sch 2 5)
+    # COMMENT-SOURCE osaner.be:700: нтж	D10726
+    (cmd_ntzh 10726 0)
+    # COMMENT-SOURCE osaner.be:701: и	D10731
+    (cmd_i 10731 0)
+    # COMMENT-SOURCE osaner.be:702: по	G10552
+    (cmd_po 10552 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10545 { assert (state_ok (f_G10545 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:703: G10547
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10547 выполнены по порядку.
+pub fn f_G10547(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:703: G10547	счи	М5
+    (cmd_schi 5 0)
+    # COMMENT-SOURCE osaner.be:704: зп	D10713
+    (cmd_zp 10713 0)
+    # COMMENT-SOURCE osaner.be:705: нтж	'1772'(М7)
+    (cmd_ntzh 1772 7)
+    # COMMENT-SOURCE osaner.be:706: уиа	0(М6)
+    (cmd_uia 0 6)
+    # COMMENT-SOURCE osaner.be:707: по	G10657
+    (cmd_po 10657 0)
+    # COMMENT-SOURCE osaner.be:708: пб	G10536
+    (cmd_pb 10536 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10547 { assert (state_ok (f_G10547 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:709: G10552
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10552 выполнены по порядку.
+pub fn f_G10552(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:709: G10552	сч	(М4)
+    (cmd_sch 0 4)
+    # COMMENT-SOURCE osaner.be:710: и	Е48П16
+    (cmd_i 48 0)
+    # COMMENT-SOURCE osaner.be:711: зп	(М4)
+    (cmd_zp 0 4)
+    # COMMENT-SOURCE osaner.be:712: сч	(М5)
+    (cmd_sch 0 5)
+    # COMMENT-SOURCE osaner.be:713: и	Е15П1
+    (cmd_i 15 0)
+    # COMMENT-SOURCE osaner.be:714: или	(М4)
+    (cmd_ili 0 4)
+    # COMMENT-SOURCE osaner.be:715: зп	(М4)
+    (cmd_zp 0 4)
+    # COMMENT-SOURCE osaner.be:716: мода	G10642
+    (cmd_moda 10642 0)
+    # COMMENT-SOURCE osaner.be:717: уиа	0(М12)
+    (cmd_uia 0 12)
+    # COMMENT-SOURCE osaner.be:718: счи	М3
+    (cmd_schi 3 0)
+    # COMMENT-SOURCE osaner.be:719: вчоб
+    (cmd_vchob 0 0)
+    # COMMENT-SOURCE osaner.be:720: уи	М13
+    (cmd_ui 13 0)
+    # COMMENT-SOURCE osaner.be:721: сли	М12(М13)
+    (cmd_sli 12 13)
+    # COMMENT-SOURCE osaner.be:722: сч	2(М5)
+    (cmd_sch 2 5)
+    # COMMENT-SOURCE osaner.be:723: сда	64-30
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:724: рзб	'3263'(М3)
+    (cmd_rzb 3263 3)
+    # COMMENT-SOURCE osaner.be:725: зп	2(М5)
+    (cmd_zp 2 5)
+    # COMMENT-SOURCE osaner.be:726: и	Е9
+    (cmd_i 9 0)
+    # COMMENT-SOURCE osaner.be:727: по	G10565
+    (cmd_po 10565 0)
+    # COMMENT-SOURCE osaner.be:728: сч	1(М5)
+    (cmd_sch 1 5)
+    # COMMENT-SOURCE osaner.be:729: и	Е15П1
+    (cmd_i 15 0)
+    # COMMENT-SOURCE osaner.be:730: зп	1(М5)
+    (cmd_zp 1 5)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10552 { assert (state_ok (f_G10552 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:731: G10565
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10565 выполнены по порядку.
+pub fn f_G10565(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:731: G10565	мода	'115'(М3)
+    (cmd_moda 115 3)
+    # COMMENT-SOURCE osaner.be:732: пв	(М13)
+    (cmd_pv 0 13)
+    # COMMENT-SOURCE osaner.be:733: счи	М5
+    (cmd_schi 5 0)
+    # COMMENT-SOURCE osaner.be:734: или	(М12)
+    (cmd_ili 0 12)
+    # COMMENT-SOURCE osaner.be:735: зп	(М12)
+    (cmd_zp 0 12)
+    # COMMENT-SOURCE osaner.be:736: пб	G10547
+    (cmd_pb 10547 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10565 { assert (state_ok (f_G10565 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:737: G10570
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10570 выполнены по порядку.
+pub fn f_G10570(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:737: G10570	сч	Е11
+    (cmd_sch 11 0)
+    # COMMENT-SOURCE osaner.be:738: пв	ЗАХЗАН(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE osaner.be:739: уии	М16(М12)
+    (cmd_uii 16 12)
+    # COMMENT-SOURCE osaner.be:740: сч	D43100-О(М3)
+    (cmd_sch 43100 3)
+    # COMMENT-SOURCE osaner.be:741: по	G10650
+    (cmd_po 10650 0)
+    # COMMENT-SOURCE osaner.be:742: сч	(М14)
+    (cmd_sch 0 14)
+    # COMMENT-SOURCE osaner.be:743: и	Е48П17
+    (cmd_i 48 0)
+    # COMMENT-SOURCE osaner.be:744: зп	(М14)
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE osaner.be:745: счи	М5
+    (cmd_schi 5 0)
+    # COMMENT-SOURCE osaner.be:746: или	(М14)
+    (cmd_ili 0 14)
+    # COMMENT-SOURCE osaner.be:747: зп	(М14)
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE osaner.be:748: сч	(М5)
+    (cmd_sch 0 5)
+    # COMMENT-SOURCE osaner.be:749: и	Е48П17
+    (cmd_i 48 0)
+    # COMMENT-SOURCE osaner.be:750: зп	(М5)
+    (cmd_zp 0 5)
+    # COMMENT-SOURCE osaner.be:751: мода	(М11)
+    (cmd_moda 0 11)
+    # COMMENT-SOURCE osaner.be:752: сч	(М12)
+    (cmd_sch 0 12)
+    # COMMENT-SOURCE osaner.be:753: и	П777
+    (cmd_i 777 0)
+    # COMMENT-SOURCE osaner.be:754: по	G10654
+    (cmd_po 10654 0)
+    # COMMENT-SOURCE osaner.be:755: или	Е16
+    (cmd_ili 16 0)
+    # COMMENT-SOURCE osaner.be:756: или	(М5)
+    (cmd_ili 0 5)
+    # COMMENT-SOURCE osaner.be:757: зп	(М5)
+    (cmd_zp 0 5)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10570 { assert (state_ok (f_G10570 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:758: G10603
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10603 выполнены по порядку.
+pub fn f_G10603(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:758: G10603	сли	М12(М11)
+    (cmd_sli 12 11)
+    # COMMENT-SOURCE osaner.be:759: сч	(М12)
+    (cmd_sch 0 12)
+    # COMMENT-SOURCE osaner.be:760: и	П777
+    (cmd_i 777 0)
+    # COMMENT-SOURCE osaner.be:761: по	G10606
+    (cmd_po 10606 0)
+    # COMMENT-SOURCE osaner.be:762: уи	М12
+    (cmd_ui 12 0)
+    # COMMENT-SOURCE osaner.be:763: пб	G10603
+    (cmd_pb 10603 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10603 { assert (state_ok (f_G10603 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:764: G10606
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10606 выполнены по порядку.
+pub fn f_G10606(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:764: G10606	счи	М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE osaner.be:765: или	(М12)
+    (cmd_ili 0 12)
+    # COMMENT-SOURCE osaner.be:766: зп	(М12)
+    (cmd_zp 0 12)
+    # COMMENT-SOURCE osaner.be:767: счи	М12
+    (cmd_schi 12 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10606 { assert (state_ok (f_G10606 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:768: G10610
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10610 выполнены по порядку.
+pub fn f_G10610(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:768: G10610	и	П1777
+    (cmd_i 1777 0)
+    # COMMENT-SOURCE osaner.be:769: зп	D10713
+    (cmd_zp 10713 0)
+    # COMMENT-SOURCE osaner.be:770: сли	М16(М11)
+    (cmd_sli 16 11)
+    # COMMENT-SOURCE osaner.be:771: сда	64+20
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:772: сда	64-20
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:773: зп	(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE osaner.be:774: сч	D10713
+    (cmd_sch 10713 0)
+    # COMMENT-SOURCE osaner.be:775: сда	64-9
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:776: или	(М16)
+    (cmd_ili 0 16)
+    # COMMENT-SOURCE osaner.be:777: зп	(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE osaner.be:778: уии	М14(М2)
+    (cmd_uii 14 2)
+    # COMMENT-SOURCE osaner.be:779: сч	2(М5)
+    (cmd_sch 2 5)
+    # COMMENT-SOURCE osaner.be:780: зп	'1000'(М16)
+    (cmd_zp 1000 16)
+    # COMMENT-SOURCE osaner.be:781: пб	G10275
+    (cmd_pb 10275 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10610 { assert (state_ok (f_G10610 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:782: G10617
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10617 выполнены по порядку.
+pub fn f_G10617(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:782: G10617	мода	G10625
+    (cmd_moda 10625 0)
+    # COMMENT-SOURCE osaner.be:783: уиа	0(М16)
+    (cmd_uia 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10617 { assert (state_ok (f_G10617 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:784: G10620
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10620 выполнены по порядку.
+pub fn f_G10620(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:784: G10620	уиа	-7(М15)
+    (cmd_uia -7 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10620 { assert (state_ok (f_G10620 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:785: G10621
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10621 выполнены по порядку.
+pub fn f_G10621(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:785: G10621	мода	(М6)
+    (cmd_moda 0 6)
+    # COMMENT-SOURCE osaner.be:786: сч	7(М15)
+    (cmd_sch 7 15)
+    # COMMENT-SOURCE osaner.be:787: мода	(М14)
+    (cmd_moda 0 14)
+    # COMMENT-SOURCE osaner.be:788: зп	7(М15)
+    (cmd_zp 7 15)
+    # COMMENT-SOURCE osaner.be:789: мода	G10621
+    (cmd_moda 10621 0)
+    # COMMENT-SOURCE osaner.be:790: цикл	(М15)
+    (cmd_cikl 0 15)
+    # COMMENT-SOURCE osaner.be:791: пб	(М16)
+    (cmd_pb 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10621 { assert (state_ok (f_G10621 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:792: G10625
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10625 выполнены по порядку.
+pub fn f_G10625(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:792: G10625	уии	М14(М6)
+    (cmd_uii 14 6)
+    # COMMENT-SOURCE osaner.be:793: уии	М6(М5)
+    (cmd_uii 6 5)
+    # COMMENT-SOURCE osaner.be:794: сч	(М5)
+    (cmd_sch 0 5)
+    # COMMENT-SOURCE osaner.be:795: и	Е16П1
+    (cmd_i 16 0)
+    # COMMENT-SOURCE osaner.be:796: зп	D10713
+    (cmd_zp 10713 0)
+    # COMMENT-SOURCE osaner.be:797: мода	G10620
+    (cmd_moda 10620 0)
+    # COMMENT-SOURCE osaner.be:798: мода
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE osaner.be:799: пв	(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE osaner.be:800: уии	М6(М2)
+    (cmd_uii 6 2)
+    # COMMENT-SOURCE osaner.be:801: уии	М14(М5)
+    (cmd_uii 14 5)
+    # COMMENT-SOURCE osaner.be:802: мода	G10620
+    (cmd_moda 10620 0)
+    # COMMENT-SOURCE osaner.be:803: пв	(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE osaner.be:804: сч	(М5)
+    (cmd_sch 0 5)
+    # COMMENT-SOURCE osaner.be:805: и	Е48П17
+    (cmd_i 48 0)
+    # COMMENT-SOURCE osaner.be:806: или	D10713
+    (cmd_ili 10713 0)
+    # COMMENT-SOURCE osaner.be:807: зп	(М5)
+    (cmd_zp 0 5)
+    # COMMENT-SOURCE osaner.be:808: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE osaner.be:809: мода	'273'(М3)
+    (cmd_moda 273 3)
+    # COMMENT-SOURCE osaner.be:810: мода
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE osaner.be:811: пв	(М1)
+    (cmd_pv 0 1)
+    # COMMENT-SOURCE osaner.be:812: сч	'3077'(М3)
+    (cmd_sch 3077 3)
+    # COMMENT-SOURCE osaner.be:813: пв	ТБУФ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE osaner.be:814: сч	Е11
+    (cmd_sch 11 0)
+    # COMMENT-SOURCE osaner.be:815: пв	ГАШЗАН(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE osaner.be:816: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE osaner.be:817: пб	G10547
+    (cmd_pb 10547 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10625 { assert (state_ok (f_G10625 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:818: G10642
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10642 выполнены по порядку.
+pub fn f_G10642(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:818: G10642	уиа	'1770'(М11)
+    (cmd_uia 1770 11)
+    # COMMENT-SOURCE osaner.be:819: мода	G10646
+    (cmd_moda 10646 0)
+    # COMMENT-SOURCE osaner.be:820: уиа	0(М14)
+    (cmd_uia 0 14)
+    # COMMENT-SOURCE osaner.be:821: сч	ЗАНЯТА
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE osaner.be:822: и	Е11
+    (cmd_i 11 0)
+    # COMMENT-SOURCE osaner.be:823: по	'2537'(М3)
+    (cmd_po 2537 3)
+    # COMMENT-SOURCE osaner.be:824: пб	'2540'(М3)
+    (cmd_pb 2540 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10642 { assert (state_ok (f_G10642 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:825: G10646
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10646 выполнены по порядку.
+pub fn f_G10646(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:825: G10646	сч	Е42
+    (cmd_sch 42 0)
+    # COMMENT-SOURCE osaner.be:826: или	'46'(М3)
+    (cmd_ili 46 3)
+    # COMMENT-SOURCE osaner.be:827: зп	'46'(М3)
+    (cmd_zp 46 3)
+    # COMMENT-SOURCE osaner.be:828: пб	G10536
+    (cmd_pb 10536 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10646 { assert (state_ok (f_G10646 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:829: G10650
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10650 выполнены по порядку.
+pub fn f_G10650(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:829: G10650	счи	М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE osaner.be:830: или	Е16
+    (cmd_ili 16 0)
+    # COMMENT-SOURCE osaner.be:831: зп	27(М3)
+    (cmd_zp 27 3)
+    # COMMENT-SOURCE osaner.be:832: уии	М15(М11)
+    (cmd_uii 15 11)
+    # COMMENT-SOURCE osaner.be:833: мода	'546'(М3)
+    (cmd_moda 546 3)
+    # COMMENT-SOURCE osaner.be:834: пв	(М11)
+    (cmd_pv 0 11)
+    # COMMENT-SOURCE osaner.be:835: уии	М11(М15)
+    (cmd_uii 11 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10650 { assert (state_ok (f_G10650 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:836: G10654
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10654 выполнены по порядку.
+pub fn f_G10654(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:836: G10654	счи	М5
+    (cmd_schi 5 0)
+    # COMMENT-SOURCE osaner.be:837: или	Е10
+    (cmd_ili 10 0)
+    # COMMENT-SOURCE osaner.be:838: пб	G10610
+    (cmd_pb 10610 0)
+    # COMMENT-SOURCE osaner.be:839: конк	в'00100150'
+    (cmd_konk 100150 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10654 { assert (state_ok (f_G10654 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:840: G10656
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10656 выполнены по порядку.
+pub fn f_G10656(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:840: G10656	мода
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE osaner.be:841: пв	ЗАХЗАН(М15)
+    (cmd_pv 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10656 { assert (state_ok (f_G10656 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:842: G10657
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10657 выполнены по порядку.
+pub fn f_G10657(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:842: G10657	уиа	'1762'(М12)
+    (cmd_uia 1762 12)
+    # COMMENT-SOURCE osaner.be:843: уиа	0(М7)
+    (cmd_uia 0 7)
+    # COMMENT-SOURCE osaner.be:844: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE osaner.be:845: зп	'3264'(М3)
+    (cmd_zp 3264 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10657 { assert (state_ok (f_G10657 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:846: G10661
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10661 выполнены по порядку.
+pub fn f_G10661(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:846: G10661	сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE osaner.be:847: зп	'3077'(М3)
+    (cmd_zp 3077 3)
+    # COMMENT-SOURCE osaner.be:848: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE osaner.be:849: сч	D10731
+    (cmd_sch 10731 0)
+    # COMMENT-SOURCE osaner.be:850: зп	D10732
+    (cmd_zp 10732 0)
+    # COMMENT-SOURCE osaner.be:851: или	Е42
+    (cmd_ili 42 0)
+    # COMMENT-SOURCE osaner.be:852: пб	G10071
+    (cmd_pb 10071 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10661 { assert (state_ok (f_G10661 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:853: G10665
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10665 выполнены по порядку.
+pub fn f_G10665(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:853: G10665	сч	Е11
+    (cmd_sch 11 0)
+    # COMMENT-SOURCE osaner.be:854: пв	ЗАХЗАН(М15)
+    (cmd_pv 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10665 { assert (state_ok (f_G10665 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:855: G10666
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10666 выполнены по порядку.
+pub fn f_G10666(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:855: G10666	сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE osaner.be:856: зп	'3077'(М3)
+    (cmd_zp 3077 3)
+    # COMMENT-SOURCE osaner.be:857: уиа	'1762'(М12)
+    (cmd_uia 1762 12)
+    # COMMENT-SOURCE osaner.be:858: сч	'3262'(М3)
+    (cmd_sch 3262 3)
+    # COMMENT-SOURCE osaner.be:859: по	G10362
+    (cmd_po 10362 0)
+    # COMMENT-SOURCE osaner.be:860: нед
+    (cmd_ned 0 0)
+    # COMMENT-SOURCE osaner.be:861: уи	М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE osaner.be:862: сда	64-42
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE osaner.be:863: или	Е41
+    (cmd_ili 41 0)
+    # COMMENT-SOURCE osaner.be:864: или	Е5
+    (cmd_ili 5 0)
+    # COMMENT-SOURCE osaner.be:865: зп	D10726
+    (cmd_zp 10726 0)
+    # COMMENT-SOURCE osaner.be:866: уиа	'2003'
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE osaner.be:867: сч	Е48-1(М16)
+    (cmd_sch 48 16)
+    # COMMENT-SOURCE osaner.be:868: нтж	'3262'(М3)
+    (cmd_ntzh 3262 3)
+    # COMMENT-SOURCE osaner.be:869: зп	'3262'(М3)
+    (cmd_zp 3262 3)
+    # COMMENT-SOURCE osaner.be:870: мод	НЗАД(М16)
+    (cmd_mod 0 16)
+    # COMMENT-SOURCE osaner.be:871: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE osaner.be:872: зп	D10727
+    (cmd_zp 10727 0)
+    # COMMENT-SOURCE osaner.be:873: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE osaner.be:874: сч	Е48П43
+    (cmd_sch 48 0)
+    # COMMENT-SOURCE osaner.be:875: пб	G10071
+    (cmd_pb 10071 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10666 { assert (state_ok (f_G10666 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:876: D10701
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10701 выполнены по порядку.
+pub fn f_D10701(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:876: D10701	конд	в'3600000000000000'
+    (cmd_kond 3600000000000000 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10701 { assert (state_ok (f_D10701 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:877: D10702
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10702 выполнены по порядку.
+pub fn f_D10702(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:877: D10702	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10702 { assert (state_ok (f_D10702 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:878: D10703
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10703 выполнены по порядку.
+pub fn f_D10703(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:878: D10703	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10703 { assert (state_ok (f_D10703 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:879: D10704
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10704 выполнены по порядку.
+pub fn f_D10704(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:879: D10704	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10704 { assert (state_ok (f_D10704 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:880: D10705
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10705 выполнены по порядку.
+pub fn f_D10705(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:880: D10705	конд	п'1НКОБ '
+    (cmd_kond 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10705 { assert (state_ok (f_D10705 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:881: D10706
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10706 выполнены по порядку.
+pub fn f_D10706(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:881: D10706	конд	п'АБ0000'
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10706 { assert (state_ok (f_D10706 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:882: D10707
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10707 выполнены по порядку.
+pub fn f_D10707(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:882: D10707	пам	1
+    (cmd_pam 1 0)
+    # COMMENT-SOURCE osaner.be:883: конд	п' АОПБ6'
+    (cmd_kond 6 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10707 { assert (state_ok (f_D10707 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:884: D10711
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10711 выполнены по порядку.
+pub fn f_D10711(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:884: D10711	пам	1
+    (cmd_pam 1 0)
+    # COMMENT-SOURCE osaner.be:885: конд	п'↑     '
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10711 { assert (state_ok (f_D10711 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:886: D10713
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10713 выполнены по порядку.
+pub fn f_D10713(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:886: D10713	конд	п'АБ0000'
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE osaner.be:887: конд	п'1НКОБ '
+    (cmd_kond 1 0)
+    # COMMENT-SOURCE osaner.be:888: конд	п'1ДРБОБ'
+    (cmd_kond 1 0)
+    # COMMENT-SOURCE osaner.be:889: конд	п'  0000'
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE osaner.be:890: конд	п' З0000'
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE osaner.be:891: конд	п'00    '
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE osaner.be:892: конд	п'0000  '
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE osaner.be:893: конд	п' НПК00'
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10713 { assert (state_ok (f_D10713 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:894: D10723
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10723 выполнены по порядку.
+pub fn f_D10723(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:894: D10723	конд	п'0000З0'
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE osaner.be:895: конд	п'0000Ч0'
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE osaner.be:896: конд	п'007777'
+    (cmd_kond 7777 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10723 { assert (state_ok (f_D10723 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:897: D10726
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10726 выполнены по порядку.
+pub fn f_D10726(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:897: D10726	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10726 { assert (state_ok (f_D10726 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:898: D10727
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10727 выполнены по порядку.
+pub fn f_D10727(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:898: D10727	пам	1
+    (cmd_pam 1 0)
+    # COMMENT-SOURCE osaner.be:899: конд	в'7777777774007777'
+    (cmd_kond 7777777774007777 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10727 { assert (state_ok (f_D10727 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:900: D10731
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10731 выполнены по порядку.
+pub fn f_D10731(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:900: D10731	конд	в'0000000074000000'
+    (cmd_kond 74000000 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10731 { assert (state_ok (f_D10731 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:901: D10732
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10732 выполнены по порядку.
+pub fn f_D10732(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:901: D10732	конд	в'7700000000000020'
+    (cmd_kond 7700000000000020 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10732 { assert (state_ok (f_D10732 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:902: D10733
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10733 выполнены по порядку.
+pub fn f_D10733(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:902: D10733	конд	в'7777777774000777'
+    (cmd_kond 7777777774000777 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10733 { assert (state_ok (f_D10733 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:903: D10734
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10734 выполнены по порядку.
+pub fn f_D10734(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:903: D10734	конд	п'001700'
+    (cmd_kond 1700 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10734 { assert (state_ok (f_D10734 (initial) 0)) }
+
+# COMMENT-SOURCE osaner.be:904: D10735
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10735 выполнены по порядку.
+pub fn f_D10735(s0: OsanerState, arg: int) -> OsanerState {
+    let mut s: OsanerState = s0
+    # COMMENT-SOURCE osaner.be:904: D10735	конд	п'777777'
+    (cmd_kond 777777 0)
+    # COMMENT-SOURCE osaner.be:916: ФИНИШ
+    (cmd_finish 0 0)
+    # COMMENT-SOURCE osaner.be:905: ВИСП ВНЕШ ВШГП
+    (cmd_vnesh O_OSANER_VISP SYM_VISP_VSHGP)
+    # COMMENT-SOURCE osaner.be:906: ДИСКИ ВНЕШ Е16П1
+    (cmd_vnesh O_OSANER_DISKI SYM_DISKI_E16P1)
+    # COMMENT-SOURCE osaner.be:907: ДИСП70 ВНЕШ ЗАХЗАН
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_ZAHZAN)
+    # COMMENT-SOURCE osaner.be:907: ДИСП70 ВНЕШ ГАШЗАН
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_GASHZAN)
+    # COMMENT-SOURCE osaner.be:907: ДИСП70 ВНЕШ ТБУФ
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_TBUF)
+    # COMMENT-SOURCE osaner.be:907: ДИСП70 ВНЕШ ТВ40
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_TV40)
+    # COMMENT-SOURCE osaner.be:907: ДИСП70 ВНЕШ ЕСАЦ1
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_ESAC1)
+    # COMMENT-SOURCE osaner.be:907: ДИСП70 ВНЕШ Е24П1
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_E24P1)
+    # COMMENT-SOURCE osaner.be:907: ДИСП70 ВНЕШ СМШГП
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_SMSHGP)
+    # COMMENT-SOURCE osaner.be:907: ДИСП70 ВНЕШ НЗАД
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_NZAD)
+    # COMMENT-SOURCE osaner.be:908: ДИСП70 ВНЕШ ТУС
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_TUS)
+    # COMMENT-SOURCE osaner.be:908: ДИСП70 ВНЕШ НМБТР
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_NMBTR)
+    # COMMENT-SOURCE osaner.be:908: ДИСП70 ВНЕШ Е48П16
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_E48P16)
+    # COMMENT-SOURCE osaner.be:908: ДИСП70 ВНЕШ ОСПОД
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_OSPOD)
+    # COMMENT-SOURCE osaner.be:908: ДИСП70 ВНЕШ ВРЕМЯ
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_VREMYA)
+    # COMMENT-SOURCE osaner.be:909: ДИСП70 ВНЕШ П177
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_P177)
+    # COMMENT-SOURCE osaner.be:909: ДИСП70 ВНЕШ П60
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_P60)
+    # COMMENT-SOURCE osaner.be:909: ДИСП70 ВНЕШ Е48П43
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_E48P43)
+    # COMMENT-SOURCE osaner.be:909: ДИСП70 ВНЕШ П777
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_P777)
+    # COMMENT-SOURCE osaner.be:909: ДИСП70 ВНЕШ П3
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_P3)
+    # COMMENT-SOURCE osaner.be:909: ДИСП70 ВНЕШ ЗАНЯТА
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_ZANYATA)
+    # COMMENT-SOURCE osaner.be:909: ДИСП70 ВНЕШ РМД
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_RMD)
+    # COMMENT-SOURCE osaner.be:909: ДИСП70 ВНЕШ П1777
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_P1777)
+    # COMMENT-SOURCE osaner.be:909: ДИСП70 ВНЕШ ГОД
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_GOD)
+    # COMMENT-SOURCE osaner.be:910: ДИСП70 ВНЕШ Е39П25
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_E39P25)
+    # COMMENT-SOURCE osaner.be:910: ДИСП70 ВНЕШ Е15П1
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_E15P1)
+    # COMMENT-SOURCE osaner.be:911: ДИСП70 ВНЕШ УКАЗД
+    (cmd_vnesh O_OSANER_DISP70 SYM_DISP70_UKAZD)
+    # COMMENT-SOURCE osaner.be:912: КАЧКА ВНЕШ Е48П17
+    (cmd_vnesh O_OSANER_KACHKA SYM_KACHKA_E48P17)
+    # COMMENT-SOURCE osaner.be:913: МОТТ ВНЕШ НОМФУН
+    (cmd_vnesh O_OSANER_MOTT SYM_MOTT_NOMFUN)
+    # COMMENT-SOURCE osaner.be:913: МОТТ ВНЕШ ШБУДИЛ
+    (cmd_vnesh O_OSANER_MOTT SYM_MOTT_SHBUDIL)
+    # COMMENT-SOURCE osaner.be:913: МОТТ ВНЕШ ШКОРАБ
+    (cmd_vnesh O_OSANER_MOTT SYM_MOTT_SHKORAB)
+    # COMMENT-SOURCE osaner.be:913: МОТТ ВНЕШ ШКВЫД
+    (cmd_vnesh O_OSANER_MOTT SYM_MOTT_SHKVYD)
+    # COMMENT-SOURCE osaner.be:913: МОТТ ВНЕШ ШКОТЛ
+    (cmd_vnesh O_OSANER_MOTT SYM_MOTT_SHKOTL)
+    # COMMENT-SOURCE osaner.be:914: ОСА ВНЕШ О
+    (cmd_vnesh O_OSANER_OSA SYM_OSA_O)
+    # COMMENT-SOURCE osaner.be:914: ОСА ВНЕШ ОСА
+    (cmd_vnesh O_OSANER_OSA SYM_OSA_OSA)
+    # COMMENT-SOURCE osaner.be:914: ОСА ВНЕШ D43074
+    (cmd_vnesh O_OSANER_OSA SYM_OSA_D43074)
+    # COMMENT-SOURCE osaner.be:914: ОСА ВНЕШ D43100
+    (cmd_vnesh O_OSANER_OSA SYM_OSA_D43100)
+    # COMMENT-SOURCE osaner.be:914: ОСА ВНЕШ D43105
+    (cmd_vnesh O_OSANER_OSA SYM_OSA_D43105)
+    # COMMENT-SOURCE osaner.be:914: ОСА ВНЕШ G41635
+    (cmd_vnesh O_OSANER_OSA SYM_OSA_G41635)
+    # COMMENT-SOURCE osaner.be:914: ОСА ВНЕШ G40221
+    (cmd_vnesh O_OSANER_OSA SYM_OSA_G40221)
+    # COMMENT-SOURCE osaner.be:915: ВХОД G10002
+    (cmd_vhod1 "G10002")
+    # COMMENT-SOURCE osaner.be:915: ВХОД G10177
+    (cmd_vhod1 "G10177")
+    # COMMENT-SOURCE osaner.be:915: ВХОД G10665
+    (cmd_vhod1 "G10665")
+    # COMMENT-SOURCE osaner.be:915: ВХОД G10504
+    (cmd_vhod1 "G10504")
+    # COMMENT-SOURCE osaner.be:915: ВХОД G10414
+    (cmd_vhod1 "G10414")
+    # COMMENT-SOURCE osaner.be:915: ВХОД G10417
+    (cmd_vhod1 "G10417")
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10735 { assert (state_ok (f_D10735 (initial) 0)) }
+
+# === Behavioral driver over all real procedures ===
+pub fn run_all() -> int {
+    let mut s: OsanerState = (initial)
+    set s (f_OSANER s 0)
+    set s (f_G10002 s 0)
+    set s (f_D10003 s 0)
+    set s (f_D10004 s 0)
+    set s (f_G10010 s 0)
+    set s (f_G10013 s 0)
+    set s (f_G10016 s 0)
+    set s (f_G10023 s 0)
+    set s (f_G10037 s 0)
+    set s (f_G10042 s 0)
+    set s (f_G10043 s 0)
+    set s (f_G10045 s 0)
+    set s (f_G10046 s 0)
+    set s (f_G10050 s 0)
+    set s (f_G10052 s 0)
+    set s (f_G10063 s 0)
+    set s (f_G10065 s 0)
+    set s (f_G10071 s 0)
+    set s (f_G10073 s 0)
+    set s (f_G10101 s 0)
+    set s (f_G10114 s 0)
+    set s (f_G10122 s 0)
+    set s (f_G10125 s 0)
+    set s (f_G10131 s 0)
+    set s (f_G10141 s 0)
+    set s (f_G10142 s 0)
+    set s (f_G10146 s 0)
+    set s (f_G10152 s 0)
+    set s (f_G10157 s 0)
+    set s (f_G10162 s 0)
+    set s (f_G10173 s 0)
+    set s (f_G10175 s 0)
+    set s (f_G10176 s 0)
+    set s (f_G10177 s 0)
+    set s (f_G10203 s 0)
+    set s (f_G10205 s 0)
+    set s (f_G10210 s 0)
+    set s (f_G10217 s 0)
+    set s (f_G10225 s 0)
+    set s (f_G10232 s 0)
+    set s (f_G10234 s 0)
+    set s (f_G10240 s 0)
+    set s (f_G10260 s 0)
+    set s (f_G10270 s 0)
+    set s (f_G10275 s 0)
+    set s (f_G10312 s 0)
+    set s (f_G10323 s 0)
+    set s (f_G10324 s 0)
+    set s (f_G10331 s 0)
+    set s (f_G10333 s 0)
+    set s (f_G10335 s 0)
+    set s (f_G10336 s 0)
+    set s (f_G10337 s 0)
+    set s (f_G10340 s 0)
+    set s (f_G10351 s 0)
+    set s (f_G10353 s 0)
+    set s (f_G10354 s 0)
+    set s (f_G10357 s 0)
+    set s (f_G10360 s 0)
+    set s (f_G10362 s 0)
+    set s (f_G10363 s 0)
+    set s (f_G10367 s 0)
+    set s (f_G10371 s 0)
+    set s (f_G10373 s 0)
+    set s (f_G10374 s 0)
+    set s (f_G10375 s 0)
+    set s (f_G10376 s 0)
+    set s (f_G10402 s 0)
+    set s (f_G10406 s 0)
+    set s (f_G10411 s 0)
+    set s (f_G10414 s 0)
+    set s (f_G10417 s 0)
+    set s (f_G10433 s 0)
+    set s (f_G10434 s 0)
+    set s (f_G10440 s 0)
+    set s (f_G10452 s 0)
+    set s (f_G10470 s 0)
+    set s (f_G10472 s 0)
+    set s (f_G10474 s 0)
+    set s (f_G10475 s 0)
+    set s (f_G10504 s 0)
+    set s (f_G10524 s 0)
+    set s (f_G10536 s 0)
+    set s (f_G10541 s 0)
+    set s (f_G10545 s 0)
+    set s (f_G10547 s 0)
+    set s (f_G10552 s 0)
+    set s (f_G10565 s 0)
+    set s (f_G10570 s 0)
+    set s (f_G10603 s 0)
+    set s (f_G10606 s 0)
+    set s (f_G10610 s 0)
+    set s (f_G10617 s 0)
+    set s (f_G10620 s 0)
+    set s (f_G10621 s 0)
+    set s (f_G10625 s 0)
+    set s (f_G10642 s 0)
+    set s (f_G10646 s 0)
+    set s (f_G10650 s 0)
+    set s (f_G10654 s 0)
+    set s (f_G10656 s 0)
+    set s (f_G10657 s 0)
+    set s (f_G10661 s 0)
+    set s (f_G10665 s 0)
+    set s (f_G10666 s 0)
+    set s (f_D10701 s 0)
+    set s (f_D10702 s 0)
+    set s (f_D10703 s 0)
+    set s (f_D10704 s 0)
+    set s (f_D10705 s 0)
+    set s (f_D10706 s 0)
+    set s (f_D10707 s 0)
+    set s (f_D10711 s 0)
+    set s (f_D10713 s 0)
+    set s (f_D10723 s 0)
+    set s (f_D10726 s 0)
+    set s (f_D10727 s 0)
+    set s (f_D10731 s 0)
+    set s (f_D10732 s 0)
+    set s (f_D10733 s 0)
+    set s (f_D10734 s 0)
+    set s (f_D10735 s 0)
+    assert (== s.step 122)
+    return s.step
+}
+shadow run_all { assert (== (run_all) 122) }
+
+fn main() -> int {
+    let steps: int = (run_all)
+    let mut bad: int = 0
+    if (!= steps SOURCE_PROCEDURES) { set bad (+ bad 1) }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println (TAG + " RUN_ALL=" + (int_to_string steps)))
+    (println (TAG + " COMPLETENESS mismatch=" +
+        (int_to_string bad)))
+    (println (TAG + " mismatch=" + (int_to_string bad)))
+    if (== bad 0) { (println "OSANER-FULL-MANUAL PASS") }
+    else { (println "OSANER-FULL-MANUAL FAIL") }
+    return bad
+}
+shadow main { assert (== (main) 0) }

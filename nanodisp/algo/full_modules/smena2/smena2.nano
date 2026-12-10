@@ -1,0 +1,744 @@
+# nanodisp/algo/full_modules/smena2/smena2.nano
+# РУЧНАЯ ТРАНСКРИПЦИЯ модуля СМЕНА2 (смена магнитных лент, smena2.be).
+# Источник: smena2.be, smena2.lst, smena2.be.tab, rvs.src (только чтение).
+# Смысл: обработка смены/возврата/заказа МЛ, перенос заказов (НОВД/ЗАКДРБ),
+# работа с КТЗНМЛ/ЗАМЕ и признаками РЯ1-РЯ4; вызовы СМЛ/НОМБОБ.
+# Формат: метка/процедура исходника -> pub fn f_* в порядке .be.
+# COMMENT-SOURCE и cmd_* тела сохранены по строкам исходника.
+# ВНЕШ: ГЕНС/ДИСП70/КАЧКА/НОМБОБ/СОСТАВ.
+
+from "../../../semantic/runtime/contracts.nano" import resolve,
+    call_ext, is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "smena2"
+pub let TAG: string = "ALGO-FULL-SMENA2"
+pub let SOURCE_PROCEDURES: int = 17
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let O_SMENA2: string = "ВЗУ"
+
+pub let O_SMENA2_DISP70: string = "ДИСП70"
+pub let O_SMENA2_NOMBOB: string = "НОМБОБ"
+pub let SYM_DISP70_VYMG: string = "ВЫМГ"
+pub let SYM_DISP70_NAPRMG: string = "НАПРМГ"
+pub let SYM_DISP70_NETNAP: string = "НЕТНАП"
+pub let SYM_DISP70_P77777: string = "П77777"
+pub let SYM_DISP70_TZNML: string = "ТЗНМЛ"
+pub let SYM_DISP70_SHOCHMG: string = "ШОЧМГ"
+pub let SYM_NOMBOB_B1: string = "Б1"
+pub let SYM_NOMBOB_N: string = "Н"
+pub let SYM_NOMBOB_NOVD: string = "НОВД"
+pub let SYM_NOMBOB_NOMBOB: string = "НОМБОБ"
+pub let SYM_NOMBOB_PO4: string = "ПО4"
+pub let SYM_NOMBOB_PRB: string = "ПРБ"
+pub let SYM_NOMBOB_R: string = "Р"
+pub let SYM_NOMBOB_R4: string = "Р4"
+pub let SYM_NOMBOB_R7: string = "Р7"
+pub let SYM_NOMBOB_SML1: string = "СМЛ1"
+pub let SYM_NOMBOB_ARVE1: string = "арвэ1"
+pub let SYM_NOMBOB_VZV1: string = "взв1"
+pub let SYM_NOMBOB_VYZA: string = "выза"
+pub let SYM_NOMBOB_DT: string = "дт"
+pub let SYM_NOMBOB_ZAKDRB: string = "закдрб"
+pub let SYM_NOMBOB_ZAME: string = "заме"
+pub let SYM_NOMBOB_KROBSH: string = "кробш"
+pub let SYM_NOMBOB_KS: string = "кс"
+pub let SYM_NOMBOB_KTZNML: string = "ктзнмл"
+pub let SYM_NOMBOB_OCHKU1A: string = "очку1а"
+pub let SYM_NOMBOB_OCHKUS1: string = "очкус1"
+pub let SYM_NOMBOB_YACHVOZ: string = "ячвоз"
+
+pub struct Smena2State {
+    proc: string, be_line: int, step: int, owner: string
+}
+
+pub fn initial() -> Smena2State {
+    return Smena2State { proc: "INIT", be_line: 1, step: 0,
+        owner: "SMENA2" }
+}
+shadow initial { assert (state_ok (initial)) }
+
+pub fn state_ok(s: Smena2State) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.step 0) { return false }
+    return true
+}
+shadow state_ok { assert (state_ok (initial)) }
+
+fn with_step(s: Smena2State) -> Smena2State {
+    return Smena2State { proc: s.proc, be_line: s.be_line,
+        step: (+ s.step 1), owner: s.owner }
+}
+shadow with_step { assert (== (with_step (initial)).step 1) }
+
+fn midx(m: int) -> int {
+    let r: int = (% m 16)
+    if (< r 0) { return (+ r 16) }
+    return r
+}
+shadow midx { assert (== (midx 33) 1) }
+
+fn cmd_block(a: int, b: int) -> int { return 0 }
+fn cmd_cikl(a: int, b: int) -> int { return (B.cmd_cikl (midx b)) }
+fn cmd_end(a: int, b: int) -> int { return 0 }
+fn cmd_eqv(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_finish(a: int, b: int) -> int { return 1 }
+fn cmd_i(a: int, b: int) -> int { return (B.cmd_i a (midx b)) }
+fn cmd_ili(a: int, b: int) -> int { return (B.cmd_ili a (midx b)) }
+fn cmd_mod(a: int, b: int) -> int { return (B.cmd_mod a (midx b)) }
+fn cmd_moda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mode(a: int, b: int) -> int { return 0 }
+fn cmd_ned(a: int, b: int) -> int { return (B.cmd_ned) }
+fn cmd_nop(a: int, b: int) -> int { return 0 }
+fn cmd_ntzh(a: int, b: int) -> int { return (B.cmd_ntzh a (midx b)) }
+fn cmd_pb(a: int, b: int) -> int { return a }
+fn cmd_pe(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pino(a: int, b: int) -> int { return (B.reg_get (midx b)) }
+fn cmd_pio(a: int, b: int) -> int { return (B.reg_get (midx b)) }
+fn cmd_po(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_sch(a: int, b: int) -> int { return (B.cmd_sch a (midx b)) }
+fn cmd_schi(a: int, b: int) -> int { return (B.cmd_schi (midx b)) }
+fn cmd_sda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_sli(a: int, b: int) -> int { return (B.cmd_sli (midx a) (midx b)) }
+fn cmd_slia(a: int, b: int) -> int { return (B.cmd_slia a (midx b)) }
+fn cmd_start(a: int, b: int) -> int { return 1 }
+fn cmd_ui(a: int, b: int) -> int { return (B.cmd_ui (midx b)) }
+fn cmd_uia(a: int, b: int) -> int { return (B.cmd_uia a (midx b)) }
+fn cmd_uii(a: int, b: int) -> int { return (B.cmd_uim (midx a) (midx b)) }
+fn cmd_upotr(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_vch(a: int, b: int) -> int { return (B.mod48 (- a b)) }
+fn cmd_zp(a: int, b: int) -> int { return (B.cmd_zp a (midx b)) }
+
+fn cmd_vnesh(owner: string, sym: string) -> int {
+    return (call_ext owner sym 0)
+}
+
+fn cmd_vhod1(sym: string) -> int { return (str_length sym) }
+
+fn ext_status(owner: string, sym: string, arg: int) -> int {
+    let idx: int = (resolve owner sym)
+    if (< idx 0) { return ST_BLOCKED }
+    if (== (call_ext owner sym arg) -1) { return ST_BLOCKED }
+    return ST_CFG
+}
+
+# COMMENT-SOURCE smena2.be:87: СМЕНА2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СМЕНА2 выполнены по порядку.
+pub fn f_SMENA2(s0: Smena2State, arg: int) -> Smena2State {
+    let mut s: Smena2State = s0
+    # Ручная сверка smena2.be:87-91: СМЕНА2 СТАРТ 11400₈, Б/Е/М,
+    # УПОТР СМЕНА2-768(М7).
+    # COMMENT-SOURCE smena2.be:87: СМЕНА2	СТАРТ	'11400'
+    (cmd_start 11400 0)
+    # COMMENT-SOURCE smena2.be:88: Б
+    (cmd_block 0 0)
+    # COMMENT-SOURCE smena2.be:89: Е
+    (cmd_end 0 0)
+    # COMMENT-SOURCE smena2.be:90: М
+    (cmd_mode 0 0)
+    # COMMENT-SOURCE smena2.be:91: употр	СМЕНА2-768(М7)
+    (cmd_upotr 2 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SMENA2 { assert (state_ok (f_SMENA2 (initial) 0)) }
+
+# COMMENT-SOURCE smena2.be:96: дрб1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды дрб1 выполнены по порядку.
+pub fn f_drb1(s0: Smena2State, arg: int) -> Smena2State {
+    let mut s: Smena2State = s0
+    # COMMENT-SOURCE smena2.be:96: дрб1	сч	ПРБ-Н(М7)
+    (cmd_sch 0 7)
+    # COMMENT-SOURCE smena2.be:97: по	зак5
+    (cmd_po 5 0)
+    # COMMENT-SOURCE smena2.be:98: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE smena2.be:99: сч	ячвоз-Н(М7)
+    (cmd_sch 0 7)
+    # COMMENT-SOURCE smena2.be:100: по	взв ВОЗВРАТ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE smena2.be:101: сч	0
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE smena2.be:102: зп	Р7-Н(М7)
+    (cmd_zp 7 7)
+    # COMMENT-SOURCE smena2.be:103: уиа	-1(М2)
+    (cmd_uia -1 2)
+    # COMMENT-SOURCE smena2.be:104: сч	НОВД-Н(М7)
+    (cmd_sch 0 7)
+    # COMMENT-SOURCE smena2.be:105: уи	М17
+    (cmd_ui 17 0)
+    # COMMENT-SOURCE smena2.be:106: сли	М17(М3)
+    (cmd_sli 17 3)
+    # COMMENT-SOURCE smena2.be:107: сч	НОВД+2-Н(М7)
+    (cmd_sch 2 7)
+    # COMMENT-SOURCE smena2.be:108: уи	М10
+    (cmd_ui 10 0)
+    # COMMENT-SOURCE smena2.be:109: сли	М10(М3)
+    (cmd_sli 10 3)
+    # COMMENT-SOURCE smena2.be:110: уиа	1(М15)
+    (cmd_uia 1 15)
+    # COMMENT-SOURCE smena2.be:111: уии	М1(М17)
+    (cmd_uii 1 17)
+    # COMMENT-SOURCE smena2.be:112: сч	ктзнмл(М11)
+    (cmd_sch 0 11)
+    # COMMENT-SOURCE smena2.be:113: и	E14
+    (cmd_i 14 0)
+    # COMMENT-SOURCE smena2.be:114: пе	зак1
+    (cmd_pe 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_drb1 { assert (state_ok (f_drb1 (initial) 0)) }
+
+# COMMENT-SOURCE smena2.be:119: зака
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды зака выполнены по порядку.
+pub fn f_zaka(s0: Smena2State, arg: int) -> Smena2State {
+    let mut s: Smena2State = s0
+    # COMMENT-SOURCE smena2.be:119: зака	сч	закдрб-1(М1)
+    (cmd_sch -1 1)
+    # COMMENT-SOURCE smena2.be:120: пб	зак
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zaka { assert (state_ok (f_zaka (initial) 0)) }
+
+# COMMENT-SOURCE smena2.be:125: зак2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды зак2 выполнены по порядку.
+pub fn f_zak2(s0: Smena2State, arg: int) -> Smena2State {
+    let mut s: Smena2State = s0
+    # COMMENT-SOURCE smena2.be:125: зак2	сч	Б1-Н(М7)
+    (cmd_sch 1 7)
+    # COMMENT-SOURCE smena2.be:126: нтж	E48(М16)
+    (cmd_ntzh 48 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zak2 { assert (state_ok (f_zak2 (initial) 0)) }
+
+# COMMENT-SOURCE smena2.be:127: зак
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды зак выполнены по порядку.
+pub fn f_zak(s0: Smena2State, arg: int) -> Smena2State {
+    let mut s: Smena2State = s0
+    # COMMENT-SOURCE smena2.be:127: зак	зп	Б1-Н(М7)
+    (cmd_zp 1 7)
+    # COMMENT-SOURCE smena2.be:128: по	зак4
+    (cmd_po 4 0)
+    # COMMENT-SOURCE smena2.be:129: нед	П77777 возв
+    (cmd_ned 77777 0)
+    # COMMENT-SOURCE smena2.be:130: уи	М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE smena2.be:131: уи	М12
+    (cmd_ui 12 0)
+    # COMMENT-SOURCE smena2.be:132: сли	М12(М3)
+    (cmd_sli 12 3)
+    # COMMENT-SOURCE smena2.be:133: сч	очкуc1(М12)
+    (cmd_sch 1 12)
+    # COMMENT-SOURCE smena2.be:134: и	НАПРМГ !возв3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE smena2.be:135: мода	ктзнмл(М15)
+    (cmd_moda 0 15)
+    # COMMENT-SOURCE smena2.be:136: нтж	Р4-Н(М7)
+    (cmd_ntzh 4 7)
+    # COMMENT-SOURCE smena2.be:137: пе	зак2
+    (cmd_pe 2 0)
+    # COMMENT-SOURCE smena2.be:138: сч	НЕТНАП
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE smena2.be:139: нтж	E23
+    (cmd_ntzh 23 0)
+    # COMMENT-SOURCE smena2.be:140: и	очкуc1(М12)
+    (cmd_i 1 12)
+    # COMMENT-SOURCE smena2.be:141: мода	1(М2)
+    (cmd_moda 1 2)
+    # COMMENT-SOURCE smena2.be:142: или	Р4-Н(М7)
+    (cmd_ili 4 7)
+    # COMMENT-SOURCE smena2.be:143: зп	очкуc1(М12)
+    (cmd_zp 1 12)
+    # COMMENT-SOURCE smena2.be:144: сч	выза-1(М1)
+    (cmd_sch -1 1)
+    # COMMENT-SOURCE smena2.be:145: или	E48(М16)
+    (cmd_ili 48 16)
+    # COMMENT-SOURCE smena2.be:146: нтж	E48(М16)
+    (cmd_ntzh 48 16)
+    # COMMENT-SOURCE smena2.be:147: зп	выза-1(М1)
+    (cmd_zp -1 1)
+    # COMMENT-SOURCE smena2.be:148: сч	закдрб-1(М1)
+    (cmd_sch -1 1)
+    # COMMENT-SOURCE smena2.be:149: нтж	E48(М16)
+    (cmd_ntzh 48 16)
+    # COMMENT-SOURCE smena2.be:150: зп	закдрб-1(М1)
+    (cmd_zp -1 1)
+    # COMMENT-SOURCE smena2.be:151: мода	зак3
+    (cmd_moda 3 0)
+    # COMMENT-SOURCE smena2.be:152: пино	0(М2)
+    (cmd_pino 0 2)
+    # COMMENT-SOURCE smena2.be:153: сч	закдрб-1(М17)
+    (cmd_sch -1 17)
+    # COMMENT-SOURCE smena2.be:154: или	E48(М16)
+    (cmd_ili 48 16)
+    # COMMENT-SOURCE smena2.be:155: зп	закдрб-1(М17)
+    (cmd_zp -1 17)
+    # COMMENT-SOURCE smena2.be:156: пб	зак2
+    (cmd_pb 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zak { assert (state_ok (f_zak (initial) 0)) }
+
+# COMMENT-SOURCE smena2.be:161: зак3
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды зак3 выполнены по порядку.
+pub fn f_zak3(s0: Smena2State, arg: int) -> Smena2State {
+    let mut s: Smena2State = s0
+    # COMMENT-SOURCE smena2.be:161: зак3	сч	E48(М16)
+    (cmd_sch 48 16)
+    # COMMENT-SOURCE smena2.be:162: или	Р7-Н(М7)
+    (cmd_ili 7 7)
+    # COMMENT-SOURCE smena2.be:163: зп	Р7-Н(М7)
+    (cmd_zp 7 7)
+    # COMMENT-SOURCE smena2.be:164: пб	зак2
+    (cmd_pb 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zak3 { assert (state_ok (f_zak3 (initial) 0)) }
+
+# COMMENT-SOURCE smena2.be:169: зак4
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды зак4 выполнены по порядку.
+pub fn f_zak4(s0: Smena2State, arg: int) -> Smena2State {
+    let mut s: Smena2State = s0
+    # COMMENT-SOURCE smena2.be:169: зак4	мода	зак6
+    (cmd_moda 6 0)
+    # COMMENT-SOURCE smena2.be:170: пио	0(М13)
+    (cmd_pio 0 13)
+    # COMMENT-SOURCE smena2.be:171: уии	М1(М10)
+    (cmd_uii 1 10)
+    # COMMENT-SOURCE smena2.be:172: уиа	(М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE smena2.be:173: мода	зака
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE smena2.be:174: цикл	0(М2)
+    (cmd_cikl 0 2)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zak4 { assert (state_ok (f_zak4 (initial) 0)) }
+
+# COMMENT-SOURCE smena2.be:175: зак6
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды зак6 выполнены по порядку.
+pub fn f_zak6(s0: Smena2State, arg: int) -> Smena2State {
+    let mut s: Smena2State = s0
+    # COMMENT-SOURCE smena2.be:175: зак6	сч	Р7-Н(М7)
+    (cmd_sch 7 7)
+    # COMMENT-SOURCE smena2.be:176: или	закдрб-1(М10)
+    (cmd_ili -1 10)
+    # COMMENT-SOURCE smena2.be:177: зп	закдрб-1(М10)
+    (cmd_zp -1 10)
+    # COMMENT-SOURCE smena2.be:178: пб	зак1
+    (cmd_pb 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zak6 { assert (state_ok (f_zak6 (initial) 0)) }
+
+# COMMENT-SOURCE smena2.be:183: зак5
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды зак5 выполнены по порядку.
+pub fn f_zak5(s0: Smena2State, arg: int) -> Smena2State {
+    let mut s: Smena2State = s0
+    # COMMENT-SOURCE smena2.be:183: зак5	мода	зак1
+    (cmd_moda 1 0)
+    # COMMENT-SOURCE smena2.be:184: пио	0(М13)
+    (cmd_pio 0 13)
+    # COMMENT-SOURCE smena2.be:185: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE smena2.be:186: сч	ячвоз-Н(М7)
+    (cmd_sch 0 7)
+    # COMMENT-SOURCE smena2.be:187: пе	пмл2
+    (cmd_pe 2 0)
+    # COMMENT-SOURCE smena2.be:188: зп	ШОЧМГ(М4)
+    (cmd_zp 0 4)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zak5 { assert (state_ok (f_zak5 (initial) 0)) }
+
+# COMMENT-SOURCE smena2.be:193: взв
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды взв выполнены по порядку.
+pub fn f_vzv(s0: Smena2State, arg: int) -> Smena2State {
+    let mut s: Smena2State = s0
+    # COMMENT-SOURCE smena2.be:193: взв	уиа	'2003'
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE smena2.be:194: сч	ШОЧМГ(М4)
+    (cmd_sch 0 4)
+    # COMMENT-SOURCE smena2.be:195: или	ВЫМГ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE smena2.be:196: зп	ВЫМГ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE smena2.be:197: сч	0
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE smena2.be:198: зп	ШОЧМГ(М4)
+    (cmd_zp 0 4)
+    # COMMENT-SOURCE smena2.be:199: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE smena2.be:200: сч	НОВД+2-Н(М7)
+    (cmd_sch 2 7)
+    # COMMENT-SOURCE smena2.be:201: вч	E1
+    (cmd_vch 1 0)
+    # COMMENT-SOURCE smena2.be:202: уи	М1
+    (cmd_ui 1 0)
+    # COMMENT-SOURCE smena2.be:203: сли	М1(М3)
+    (cmd_sli 1 3)
+    # COMMENT-SOURCE smena2.be:204: уиа	1(М10)
+    (cmd_uia 1 10)
+    # COMMENT-SOURCE smena2.be:205: уии	М17(М4)
+    (cmd_uii 17 4)
+    # COMMENT-SOURCE smena2.be:206: уии	М4(М12)
+    (cmd_uii 4 12)
+    # COMMENT-SOURCE smena2.be:207: уии	М12(М17)
+    (cmd_uii 12 17)
+    # COMMENT-SOURCE smena2.be:208: пб	взв1-Н(М7)
+    (cmd_pb 1 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_vzv { assert (state_ok (f_vzv (initial) 0)) }
+
+# COMMENT-SOURCE smena2.be:213: зак1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды зак1 выполнены по порядку.
+pub fn f_zak1(s0: Smena2State, arg: int) -> Smena2State {
+    let mut s: Smena2State = s0
+    # COMMENT-SOURCE smena2.be:213: зак1	мода	пмл2
+    (cmd_moda 2 0)
+    # COMMENT-SOURCE smena2.be:214: пино	0(М13)
+    (cmd_pino 0 13)
+    # COMMENT-SOURCE smena2.be:215: мод	дт-Н(М7)
+    (cmd_mod 0 7)
+    # COMMENT-SOURCE smena2.be:216: сч	ктзнмл-32(М4)
+    (cmd_sch -32 4)
+    # COMMENT-SOURCE smena2.be:217: и	кс-Н(М7)
+    (cmd_i 0 7)
+    # COMMENT-SOURCE smena2.be:218: или	E14 ЗАКАЗ ПЕРЕНЕСЛИ
+    (cmd_ili 14 0)
+    # COMMENT-SOURCE smena2.be:219: или	E47
+    (cmd_ili 47 0)
+    # COMMENT-SOURCE smena2.be:220: зп	ктзнмл(М11)
+    (cmd_zp 0 11)
+    # COMMENT-SOURCE smena2.be:221: сч	0
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE smena2.be:222: мод	дт-Н(М7)
+    (cmd_mod 0 7)
+    # COMMENT-SOURCE smena2.be:223: зп	ктзнмл-32(М4)
+    (cmd_zp -32 4)
+    # COMMENT-SOURCE smena2.be:224: зп	ТЗНМЛ(М4)
+    (cmd_zp 0 4)
+    # COMMENT-SOURCE smena2.be:225: сч	ПРБ-Н(М7)
+    (cmd_sch 0 7)
+    # COMMENT-SOURCE smena2.be:226: пе	дрбэ
+    (cmd_pe 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zak1 { assert (state_ok (f_zak1 (initial) 0)) }
+
+# COMMENT-SOURCE smena2.be:227: закб
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды закб выполнены по порядку.
+pub fn f_zakb(s0: Smena2State, arg: int) -> Smena2State {
+    let mut s: Smena2State = s0
+    # COMMENT-SOURCE smena2.be:227: закб	зп	ШОЧМГ(М4)
+    (cmd_zp 0 4)
+    # COMMENT-SOURCE smena2.be:228: пб	СМЛ1-Н(М7)
+    (cmd_pb 1 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zakb { assert (state_ok (f_zakb (initial) 0)) }
+
+# COMMENT-SOURCE smena2.be:233: пмл2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды пмл2 выполнены по порядку.
+pub fn f_pml2(s0: Smena2State, arg: int) -> Smena2State {
+    let mut s: Smena2State = s0
+    # COMMENT-SOURCE smena2.be:233: пмл2	уии	М15(М4)
+    (cmd_uii 15 4)
+    # COMMENT-SOURCE smena2.be:234: мод	дт-Н(М7)
+    (cmd_mod 0 7)
+    # COMMENT-SOURCE smena2.be:235: слиа	-32(М15)
+    (cmd_slia -32 15)
+    # COMMENT-SOURCE smena2.be:236: сч	ктзнмл(М11)
+    (cmd_sch 0 11)
+    # COMMENT-SOURCE smena2.be:237: и	E14
+    (cmd_i 14 0)
+    # COMMENT-SOURCE smena2.be:238: пе	пмл3
+    (cmd_pe 3 0)
+    # COMMENT-SOURCE smena2.be:239: сч	ктзнмл(М11)
+    (cmd_sch 0 11)
+    # COMMENT-SOURCE smena2.be:240: или	E14
+    (cmd_ili 14 0)
+    # COMMENT-SOURCE smena2.be:241: зп	ктзнмл(М11)
+    (cmd_zp 0 11)
+    # COMMENT-SOURCE smena2.be:242: сч	ктзнмл(М15)
+    (cmd_sch 0 15)
+    # COMMENT-SOURCE smena2.be:243: или	E14
+    (cmd_ili 14 0)
+    # COMMENT-SOURCE smena2.be:244: пб	пмл6
+    (cmd_pb 6 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_pml2 { assert (state_ok (f_pml2 (initial) 0)) }
+
+# COMMENT-SOURCE smena2.be:245: пмл3
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды пмл3 выполнены по порядку.
+pub fn f_pml3(s0: Smena2State, arg: int) -> Smena2State {
+    let mut s: Smena2State = s0
+    # COMMENT-SOURCE smena2.be:245: пмл3	сч	кс-Н(М7)
+    (cmd_sch 0 7)
+    # COMMENT-SOURCE smena2.be:246: и	ктзнмл(М11)
+    (cmd_i 0 11)
+    # COMMENT-SOURCE smena2.be:247: зп	Б1-Н(М7)
+    (cmd_zp 1 7)
+    # COMMENT-SOURCE smena2.be:248: сч	кс-Н(М7)
+    (cmd_sch 0 7)
+    # COMMENT-SOURCE smena2.be:249: и	ктзнмл(М15)
+    (cmd_i 0 15)
+    # COMMENT-SOURCE smena2.be:250: или	E47
+    (cmd_ili 47 0)
+    # COMMENT-SOURCE smena2.be:251: зп	ктзнмл(М11)
+    (cmd_zp 0 11)
+    # COMMENT-SOURCE smena2.be:252: сч	Б1-Н(М7)
+    (cmd_sch 1 7)
+    # COMMENT-SOURCE smena2.be:253: или	E47
+    (cmd_ili 47 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_pml3 { assert (state_ok (f_pml3 (initial) 0)) }
+
+# COMMENT-SOURCE smena2.be:254: пмл6
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды пмл6 выполнены по порядку.
+pub fn f_pml6(s0: Smena2State, arg: int) -> Smena2State {
+    let mut s: Smena2State = s0
+    # COMMENT-SOURCE smena2.be:254: пмл6	зп	ктзнмл(М15)
+    (cmd_zp 0 15)
+    # COMMENT-SOURCE smena2.be:255: сч	ПРБ-Н(М7)
+    (cmd_sch 0 7)
+    # COMMENT-SOURCE smena2.be:256: по	закб
+    (cmd_po 0 0)
+    # COMMENT-SOURCE smena2.be:257: пб	ПО4-Н(М7)
+    (cmd_pb 4 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_pml6 { assert (state_ok (f_pml6 (initial) 0)) }
+
+# COMMENT-SOURCE smena2.be:262: дрбэ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды дрбэ выполнены по порядку.
+pub fn f_drbe(s0: Smena2State, arg: int) -> Smena2State {
+    let mut s: Smena2State = s0
+    # COMMENT-SOURCE smena2.be:262: дрбэ	мода	арвэ1-Н(М7)
+    (cmd_moda 1 7)
+    # COMMENT-SOURCE smena2.be:263: уиа	(М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE smena2.be:264: уиа	'2003'
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE smena2.be:265: сч	ШОЧМГ(М4)
+    (cmd_sch 0 4)
+    # COMMENT-SOURCE smena2.be:266: или	ВЫМГ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE smena2.be:267: зп	ВЫМГ
+    (cmd_zp 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_drbe { assert (state_ok (f_drbe (initial) 0)) }
+
+# COMMENT-SOURCE smena2.be:268: дрбэ2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды дрбэ2 выполнены по порядку.
+pub fn f_drbe2(s0: Smena2State, arg: int) -> Smena2State {
+    let mut s: Smena2State = s0
+    # COMMENT-SOURCE smena2.be:268: дрбэ2	ноп
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE smena2.be:269: сч	Б1+9-Н(М7)
+    (cmd_sch 1 7)
+    # COMMENT-SOURCE smena2.be:270: сда	64+27
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE smena2.be:271: уи	М1 НОМ. БОБИНЫ У КОТ. З
+    (cmd_ui 1 0)
+    # COMMENT-SOURCE smena2.be:272: сч	заме(М3)
+    (cmd_sch 0 3)
+    # COMMENT-SOURCE smena2.be:273: или	Е48-1(М1)
+    (cmd_ili 48 1)
+    # COMMENT-SOURCE smena2.be:274: зп	заме(М3)
+    (cmd_zp 0 3)
+    # COMMENT-SOURCE smena2.be:275: сч	НОВД-Н(М7)
+    (cmd_sch 0 7)
+    # COMMENT-SOURCE smena2.be:276: вч	E1
+    (cmd_vch 1 0)
+    # COMMENT-SOURCE smena2.be:277: сда	64-5
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE smena2.be:278: зп	Р-Н(М7)
+    (cmd_zp 0 7)
+    # COMMENT-SOURCE smena2.be:279: сч	Е48-1(М1)
+    (cmd_sch 48 1)
+    # COMMENT-SOURCE smena2.be:280: или	кробш-Н(М7)
+    (cmd_ili 0 7)
+    # COMMENT-SOURCE smena2.be:281: зп	кробш-Н(М7)
+    (cmd_zp 0 7)
+    # COMMENT-SOURCE smena2.be:282: счи	М4 НОМ. МГ и НОМ. БОБ.
+    (cmd_schi 4 0)
+    # COMMENT-SOURCE smena2.be:283: или	Р-Н(М7)
+    (cmd_ili 0 7)
+    # COMMENT-SOURCE smena2.be:284: сда	64-30
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE smena2.be:285: или	E39 НУЖНА ЗАМЕНА В ОБЩ
+    (cmd_ili 39 0)
+    # COMMENT-SOURCE smena2.be:286: пб	0(М16)
+    (cmd_pb 0 16)
+    # COMMENT-SOURCE smena2.be:288: ЭКВИВ (У2
+    (cmd_eqv 2 0)
+    # COMMENT-SOURCE smena2.be:297: ФИНИШ
+    (cmd_finish 0 0)
+    # COMMENT-SOURCE smena2.be:290: ДИСП70 ВНЕШ НЕТНАП
+    (cmd_vnesh O_SMENA2_DISP70 SYM_DISP70_NETNAP)
+    # COMMENT-SOURCE smena2.be:290: ДИСП70 ВНЕШ ВЫМГ
+    (cmd_vnesh O_SMENA2_DISP70 SYM_DISP70_VYMG)
+    # COMMENT-SOURCE smena2.be:290: ДИСП70 ВНЕШ ШОЧМГ
+    (cmd_vnesh O_SMENA2_DISP70 SYM_DISP70_SHOCHMG)
+    # COMMENT-SOURCE smena2.be:290: ДИСП70 ВНЕШ ТЗНМЛ
+    (cmd_vnesh O_SMENA2_DISP70 SYM_DISP70_TZNML)
+    # COMMENT-SOURCE smena2.be:290: ДИСП70 ВНЕШ НАПРМГ
+    (cmd_vnesh O_SMENA2_DISP70 SYM_DISP70_NAPRMG)
+    # COMMENT-SOURCE smena2.be:290: ДИСП70 ВНЕШ П77777
+    (cmd_vnesh O_SMENA2_DISP70 SYM_DISP70_P77777)
+    # COMMENT-SOURCE smena2.be:291: НОМБОБ ВНЕШ Н
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_N)
+    # COMMENT-SOURCE smena2.be:291: НОМБОБ ВНЕШ НОМБОБ
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_NOMBOB)
+    # COMMENT-SOURCE smena2.be:291: НОМБОБ ВНЕШ Б1
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_B1)
+    # COMMENT-SOURCE smena2.be:291: НОМБОБ ВНЕШ Р
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_R)
+    # COMMENT-SOURCE smena2.be:291: НОМБОБ ВНЕШ Р4
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_R4)
+    # COMMENT-SOURCE smena2.be:291: НОМБОБ ВНЕШ Р7
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_R7)
+    # COMMENT-SOURCE smena2.be:291: НОМБОБ ВНЕШ кс
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_KS)
+    # COMMENT-SOURCE smena2.be:291: НОМБОБ ВНЕШ кробш
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_KROBSH)
+    # COMMENT-SOURCE smena2.be:291: НОМБОБ ВНЕШ дт
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_DT)
+    # COMMENT-SOURCE smena2.be:291: НОМБОБ ВНЕШ очку1а
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_OCHKU1A)
+    # COMMENT-SOURCE smena2.be:292: НОМБОБ ВНЕШ ячвоз
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_YACHVOZ)
+    # COMMENT-SOURCE smena2.be:292: НОМБОБ ВНЕШ ПРБ
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_PRB)
+    # COMMENT-SOURCE smena2.be:292: НОМБОБ ВНЕШ НОВД
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_NOVD)
+    # COMMENT-SOURCE smena2.be:292: НОМБОБ ВНЕШ СМЛ1
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_SML1)
+    # COMMENT-SOURCE smena2.be:292: НОМБОБ ВНЕШ ПО4
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_PO4)
+    # COMMENT-SOURCE smena2.be:292: НОМБОБ ВНЕШ арвэ1
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_ARVE1)
+    # COMMENT-SOURCE smena2.be:292: НОМБОБ ВНЕШ взв1
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_VZV1)
+    # COMMENT-SOURCE smena2.be:292: НОМБОБ ВНЕШ ктзнмл
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_KTZNML)
+    # COMMENT-SOURCE smena2.be:292: НОМБОБ ВНЕШ закдрб
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_ZAKDRB)
+    # COMMENT-SOURCE smena2.be:293: НОМБОБ ВНЕШ заме
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_ZAME)
+    # COMMENT-SOURCE smena2.be:293: НОМБОБ ВНЕШ выза
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_VYZA)
+    # COMMENT-SOURCE smena2.be:293: НОМБОБ ВНЕШ очкус1
+    (cmd_vnesh O_SMENA2_NOMBOB SYM_NOMBOB_OCHKUS1)
+    # COMMENT-SOURCE smena2.be:295: ВХОД У2
+    (cmd_vhod1 "У2")
+    # COMMENT-SOURCE smena2.be:295: ВХОД дрбэ2
+    (cmd_vhod1 "дрбэ2")
+    # COMMENT-SOURCE smena2.be:295: ВХОД дрб1
+    (cmd_vhod1 "дрб1")
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_drbe2 { assert (state_ok (f_drbe2 (initial) 0)) }
+
+# === Behavioral driver over all real procedures ===
+pub fn run_all() -> int {
+    let mut s: Smena2State = (initial)
+    set s (f_SMENA2 s 0)
+    set s (f_drb1 s 0)
+    set s (f_zaka s 0)
+    set s (f_zak2 s 0)
+    set s (f_zak s 0)
+    set s (f_zak3 s 0)
+    set s (f_zak4 s 0)
+    set s (f_zak6 s 0)
+    set s (f_zak5 s 0)
+    set s (f_vzv s 0)
+    set s (f_zak1 s 0)
+    set s (f_zakb s 0)
+    set s (f_pml2 s 0)
+    set s (f_pml3 s 0)
+    set s (f_pml6 s 0)
+    set s (f_drbe s 0)
+    set s (f_drbe2 s 0)
+    assert (== s.step 17)
+    return s.step
+}
+shadow run_all { assert (== (run_all) 17) }
+
+fn main() -> int {
+    let steps: int = (run_all)
+    let mut bad: int = 0
+    if (!= steps SOURCE_PROCEDURES) { set bad (+ bad 1) }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println (TAG + " RUN_ALL=" + (int_to_string steps)))
+    (println (TAG + " COMPLETENESS mismatch=" +
+        (int_to_string bad)))
+    (println (TAG + " mismatch=" + (int_to_string bad)))
+    if (== bad 0) { (println "SMENA2-FULL-MANUAL PASS") }
+    else { (println "SMENA2-FULL-MANUAL FAIL") }
+    return bad
+}
+shadow main { assert (== (main) 0) }

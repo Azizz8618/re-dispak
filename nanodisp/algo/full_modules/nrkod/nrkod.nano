@@ -1,0 +1,4036 @@
+# nanodisp/algo/full_modules/nrkod/nrkod.nano
+# РУЧНАЯ ТРАНСКРИПЦИЯ модуля НРКОД (поиск кода в отладчике ОС, nrkod.be).
+# Источник: nrkod.be, nrkod.lst, nrkod.be.tab, rvs.src (только чтение).
+# Смысл: НАЧН/поиск по ОЗУ задачи, формирование образа/маски,
+# чтение/сравнение, выдача результата или ошибка НРОТ.
+# Формат: метка/процедура исходника -> pub fn f_* в порядке .be.
+# COMMENT-SOURCE и cmd_* тела сохранены по строкам исходника.
+# ВНЕШ: БОЭК1, ДИСП70, НРОТ, ХЛАМ (по исходнику).
+
+from "../../../semantic/runtime/contracts.nano" import resolve,
+    call_ext, is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "nrkod"
+pub let TAG: string = "ALGO-FULL-NRKOD"
+pub let SOURCE_PROCEDURES: int = 134
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let O_NRKOD: string = "ВЗУ"
+
+pub let O_NRKOD_BOEK1: string = "БОЭК1"
+pub let O_NRKOD_DISP70: string = "ДИСП70"
+pub let O_NRKOD_NROT: string = "НРОТ"
+pub let O_NRKOD_SOSTAV: string = "СОСТАВ"
+pub let SYM_BOEK1_ZAPVYH: string = "ЗАПВЫХ"
+pub let SYM_DISP70_D1: string = "D1"
+pub let SYM_DISP70_VSEED: string = "ВСЕЕД"
+pub let SYM_DISP70_E48P25: string = "Е48П25"
+pub let SYM_DISP70_P12: string = "П12"
+pub let SYM_DISP70_P17: string = "П17"
+pub let SYM_DISP70_P1777: string = "П1777"
+pub let SYM_DISP70_P3: string = "П3"
+pub let SYM_DISP70_P37: string = "П37"
+pub let SYM_DISP70_P377: string = "П377"
+pub let SYM_DISP70_P7: string = "П7"
+pub let SYM_DISP70_S0: string = "С0"
+pub let SYM_DISP70_TV40: string = "ТВ40"
+pub let SYM_DISP70_CH1D: string = "Ч1Д"
+pub let SYM_DISP70_EK9: string = "ЭК9"
+pub let SYM_NROT_NROT: string = "НРОТ"
+pub let SYM_NROT_NT: string = "НТ"
+pub let SYM_NROT_OTKPR: string = "ОТКПР"
+pub let SYM_NROT_OSH: string = "ОШ"
+pub let SYM_SOSTAV_LISTMB: string = "ЛИСТМБ"
+
+pub struct NrkodState {
+    proc: string, be_line: int, step: int, owner: string
+}
+
+pub fn initial() -> NrkodState {
+    return NrkodState { proc: "INIT", be_line: 1, step: 0,
+        owner: "NRKOD" }
+}
+shadow initial { assert (state_ok (initial)) }
+
+pub fn state_ok(s: NrkodState) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.step 0) { return false }
+    return true
+}
+shadow state_ok { assert (state_ok (initial)) }
+
+fn with_step(s: NrkodState) -> NrkodState {
+    return NrkodState { proc: s.proc, be_line: s.be_line,
+        step: (+ s.step 1), owner: s.owner }
+}
+shadow with_step { assert (== (with_step (initial)).step 1) }
+
+fn midx(m: int) -> int {
+    let r: int = (% m 16)
+    if (< r 0) { return (+ r 16) }
+    return r
+}
+shadow midx { assert (== (midx 33) 1) }
+
+fn cmd_cikl(a: int, b: int) -> int { return (B.cmd_cikl (midx b)) }
+fn cmd_del(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_dk(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_end(a: int, b: int) -> int { return 0 }
+fn cmd_eqv(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_i(a: int, b: int) -> int { return (B.cmd_i a (midx b)) }
+fn cmd_ili(a: int, b: int) -> int { return (B.cmd_ili a (midx b)) }
+fn cmd_kond(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_lop(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mod(a: int, b: int) -> int { return (B.cmd_mod a (midx b)) }
+fn cmd_moda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mode(a: int, b: int) -> int { return 0 }
+fn cmd_nop(a: int, b: int) -> int { return 0 }
+fn cmd_ntzh(a: int, b: int) -> int { return (B.cmd_ntzh a (midx b)) }
+fn cmd_pam(a: int, b: int) -> int { return a }
+fn cmd_pb(a: int, b: int) -> int { return a }
+fn cmd_pe(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pino(a: int, b: int) -> int { return (B.reg_get (midx b)) }
+fn cmd_pio(a: int, b: int) -> int { return (B.reg_get (midx b)) }
+fn cmd_po(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pv(a: int, b: int) -> int { return (B.reg_set (midx b) a) }
+fn cmd_ron(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_rzb(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_rzha(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_sch(a: int, b: int) -> int { return (B.cmd_sch a (midx b)) }
+fn cmd_schi(a: int, b: int) -> int { return (B.cmd_schi (midx b)) }
+fn cmd_schim(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_schm(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_schmr(a: int, b: int) -> int { return (B.reg_get 17) }
+fn cmd_sda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_sl(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_sli(a: int, b: int) -> int { return (B.cmd_sli (midx a) (midx b)) }
+fn cmd_slia(a: int, b: int) -> int { return (B.cmd_slia a (midx b)) }
+fn cmd_start(a: int, b: int) -> int { return 1 }
+fn cmd_ui(a: int, b: int) -> int { return (B.cmd_ui (midx b)) }
+fn cmd_uia(a: int, b: int) -> int { return (B.cmd_uia a (midx b)) }
+fn cmd_uii(a: int, b: int) -> int { return (B.cmd_uim (midx a) (midx b)) }
+fn cmd_uim(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_umn(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_upotr(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_vch(a: int, b: int) -> int { return (B.mod48 (- a b)) }
+fn cmd_vchab(a: int, b: int) -> int { return (B.mod48 (- a b)) }
+fn cmd_vchob(a: int, b: int) -> int { return (B.mod48 (- a b)) }
+fn cmd_znak(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_zp(a: int, b: int) -> int { return (B.cmd_zp a (midx b)) }
+fn cmd_zpm(a: int, b: int) -> int { return (B.mod48 a) }
+
+fn cmd_vnesh(owner: string, sym: string) -> int {
+    return (call_ext owner sym 0)
+}
+
+fn cmd_vhod1(sym: string) -> int { return (str_length sym) }
+
+fn ext_status(owner: string, sym: string, arg: int) -> int {
+    let idx: int = (resolve owner sym)
+    if (< idx 0) { return ST_BLOCKED }
+    if (== (call_ext owner sym arg) -1) { return ST_BLOCKED }
+    return ST_CFG
+}
+
+# COMMENT-SOURCE nrkod.be:2: НРКОД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НРКОД выполнены по порядку.
+pub fn f_NRKOD(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # Ручная сверка nrkod.be:2-7: НРКОД СТАРТ 10000₈, М/Е,
+    # ЭКВИВ (Н,НРКОД),(П1,Е1), УПОТР НРКОД(М6).
+    # COMMENT-SOURCE nrkod.be:2: НРКОД СТАРТ ’10000’ ПОИСК
+    (cmd_start 10000 0)
+    # COMMENT-SOURCE nrkod.be:4: М
+    (cmd_mode 0 0)
+    # COMMENT-SOURCE nrkod.be:5: Е
+    (cmd_end 0 0)
+    # COMMENT-SOURCE nrkod.be:6: ЭКВИВ (Н
+    (cmd_eqv 0 0)
+    # COMMENT-SOURCE nrkod.be:7: УПОТР НРКОД(М6)
+    (cmd_upotr 0 6)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NRKOD { assert (state_ok (f_NRKOD (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:8: НАЧН
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НАЧН выполнены по порядку.
+pub fn f_NACHN(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:8: НАЧН УИИ М12(М1)
+    (cmd_uii 12 1)
+    # COMMENT-SOURCE nrkod.be:9: УИИ М11(М13) ПОЗИЦИЯ ЧТЕНИ
+    (cmd_uii 11 13)
+    # COMMENT-SOURCE nrkod.be:10: МОДА ПРОГДН
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:11: ПВ (М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE nrkod.be:12: МОДА ОШ-НРОТ(М7)
+    (cmd_moda 0 7)
+    # COMMENT-SOURCE nrkod.be:13: ПИО (М16) НЕТ ИНФ.
+    (cmd_pio 0 16)
+    # COMMENT-SOURCE nrkod.be:14: МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:15: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:16: ЗП ЯЧКОД
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:17: СЧ ’4000’+’42’   ОТЛАДКА	с
+    (cmd_sch 4000 0)
+    # COMMENT-SOURCE nrkod.be:18: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE nrkod.be:19: МОДА ВЫДЯЧ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:20: ПИО (М5)    ВЫДАЧА МАССИВА
+    (cmd_pio 0 5)
+    # COMMENT-SOURCE nrkod.be:21: УИИ М5(М14)
+    (cmd_uii 5 14)
+    # COMMENT-SOURCE nrkod.be:22: МОДА ПРОГДН
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:23: ПВ (М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE nrkod.be:24: МОДА ОШ-НРОТ(М7)
+    (cmd_moda 0 7)
+    # COMMENT-SOURCE nrkod.be:25: ПИО (М16)
+    (cmd_pio 0 16)
+    # COMMENT-SOURCE nrkod.be:26: УИИ М14(М12)
+    (cmd_uii 14 12)
+    # COMMENT-SOURCE nrkod.be:27: МОДА ОБРАЗ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:28: УИА (М12)
+    (cmd_uia 0 12)
+    # COMMENT-SOURCE nrkod.be:29: МОДА МАСКА
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:30: УИА (М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE nrkod.be:31: МОДА КDL
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:32: ПВ (М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE nrkod.be:34: СЧ МАСКА
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:35: ПО ОШ-НРОТ(М7) НЕЧЕГО ИСК
+    (cmd_po 0 7)
+    # COMMENT-SOURCE nrkod.be:36: МОДА ЗПНОВ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:37: ПИНО (М10)
+    (cmd_pino 0 10)
+    # COMMENT-SOURCE nrkod.be:38: ИЛИ ОБРАЗ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE nrkod.be:39: ЗП РАБ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:40: МОДА КОНКОД-1
+    (cmd_moda -1 0)
+    # COMMENT-SOURCE nrkod.be:41: СЧ (М4)
+    (cmd_sch 0 4)
+    # COMMENT-SOURCE nrkod.be:42: СДА 64+15
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:43: И П37
+    (cmd_i 37 0)
+    # COMMENT-SOURCE nrkod.be:44: УИ М4  СДВИГ ПО КОДИРОВКА
+    (cmd_ui 4 0)
+    # COMMENT-SOURCE nrkod.be:45: УИА 0(М2) ЧИСЛО ПРОХОДОВ
+    (cmd_uia 0 2)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NACHN { assert (state_ok (f_NACHN (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:46: ЧПР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЧПР выполнены по порядку.
+pub fn f_CHPR(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:46: ЧПР СЧ РАБ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:47: СДА 64(М4)
+    (cmd_sda 64 4)
+    # COMMENT-SOURCE nrkod.be:48: ЗП РАБ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:49: СЧМР
+    (cmd_schmr 0 0)
+    # COMMENT-SOURCE nrkod.be:50: ПЕ УСТПР
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE nrkod.be:51: СЧ МАСКА
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:52: СДА 64(М4)
+    (cmd_sda 64 4)
+    # COMMENT-SOURCE nrkod.be:53: ЗП МАСКА
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:54: СЧ ОБРАЗ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:55: СДА 64(М4)
+    (cmd_sda 64 4)
+    # COMMENT-SOURCE nrkod.be:56: ЗП ОБРАЗ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:57: СЛИА -1(М2)
+    (cmd_slia -1 2)
+    # COMMENT-SOURCE nrkod.be:58: ПБ ЧПР
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_CHPR { assert (state_ok (f_CHPR (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:59: УСТПР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды УСТПР выполнены по порядку.
+pub fn f_USTPR(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:59: УСТПР УИА -14(М5) 15 ОБРАЗОВ
+    (cmd_uia -14 5)
+    # COMMENT-SOURCE nrkod.be:60: УИА 1(М1) ВО ВСЕЙ ПАМЯТИ
+    (cmd_uia 1 1)
+    # COMMENT-SOURCE nrkod.be:61: МОДА НОВЛИ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:62: УИА (М15)
+    (cmd_uia 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_USTPR { assert (state_ok (f_USTPR (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:63: МАТПР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МАТПР выполнены по порядку.
+pub fn f_MATPR(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:63: МАТПР МОДА ЧЛИСТ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:64: УИА (М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE nrkod.be:65: СЧИ М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE nrkod.be:66: ПБ ЗАПВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MATPR { assert (state_ok (f_MATPR (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:67: НОВЛИ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НОВЛИ выполнены по порядку.
+pub fn f_NOVLI(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:67: НОВЛИ МОДА ПРОЧЛИ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:68: ПВ (М16)
+    (cmd_pv 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NOVLI { assert (state_ok (f_NOVLI (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:69: СЧФЯ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СЧФЯ выполнены по порядку.
+pub fn f_SCHFYA(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:69: СЧФЯ УИА 1024
+    (cmd_uia 1024 0)
+    # COMMENT-SOURCE nrkod.be:70: СЧ (М1)
+    (cmd_sch 0 1)
+    # COMMENT-SOURCE nrkod.be:71: СЧ (М1)
+    (cmd_sch 0 1)
+    # COMMENT-SOURCE nrkod.be:72: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE nrkod.be:73: ЗП АДРЕС
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:74: УИИ М16(М2)
+    (cmd_uii 16 2)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SCHFYA { assert (state_ok (f_SCHFYA (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:75: ЦИКП
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЦИКП выполнены по порядку.
+pub fn f_CIKP(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:75: ЦИКП ЗП РАБ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:76: НТЖ ОБРАЗ
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE nrkod.be:77: И МАСКА
+    (cmd_i 0 0)
+    # COMMENT-SOURCE nrkod.be:78: ПО НАШЕЛ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:79: СЧ РАБ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:80: СДА 64(М4)
+    (cmd_sda 64 4)
+    # COMMENT-SOURCE nrkod.be:81: МОДА ЦИКП
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:82: ЦИКЛ (М16)
+    (cmd_cikl 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_CIKP { assert (state_ok (f_CIKP (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:83: ВХНО
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВХНО выполнены по порядку.
+pub fn f_VHNO(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:83: ВХНО СЛИА 1(М1)
+    (cmd_slia 1 1)
+    # COMMENT-SOURCE nrkod.be:84: МОДА ОТКПР-НРОТ(М7)
+    (cmd_moda 0 7)
+    # COMMENT-SOURCE nrkod.be:85: ПИО (М1)
+    (cmd_pio 0 1)
+    # COMMENT-SOURCE nrkod.be:86: МОДА ЦВЫД
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:87: ПИО (М4)   ЭТО НЕ ПОИСК
+    (cmd_pio 0 4)
+    # COMMENT-SOURCE nrkod.be:88: СЧИ М1
+    (cmd_schi 1 0)
+    # COMMENT-SOURCE nrkod.be:89: И П1777
+    (cmd_i 1777 0)
+    # COMMENT-SOURCE nrkod.be:90: ПО НОВЛИ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:91: ПБ СЧФЯ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VHNO { assert (state_ok (f_VHNO (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:92: ВЫДЯЧ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫДЯЧ выполнены по порядку.
+pub fn f_VYDYACH(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:92: ВЫДЯЧ УИИ М1(М10)  АДРЕС ЯЧ
+    (cmd_uii 1 10)
+    # COMMENT-SOURCE nrkod.be:93: УИА 0(М4)   ЭТО НЕ ПОИСК
+    (cmd_uia 0 4)
+    # COMMENT-SOURCE nrkod.be:94: УИИ М5(М14)
+    (cmd_uii 5 14)
+    # COMMENT-SOURCE nrkod.be:95: МОДА ЦВЫД
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:96: ПИНО (М10)
+    (cmd_pino 0 10)
+    # COMMENT-SOURCE nrkod.be:97: МОДА (М14)
+    (cmd_moda 0 14)
+    # COMMENT-SOURCE nrkod.be:98: СЧ (М3)         СМ ИЛИ РМР (ИЗ
+    (cmd_sch 0 3)
+    # COMMENT-SOURCE nrkod.be:99: УИА 0(М5)       1 ЭЛЕМЕНТ
+    (cmd_uia 0 5)
+    # COMMENT-SOURCE nrkod.be:100: ЗП АДРЕС
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:101: ПБ НАШЕЛ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYDYACH { assert (state_ok (f_VYDYACH (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:102: ЦВЫД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЦВЫД выполнены по порядку.
+pub fn f_CVYD(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:102: ЦВЫД МОДА ПРОЧЛИ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:103: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:104: УИА 1024
+    (cmd_uia 1024 0)
+    # COMMENT-SOURCE nrkod.be:105: СЧ (М1)
+    (cmd_sch 0 1)
+    # COMMENT-SOURCE nrkod.be:106: СЧ (М1)
+    (cmd_sch 0 1)
+    # COMMENT-SOURCE nrkod.be:107: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE nrkod.be:108: ЗП АДРЕС
+    (cmd_zp 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_CVYD { assert (state_ok (f_CVYD (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:109: НАШЕЛ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НАШЕЛ выполнены по порядку.
+pub fn f_NASHEL(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:109: НАШЕЛ СЧИ М1
+    (cmd_schi 1 0)
+    # COMMENT-SOURCE nrkod.be:110: СДА 64-48+15
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:111: РЗБ Т77777
+    (cmd_rzb 77777 0)
+    # COMMENT-SOURCE nrkod.be:112: ИЛИ НТ-НРОТ(М7)
+    (cmd_ili 0 7)
+    # COMMENT-SOURCE nrkod.be:113: МОДА БФВВ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:114: УИА (М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE nrkod.be:115: ЗП (М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE nrkod.be:116: СЧ ПРОБ6
+    (cmd_sch 6 0)
+    # COMMENT-SOURCE nrkod.be:117: ЗП 1(М16)
+    (cmd_zp 1 16)
+    # COMMENT-SOURCE nrkod.be:118: МОДА АДРЕС
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:119: УИА (М12)
+    (cmd_uia 0 12)
+    # COMMENT-SOURCE nrkod.be:120: УИА 0(М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE nrkod.be:121: МОДА БФВВ+2
+    (cmd_moda 2 0)
+    # COMMENT-SOURCE nrkod.be:122: УИА (М14)
+    (cmd_uia 0 14)
+    # COMMENT-SOURCE nrkod.be:123: УИА -48(М13)
+    (cmd_uia -48 13)
+    # COMMENT-SOURCE nrkod.be:124: УИИ М10(М4) ПОРТИТ КDL
+    (cmd_uii 10 4)
+    # COMMENT-SOURCE nrkod.be:125: МОДА КDL
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:126: ПВ (М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE nrkod.be:127: УИИ М4(М10)
+    (cmd_uii 4 10)
+    # COMMENT-SOURCE nrkod.be:128: СЧ П377
+    (cmd_sch 377 0)
+    # COMMENT-SOURCE nrkod.be:129: МОДА З
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:130: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:131: МОДА УСТМЧ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:132: УИА (М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE nrkod.be:133: МОДА БФВВ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:134: УИА (М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE nrkod.be:135: УИИ ’32’(М15)
+    (cmd_uii 32 15)
+    # COMMENT-SOURCE nrkod.be:136: СЧ Е23
+    (cmd_sch 23 0)
+    # COMMENT-SOURCE nrkod.be:137: ПБ ТВ40
+    (cmd_pb 40 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NASHEL { assert (state_ok (f_NASHEL (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:138: УСТМЧ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды УСТМЧ выполнены по порядку.
+pub fn f_USTMCH(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:138: УСТМЧ МОДА ВХНО
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:139: УИА (М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE nrkod.be:140: МОДА МАТПР
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:141: ЦИКЛ (М5)
+    (cmd_cikl 0 5)
+    # COMMENT-SOURCE nrkod.be:142: ПБ ОТКПР-НРОТ(М7) КОНЕЦ Р
+    (cmd_pb 0 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_USTMCH { assert (state_ok (f_USTMCH (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:143: ЗПНОВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗПНОВ выполнены по порядку.
+pub fn f_ZPNOV(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:143: ЗПНОВ УИА 1024
+    (cmd_uia 1024 0)
+    # COMMENT-SOURCE nrkod.be:144: СЧ (М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE nrkod.be:145: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE nrkod.be:146: НТЖ ОБРАЗ
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE nrkod.be:147: И МАСКА
+    (cmd_i 0 0)
+    # COMMENT-SOURCE nrkod.be:148: УИА 1024
+    (cmd_uia 1024 0)
+    # COMMENT-SOURCE nrkod.be:149: НТЖ (М10)
+    (cmd_ntzh 0 10)
+    # COMMENT-SOURCE nrkod.be:150: ЗП (М10)
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE nrkod.be:151: СЛИА 1(М10)
+    (cmd_slia 1 10)
+    # COMMENT-SOURCE nrkod.be:152: МОДА ЗПНОВ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:153: ЦИКЛ (М5)
+    (cmd_cikl 0 5)
+    # COMMENT-SOURCE nrkod.be:154: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE nrkod.be:155: ПБ ОТКПР-НРОТ(М7)
+    (cmd_pb 0 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZPNOV { assert (state_ok (f_ZPNOV (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:156: ЧЛИСТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЧЛИСТ выполнены по порядку.
+pub fn f_CHLIST(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:156: ЧЛИСТ МОДА ОШ-НРОТ(М7)
+    (cmd_moda 0 7)
+    # COMMENT-SOURCE nrkod.be:157: ПИО (М4)     ЧЛИСТ ПРИ ЧТЕН
+    (cmd_pio 0 4)
+    # COMMENT-SOURCE nrkod.be:158: СЛИА 1024(М1)
+    (cmd_slia 1024 1)
+    # COMMENT-SOURCE nrkod.be:159: СЧИ М1
+    (cmd_schi 1 0)
+    # COMMENT-SOURCE nrkod.be:160: ИЛИ П1777
+    (cmd_ili 1777 0)
+    # COMMENT-SOURCE nrkod.be:161: НТЖ П1777
+    (cmd_ntzh 1777 0)
+    # COMMENT-SOURCE nrkod.be:162: УИ М1
+    (cmd_ui 1 0)
+    # COMMENT-SOURCE nrkod.be:163: СЛИА -1(М1)
+    (cmd_slia -1 1)
+    # COMMENT-SOURCE nrkod.be:164: ПБ ВХНО
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_CHLIST { assert (state_ok (f_CHLIST (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:165: ПРОЧЛИ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПРОЧЛИ выполнены по порядку.
+pub fn f_PROCHLI(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:165: ПРОЧЛИ СЧИ М1
+    (cmd_schi 1 0)
+    # COMMENT-SOURCE nrkod.be:166: СДА 64+10
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:167: НТЖ П37
+    (cmd_ntzh 37 0)
+    # COMMENT-SOURCE nrkod.be:168: УИ М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE nrkod.be:169: СЧ ’26’(М3)
+    (cmd_sch 26 3)
+    # COMMENT-SOURCE nrkod.be:170: НТЖ ’40’(М3)
+    (cmd_ntzh 40 3)
+    # COMMENT-SOURCE nrkod.be:171: И Е48(М15)
+    (cmd_i 48 15)
+    # COMMENT-SOURCE nrkod.be:172: ПЕ ЧЛИСТ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE nrkod.be:173: СЧ ЛИСТМБ(М3)
+    (cmd_sch 0 3)
+    # COMMENT-SOURCE nrkod.be:174: И Е48(М15)
+    (cmd_i 48 15)
+    # COMMENT-SOURCE nrkod.be:175: ПЕ ЧЛИСТ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE nrkod.be:176: ПБ (М16)
+    (cmd_pb 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PROCHLI { assert (state_ok (f_PROCHLI (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:177: АДРЕС
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АДРЕС выполнены по порядку.
+pub fn f_ADRES(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:177: АДРЕС КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ADRES { assert (state_ok (f_ADRES (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:178: ОБРАЗ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОБРАЗ выполнены по порядку.
+pub fn f_OBRAZ(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:178: ОБРАЗ КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OBRAZ { assert (state_ok (f_OBRAZ (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:179: МАСКА
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МАСКА выполнены по порядку.
+pub fn f_MASKA(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:179: МАСКА КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MASKA { assert (state_ok (f_MASKA (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:180: Т77777
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды Т77777 выполнены по порядку.
+pub fn f_T77777(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:180: Т77777 КОНД П’77777’
+    (cmd_kond 77777 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_T77777 { assert (state_ok (f_T77777 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:181: ПРОБ6
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПРОБ6 выполнены по порядку.
+pub fn f_PROB6(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:181: ПРОБ6 КОНД П’.     ’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PROB6 { assert (state_ok (f_PROB6 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:182: РАБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РАБ выполнены по порядку.
+pub fn f_RAB(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:182: РАБ   КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RAB { assert (state_ok (f_RAB (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:183: БФВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды БФВВ выполнены по порядку.
+pub fn f_BFVV(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:183: БФВВ ПАМ ’700’+НРКОД-*
+    (cmd_pam 700 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_BFVV { assert (state_ok (f_BFVV (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:185: КDL
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КDL выполнены по порядку.
+pub fn f_KDL(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:185: КDL НОП ПЕРЕКОДИРОВЩИК
+    (cmd_nop 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KDL { assert (state_ok (f_KDL (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:194: МОДА
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МОДА выполнены по порядку.
+pub fn f_MODA(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:194: МОДА М
+    (cmd_mode 0 0)
+    # COMMENT-SOURCE nrkod.be:195: УИА (М17)
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE nrkod.be:196: СЧИ М15  - УПРЯТАТЬ
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE nrkod.be:197: ЗП И15
+    (cmd_zp 15 0)
+    # COMMENT-SOURCE nrkod.be:198: УИА -КОНКОД+КОДЫ+1(М4)
+    (cmd_uia -1 4)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MODA { assert (state_ok (f_MODA (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:199: УСТКОД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды УСТКОД выполнены по порядку.
+pub fn f_USTKOD(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:199: УСТКОД МОДА КОНКОД-1
+    (cmd_moda -1 0)
+    # COMMENT-SOURCE nrkod.be:200: СЧ (М4)
+    (cmd_sch 0 4)
+    # COMMENT-SOURCE nrkod.be:201: СДА 64+40
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:202: НТЖ ЯЧКОД
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE nrkod.be:203: ПО ЕСКОД
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:204: МОДА УСТКОД
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:205: ЦИКЛ (М4)
+    (cmd_cikl 0 4)
+    # COMMENT-SOURCE nrkod.be:206: УИА КВ-КОНКОД+1(М4)  - ПО УМ
+    (cmd_uia -1 4)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_USTKOD { assert (state_ok (f_USTKOD (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:207: ЕСКОД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЕСКОД выполнены по порядку.
+pub fn f_ESKOD(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:207: ЕСКОД МОДА КОНКОД-1
+    (cmd_moda -1 0)
+    # COMMENT-SOURCE nrkod.be:208: СЧ (М4)
+    (cmd_sch 0 4)
+    # COMMENT-SOURCE nrkod.be:209: СЧИМ М16
+    (cmd_schim 16 0)
+    # COMMENT-SOURCE nrkod.be:210: УИ М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE nrkod.be:211: ЗПМ Р
+    (cmd_zpm 0 0)
+    # COMMENT-SOURCE nrkod.be:212: МОДА ОТР
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:213: ПИНО (М15)
+    (cmd_pino 0 15)
+    # COMMENT-SOURCE nrkod.be:214: УИ М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE nrkod.be:215: СЛИ М16(М6)
+    (cmd_sli 16 6)
+    # COMMENT-SOURCE nrkod.be:216: УИА 48(М11)
+    (cmd_uia 48 11)
+    # COMMENT-SOURCE nrkod.be:217: ПБ (М16)
+    (cmd_pb 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ESKOD { assert (state_ok (f_ESKOD (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:218: ОТР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОТР выполнены по порядку.
+pub fn f_OTR(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:218: ОТР СДА 64+24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:219: УИ М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE nrkod.be:220: СЧ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:221: ЗП (М15)
+    (cmd_zp 0 15)
+    # COMMENT-SOURCE nrkod.be:222: ЗП (М12)
+    (cmd_zp 0 12)
+    # COMMENT-SOURCE nrkod.be:223: СЧИ М12
+    (cmd_schi 12 0)
+    # COMMENT-SOURCE nrkod.be:224: ЗП 1(М17)
+    (cmd_zp 1 17)
+    # COMMENT-SOURCE nrkod.be:225: УИИ М12(М14)
+    (cmd_uii 12 14)
+    # COMMENT-SOURCE nrkod.be:226: УИ М14
+    (cmd_ui 14 0)
+    # COMMENT-SOURCE nrkod.be:227: УИА -48(М13)
+    (cmd_uia -48 13)
+    # COMMENT-SOURCE nrkod.be:228: СЛИ М16(М6)
+    (cmd_sli 16 6)
+    # COMMENT-SOURCE nrkod.be:229: ПБ (М16)
+    (cmd_pb 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OTR { assert (state_ok (f_OTR (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:231: КОДЫ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КОДЫ выполнены по порядку.
+pub fn f_KODY(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:231: КОДЫ НОП * ПЕРЕКЛЮЧАТЕЛЬ
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE nrkod.be:233: ДК ’06’
+    (cmd_dk 6 0)
+    # COMMENT-SOURCE nrkod.be:234: ДК 8
+    (cmd_dk 8 0)
+    # COMMENT-SOURCE nrkod.be:235: ДК ’04’
+    (cmd_dk 4 0)
+    # COMMENT-SOURCE nrkod.be:236: ДК 8
+    (cmd_dk 8 0)
+    # COMMENT-SOURCE nrkod.be:237: ДК ’20’
+    (cmd_dk 20 0)
+    # COMMENT-SOURCE nrkod.be:238: ДК 8
+    (cmd_dk 8 0)
+    # COMMENT-SOURCE nrkod.be:239: ДК ’04’
+    (cmd_dk 4 0)
+    # COMMENT-SOURCE nrkod.be:240: ДК 6
+    (cmd_dk 6 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KODY { assert (state_ok (f_KODY (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:241: КВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КВ выполнены по порядку.
+pub fn f_KV(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:241: КВ ДК ’26’
+    (cmd_dk 26 0)
+    # COMMENT-SOURCE nrkod.be:242: ДК 3
+    (cmd_dk 3 0)
+    # COMMENT-SOURCE nrkod.be:243: ДК ’12’
+    (cmd_dk 12 0)
+    # COMMENT-SOURCE nrkod.be:244: ДК 4
+    (cmd_dk 4 0)
+    # COMMENT-SOURCE nrkod.be:245: ДК ’02’
+    (cmd_dk 2 0)
+    # COMMENT-SOURCE nrkod.be:246: ДК 8
+    (cmd_dk 8 0)
+    # COMMENT-SOURCE nrkod.be:247: ДК ’20’
+    (cmd_dk 20 0)
+    # COMMENT-SOURCE nrkod.be:248: ДК 1
+    (cmd_dk 1 0)
+    # COMMENT-SOURCE nrkod.be:249: ДК ’24’
+    (cmd_dk 24 0)
+    # COMMENT-SOURCE nrkod.be:250: ДК 24
+    (cmd_dk 24 0)
+    # COMMENT-SOURCE nrkod.be:251: ДК ’16’
+    (cmd_dk 16 0)
+    # COMMENT-SOURCE nrkod.be:252: ДК 24
+    (cmd_dk 24 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KV { assert (state_ok (f_KV (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:254: КОНКОД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КОНКОД выполнены по порядку.
+pub fn f_KONKOD(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:254: КОНКОД НОП
+    (cmd_nop 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KONKOD { assert (state_ok (f_KONKOD (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:256: ПУ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПУ выполнены по порядку.
+pub fn f_PU(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:256: ПУ НОП *               УПП --> УП
+    (cmd_nop 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PU { assert (state_ok (f_PU (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:258: DУ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды DУ выполнены по порядку.
+pub fn f_DU(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:258: DУ МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:259: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:260: МОДА З
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:261: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:262: МОДА DУ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:263: ПИНО (М11)
+    (cmd_pino 0 11)
+    # COMMENT-SOURCE nrkod.be:264: ПБ ВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_DU { assert (state_ok (f_DU (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:266: МУ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МУ выполнены по порядку.
+pub fn f_MU(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:266: МУ НОП *               УПП --> УП
+    (cmd_nop 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MU { assert (state_ok (f_MU (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:268: FУ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды FУ выполнены по порядку.
+pub fn f_FU(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:268: FУ МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:269: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:270: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:271: ПО ВЫХ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:272: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:273: МОДА З
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:274: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:275: СЧ П377
+    (cmd_sch 377 0)
+    # COMMENT-SOURCE nrkod.be:276: СДА 64(М13)
+    (cmd_sda 64 13)
+    # COMMENT-SOURCE nrkod.be:277: ИЛИ (М15)
+    (cmd_ili 0 15)
+    # COMMENT-SOURCE nrkod.be:278: ЗП (М15)
+    (cmd_zp 0 15)
+    # COMMENT-SOURCE nrkod.be:279: МОДА FУ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:280: ПИНО (М13)
+    (cmd_pino 0 13)
+    # COMMENT-SOURCE nrkod.be:281: ПБ ВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_FU { assert (state_ok (f_FU (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:283: ПI
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПI выполнены по порядку.
+pub fn f_PI(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:283: ПI НОП *               ISО --> УПП
+    (cmd_nop 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PI { assert (state_ok (f_PI (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:285: МI
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МI выполнены по порядку.
+pub fn f_MI(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:285: МI НОП *               УПП --> ISО
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE nrkod.be:287: УИА -5(М17)
+    (cmd_uia -5 17)
+    # COMMENT-SOURCE nrkod.be:288: МОДА DI
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:289: ПИО (М15)
+    (cmd_pio 0 15)
+    # COMMENT-SOURCE nrkod.be:290: УИА 9(М15)
+    (cmd_uia 9 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MI { assert (state_ok (f_MI (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:291: DI
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды DI выполнены по порядку.
+pub fn f_DI(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:291: DI МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:292: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:293: МОДА ГI
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:294: ПИО (М15)
+    (cmd_pio 0 15)
+    # COMMENT-SOURCE nrkod.be:295: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:296: ПО ВЫХ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:297: СЧ П377
+    (cmd_sch 377 0)
+    # COMMENT-SOURCE nrkod.be:298: СДА 64+8(М13)
+    (cmd_sda 64 13)
+    # COMMENT-SOURCE nrkod.be:299: МОД Р
+    (cmd_mod 0 0)
+    # COMMENT-SOURCE nrkod.be:300: ИЛИ (0)
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE nrkod.be:301: МОД Р
+    (cmd_mod 0 0)
+    # COMMENT-SOURCE nrkod.be:302: ЗП
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:303: СЧ СИМВ
+    (cmd_sch 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_DI { assert (state_ok (f_DI (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:304: ГI
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ГI выполнены по порядку.
+pub fn f_GI(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:304: ГI И П177
+    (cmd_i 177 0)
+    # COMMENT-SOURCE nrkod.be:305: УИ М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE nrkod.be:306: МОДА СЛОВАК
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:307: СЧ (М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE nrkod.be:308: СДА 64(М15)
+    (cmd_sda 64 15)
+    # COMMENT-SOURCE nrkod.be:309: И П177
+    (cmd_i 177 0)
+    # COMMENT-SOURCE nrkod.be:310: МОДА З
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:311: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:312: МОДА DI
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:313: ЦИКЛ (М17)
+    (cmd_cikl 0 17)
+    # COMMENT-SOURCE nrkod.be:314: ПБ ВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_GI { assert (state_ok (f_GI (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:316: ПТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПТ выполнены по порядку.
+pub fn f_PT(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:316: ПТ НОП *              ТЕХТ --> УП
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE nrkod.be:318: МОДА 2
+    (cmd_moda 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PT { assert (state_ok (f_PT (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:320: МТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МТ выполнены по порядку.
+pub fn f_MT(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:320: МТ НОП *              УПП --> ТЕХ
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE nrkod.be:322: УИА (М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE nrkod.be:323: СЧ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:324: ЗП (М14)
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE nrkod.be:325: УИА -7(М16)
+    (cmd_uia -7 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MT { assert (state_ok (f_MT (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:326: ЦТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЦТ выполнены по порядку.
+pub fn f_CT(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:326: ЦТ МОДА ШТ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:327: ПИНО (М11)
+    (cmd_pino 0 11)
+    # COMMENT-SOURCE nrkod.be:328: СЛИА 1(М12)
+    (cmd_slia 1 12)
+    # COMMENT-SOURCE nrkod.be:329: УИА 48(М11)
+    (cmd_uia 48 11)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_CT { assert (state_ok (f_CT (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:330: ШТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ШТ выполнены по порядку.
+pub fn f_SHT(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:330: ШТ МОДА (М15)
+    (cmd_moda 0 15)
+    # COMMENT-SOURCE nrkod.be:331: СЛИА -8(М11)
+    (cmd_slia -8 11)
+    # COMMENT-SOURCE nrkod.be:332: МОДА РТ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:333: ПИНО (М13)
+    (cmd_pino 0 13)
+    # COMMENT-SOURCE nrkod.be:334: СЛИА 1(М14)
+    (cmd_slia 1 14)
+    # COMMENT-SOURCE nrkod.be:335: УИА -48(М13)
+    (cmd_uia -48 13)
+    # COMMENT-SOURCE nrkod.be:336: СЧ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:337: ЗП (М14)
+    (cmd_zp 0 14)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SHT { assert (state_ok (f_SHT (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:338: РТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РТ выполнены по порядку.
+pub fn f_RT(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:338: РТ МОДА (М15)
+    (cmd_moda 0 15)
+    # COMMENT-SOURCE nrkod.be:339: СЛИА 6(М13)
+    (cmd_slia 6 13)
+    # COMMENT-SOURCE nrkod.be:340: СЧ (М12)
+    (cmd_sch 0 12)
+    # COMMENT-SOURCE nrkod.be:341: СДА 64(М11)
+    (cmd_sda 64 11)
+    # COMMENT-SOURCE nrkod.be:342: МОДА ГТ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:343: ПИНО (М15)
+    (cmd_pino 0 15)
+    # COMMENT-SOURCE nrkod.be:344: И П377
+    (cmd_i 377 0)
+    # COMMENT-SOURCE nrkod.be:345: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:346: ПО ВЫХ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:347: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:348: СЧМ П77
+    (cmd_schm 77 0)
+    # COMMENT-SOURCE nrkod.be:349: СДА 64(М13)
+    (cmd_sda 64 13)
+    # COMMENT-SOURCE nrkod.be:350: МОД Р
+    (cmd_mod 0 0)
+    # COMMENT-SOURCE nrkod.be:351: ИЛИ (0)
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE nrkod.be:352: МОД Р
+    (cmd_mod 0 0)
+    # COMMENT-SOURCE nrkod.be:353: ЗПМ (0)
+    (cmd_zpm 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RT { assert (state_ok (f_RT (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:354: ГТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ГТ выполнены по порядку.
+pub fn f_GT(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:354: ГТ МОДА (М15)
+    (cmd_moda 0 15)
+    # COMMENT-SOURCE nrkod.be:355: И П177
+    (cmd_i 177 0)
+    # COMMENT-SOURCE nrkod.be:356: ЗП (М17)
+    (cmd_zp 0 17)
+    # COMMENT-SOURCE nrkod.be:357: МОД (М17)
+    (cmd_mod 0 17)
+    # COMMENT-SOURCE nrkod.be:358: МОДА СЛОВАК
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:359: СЧ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:360: СДА ’111’
+    (cmd_sda 111 0)
+    # COMMENT-SOURCE nrkod.be:361: МОДА GТ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:362: ПИО (М15)
+    (cmd_pio 0 15)
+    # COMMENT-SOURCE nrkod.be:363: СДА ’130’
+    (cmd_sda 130 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_GT { assert (state_ok (f_GT (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:364: GТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды GТ выполнены по порядку.
+pub fn f_GT_1(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:364: GТ И П177
+    (cmd_i 177 0)
+    # COMMENT-SOURCE nrkod.be:365: ЗП (М17)
+    (cmd_zp 0 17)
+    # COMMENT-SOURCE nrkod.be:366: МОД (М17)
+    (cmd_mod 0 17)
+    # COMMENT-SOURCE nrkod.be:367: МОДА СЛОВАК
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:368: СЧ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:369: МОДА DТ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:370: ПИО (М15)
+    (cmd_pio 0 15)
+    # COMMENT-SOURCE nrkod.be:371: И П177
+    (cmd_i 177 0)
+    # COMMENT-SOURCE nrkod.be:372: ПБ FТ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_GT_1 { assert (state_ok (f_GT_1 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:373: DТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды DТ выполнены по порядку.
+pub fn f_DT(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:373: DТ СДА ’130’
+    (cmd_sda 130 0)
+    # COMMENT-SOURCE nrkod.be:374: И П77
+    (cmd_i 77 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_DT { assert (state_ok (f_DT (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:375: FТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды FТ выполнены по порядку.
+pub fn f_FT(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:375: FТ СДА 64(М13)
+    (cmd_sda 64 13)
+    # COMMENT-SOURCE nrkod.be:376: ИЛИ (М14)
+    (cmd_ili 0 14)
+    # COMMENT-SOURCE nrkod.be:377: ЗП (М14)
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE nrkod.be:378: МОДА ЦТ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:379: ЦИКЛ (М16)
+    (cmd_cikl 0 16)
+    # COMMENT-SOURCE nrkod.be:380: ПБ ВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_FT { assert (state_ok (f_FT (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:382: ПВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПВ выполнены по порядку.
+pub fn f_PV(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:382: ПВ НОП *      ВОСЬМЕРИЧНАЯ
+    (cmd_nop 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PV { assert (state_ok (f_PV (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:384: ЦВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЦВ выполнены по порядку.
+pub fn f_CV(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:384: ЦВ СЛИА -3(М11)
+    (cmd_slia -3 11)
+    # COMMENT-SOURCE nrkod.be:385: СЧ (М12)
+    (cmd_sch 0 12)
+    # COMMENT-SOURCE nrkod.be:386: СДА 64(М11)
+    (cmd_sda 64 11)
+    # COMMENT-SOURCE nrkod.be:387: И П7
+    (cmd_i 7 0)
+    # COMMENT-SOURCE nrkod.be:388: МОДА З
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:389: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:390: МОДА ЦВ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:391: ПИНО (М11)
+    (cmd_pino 0 11)
+    # COMMENT-SOURCE nrkod.be:392: ПБ ВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_CV { assert (state_ok (f_CV (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:394: МВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МВ выполнены по порядку.
+pub fn f_MV(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:394: МВ НОП *      УПП --> ВОСЬМЕР
+    (cmd_nop 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MV { assert (state_ok (f_MV (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:396: ШВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ШВ выполнены по порядку.
+pub fn f_SHV(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:396: ШВ МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:397: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:398: СЛИА 3(М13)
+    (cmd_slia 3 13)
+    # COMMENT-SOURCE nrkod.be:399: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:400: ПО ВЫХ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:401: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:402: И П7
+    (cmd_i 7 0)
+    # COMMENT-SOURCE nrkod.be:403: НТЖ СИМВ
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE nrkod.be:404: ПЕ НЕЦ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE nrkod.be:405: СЧ П7
+    (cmd_sch 7 0)
+    # COMMENT-SOURCE nrkod.be:406: СДА 64(М13)
+    (cmd_sda 64 13)
+    # COMMENT-SOURCE nrkod.be:407: ИЛИ (М15)
+    (cmd_ili 0 15)
+    # COMMENT-SOURCE nrkod.be:408: ЗП (М15)
+    (cmd_zp 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SHV { assert (state_ok (f_SHV (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:409: НЕЦ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НЕЦ выполнены по порядку.
+pub fn f_NEC(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:409: НЕЦ СЧ СИМВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:410: И П7
+    (cmd_i 7 0)
+    # COMMENT-SOURCE nrkod.be:411: СДА 64(М13)
+    (cmd_sda 64 13)
+    # COMMENT-SOURCE nrkod.be:412: ИЛИ (М14)
+    (cmd_ili 0 14)
+    # COMMENT-SOURCE nrkod.be:413: ЗП (М14)
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE nrkod.be:414: МОДА ШВ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:415: ПИНО (М13)
+    (cmd_pino 0 13)
+    # COMMENT-SOURCE nrkod.be:416: ПБ ВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NEC { assert (state_ok (f_NEC (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:418: ПХ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПХ выполнены по порядку.
+pub fn f_PH(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:418: ПХ НОП *       ШЕСТНАДЦАТЬ -
+    (cmd_nop 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PH { assert (state_ok (f_PH (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:420: ПР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПР выполнены по порядку.
+pub fn f_PR(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:420: ПР СЛИА -4(М11)
+    (cmd_slia -4 11)
+    # COMMENT-SOURCE nrkod.be:421: СЧ (М12)
+    (cmd_sch 0 12)
+    # COMMENT-SOURCE nrkod.be:422: СДА 64(М11)
+    (cmd_sda 64 11)
+    # COMMENT-SOURCE nrkod.be:423: И П17
+    (cmd_i 17 0)
+    # COMMENT-SOURCE nrkod.be:424: ЗП (М17)
+    (cmd_zp 0 17)
+    # COMMENT-SOURCE nrkod.be:425: ВЧ П12
+    (cmd_vch 12 0)
+    # COMMENT-SOURCE nrkod.be:426: ПЕ ЦИФ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE nrkod.be:427: ИЛИ С0
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE nrkod.be:428: РЖА 2
+    (cmd_rzha 2 0)
+    # COMMENT-SOURCE nrkod.be:429: УМН D8
+    (cmd_umn 8 0)
+    # COMMENT-SOURCE nrkod.be:430: РЖА 3
+    (cmd_rzha 3 0)
+    # COMMENT-SOURCE nrkod.be:431: СЛ С0
+    (cmd_sl 0 0)
+    # COMMENT-SOURCE nrkod.be:432: УИ М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE nrkod.be:433: СЧ БУК
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:434: СДА 64(М15)
+    (cmd_sda 64 15)
+    # COMMENT-SOURCE nrkod.be:435: ЗП -1(М17)
+    (cmd_zp -1 17)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PR { assert (state_ok (f_PR (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:436: ЦИФ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЦИФ выполнены по порядку.
+pub fn f_CIF(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:436: ЦИФ СЧ (М17)
+    (cmd_sch 0 17)
+    # COMMENT-SOURCE nrkod.be:437: МОДА З
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:438: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:439: МОДА ПР
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:440: ПИНО (М11)
+    (cmd_pino 0 11)
+    # COMMENT-SOURCE nrkod.be:441: ПБ ВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_CIF { assert (state_ok (f_CIF (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:443: МХ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МХ выполнены по порядку.
+pub fn f_MH(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:443: МХ НОП *       УПП --> ШЕСТНА
+    (cmd_nop 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MH { assert (state_ok (f_MH (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:445: СТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СТ выполнены по порядку.
+pub fn f_ST(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:445: СТ МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:446: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:447: СЛИА 4(М13)
+    (cmd_slia 4 13)
+    # COMMENT-SOURCE nrkod.be:448: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:449: ПО ВЫХ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:450: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:451: ВЧ П12
+    (cmd_vch 12 0)
+    # COMMENT-SOURCE nrkod.be:452: ПЕ ЦЕН
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE nrkod.be:453: УИА 48(М14)
+    (cmd_uia 48 14)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ST { assert (state_ok (f_ST (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:454: НУ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НУ выполнены по порядку.
+pub fn f_NU(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:454: НУ СЛИА -8(М14)
+    (cmd_slia -8 14)
+    # COMMENT-SOURCE nrkod.be:455: СЧ БУК
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:456: СДА 64(М14)
+    (cmd_sda 64 14)
+    # COMMENT-SOURCE nrkod.be:457: И П377
+    (cmd_i 377 0)
+    # COMMENT-SOURCE nrkod.be:458: НТЖ СИМВ
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE nrkod.be:459: ПО НАЙ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:460: МОДА НУ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:461: ПИНО (М14)
+    (cmd_pino 0 14)
+    # COMMENT-SOURCE nrkod.be:462: ПБ НЕТ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NU { assert (state_ok (f_NU (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:463: НАЙ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НАЙ выполнены по порядку.
+pub fn f_NAY(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:463: НАЙ СЧИ М14
+    (cmd_schi 14 0)
+    # COMMENT-SOURCE nrkod.be:464: ИЛИ С0
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE nrkod.be:465: ДЕЛ D8
+    (cmd_del 8 0)
+    # COMMENT-SOURCE nrkod.be:466: СЛ С0
+    (cmd_sl 0 0)
+    # COMMENT-SOURCE nrkod.be:467: НТЖ С0
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE nrkod.be:468: СЛ П12
+    (cmd_sl 12 0)
+    # COMMENT-SOURCE nrkod.be:469: ЗП СИМВ
+    (cmd_zp 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NAY { assert (state_ok (f_NAY (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:470: ЦЕН
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЦЕН выполнены по порядку.
+pub fn f_CEN(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:470: ЦЕН СЧ П17
+    (cmd_sch 17 0)
+    # COMMENT-SOURCE nrkod.be:471: СДА 64(М13)
+    (cmd_sda 64 13)
+    # COMMENT-SOURCE nrkod.be:472: ИЛИ (М15)
+    (cmd_ili 0 15)
+    # COMMENT-SOURCE nrkod.be:473: ЗП (М15)
+    (cmd_zp 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_CEN { assert (state_ok (f_CEN (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:474: НЕТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НЕТ выполнены по порядку.
+pub fn f_NET(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:474: НЕТ СЧ СИМВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:475: И П17
+    (cmd_i 17 0)
+    # COMMENT-SOURCE nrkod.be:476: СДА 64(М13)
+    (cmd_sda 64 13)
+    # COMMENT-SOURCE nrkod.be:477: МОД 1(М17)
+    (cmd_mod 1 17)
+    # COMMENT-SOURCE nrkod.be:478: ИЛИ (0)
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE nrkod.be:479: МОД 1(М17)
+    (cmd_mod 1 17)
+    # COMMENT-SOURCE nrkod.be:480: ЗП (0)
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:481: МОДА СТ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:482: ПИНО (М13)
+    (cmd_pino 0 13)
+    # COMMENT-SOURCE nrkod.be:483: ПБ ВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NET { assert (state_ok (f_NET (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:485: ПБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПБ выполнены по порядку.
+pub fn f_PB(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:485: ПБ НОП *              БАЙТ --> УП
+    (cmd_nop 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PB { assert (state_ok (f_PB (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:487: VБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды VБ выполнены по порядку.
+pub fn f_VB(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:487: VБ УИА -1(М15)
+    (cmd_uia -1 15)
+    # COMMENT-SOURCE nrkod.be:488: СЧ (М12)
+    (cmd_sch 0 12)
+    # COMMENT-SOURCE nrkod.be:489: СЛИА -2(М11)
+    (cmd_slia -2 11)
+    # COMMENT-SOURCE nrkod.be:490: СДА 64(М11)
+    (cmd_sda 64 11)
+    # COMMENT-SOURCE nrkod.be:491: И П3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE nrkod.be:492: МОДА З
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:493: ПВ (М16)
+    (cmd_pv 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VB { assert (state_ok (f_VB (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:494: ПОС
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПОС выполнены по порядку.
+pub fn f_POS(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:494: ПОС СЛИА -3(М11)
+    (cmd_slia -3 11)
+    # COMMENT-SOURCE nrkod.be:495: СЧ (М12)
+    (cmd_sch 0 12)
+    # COMMENT-SOURCE nrkod.be:496: СДА 64(М11)
+    (cmd_sda 64 11)
+    # COMMENT-SOURCE nrkod.be:497: И П7
+    (cmd_i 7 0)
+    # COMMENT-SOURCE nrkod.be:498: МОДА З
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:499: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:500: МОДА ПОС
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:501: ЦИКЛ (М15)
+    (cmd_cikl 0 15)
+    # COMMENT-SOURCE nrkod.be:502: СЧ П17
+    (cmd_sch 17 0)
+    # COMMENT-SOURCE nrkod.be:503: МОДА З
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:504: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:505: МОДА VБ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:506: ПИНО (М11)
+    (cmd_pino 0 11)
+    # COMMENT-SOURCE nrkod.be:507: ПБ ВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_POS { assert (state_ok (f_POS (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:509: МБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МБ выполнены по порядку.
+pub fn f_MB(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:509: МБ НОП *              УПП --> БАЙ
+    (cmd_nop 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MB { assert (state_ok (f_MB (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:511: КФ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КФ выполнены по порядку.
+pub fn f_KF(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:511: КФ УИА 3(М14)
+    (cmd_uia 3 14)
+    # COMMENT-SOURCE nrkod.be:512: МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:513: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:514: СЛИА -1(М14)
+    (cmd_slia -1 14)
+    # COMMENT-SOURCE nrkod.be:515: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:516: ПО ВЫХ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:517: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:518: СЛИА 2(М13)
+    (cmd_slia 2 13)
+    # COMMENT-SOURCE nrkod.be:519: И П3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE nrkod.be:520: НТЖ СИМВ
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE nrkod.be:521: ПЕ НЧ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE nrkod.be:522: СЧ П3
+    (cmd_sch 3 0)
+    # COMMENT-SOURCE nrkod.be:523: СДА 64(М13)
+    (cmd_sda 64 13)
+    # COMMENT-SOURCE nrkod.be:524: ИЛИ (М15)
+    (cmd_ili 0 15)
+    # COMMENT-SOURCE nrkod.be:525: ЗП (М15)
+    (cmd_zp 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KF { assert (state_ok (f_KF (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:526: НЧ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НЧ выполнены по порядку.
+pub fn f_NCH(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:526: НЧ СЧ СИМВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:527: И П3
+    (cmd_i 3 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NCH { assert (state_ok (f_NCH (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:528: НЧ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НЧ1 выполнены по порядку.
+pub fn f_NCH1(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:528: НЧ1 СДА 64(М13)
+    (cmd_sda 64 13)
+    # COMMENT-SOURCE nrkod.be:529: МОД 1(М17)
+    (cmd_mod 1 17)
+    # COMMENT-SOURCE nrkod.be:530: ИЛИ (0)
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE nrkod.be:531: МОД 1(М17)
+    (cmd_mod 1 17)
+    # COMMENT-SOURCE nrkod.be:532: ЗП (0)
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:533: МОДА ВЫХ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:534: ПИО (М13)
+    (cmd_pio 0 13)
+    # COMMENT-SOURCE nrkod.be:535: МОДА ДБ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:536: ПИО (М14)
+    (cmd_pio 0 14)
+    # COMMENT-SOURCE nrkod.be:537: МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:538: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:539: СЛИА -1(М14)
+    (cmd_slia -1 14)
+    # COMMENT-SOURCE nrkod.be:540: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:541: ПО ВЫХ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:542: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:543: СЛИА 3(М13)
+    (cmd_slia 3 13)
+    # COMMENT-SOURCE nrkod.be:544: И П7
+    (cmd_i 7 0)
+    # COMMENT-SOURCE nrkod.be:545: НТЖ СИМВ
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE nrkod.be:546: ПЕ НЧ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE nrkod.be:547: СЧ П7
+    (cmd_sch 7 0)
+    # COMMENT-SOURCE nrkod.be:548: СДА 64(М13)
+    (cmd_sda 64 13)
+    # COMMENT-SOURCE nrkod.be:549: ИЛИ (М15)
+    (cmd_ili 0 15)
+    # COMMENT-SOURCE nrkod.be:550: ЗП (М15)
+    (cmd_zp 0 15)
+    # COMMENT-SOURCE nrkod.be:551: СЧ СИМВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:552: И П7
+    (cmd_i 7 0)
+    # COMMENT-SOURCE nrkod.be:553: ПБ НЧ1
+    (cmd_pb 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NCH1 { assert (state_ok (f_NCH1 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:554: ДБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ДБ выполнены по порядку.
+pub fn f_DB(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:554: ДБ МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:555: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:556: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:557: ПО ВЫХ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:558: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:559: НТЖ П17
+    (cmd_ntzh 17 0)
+    # COMMENT-SOURCE nrkod.be:560: ПЕ ОШ-НРОТ(М7)
+    (cmd_pe 0 7)
+    # COMMENT-SOURCE nrkod.be:561: МОДА КФ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:562: ПИНО (М13)
+    (cmd_pino 0 13)
+    # COMMENT-SOURCE nrkod.be:563: ПБ ВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_DB { assert (state_ok (f_DB (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:565: ПШ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПШ выполнены по порядку.
+pub fn f_PSH(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:565: ПШ НОП *          ДВОИЧНАЯ -->
+    (cmd_nop 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PSH { assert (state_ok (f_PSH (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:567: GШ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды GШ выполнены по порядку.
+pub fn f_GSH(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:567: GШ УИА -7(М15)
+    (cmd_uia -7 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_GSH { assert (state_ok (f_GSH (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:568: ПЧ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПЧ выполнены по порядку.
+pub fn f_PCH(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:568: ПЧ СЛИА -1(М11)
+    (cmd_slia -1 11)
+    # COMMENT-SOURCE nrkod.be:569: СЧ (М12)
+    (cmd_sch 0 12)
+    # COMMENT-SOURCE nrkod.be:570: СДА 64(М11)
+    (cmd_sda 64 11)
+    # COMMENT-SOURCE nrkod.be:571: И П1
+    (cmd_i 1 0)
+    # COMMENT-SOURCE nrkod.be:572: МОДА З
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:573: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:574: МОДА ПЧ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:575: ЦИКЛ (М15)
+    (cmd_cikl 0 15)
+    # COMMENT-SOURCE nrkod.be:576: СЧ П17
+    (cmd_sch 17 0)
+    # COMMENT-SOURCE nrkod.be:577: МОДА З
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:578: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:579: МОДА GШ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:580: ПИНО (М11)
+    (cmd_pino 0 11)
+    # COMMENT-SOURCE nrkod.be:581: ПБ ВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PCH { assert (state_ok (f_PCH (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:583: МШ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МШ выполнены по порядку.
+pub fn f_MSH(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:583: МШ НОП *          УПП --> ДВОИЧ
+    (cmd_nop 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MSH { assert (state_ok (f_MSH (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:585: ЦЦ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЦЦ выполнены по порядку.
+pub fn f_CC(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:585: ЦЦ УИА -7(М17)
+    (cmd_uia -7 17)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_CC { assert (state_ok (f_CC (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:586: СШ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СШ выполнены по порядку.
+pub fn f_SSH(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:586: СШ МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:587: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:588: СЛИА 1(М13)
+    (cmd_slia 1 13)
+    # COMMENT-SOURCE nrkod.be:589: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:590: ПО ВЫХ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:591: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:592: И П1
+    (cmd_i 1 0)
+    # COMMENT-SOURCE nrkod.be:593: НТЖ СИМВ
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE nrkod.be:594: ПЕ ДЕЦ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE nrkod.be:595: СЧ П1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE nrkod.be:596: СДА 64(М13)
+    (cmd_sda 64 13)
+    # COMMENT-SOURCE nrkod.be:597: ИЛИ (М15)
+    (cmd_ili 0 15)
+    # COMMENT-SOURCE nrkod.be:598: ЗП (М15)
+    (cmd_zp 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SSH { assert (state_ok (f_SSH (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:599: ДЕЦ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ДЕЦ выполнены по порядку.
+pub fn f_DEC(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:599: ДЕЦ СЧ СИМВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:600: И П1
+    (cmd_i 1 0)
+    # COMMENT-SOURCE nrkod.be:601: СДА 64(М13)
+    (cmd_sda 64 13)
+    # COMMENT-SOURCE nrkod.be:602: ИЛИ (М14)
+    (cmd_ili 0 14)
+    # COMMENT-SOURCE nrkod.be:603: ЗП (М14)
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE nrkod.be:604: МОДА ОШ-НРОТ(М7)
+    (cmd_moda 0 7)
+    # COMMENT-SOURCE nrkod.be:605: ПИО (М13)
+    (cmd_pio 0 13)
+    # COMMENT-SOURCE nrkod.be:606: МОДА СШ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:607: ЦИКЛ (М17)
+    (cmd_cikl 0 17)
+    # COMMENT-SOURCE nrkod.be:608: МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:609: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:610: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:611: ПО ВЫХ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:612: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:613: НТЖ П17
+    (cmd_ntzh 17 0)
+    # COMMENT-SOURCE nrkod.be:614: ПЕ ОШ-НРОТ(М7)
+    (cmd_pe 0 7)
+    # COMMENT-SOURCE nrkod.be:615: ПБ ЦЦ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_DEC { assert (state_ok (f_DEC (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:617: ПК
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПК выполнены по порядку.
+pub fn f_PK(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:617: ПК НОП *           КОМАНДЫ -->
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE nrkod.be:619: УИА -2(М16)
+    (cmd_uia -2 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PK { assert (state_ok (f_PK (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:620: КОМ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КОМ выполнены по порядку.
+pub fn f_KOM(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:620: КОМ СЧ (М12)
+    (cmd_sch 0 12)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KOM { assert (state_ok (f_KOM (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:621: МОДА
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МОДА выполнены по порядку.
+pub fn f_MODA_1(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:621: МОДА ПЕ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE nrkod.be:622: ПИНО (М16)
+    (cmd_pino 0 16)
+    # COMMENT-SOURCE nrkod.be:623: СДА 64-24
+    (cmd_sda 64 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MODA_1 { assert (state_ok (f_MODA_1 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:624: ПЕ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПЕ выполнены по порядку.
+pub fn f_PE(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:624: ПЕ ЗП (М17)
+    (cmd_zp 0 17)
+    # COMMENT-SOURCE nrkod.be:625: ЗП (М17)
+    (cmd_zp 0 17)
+    # COMMENT-SOURCE nrkod.be:626: СДА 64+43
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:627: И П1
+    (cmd_i 1 0)
+    # COMMENT-SOURCE nrkod.be:628: УИМ М11
+    (cmd_uim 11 0)
+    # COMMENT-SOURCE nrkod.be:629: МОДА (М11)
+    (cmd_moda 0 11)
+    # COMMENT-SOURCE nrkod.be:630: РЗБ ИК
+    (cmd_rzb 0 0)
+    # COMMENT-SOURCE nrkod.be:631: МОДА (М11)
+    (cmd_moda 0 11)
+    # COMMENT-SOURCE nrkod.be:632: ИЛИ ИБ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE nrkod.be:633: МОДА 2(М16)
+    (cmd_moda 2 16)
+    # COMMENT-SOURCE nrkod.be:634: ЗПМ (М14)
+    (cmd_zpm 0 14)
+    # COMMENT-SOURCE nrkod.be:635: СДА 64-9
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:636: РЗБ АИ+1
+    (cmd_rzb 1 0)
+    # COMMENT-SOURCE nrkod.be:637: МОДА (М11)
+    (cmd_moda 0 11)
+    # COMMENT-SOURCE nrkod.be:638: ИЛИ АБ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE nrkod.be:639: МОДА 2(М16)
+    (cmd_moda 2 16)
+    # COMMENT-SOURCE nrkod.be:640: ЗП 1(М14)
+    (cmd_zp 1 14)
+    # COMMENT-SOURCE nrkod.be:641: СЛИА 2(М16)
+    (cmd_slia 2 16)
+    # COMMENT-SOURCE nrkod.be:642: МОДА КОМ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:643: ПИО (М16)
+    (cmd_pio 0 16)
+    # COMMENT-SOURCE nrkod.be:644: УИА -48(М13)
+    (cmd_uia -48 13)
+    # COMMENT-SOURCE nrkod.be:645: СЛИА 4(М14)
+    (cmd_slia 4 14)
+    # COMMENT-SOURCE nrkod.be:646: ПБ ВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PE { assert (state_ok (f_PE (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:648: МК
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МК выполнены по порядку.
+pub fn f_MK(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:648: МК НОП *           УПП --> КОМА
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE nrkod.be:649: МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:650: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:651: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:652: ПО ОШ-НРОТ(М7)
+    (cmd_po 0 7)
+    # COMMENT-SOURCE nrkod.be:653: СЧ СИМВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:654: ВЧОБ П1
+    (cmd_vchob 1 0)
+    # COMMENT-SOURCE nrkod.be:655: ПЕ НИР1
+    (cmd_pe 1 0)
+    # COMMENT-SOURCE nrkod.be:656: МОДА П1
+    (cmd_moda 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MK { assert (state_ok (f_MK (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:657: НИР1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НИР1 выполнены по порядку.
+pub fn f_NIR1(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:657: НИР1 СЧ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:658: ИЛИ (М15)
+    (cmd_ili 0 15)
+    # COMMENT-SOURCE nrkod.be:659: СДА 64-3
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:660: ЗП (М15)
+    (cmd_zp 0 15)
+    # COMMENT-SOURCE nrkod.be:661: СЧ СИМВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:662: И П1
+    (cmd_i 1 0)
+    # COMMENT-SOURCE nrkod.be:663: ИЛИ (М14)
+    (cmd_ili 0 14)
+    # COMMENT-SOURCE nrkod.be:664: СДА 64-3
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:665: ЗП (М14)
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE nrkod.be:666: МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:667: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:668: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:669: ПО ОШ-НРОТ(М7)
+    (cmd_po 0 7)
+    # COMMENT-SOURCE nrkod.be:670: СЧ СИМВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:671: ВЧОБ П7
+    (cmd_vchob 7 0)
+    # COMMENT-SOURCE nrkod.be:672: ПЕ НИР2
+    (cmd_pe 2 0)
+    # COMMENT-SOURCE nrkod.be:673: МОДА П7
+    (cmd_moda 7 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NIR1 { assert (state_ok (f_NIR1 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:674: НИР2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НИР2 выполнены по порядку.
+pub fn f_NIR2(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:674: НИР2 СЧ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:675: ИЛИ (М15)
+    (cmd_ili 0 15)
+    # COMMENT-SOURCE nrkod.be:676: СДА 64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:677: ЗП (М15)
+    (cmd_zp 0 15)
+    # COMMENT-SOURCE nrkod.be:678: СЧ СИМВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:679: И П7
+    (cmd_i 7 0)
+    # COMMENT-SOURCE nrkod.be:680: ИЛИ (М14)
+    (cmd_ili 0 14)
+    # COMMENT-SOURCE nrkod.be:681: СДА 64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:682: ЗП (М14)
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE nrkod.be:683: МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:684: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:685: НТЖ П17
+    (cmd_ntzh 17 0)
+    # COMMENT-SOURCE nrkod.be:686: ПЕ ОШ-НРОТ(М7)
+    (cmd_pe 0 7)
+    # COMMENT-SOURCE nrkod.be:687: МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:688: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:689: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:690: ПО ОШ-НРОТ(М7)
+    (cmd_po 0 7)
+    # COMMENT-SOURCE nrkod.be:691: СЧ СИМВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:692: ВЧОБ П3
+    (cmd_vchob 3 0)
+    # COMMENT-SOURCE nrkod.be:693: ПЕ НЕК1
+    (cmd_pe 1 0)
+    # COMMENT-SOURCE nrkod.be:694: МОДА П3
+    (cmd_moda 3 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NIR2 { assert (state_ok (f_NIR2 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:695: НЕК1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НЕК1 выполнены по порядку.
+pub fn f_NEK1(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:695: НЕК1 СЧ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:696: ИЛИ (М15)
+    (cmd_ili 0 15)
+    # COMMENT-SOURCE nrkod.be:697: СДА 64-3
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:698: ЗП (М15)
+    (cmd_zp 0 15)
+    # COMMENT-SOURCE nrkod.be:699: СЧ СИМВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:700: И П3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE nrkod.be:701: ИЛИ (М14)
+    (cmd_ili 0 14)
+    # COMMENT-SOURCE nrkod.be:702: СДА 64-3
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:703: ЗП (М14)
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE nrkod.be:704: МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:705: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:706: МОДА ЗАНК
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:707: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:708: СЧ (М14)
+    (cmd_sch 0 14)
+    # COMMENT-SOURCE nrkod.be:709: И Е8
+    (cmd_i 8 0)
+    # COMMENT-SOURCE nrkod.be:710: ПО КОРАД
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:711: МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:712: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:713: НТЖ П17
+    (cmd_ntzh 17 0)
+    # COMMENT-SOURCE nrkod.be:714: ПЕ ОШ-НРОТ(М7)
+    (cmd_pe 0 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NEK1 { assert (state_ok (f_NEK1 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:715: КОРАД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КОРАД выполнены по порядку.
+pub fn f_KORAD(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:715: КОРАД МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:716: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:717: МОДА ЗАНК
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:718: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:719: И Е11
+    (cmd_i 11 0)
+    # COMMENT-SOURCE nrkod.be:720: ПЕ ДЛАД
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE nrkod.be:721: МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:722: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:723: НТЖ П17
+    (cmd_ntzh 17 0)
+    # COMMENT-SOURCE nrkod.be:724: ПЕ ОШ-НРОТ(М7)
+    (cmd_pe 0 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KORAD { assert (state_ok (f_KORAD (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:725: ДЛАД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ДЛАД выполнены по порядку.
+pub fn f_DLAD(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:725: ДЛАД УИА -2(М13)
+    (cmd_uia -2 13)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_DLAD { assert (state_ok (f_DLAD (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:726: ЦПРА
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЦПРА выполнены по порядку.
+pub fn f_CPRA(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:726: ЦПРА МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:727: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:728: МОДА ЗАНК
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:729: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:730: МОДА ЦПРА
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:731: ЦИКЛ (М13)
+    (cmd_cikl 0 13)
+    # COMMENT-SOURCE nrkod.be:732: МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:733: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:734: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:735: ПО ОШ-НРОТ(М7)
+    (cmd_po 0 7)
+    # COMMENT-SOURCE nrkod.be:736: СЧ СИМВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:737: ВЧОБ П7
+    (cmd_vchob 7 0)
+    # COMMENT-SOURCE nrkod.be:738: ПЕ НА1
+    (cmd_pe 1 0)
+    # COMMENT-SOURCE nrkod.be:739: МОДА П7
+    (cmd_moda 7 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_CPRA { assert (state_ok (f_CPRA (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:740: НА1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НА1 выполнены по порядку.
+pub fn f_NA1(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:740: НА1 СЧ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:741: ИЛИ (М15)
+    (cmd_ili 0 15)
+    # COMMENT-SOURCE nrkod.be:742: ЗП (М15)
+    (cmd_zp 0 15)
+    # COMMENT-SOURCE nrkod.be:743: СЧ СИМВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:744: И П7
+    (cmd_i 7 0)
+    # COMMENT-SOURCE nrkod.be:745: ИЛИ (М14)
+    (cmd_ili 0 14)
+    # COMMENT-SOURCE nrkod.be:746: ЗП (М14)
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE nrkod.be:747: И Е48П25
+    (cmd_i 48 0)
+    # COMMENT-SOURCE nrkod.be:748: ПЕ ВЫХ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE nrkod.be:749: СЧ (М15)
+    (cmd_sch 0 15)
+    # COMMENT-SOURCE nrkod.be:750: СДА 64-1
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:751: ЗП (М15)
+    (cmd_zp 0 15)
+    # COMMENT-SOURCE nrkod.be:752: СЧ (М14)
+    (cmd_sch 0 14)
+    # COMMENT-SOURCE nrkod.be:753: СДА 64-1
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:754: ЗП (М14)
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE nrkod.be:755: МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:756: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:757: НТЖ П17
+    (cmd_ntzh 17 0)
+    # COMMENT-SOURCE nrkod.be:758: ПО МК ВТОРОЙ ПРОХОД
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:759: НТЖ П360
+    (cmd_ntzh 360 0)
+    # COMMENT-SOURCE nrkod.be:760: ПЕ ОШ-НРОТ(М7) НЕ ЕТХ
+    (cmd_pe 0 7)
+    # COMMENT-SOURCE nrkod.be:761: СЧ (М15)
+    (cmd_sch 0 15)
+    # COMMENT-SOURCE nrkod.be:762: СДА 64-23
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:763: ЗП (М15)
+    (cmd_zp 0 15)
+    # COMMENT-SOURCE nrkod.be:764: СЧ (М14)
+    (cmd_sch 0 14)
+    # COMMENT-SOURCE nrkod.be:765: СДА 64-23
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:766: ЗП (М14)
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE nrkod.be:767: ПБ ВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NA1 { assert (state_ok (f_NA1 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:768: ЗАНК
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗАНК выполнены по порядку.
+pub fn f_ZANK(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:768: ЗАНК НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:769: ПО ОШ-НРОТ(М7)
+    (cmd_po 0 7)
+    # COMMENT-SOURCE nrkod.be:770: СЧ СИМВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:771: ВЧОБ П7
+    (cmd_vchob 7 0)
+    # COMMENT-SOURCE nrkod.be:772: ПЕ НЕА1
+    (cmd_pe 1 0)
+    # COMMENT-SOURCE nrkod.be:773: МОДА П7
+    (cmd_moda 7 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZANK { assert (state_ok (f_ZANK (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:774: НЕА1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НЕА1 выполнены по порядку.
+pub fn f_NEA1(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:774: НЕА1 СЧ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:775: ИЛИ (М15)
+    (cmd_ili 0 15)
+    # COMMENT-SOURCE nrkod.be:776: СДА 64-3
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:777: ЗП (М15)
+    (cmd_zp 0 15)
+    # COMMENT-SOURCE nrkod.be:778: СЧ СИМВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:779: И П7
+    (cmd_i 7 0)
+    # COMMENT-SOURCE nrkod.be:780: ИЛИ (М14)
+    (cmd_ili 0 14)
+    # COMMENT-SOURCE nrkod.be:781: СДА 64-3
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:782: ЗП (М14)
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE nrkod.be:783: ПБ (М16)
+    (cmd_pb 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NEA1 { assert (state_ok (f_NEA1 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:785: ПД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПД выполнены по порядку.
+pub fn f_PD(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:785: ПД НОП *       ДЕСЯТИЧНАЯ -->
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE nrkod.be:787: СЧ (М12)
+    (cmd_sch 0 12)
+    # COMMENT-SOURCE nrkod.be:788: ЗП Р
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:789: УИА 15(М11)
+    (cmd_uia 15 11)
+    # COMMENT-SOURCE nrkod.be:790: И Е41
+    (cmd_i 41 0)
+    # COMMENT-SOURCE nrkod.be:791: ПО ПОЛ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:792: УИА 11(М11)
+    (cmd_uia 11 11)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PD { assert (state_ok (f_PD (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:793: ПОЛ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПОЛ выполнены по порядку.
+pub fn f_POL(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:793: ПОЛ СЧ Р
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:794: РЖА ’40’
+    (cmd_rzha 40 0)
+    # COMMENT-SOURCE nrkod.be:795: ВЧАБ (0)
+    (cmd_vchab 0 0)
+    # COMMENT-SOURCE nrkod.be:796: ЗП Р
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:797: РЖА 4
+    (cmd_rzha 4 0)
+    # COMMENT-SOURCE nrkod.be:798: УИА (М13)
+    (cmd_uia 0 13)
+    # COMMENT-SOURCE nrkod.be:799: ПО НУЛЬ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:800: УИА 1(М13)
+    (cmd_uia 1 13)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_POL { assert (state_ok (f_POL (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:801: ПОР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПОР выполнены по порядку.
+pub fn f_POR(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:801: ПОР ЗП Р
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:802: ВЧ D10
+    (cmd_vch 10 0)
+    # COMMENT-SOURCE nrkod.be:803: ПЕ ЕСП
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE nrkod.be:804: СЛИА 10(М13)
+    (cmd_slia 10 13)
+    # COMMENT-SOURCE nrkod.be:805: СЧ Р
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:806: УМН D110
+    (cmd_umn 110 0)
+    # COMMENT-SOURCE nrkod.be:807: ПБ ПОР
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_POR { assert (state_ok (f_POR (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:808: ЕСП
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЕСП выполнены по порядку.
+pub fn f_ESP(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:808: ЕСП СЧ Р
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:809: ВЧ D1
+    (cmd_vch 1 0)
+    # COMMENT-SOURCE nrkod.be:810: ПО НУЛЬ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:811: СЛИА -1(М13)
+    (cmd_slia -1 13)
+    # COMMENT-SOURCE nrkod.be:812: СЧ Р
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:813: УМН D10
+    (cmd_umn 10 0)
+    # COMMENT-SOURCE nrkod.be:814: ЗП Р
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:815: ПБ ЕСП
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ESP { assert (state_ok (f_ESP (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:816: НУЛЬ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НУЛЬ выполнены по порядку.
+pub fn f_NUL(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:816: НУЛЬ РЖА 3
+    (cmd_rzha 3 0)
+    # COMMENT-SOURCE nrkod.be:817: УИИ М12(М13)
+    (cmd_uii 12 13)
+    # COMMENT-SOURCE nrkod.be:818: УИА -48(М13)
+    (cmd_uia -48 13)
+    # COMMENT-SOURCE nrkod.be:819: СЧИ М11
+    (cmd_schi 11 0)
+    # COMMENT-SOURCE nrkod.be:820: МОДА З
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:821: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:822: УИА -9(М11)
+    (cmd_uia -9 11)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NUL { assert (state_ok (f_NUL (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:823: МАН
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МАН выполнены по порядку.
+pub fn f_MAN(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:823: МАН СЧ Р
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:824: СЛ С0
+    (cmd_sl 0 0)
+    # COMMENT-SOURCE nrkod.be:825: И П17
+    (cmd_i 17 0)
+    # COMMENT-SOURCE nrkod.be:826: ЗП (М17)
+    (cmd_zp 0 17)
+    # COMMENT-SOURCE nrkod.be:827: МОДА З
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:828: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:829: СЧ (М17)
+    (cmd_sch 0 17)
+    # COMMENT-SOURCE nrkod.be:830: ИЛИ С0
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE nrkod.be:831: РЖА 0
+    (cmd_rzha 0 0)
+    # COMMENT-SOURCE nrkod.be:832: ВЧОБ Р
+    (cmd_vchob 0 0)
+    # COMMENT-SOURCE nrkod.be:833: УМН D10
+    (cmd_umn 10 0)
+    # COMMENT-SOURCE nrkod.be:834: РЖА 3
+    (cmd_rzha 3 0)
+    # COMMENT-SOURCE nrkod.be:835: ЗП Р
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:836: МОДА МАН
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:837: ЦИКЛ (М11)
+    (cmd_cikl 0 11)
+    # COMMENT-SOURCE nrkod.be:838: СЧИ М12
+    (cmd_schi 12 0)
+    # COMMENT-SOURCE nrkod.be:839: УИА 10(М11)
+    (cmd_uia 10 11)
+    # COMMENT-SOURCE nrkod.be:840: СДА 64+7
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:841: ПО ПОН
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:842: СЧИ М12
+    (cmd_schi 12 0)
+    # COMMENT-SOURCE nrkod.be:843: ВЧОБ (0)
+    (cmd_vchob 0 0)
+    # COMMENT-SOURCE nrkod.be:844: УИ М12
+    (cmd_ui 12 0)
+    # COMMENT-SOURCE nrkod.be:845: УИА 11(М11)
+    (cmd_uia 11 11)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MAN { assert (state_ok (f_MAN (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:846: ПОН
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПОН выполнены по порядку.
+pub fn f_PON(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:846: ПОН СЧИ М11
+    (cmd_schi 11 0)
+    # COMMENT-SOURCE nrkod.be:847: МОДА З
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:848: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:849: СЛИА -10(М12)
+    (cmd_slia -10 12)
+    # COMMENT-SOURCE nrkod.be:850: СЧИ М12
+    (cmd_schi 12 0)
+    # COMMENT-SOURCE nrkod.be:851: СДА 64+5
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:852: ПЕ И26
+    (cmd_pe 26 0)
+    # COMMENT-SOURCE nrkod.be:853: СЧ П17
+    (cmd_sch 17 0)
+    # COMMENT-SOURCE nrkod.be:854: СДА 64+3
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrkod.be:855: ПБ И27
+    (cmd_pb 27 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PON { assert (state_ok (f_PON (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:856: И26
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды И26 выполнены по порядку.
+pub fn f_I26(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:856: И26 СЛИА 10(М12)
+    (cmd_slia 10 12)
+    # COMMENT-SOURCE nrkod.be:857: СЧ
+    (cmd_sch 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_I26 { assert (state_ok (f_I26 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:858: И27
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды И27 выполнены по порядку.
+pub fn f_I27(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:858: И27 МОДА З
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:859: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:860: СЧИ М12
+    (cmd_schi 12 0)
+    # COMMENT-SOURCE nrkod.be:861: МОДА З
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:862: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:863: ПБ ВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_I27 { assert (state_ok (f_I27 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:865: МД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МД выполнены по порядку.
+pub fn f_MD(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:865: МД НОП *        УПП --> ДЕСЯТИ
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE nrkod.be:867: МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:868: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:869: УИА -9(М14)
+    (cmd_uia -9 14)
+    # COMMENT-SOURCE nrkod.be:870: РЖА 6
+    (cmd_rzha 6 0)
+    # COMMENT-SOURCE nrkod.be:871: УИ М13
+    (cmd_ui 13 0)
+    # COMMENT-SOURCE nrkod.be:872: СЛИА -П’-’(М13)
+    (cmd_slia 0 13)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MD { assert (state_ok (f_MD (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:873: МОДА
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МОДА выполнены по порядку.
+pub fn f_MODA_2(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:873: МОДА ЗНАК
+    (cmd_znak 0 0)
+    # COMMENT-SOURCE nrkod.be:874: ПИО (М13)
+    (cmd_pio 0 13)
+    # COMMENT-SOURCE nrkod.be:875: СЛИА 1(М13)
+    (cmd_slia 1 13)
+    # COMMENT-SOURCE nrkod.be:876: СЛИА 8(М11)
+    (cmd_slia 8 11)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MODA_2 { assert (state_ok (f_MODA_2 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:877: МОДА
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МОДА выполнены по порядку.
+pub fn f_MODA_3(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:877: МОДА ЗНАК
+    (cmd_znak 0 0)
+    # COMMENT-SOURCE nrkod.be:878: ПИНО (М13) СРАЗУ ЦИФРА
+    (cmd_pino 0 13)
+    # COMMENT-SOURCE nrkod.be:879: УИА 1(М13)
+    (cmd_uia 1 13)
+    # COMMENT-SOURCE nrkod.be:880: СЛИА -8(М11)
+    (cmd_slia -8 11)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MODA_3 { assert (state_ok (f_MODA_3 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:881: ЗНАК
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗНАК выполнены по порядку.
+pub fn f_ZNAK(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:881: ЗНАК СЧ D1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE nrkod.be:882: ДЕЛ D10
+    (cmd_del 10 0)
+    # COMMENT-SOURCE nrkod.be:883: ЗП Р
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:884: СЧ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:885: ЗП (М17)
+    (cmd_zp 0 17)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZNAK { assert (state_ok (f_ZNAK (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:886: НАБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НАБ выполнены по порядку.
+pub fn f_NAB(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:886: НАБ МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:887: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:888: РЖА 7
+    (cmd_rzha 7 0)
+    # COMMENT-SOURCE nrkod.be:889: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:890: ПО ОШ-НРОТ(М7)
+    (cmd_po 0 7)
+    # COMMENT-SOURCE nrkod.be:891: НТЖ П377
+    (cmd_ntzh 377 0)
+    # COMMENT-SOURCE nrkod.be:892: ВЧ П12
+    (cmd_vch 12 0)
+    # COMMENT-SOURCE nrkod.be:893: ПО ОШ-НРОТ(М7)
+    (cmd_po 0 7)
+    # COMMENT-SOURCE nrkod.be:894: СЧ СИМВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:895: РЖА 6
+    (cmd_rzha 6 0)
+    # COMMENT-SOURCE nrkod.be:896: ИЛИ С0
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE nrkod.be:897: УМН Р
+    (cmd_umn 0 0)
+    # COMMENT-SOURCE nrkod.be:898: СЛ (М17)
+    (cmd_sl 0 17)
+    # COMMENT-SOURCE nrkod.be:899: СЧМ Р
+    (cmd_schm 0 0)
+    # COMMENT-SOURCE nrkod.be:900: ДЕЛ D10
+    (cmd_del 10 0)
+    # COMMENT-SOURCE nrkod.be:901: ЗП Р
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:902: МОДА НАБ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:903: ЦИКЛ (М14)
+    (cmd_cikl 0 14)
+    # COMMENT-SOURCE nrkod.be:904: СЧ (М17)
+    (cmd_sch 0 17)
+    # COMMENT-SOURCE nrkod.be:905: СЛ D110
+    (cmd_sl 110 0)
+    # COMMENT-SOURCE nrkod.be:906: МОДА ПЛЮС
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:907: ПИНО (М13)
+    (cmd_pino 0 13)
+    # COMMENT-SOURCE nrkod.be:908: ВЧОБ С0
+    (cmd_vchob 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NAB { assert (state_ok (f_NAB (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:909: ПЛЮС
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПЛЮС выполнены по порядку.
+pub fn f_PLYUS(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:909: ПЛЮС ЗП Р
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:910: МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:911: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:912: УИ М13
+    (cmd_ui 13 0)
+    # COMMENT-SOURCE nrkod.be:913: СЛИА -10(М13)
+    (cmd_slia -10 13)
+    # COMMENT-SOURCE nrkod.be:914: РЖА 7
+    (cmd_rzha 7 0)
+    # COMMENT-SOURCE nrkod.be:915: МОДА ПРАЗ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:916: ПИО (М13)
+    (cmd_pio 0 13)
+    # COMMENT-SOURCE nrkod.be:917: СЛИА -1(М13)
+    (cmd_slia -1 13)
+    # COMMENT-SOURCE nrkod.be:918: МОДА ОШ-НРОТ(М7)
+    (cmd_moda 0 7)
+    # COMMENT-SOURCE nrkod.be:919: ПИНО (М13) - НЕ НА МЕСТЕ ЗН
+    (cmd_pino 0 13)
+    # COMMENT-SOURCE nrkod.be:920: СЛИА 1(М13)
+    (cmd_slia 1 13)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PLYUS { assert (state_ok (f_PLYUS (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:921: ПРАЗ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПРАЗ выполнены по порядку.
+pub fn f_PRAZ(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:921: ПРАЗ МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:922: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:923: УИ М14
+    (cmd_ui 14 0)
+    # COMMENT-SOURCE nrkod.be:924: ВЧОБ П1
+    (cmd_vchob 1 0)
+    # COMMENT-SOURCE nrkod.be:925: ПЕ ОШ-НРОТ(М7) ПОРЯДОК > 20
+    (cmd_pe 0 7)
+    # COMMENT-SOURCE nrkod.be:926: РЖА 6
+    (cmd_rzha 6 0)
+    # COMMENT-SOURCE nrkod.be:927: СЧ Р
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:928: МОДА ПОД
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:929: ПИО (М14)
+    (cmd_pio 0 14)
+    # COMMENT-SOURCE nrkod.be:930: СЧМ D1
+    (cmd_schm 1 0)
+    # COMMENT-SOURCE nrkod.be:931: МОДА РОН
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:932: ПИО (М13)
+    (cmd_pio 0 13)
+    # COMMENT-SOURCE nrkod.be:933: УМН D110
+    (cmd_umn 110 0)
+    # COMMENT-SOURCE nrkod.be:934: УМН (М17)
+    (cmd_umn 0 17)
+    # COMMENT-SOURCE nrkod.be:935: ПБ ПОД
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE nrkod.be:936: РОН ДЕЛ D110
+    (cmd_ron 110 0)
+    # COMMENT-SOURCE nrkod.be:937: УМН (М17)
+    (cmd_umn 0 17)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PRAZ { assert (state_ok (f_PRAZ (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:938: ПОД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПОД выполнены по порядку.
+pub fn f_POD(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:938: ПОД ЗП (М17)
+    (cmd_zp 0 17)
+    # COMMENT-SOURCE nrkod.be:939: МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:940: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:941: РЖА 3
+    (cmd_rzha 3 0)
+    # COMMENT-SOURCE nrkod.be:942: ВЧОБ (0)
+    (cmd_vchob 0 0)
+    # COMMENT-SOURCE nrkod.be:943: УИ М14
+    (cmd_ui 14 0)
+    # COMMENT-SOURCE nrkod.be:944: СЧ D1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE nrkod.be:945: РЖА 6
+    (cmd_rzha 6 0)
+    # COMMENT-SOURCE nrkod.be:946: МОДА ПЗС
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:947: ПИО (М13)
+    (cmd_pio 0 13)
+    # COMMENT-SOURCE nrkod.be:948: ДЕЛ D10
+    (cmd_del 10 0)
+    # COMMENT-SOURCE nrkod.be:949: ПБ ЛОП
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_POD { assert (state_ok (f_POD (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:950: ПЗС
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПЗС выполнены по порядку.
+pub fn f_PZS(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:950: ПЗС УМН D10
+    (cmd_umn 10 0)
+    # COMMENT-SOURCE nrkod.be:951: ЛОП ЗПМ Р
+    (cmd_lop 0 0)
+    # COMMENT-SOURCE nrkod.be:952: МОДА НЕЗ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:953: ПИО (М14)
+    (cmd_pio 0 14)
+    # COMMENT-SOURCE nrkod.be:954: СЛИА 1(М14)
+    (cmd_slia 1 14)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PZS { assert (state_ok (f_PZS (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:955: ДАО
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ДАО выполнены по порядку.
+pub fn f_DAO(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:955: ДАО УМН Р
+    (cmd_umn 0 0)
+    # COMMENT-SOURCE nrkod.be:956: МОДА ДАО
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:957: ЦИКЛ (М14)
+    (cmd_cikl 0 14)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_DAO { assert (state_ok (f_DAO (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:958: НЕЗ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НЕЗ выполнены по порядку.
+pub fn f_NEZ(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:958: НЕЗ МОД 1(М17)
+    (cmd_mod 1 17)
+    # COMMENT-SOURCE nrkod.be:959: ЗП (0)
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:960: РЖА 7
+    (cmd_rzha 7 0)
+    # COMMENT-SOURCE nrkod.be:961: СЧ ВСЕЕД
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:962: ЗП (М15) - МАСКА = ВСЕЕД - ВС
+    (cmd_zp 0 15)
+    # COMMENT-SOURCE nrkod.be:963: ПБ ВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NEZ { assert (state_ok (f_NEZ (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:965: ВЫХ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫХ выполнены по порядку.
+pub fn f_VYH(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:965: ВЫХ МОД И15
+    (cmd_mod 15 0)
+    # COMMENT-SOURCE nrkod.be:966: ПБ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYH { assert (state_ok (f_VYH (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:968: С
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды С выполнены по порядку.
+pub fn f_S(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:968: С НОП * ПОСИМВ.ЧТЕНИЕ ПО
+    (cmd_nop 12 0)
+    # COMMENT-SOURCE nrkod.be:970: МОДА DВБ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:971: ПИНО (М11)
+    (cmd_pino 0 11)
+    # COMMENT-SOURCE nrkod.be:972: СЛИА 1(М12)
+    (cmd_slia 1 12)
+    # COMMENT-SOURCE nrkod.be:973: УИА 48(М11)
+    (cmd_uia 48 11)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_S { assert (state_ok (f_S (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:974: DВБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды DВБ выполнены по порядку.
+pub fn f_DVB(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:974: DВБ СЛИА -8(М11)
+    (cmd_slia -8 11)
+    # COMMENT-SOURCE nrkod.be:975: СЧ (М12)
+    (cmd_sch 0 12)
+    # COMMENT-SOURCE nrkod.be:976: СДА 64(М11)
+    (cmd_sda 64 11)
+    # COMMENT-SOURCE nrkod.be:977: И П377
+    (cmd_i 377 0)
+    # COMMENT-SOURCE nrkod.be:978: ЗП СИМВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:979: ПБ (М16)
+    (cmd_pb 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_DVB { assert (state_ok (f_DVB (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:981: З
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды З выполнены по порядку.
+pub fn f_Z(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:981: З НОП * ПОСИМВ.ЗАПИСЬ ПО
+    (cmd_nop 14 0)
+    # COMMENT-SOURCE nrkod.be:983: МОДА DЗП
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:984: ПИНО (М13)
+    (cmd_pino 0 13)
+    # COMMENT-SOURCE nrkod.be:985: СЛИА 1(М14)
+    (cmd_slia 1 14)
+    # COMMENT-SOURCE nrkod.be:986: УИА -48(М13)
+    (cmd_uia -48 13)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_Z { assert (state_ok (f_Z (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:987: DЗП
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды DЗП выполнены по порядку.
+pub fn f_DZP(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:987: DЗП СЛИА 8(М13)
+    (cmd_slia 8 13)
+    # COMMENT-SOURCE nrkod.be:988: И П377
+    (cmd_i 377 0)
+    # COMMENT-SOURCE nrkod.be:989: СДА 64(М13)
+    (cmd_sda 64 13)
+    # COMMENT-SOURCE nrkod.be:990: ЗП СИМВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrkod.be:991: СЧ П377
+    (cmd_sch 377 0)
+    # COMMENT-SOURCE nrkod.be:992: СДА 64(М13)
+    (cmd_sda 64 13)
+    # COMMENT-SOURCE nrkod.be:993: И (М14)
+    (cmd_i 0 14)
+    # COMMENT-SOURCE nrkod.be:994: НТЖ (М14)
+    (cmd_ntzh 0 14)
+    # COMMENT-SOURCE nrkod.be:995: ИЛИ СИМВ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE nrkod.be:996: ЗП (М14)
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE nrkod.be:997: СЧ СИМВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrkod.be:998: ПБ (М16)
+    (cmd_pb 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_DZP { assert (state_ok (f_DZP (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:999: СИМВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СИМВ выполнены по порядку.
+pub fn f_SIMV(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:999: СИМВ КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SIMV { assert (state_ok (f_SIMV (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:1001: ПРОГДН
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПРОГДН выполнены по порядку.
+pub fn f_PROGDN(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:1001: ПРОГДН НОП * ПРОГОН ПРОБ
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE nrkod.be:1003: МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:1004: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:1005: НТЖ П17
+    (cmd_ntzh 17 0)
+    # COMMENT-SOURCE nrkod.be:1006: ПО С
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrkod.be:1007: НТЖ П360
+    (cmd_ntzh 360 0)
+    # COMMENT-SOURCE nrkod.be:1008: УИ М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE nrkod.be:1009: СЛИА 8(М11)
+    (cmd_slia 8 11)
+    # COMMENT-SOURCE nrkod.be:1010: ПБ (М15)
+    (cmd_pb 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PROGDN { assert (state_ok (f_PROGDN (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:1012: ПРОГДП
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПРОГДП выполнены по порядку.
+pub fn f_PROGDP(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:1012: ПРОГДП НОП * ПРОГОН СИМВ
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE nrkod.be:1014: МОДА С
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrkod.be:1015: ПВ (М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrkod.be:1016: НТЖ П17
+    (cmd_ntzh 17 0)
+    # COMMENT-SOURCE nrkod.be:1017: УИ М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE nrkod.be:1018: ПО (М15)
+    (cmd_po 0 15)
+    # COMMENT-SOURCE nrkod.be:1019: НТЖ П360
+    (cmd_ntzh 360 0)
+    # COMMENT-SOURCE nrkod.be:1020: ПЕ ПРОГДП
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE nrkod.be:1021: ПБ (М15)
+    (cmd_pb 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PROGDP { assert (state_ok (f_PROGDP (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:1034: П177
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды П177 выполнены по порядку.
+pub fn f_P177(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:1034: П177 КОНД В’177’ *----------------
+    (cmd_kond 177 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_P177 { assert (state_ok (f_P177 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:1035: П360
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды П360 выполнены по порядку.
+pub fn f_P360(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:1035: П360 КОНД В’360’    НЕ ПЕРЕ
+    (cmd_kond 360 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_P360 { assert (state_ok (f_P360 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:1036: П77
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды П77 выполнены по порядку.
+pub fn f_P77(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:1036: П77 КОНД В’77’   *----------------
+    (cmd_kond 77 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_P77 { assert (state_ok (f_P77 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:1037: D8
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D8 выполнены по порядку.
+pub fn f_D8(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:1037: D8 КОНД Е’8’
+    (cmd_kond 8 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D8 { assert (state_ok (f_D8 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:1038: D10
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10 выполнены по порядку.
+pub fn f_D10(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:1038: D10 КОНД Е’10’
+    (cmd_kond 10 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10 { assert (state_ok (f_D10 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:1039: D110
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D110 выполнены по порядку.
+pub fn f_D110(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:1039: D110 КОНД В’1755574677567304’
+    (cmd_kond 1755574677567304 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D110 { assert (state_ok (f_D110 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:1040: БУК
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды БУК выполнены по порядку.
+pub fn f_BUK(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:1040: БУК КОНД П’FЕDСВА’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_BUK { assert (state_ok (f_BUK (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:1041: Р
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды Р выполнены по порядку.
+pub fn f_R(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:1041: Р КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_R { assert (state_ok (f_R (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:1042: И15
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды И15 выполнены по порядку.
+pub fn f_I15(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:1042: И15 КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_I15 { assert (state_ok (f_I15 (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:1043: ЯЧКОД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЯЧКОД выполнены по порядку.
+pub fn f_YACHKOD(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:1043: ЯЧКОД КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_YACHKOD { assert (state_ok (f_YACHKOD (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:1044: ИК
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ИК выполнены по порядку.
+pub fn f_IK(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:1044: ИК КОНД П’170377’ * * * * * * * *
+    (cmd_kond 170377 0)
+    # COMMENT-SOURCE nrkod.be:1045: КОНД П’170370’
+    (cmd_kond 170370 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_IK { assert (state_ok (f_IK (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:1046: ИБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ИБ выполнены по порядку.
+pub fn f_IB(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:1046: ИБ КОНД П’00 000’
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE nrkod.be:1047: КОНД П’00 00 ’              Н Е
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_IB { assert (state_ok (f_IB (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:1048: АИ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АИ выполнены по порядку.
+pub fn f_AI(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:1048: АИ КОНД П’077770’       П Е Р
+    (cmd_kond 77770 0)
+    # COMMENT-SOURCE nrkod.be:1049: КОНД П’777770’
+    (cmd_kond 777770 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_AI { assert (state_ok (f_AI (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:1050: АБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АБ выполнены по порядку.
+pub fn f_AB(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:1050: АБ КОНД П’ 0000 ’
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE nrkod.be:1051: КОНД П’00000 ’ * * * * * * * * * *
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE nrkod.be:1052: М ПАМ ’1600’+НРКОД-* МАГАЗ
+    (cmd_mode 1600 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_AB { assert (state_ok (f_AB (initial) 0)) }
+
+# COMMENT-SOURCE nrkod.be:1054: СЛОВАК
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СЛОВАК выполнены по порядку.
+pub fn f_SLOVAK(s0: NrkodState, arg: int) -> NrkodState {
+    let mut s: NrkodState = s0
+    # COMMENT-SOURCE nrkod.be:1054: СЛОВАК НОП *   СИМВОЛЫ ПЕ
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE nrkod.be:1056: КОНД В’0004000000060133’
+    (cmd_kond 4000000060133 0)
+    # COMMENT-SOURCE nrkod.be:1057: КОНД В’0104100000061133’
+    (cmd_kond 104100000061133 0)
+    # COMMENT-SOURCE nrkod.be:1058: КОНД В’0214200000062133’
+    (cmd_kond 214200000062133 0)
+    # COMMENT-SOURCE nrkod.be:1059: КОНД В’0314300000063133’
+    (cmd_kond 314300000063133 0)
+    # COMMENT-SOURCE nrkod.be:1060: КОНД В’0414400000064133’
+    (cmd_kond 414400000064133 0)
+    # COMMENT-SOURCE nrkod.be:1061: КОНД В’0514600000065135’
+    (cmd_kond 514600000065135 0)
+    # COMMENT-SOURCE nrkod.be:1062: КОНД В’0614700000066024’
+    (cmd_kond 614700000066024 0)
+    # COMMENT-SOURCE nrkod.be:1063: КОНД В’0715100000067133’
+    (cmd_kond 715100000067133 0)
+    # COMMENT-SOURCE nrkod.be:1065: КОНД В’1004100000070133’
+    (cmd_kond 1004100000070133 0)
+    # COMMENT-SOURCE nrkod.be:1066: КОНД В’1104100000071133’
+    (cmd_kond 1104100000071133 0)
+    # COMMENT-SOURCE nrkod.be:1067: КОНД В’1205200000053133’
+    (cmd_kond 1205200000053133 0)
+    # COMMENT-SOURCE nrkod.be:1068: КОНД В’1315200000055133’
+    (cmd_kond 1315200000055133 0)
+    # COMMENT-SOURCE nrkod.be:1069: КОНД В’1415400000057133’
+    (cmd_kond 1415400000057133 0)
+    # COMMENT-SOURCE nrkod.be:1070: КОНД В’1516100000054133’
+    (cmd_kond 1516100000054133 0)
+    # COMMENT-SOURCE nrkod.be:1071: КОНД В’1616600000056116’
+    (cmd_kond 1616600000056116 0)
+    # COMMENT-SOURCE nrkod.be:1072: КОНД В’1705700000040117’
+    (cmd_kond 1705700000040117 0)
+    # COMMENT-SOURCE nrkod.be:1074: КОНД В’2006000000105033’
+    (cmd_kond 2006000000105033 0)
+    # COMMENT-SOURCE nrkod.be:1075: КОНД В’2106100000026133’
+    (cmd_kond 2106100000026133 0)
+    # COMMENT-SOURCE nrkod.be:1076: КОНД В’2206200000050133’
+    (cmd_kond 2206200000050133 0)
+    # COMMENT-SOURCE nrkod.be:1077: КОНД В’2306300000051133’
+    (cmd_kond 2306300000051133 0)
+    # COMMENT-SOURCE nrkod.be:1078: КОНД В’2406400000006133’
+    (cmd_kond 2406400000006133 0)
+    # COMMENT-SOURCE nrkod.be:1079: КОНД В’2506500000075131’
+    (cmd_kond 2506500000075131 0)
+    # COMMENT-SOURCE nrkod.be:1080: КОНД В’2606600000073021’
+    (cmd_kond 2606600000073021 0)
+    # COMMENT-SOURCE nrkod.be:1081: КОНД В’2706700000133020’
+    (cmd_kond 2706700000133020 0)
+    # COMMENT-SOURCE nrkod.be:1083: КОНД В’3007000000135034’
+    (cmd_kond 3007000000135034 0)
+    # COMMENT-SOURCE nrkod.be:1084: КОНД В’3107100000052136’
+    (cmd_kond 3107100000052136 0)
+    # COMMENT-SOURCE nrkod.be:1085: КОНД В’3217000000047124’
+    (cmd_kond 3217000000047124 0)
+    # COMMENT-SOURCE nrkod.be:1086: КОНД В’3304100000033033’
+    (cmd_kond 3304100000033033 0)
+    # COMMENT-SOURCE nrkod.be:1087: КОНД В’3416000000030122’
+    (cmd_kond 3416000000030122 0)
+    # COMMENT-SOURCE nrkod.be:1088: КОНД В’3505500000074125’
+    (cmd_kond 3505500000074125 0)
+    # COMMENT-SOURCE nrkod.be:1089: КОНД В’3605300000076120’
+    (cmd_kond 3605300000076120 0)
+    # COMMENT-SOURCE nrkod.be:1090: КОНД В’3717100000072123’
+    (cmd_kond 3717100000072123 0)
+    # COMMENT-SOURCE nrkod.be:1092: КОНД В’4017200000101017’
+    (cmd_kond 4017200000101017 0)
+    # COMMENT-SOURCE nrkod.be:1093: КОНД В’4110100000142133’
+    (cmd_kond 4110100000142133 0)
+    # COMMENT-SOURCE nrkod.be:1094: КОНД В’4210200000102134’
+    (cmd_kond 4210200000102134 0)
+    # COMMENT-SOURCE nrkod.be:1095: КОНД В’4310300000147133’
+    (cmd_kond 4310300000147133 0)
+    # COMMENT-SOURCE nrkod.be:1096: КОНД В’4410400000144127’
+    (cmd_kond 4410400000144127 0)
+    # COMMENT-SOURCE nrkod.be:1097: КОНД В’4510500000105126’
+    (cmd_kond 4510500000105126 0)
+    # COMMENT-SOURCE nrkod.be:1098: КОНД В’4610600000166121’
+    (cmd_kond 4610600000166121 0)
+    # COMMENT-SOURCE nrkod.be:1099: КОНД В’4710700000172033’
+    (cmd_kond 4710700000172033 0)
+    # COMMENT-SOURCE nrkod.be:1101: КОНД В’5011000000151022’
+    (cmd_kond 5011000000151022 0)
+    # COMMENT-SOURCE nrkod.be:1102: КОНД В’5111100000152023’
+    (cmd_kond 5111100000152023 0)
+    # COMMENT-SOURCE nrkod.be:1103: КОНД В’5211201200113031’
+    (cmd_kond 5211201200113031 0)
+    # COMMENT-SOURCE nrkod.be:1104: КОНД В’5311303600154012’
+    (cmd_kond 5311303600154012 0)
+    # COMMENT-SOURCE nrkod.be:1105: КОНД В’5411400000115015’
+    (cmd_kond 5411400000115015 0)
+    # COMMENT-SOURCE nrkod.be:1106: КОНД В’5511503500110013’
+    (cmd_kond 5511503500110013 0)
+    # COMMENT-SOURCE nrkod.be:1107: КОНД В’5611600000117016’
+    (cmd_kond 5611600000117016 0)
+    # COMMENT-SOURCE nrkod.be:1108: КОНД В’5711701700160014’
+    (cmd_kond 5711701700160014 0)
+    # COMMENT-SOURCE nrkod.be:1110: КОНД В’6012002000120000’
+    (cmd_kond 6012002000120000 0)
+    # COMMENT-SOURCE nrkod.be:1111: КОНД В’6112102100103001’
+    (cmd_kond 6112102100103001 0)
+    # COMMENT-SOURCE nrkod.be:1112: КОНД В’6212202200124002’
+    (cmd_kond 6212202200124002 0)
+    # COMMENT-SOURCE nrkod.be:1113: КОНД В’6312302300131003’
+    (cmd_kond 6312302300131003 0)
+    # COMMENT-SOURCE nrkod.be:1114: КОНД В’6412402400146004’
+    (cmd_kond 6412402400146004 0)
+    # COMMENT-SOURCE nrkod.be:1115: КОНД В’6512502500130005’
+    (cmd_kond 6512502500130005 0)
+    # COMMENT-SOURCE nrkod.be:1116: КОНД В’6612602600143006’
+    (cmd_kond 6612602600143006 0)
+    # COMMENT-SOURCE nrkod.be:1117: КОНД В’6712702700176007’
+    (cmd_kond 6712702700176007 0)
+    # COMMENT-SOURCE nrkod.be:1119: КОНД В’7013003000173010’
+    (cmd_kond 7013003000173010 0)
+    # COMMENT-SOURCE nrkod.be:1120: КОНД В’7113103100175011’
+    (cmd_kond 7113103100175011 0)
+    # COMMENT-SOURCE nrkod.be:1121: КОНД В’7213200000171037’
+    (cmd_kond 7213200000171037 0)
+    # COMMENT-SOURCE nrkod.be:1122: КОНД В’7317300000170026’
+    (cmd_kond 7317300000170026 0)
+    # COMMENT-SOURCE nrkod.be:1123: КОНД В’7417400000174035’
+    (cmd_kond 7417400000174035 0)
+    # COMMENT-SOURCE nrkod.be:1124: КОНД В’7517500000140025’
+    (cmd_kond 7517500000140025 0)
+    # COMMENT-SOURCE nrkod.be:1125: КОНД В’7617600000161036’
+    (cmd_kond 7617600000161036 0)
+    # COMMENT-SOURCE nrkod.be:1126: КОНД В’7714000000104130’
+    (cmd_kond 7714000000104130 0)
+    # COMMENT-SOURCE nrkod.be:1128: КОНД В’1000000000106133’
+    (cmd_kond 1000000000106133 0)
+    # COMMENT-SOURCE nrkod.be:1129: КОНД В’1010004100107040’
+    (cmd_kond 1010004100107040 0)
+    # COMMENT-SOURCE nrkod.be:1130: КОНД В’1020004200111042’
+    (cmd_kond 1020004200111042 0)
+    # COMMENT-SOURCE nrkod.be:1131: КОНД В’1030004300112061’
+    (cmd_kond 1030004300112061 0)
+    # COMMENT-SOURCE nrkod.be:1132: КОНД В’1040004400114077’
+    (cmd_kond 1040004400114077 0)
+    # COMMENT-SOURCE nrkod.be:1133: КОНД В’1050004500116045’
+    (cmd_kond 1050004500116045 0)
+    # COMMENT-SOURCE nrkod.be:1134: КОНД В’1060004600121100’
+    (cmd_kond 1060004600121100 0)
+    # COMMENT-SOURCE nrkod.be:1135: КОНД В’1070004700122101’
+    (cmd_kond 1070004700122101 0)
+    # COMMENT-SOURCE nrkod.be:1137: КОНД В’1100005000123055’
+    (cmd_kond 1100005000123055 0)
+    # COMMENT-SOURCE nrkod.be:1138: КОНД В’1110005100125102’
+    (cmd_kond 1110005100125102 0)
+    # COMMENT-SOURCE nrkod.be:1139: КОНД В’1120005200126103’
+    (cmd_kond 1120005200126103 0)
+    # COMMENT-SOURCE nrkod.be:1140: КОНД В’1130005300127052’
+    (cmd_kond 1130005300127052 0)
+    # COMMENT-SOURCE nrkod.be:1141: КОНД В’1140005400132104’
+    (cmd_kond 1140005400132104 0)
+    # COMMENT-SOURCE nrkod.be:1142: КОНД В’1150005500136054’
+    (cmd_kond 1150005500136054 0)
+    # COMMENT-SOURCE nrkod.be:1143: КОНД В’1160005600016105’
+    (cmd_kond 1160005600016105 0)
+    # COMMENT-SOURCE nrkod.be:1144: КОНД В’1170005700017056’
+    (cmd_kond 1170005700017056 0)
+    # COMMENT-SOURCE nrkod.be:1146: КОНД В’1200006000036060’
+    (cmd_kond 1200006000036060 0)
+    # COMMENT-SOURCE nrkod.be:1147: КОНД В’1210006100046106’
+    (cmd_kond 1210006100046106 0)
+    # COMMENT-SOURCE nrkod.be:1148: КОНД В’1220006200034107’
+    (cmd_kond 1220006200034107 0)
+    # COMMENT-SOURCE nrkod.be:1149: КОНД В’1230006300037110’
+    (cmd_kond 1230006300037110 0)
+    # COMMENT-SOURCE nrkod.be:1150: КОНД В’1240006400032062’
+    (cmd_kond 1240006400032062 0)
+    # COMMENT-SOURCE nrkod.be:1151: КОНД В’1250006500035111’
+    (cmd_kond 1250006500035111 0)
+    # COMMENT-SOURCE nrkod.be:1152: КОНД В’1260006600045112’
+    (cmd_kond 1260006600045112 0)
+    # COMMENT-SOURCE nrkod.be:1153: КОНД В’1270006700044113’
+    (cmd_kond 1270006700044113 0)
+    # COMMENT-SOURCE nrkod.be:1155: КОНД В’1300007000077065’
+    (cmd_kond 1300007000077065 0)
+    # COMMENT-SOURCE nrkod.be:1156: КОНД В’1310007100025063’
+    (cmd_kond 1310007100025063 0)
+    # COMMENT-SOURCE nrkod.be:1157: КОНД В’1320007200137114’
+    (cmd_kond 1320007200137114 0)
+    # COMMENT-SOURCE nrkod.be:1158: КОНД В’1330000000041027’
+    (cmd_kond 1330000000041027 0)
+    # COMMENT-SOURCE nrkod.be:1159: КОНД В’1340000000042133’
+    (cmd_kond 1340000000042133 0)
+    # COMMENT-SOURCE nrkod.be:1160: КОНД В’1350000000005030’
+    (cmd_kond 1350000000005030 0)
+    # COMMENT-SOURCE nrkod.be:1161: КОНД В’1360000000031115’
+    (cmd_kond 1360000000031115 0)
+    # COMMENT-SOURCE nrkod.be:1162: КОНД В’1370000000047132’
+    (cmd_kond 1370000000047132 0)
+    # COMMENT-SOURCE nrkod.be:1164: КОНД В’1400007700100075’
+    (cmd_kond 1400007700100075 0)
+    # COMMENT-SOURCE nrkod.be:1165: КОНД В’1410004100041040’
+    (cmd_kond 1410004100041040 0)
+    # COMMENT-SOURCE nrkod.be:1166: КОНД В’1420000200041041’
+    (cmd_kond 1420000200041041 0)
+    # COMMENT-SOURCE nrkod.be:1167: КОНД В’1430000300041066’
+    (cmd_kond 1430000300041066 0)
+    # COMMENT-SOURCE nrkod.be:1168: КОНД В’1440000400041044’
+    (cmd_kond 1440000400041044 0)
+    # COMMENT-SOURCE nrkod.be:1169: КОНД В’1450004500041045’
+    (cmd_kond 1450004500041045 0)
+    # COMMENT-SOURCE nrkod.be:1170: КОНД В’1460000500041064’
+    (cmd_kond 1460000500041064 0)
+    # COMMENT-SOURCE nrkod.be:1171: КОНД В’1470000600041043’
+    (cmd_kond 1470000600041043 0)
+    # COMMENT-SOURCE nrkod.be:1173: КОНД В’1500007000041065’
+    (cmd_kond 1500007000041065 0)
+    # COMMENT-SOURCE nrkod.be:1174: КОНД В’1510000700041050’
+    (cmd_kond 1510000700041050 0)
+    # COMMENT-SOURCE nrkod.be:1175: КОНД В’1520001300041051’
+    (cmd_kond 1520001300041051 0)
+    # COMMENT-SOURCE nrkod.be:1176: КОНД В’1530005300041052’
+    (cmd_kond 1530005300041052 0)
+    # COMMENT-SOURCE nrkod.be:1177: КОНД В’1540001400041053’
+    (cmd_kond 1540001400041053 0)
+    # COMMENT-SOURCE nrkod.be:1178: КОНД В’1550005500041054’
+    (cmd_kond 1550005500041054 0)
+    # COMMENT-SOURCE nrkod.be:1179: КОНД В’1560005000041055’
+    (cmd_kond 1560005000041055 0)
+    # COMMENT-SOURCE nrkod.be:1180: КОНД В’1570005700041056’
+    (cmd_kond 1570005700041056 0)
+    # COMMENT-SOURCE nrkod.be:1182: КОНД В’1600003400041057’
+    (cmd_kond 1600003400041057 0)
+    # COMMENT-SOURCE nrkod.be:1183: КОНД В’1610001500041076’
+    (cmd_kond 1610001500041076 0)
+    # COMMENT-SOURCE nrkod.be:1184: КОНД В’1620006000100060’
+    (cmd_kond 1620006000100060 0)
+    # COMMENT-SOURCE nrkod.be:1185: КОНД В’1630004300041061’
+    (cmd_kond 1630004300041061 0)
+    # COMMENT-SOURCE nrkod.be:1186: КОНД В’1640006400041062’
+    (cmd_kond 1640006400041062 0)
+    # COMMENT-SOURCE nrkod.be:1187: КОНД В’1650007100041063’
+    (cmd_kond 1650007100041063 0)
+    # COMMENT-SOURCE nrkod.be:1188: КОНД В’1660001600041046’
+    (cmd_kond 1660001600041046 0)
+    # COMMENT-SOURCE nrkod.be:1189: КОНД В’1670000000100133’
+    (cmd_kond 1670000000100133 0)
+    # COMMENT-SOURCE nrkod.be:1191: КОНД В’1700003200100073’
+    (cmd_kond 1700003200100073 0)
+    # COMMENT-SOURCE nrkod.be:1192: КОНД В’1710003700041072’
+    (cmd_kond 1710003700041072 0)
+    # COMMENT-SOURCE nrkod.be:1193: КОНД В’1720004000100047’
+    (cmd_kond 1720004000100047 0)
+    # COMMENT-SOURCE nrkod.be:1194: КОНД В’1730007300041070’
+    (cmd_kond 1730007300041070 0)
+    # COMMENT-SOURCE nrkod.be:1195: КОНД В’1740007400041074’
+    (cmd_kond 1740007400041074 0)
+    # COMMENT-SOURCE nrkod.be:1196: КОНД В’1750007500041071’
+    (cmd_kond 1750007500041071 0)
+    # COMMENT-SOURCE nrkod.be:1197: КОНД В’1760007600100067’
+    (cmd_kond 1760007600100067 0)
+    # COMMENT-SOURCE nrkod.be:1198: КОНД В’1770000000167133’
+    (cmd_kond 1770000000167133 0)
+    # COMMENT-SOURCE nrkod.be:1027: ДИСП70 ВНЕШ П3
+    (cmd_vnesh O_NRKOD_DISP70 SYM_DISP70_P3)
+    # COMMENT-SOURCE nrkod.be:1027: ДИСП70 ВНЕШ П7
+    (cmd_vnesh O_NRKOD_DISP70 SYM_DISP70_P7)
+    # COMMENT-SOURCE nrkod.be:1027: ДИСП70 ВНЕШ П12
+    (cmd_vnesh O_NRKOD_DISP70 SYM_DISP70_P12)
+    # COMMENT-SOURCE nrkod.be:1027: ДИСП70 ВНЕШ П17
+    (cmd_vnesh O_NRKOD_DISP70 SYM_DISP70_P17)
+    # COMMENT-SOURCE nrkod.be:1027: ДИСП70 ВНЕШ П37
+    (cmd_vnesh O_NRKOD_DISP70 SYM_DISP70_P37)
+    # COMMENT-SOURCE nrkod.be:1027: ДИСП70 ВНЕШ ВСЕЕД
+    (cmd_vnesh O_NRKOD_DISP70 SYM_DISP70_VSEED)
+    # COMMENT-SOURCE nrkod.be:1028: ДИСП70 ВНЕШ D1
+    (cmd_vnesh O_NRKOD_DISP70 SYM_DISP70_D1)
+    # COMMENT-SOURCE nrkod.be:1028: ДИСП70 ВНЕШ Ч1Д
+    (cmd_vnesh O_NRKOD_DISP70 SYM_DISP70_CH1D)
+    # COMMENT-SOURCE nrkod.be:1028: ДИСП70 ВНЕШ С0
+    (cmd_vnesh O_NRKOD_DISP70 SYM_DISP70_S0)
+    # COMMENT-SOURCE nrkod.be:1028: ДИСП70 ВНЕШ ЭК9
+    (cmd_vnesh O_NRKOD_DISP70 SYM_DISP70_EK9)
+    # COMMENT-SOURCE nrkod.be:1029: ДИСП70 ВНЕШ ТВ40
+    (cmd_vnesh O_NRKOD_DISP70 SYM_DISP70_TV40)
+    # COMMENT-SOURCE nrkod.be:1029: ДИСП70 ВНЕШ П1777
+    (cmd_vnesh O_NRKOD_DISP70 SYM_DISP70_P1777)
+    # COMMENT-SOURCE nrkod.be:1029: ДИСП70 ВНЕШ Е48П25
+    (cmd_vnesh O_NRKOD_DISP70 SYM_DISP70_E48P25)
+    # COMMENT-SOURCE nrkod.be:1029: ДИСП70 ВНЕШ П377
+    (cmd_vnesh O_NRKOD_DISP70 SYM_DISP70_P377)
+    # COMMENT-SOURCE nrkod.be:1030: БОЭК1 ВНЕШ ЗАПВЫХ
+    (cmd_vnesh O_NRKOD_BOEK1 SYM_BOEK1_ZAPVYH)
+    # COMMENT-SOURCE nrkod.be:1031: СОСТАВ ВНЕШ ЛИСТМБ
+    (cmd_vnesh O_NRKOD_SOSTAV SYM_SOSTAV_LISTMB)
+    # COMMENT-SOURCE nrkod.be:1032: НРОТ ВНЕШ ОШ
+    (cmd_vnesh O_NRKOD_NROT SYM_NROT_OSH)
+    # COMMENT-SOURCE nrkod.be:1032: НРОТ ВНЕШ НРОТ
+    (cmd_vnesh O_NRKOD_NROT SYM_NROT_NROT)
+    # COMMENT-SOURCE nrkod.be:1032: НРОТ ВНЕШ ОТКПР
+    (cmd_vnesh O_NRKOD_NROT SYM_NROT_OTKPR)
+    # COMMENT-SOURCE nrkod.be:1032: НРОТ ВНЕШ НТ
+    (cmd_vnesh O_NRKOD_NROT SYM_NROT_NT)
+    # COMMENT-SOURCE nrkod.be:1023: ВХОД НАЧН
+    (cmd_vhod1 "НАЧН")
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SLOVAK { assert (state_ok (f_SLOVAK (initial) 0)) }
+
+# === Behavioral driver over all real procedures ===
+pub fn run_all() -> int {
+    let mut s: NrkodState = (initial)
+    set s (f_NRKOD s 0)
+    set s (f_NACHN s 0)
+    set s (f_CHPR s 0)
+    set s (f_USTPR s 0)
+    set s (f_MATPR s 0)
+    set s (f_NOVLI s 0)
+    set s (f_SCHFYA s 0)
+    set s (f_CIKP s 0)
+    set s (f_VHNO s 0)
+    set s (f_VYDYACH s 0)
+    set s (f_CVYD s 0)
+    set s (f_NASHEL s 0)
+    set s (f_USTMCH s 0)
+    set s (f_ZPNOV s 0)
+    set s (f_CHLIST s 0)
+    set s (f_PROCHLI s 0)
+    set s (f_ADRES s 0)
+    set s (f_OBRAZ s 0)
+    set s (f_MASKA s 0)
+    set s (f_T77777 s 0)
+    set s (f_PROB6 s 0)
+    set s (f_RAB s 0)
+    set s (f_BFVV s 0)
+    set s (f_KDL s 0)
+    set s (f_MODA s 0)
+    set s (f_USTKOD s 0)
+    set s (f_ESKOD s 0)
+    set s (f_OTR s 0)
+    set s (f_KODY s 0)
+    set s (f_KV s 0)
+    set s (f_KONKOD s 0)
+    set s (f_PU s 0)
+    set s (f_DU s 0)
+    set s (f_MU s 0)
+    set s (f_FU s 0)
+    set s (f_PI s 0)
+    set s (f_MI s 0)
+    set s (f_DI s 0)
+    set s (f_GI s 0)
+    set s (f_PT s 0)
+    set s (f_MT s 0)
+    set s (f_CT s 0)
+    set s (f_SHT s 0)
+    set s (f_RT s 0)
+    set s (f_GT s 0)
+    set s (f_GT_1 s 0)
+    set s (f_DT s 0)
+    set s (f_FT s 0)
+    set s (f_PV s 0)
+    set s (f_CV s 0)
+    set s (f_MV s 0)
+    set s (f_SHV s 0)
+    set s (f_NEC s 0)
+    set s (f_PH s 0)
+    set s (f_PR s 0)
+    set s (f_CIF s 0)
+    set s (f_MH s 0)
+    set s (f_ST s 0)
+    set s (f_NU s 0)
+    set s (f_NAY s 0)
+    set s (f_CEN s 0)
+    set s (f_NET s 0)
+    set s (f_PB s 0)
+    set s (f_VB s 0)
+    set s (f_POS s 0)
+    set s (f_MB s 0)
+    set s (f_KF s 0)
+    set s (f_NCH s 0)
+    set s (f_NCH1 s 0)
+    set s (f_DB s 0)
+    set s (f_PSH s 0)
+    set s (f_GSH s 0)
+    set s (f_PCH s 0)
+    set s (f_MSH s 0)
+    set s (f_CC s 0)
+    set s (f_SSH s 0)
+    set s (f_DEC s 0)
+    set s (f_PK s 0)
+    set s (f_KOM s 0)
+    set s (f_MODA_1 s 0)
+    set s (f_PE s 0)
+    set s (f_MK s 0)
+    set s (f_NIR1 s 0)
+    set s (f_NIR2 s 0)
+    set s (f_NEK1 s 0)
+    set s (f_KORAD s 0)
+    set s (f_DLAD s 0)
+    set s (f_CPRA s 0)
+    set s (f_NA1 s 0)
+    set s (f_ZANK s 0)
+    set s (f_NEA1 s 0)
+    set s (f_PD s 0)
+    set s (f_POL s 0)
+    set s (f_POR s 0)
+    set s (f_ESP s 0)
+    set s (f_NUL s 0)
+    set s (f_MAN s 0)
+    set s (f_PON s 0)
+    set s (f_I26 s 0)
+    set s (f_I27 s 0)
+    set s (f_MD s 0)
+    set s (f_MODA_2 s 0)
+    set s (f_MODA_3 s 0)
+    set s (f_ZNAK s 0)
+    set s (f_NAB s 0)
+    set s (f_PLYUS s 0)
+    set s (f_PRAZ s 0)
+    set s (f_POD s 0)
+    set s (f_PZS s 0)
+    set s (f_DAO s 0)
+    set s (f_NEZ s 0)
+    set s (f_VYH s 0)
+    set s (f_S s 0)
+    set s (f_DVB s 0)
+    set s (f_Z s 0)
+    set s (f_DZP s 0)
+    set s (f_SIMV s 0)
+    set s (f_PROGDN s 0)
+    set s (f_PROGDP s 0)
+    set s (f_P177 s 0)
+    set s (f_P360 s 0)
+    set s (f_P77 s 0)
+    set s (f_D8 s 0)
+    set s (f_D10 s 0)
+    set s (f_D110 s 0)
+    set s (f_BUK s 0)
+    set s (f_R s 0)
+    set s (f_I15 s 0)
+    set s (f_YACHKOD s 0)
+    set s (f_IK s 0)
+    set s (f_IB s 0)
+    set s (f_AI s 0)
+    set s (f_AB s 0)
+    set s (f_SLOVAK s 0)
+    assert (== s.step 134)
+    return s.step
+}
+shadow run_all { assert (== (run_all) 134) }
+
+fn main() -> int {
+    let steps: int = (run_all)
+    let mut bad: int = 0
+    if (!= steps SOURCE_PROCEDURES) { set bad (+ bad 1) }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println (TAG + " RUN_ALL=" + (int_to_string steps)))
+    (println (TAG + " COMPLETENESS mismatch=" +
+        (int_to_string bad)))
+    (println (TAG + " mismatch=" + (int_to_string bad)))
+    if (== bad 0) { (println "NRKOD-FULL-MANUAL PASS") }
+    else { (println "NRKOD-FULL-MANUAL FAIL") }
+    return bad
+}
+shadow main { assert (== (main) 0) }

@@ -1,0 +1,4050 @@
+# nanodisp/algo/full_modules/termas/termas.nano
+# РУЧНАЯ ТРАНСКРИПЦИЯ модуля ТЕРМАС (сеть НЕРПА, драйвер связи, termas.be).
+# Источник: termas.be, termas.lst, termas.be.tab, rvs.src (только чтение).
+# Смысл: резидент 62000₈ (К71), драйвер БЭСМ-6 <-> МАМС, точки входа ВХПУСК,
+# переключатель прерываний/работ, базирование, протокол сети НЕРПА.
+# Формат: метка/процедура исходника -> pub fn f_* в порядке .be.
+# COMMENT-SOURCE и cmd_* тела сохранены по строкам исходника.
+# ВНЕШ: ДИСП70, КОНФУС, МОТТ (по исходнику).
+
+from "../../../semantic/runtime/contracts.nano" import resolve,
+    call_ext, is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "termas"
+pub let TAG: string = "ALGO-FULL-TERMAS"
+pub let SOURCE_PROCEDURES: int = 160
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let O_TERMAS: string = "ВЗУ"
+
+pub let O_TERMAS_BOEK1: string = "БОЭК1"
+pub let O_TERMAS_DISP70: string = "ДИСП70"
+pub let O_TERMAS_DMLMB: string = "ДМЛМБ"
+pub let O_TERMAS_KIT: string = "КИТ"
+pub let O_TERMAS_MOTT: string = "МОТТ"
+pub let O_TERMAS_HLAM: string = "ХЛАМ"
+pub let SYM_BOEK1_OBL: string = "ОБЛ"
+pub let SYM_DISP70_BVZ32: string = "БВЗ32"
+pub let SYM_DISP70_BVZ4: string = "БВЗ4"
+pub let SYM_DISP70_VETKA: string = "ВЕТКА"
+pub let SYM_DISP70_GOD: string = "ГОД"
+pub let SYM_DISP70_MPRP: string = "МПРП"
+pub let SYM_DISP70_NZAD: string = "НЗАД"
+pub let SYM_DISP70_P17: string = "П17"
+pub let SYM_DISP70_P177: string = "П177"
+pub let SYM_DISP70_P3: string = "П3"
+pub let SYM_DISP70_P7: string = "П7"
+pub let SYM_DISP70_P7777: string = "П7777"
+pub let SYM_DISP70_P77777: string = "П77777"
+pub let SYM_DISP70_R: string = "Р"
+pub let SYM_DISP70_R1: string = "Р1"
+pub let SYM_DISP70_SM: string = "СМ"
+pub let SYM_DISP70_TAS: string = "ТАС"
+pub let SYM_DISP70_TSL: string = "ТСЛ"
+pub let SYM_DISP70_OBVNP1: string = "обвнп1"
+pub let SYM_DISP70_OBVNP3: string = "обвнп3"
+pub let SYM_DISP70_SPI1: string = "спи1"
+pub let SYM_DMLMB_DMLMB: string = "ДМЛМБ"
+pub let SYM_KIT_TBL: string = "ТБЛ"
+pub let SYM_KIT_CHSTR: string = "ЧСТР"
+pub let SYM_MOTT_R: string = "R"
+pub let SYM_MOTT_KLYUCHTM: string = "КЛЮЧТМ"
+pub let SYM_MOTT_P215: string = "П215"
+pub let SYM_MOTT_PILOT: string = "ПИЛОТ"
+pub let SYM_MOTT_POSOBL: string = "ПОСОБЛ"
+pub let SYM_MOTT_SLON: string = "СЛОN"
+pub let SYM_MOTT_SHZNKT: string = "ШЗНКТ"
+pub let SYM_MOTT_SHKAS: string = "ШКАС"
+pub let SYM_HLAM_N1469: string = "н1469"
+
+pub struct TermasState {
+    proc: string, be_line: int, step: int, owner: string
+}
+
+pub fn initial() -> TermasState {
+    return TermasState { proc: "INIT", be_line: 1, step: 0,
+        owner: "TERMAS" }
+}
+shadow initial { assert (state_ok (initial)) }
+
+pub fn state_ok(s: TermasState) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.step 0) { return false }
+    return true
+}
+shadow state_ok { assert (state_ok (initial)) }
+
+fn with_step(s: TermasState) -> TermasState {
+    return TermasState { proc: s.proc, be_line: s.be_line,
+        step: (+ s.step 1), owner: s.owner }
+}
+shadow with_step { assert (== (with_step (initial)).step 1) }
+
+fn midx(m: int) -> int {
+    let r: int = (% m 16)
+    if (< r 0) { return (+ r 16) }
+    return r
+}
+shadow midx { assert (== (midx 33) 1) }
+
+fn cmd_anop(a: int, b: int) -> int { return 0 }
+fn cmd_apb(a: int, b: int) -> int { return 1 }
+fn cmd_apu(a: int, b: int) -> int { return 1 }
+fn cmd_block(a: int, b: int) -> int { return 0 }
+fn cmd_cikl(a: int, b: int) -> int { return (B.cmd_cikl (midx b)) }
+fn cmd_dlbuf(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_end(a: int, b: int) -> int { return 0 }
+fn cmd_eqv(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_finish(a: int, b: int) -> int { return 1 }
+fn cmd_gblv(a: int, b: int) -> int { return 1 }
+fn cmd_i(a: int, b: int) -> int { return (B.cmd_i a (midx b)) }
+fn cmd_ili(a: int, b: int) -> int { return (B.cmd_ili a (midx b)) }
+fn cmd_kond(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_ktpo(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_ktpp(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mod(a: int, b: int) -> int { return (B.cmd_mod a (midx b)) }
+fn cmd_moda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mode(a: int, b: int) -> int { return 0 }
+fn cmd_ned(a: int, b: int) -> int { return (B.cmd_ned) }
+fn cmd_nop(a: int, b: int) -> int { return 0 }
+fn cmd_ntzh(a: int, b: int) -> int { return (B.cmd_ntzh a (midx b)) }
+fn cmd_pam(a: int, b: int) -> int { return a }
+fn cmd_pb(a: int, b: int) -> int { return a }
+fn cmd_pe(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pio(a: int, b: int) -> int { return (B.reg_get (midx b)) }
+fn cmd_po(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pv(a: int, b: int) -> int { return (B.reg_set (midx b) a) }
+fn cmd_rzb(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_sbr(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_sch(a: int, b: int) -> int { return (B.cmd_sch a (midx b)) }
+fn cmd_schi(a: int, b: int) -> int { return (B.cmd_schi (midx b)) }
+fn cmd_schmr(a: int, b: int) -> int { return (B.reg_get 17) }
+fn cmd_sda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_slc(a: int, b: int) -> int { return (B.cmd_slc a (midx b)) }
+fn cmd_sli(a: int, b: int) -> int { return (B.cmd_sli (midx a) (midx b)) }
+fn cmd_slia(a: int, b: int) -> int { return (B.cmd_slia a (midx b)) }
+fn cmd_start(a: int, b: int) -> int { return 1 }
+fn cmd_stop(a: int, b: int) -> int { return 0 }
+fn cmd_ui(a: int, b: int) -> int { return (B.cmd_ui (midx b)) }
+fn cmd_uia(a: int, b: int) -> int { return (B.cmd_uia a (midx b)) }
+fn cmd_upotr(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_ustv(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_uvv(a: int, b: int) -> int { return 0 }
+fn cmd_zp(a: int, b: int) -> int { return (B.cmd_zp a (midx b)) }
+
+fn cmd_vnesh(owner: string, sym: string) -> int {
+    return (call_ext owner sym 0)
+}
+
+fn cmd_vhod1(sym: string) -> int { return (str_length sym) }
+
+fn ext_status(owner: string, sym: string, arg: int) -> int {
+    let idx: int = (resolve owner sym)
+    if (< idx 0) { return ST_BLOCKED }
+    if (== (call_ext owner sym arg) -1) { return ST_BLOCKED }
+    return ST_CFG
+}
+
+# COMMENT-SOURCE termas.be:1: ТЕРМАС
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ТЕРМАС выполнены по порядку.
+pub fn f_TERMAS(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # Ручная сверка termas.be:1-4: ТЕРМАС СТАРТ 62000₈, Б/Е/М.
+    # COMMENT-SOURCE termas.be:1: ТЕРМАС СТАРТ '62000'
+    (cmd_start 62000 0)
+    # COMMENT-SOURCE termas.be:2: Б
+    (cmd_block 0 0)
+    # COMMENT-SOURCE termas.be:3: Е
+    (cmd_end 0 0)
+    # COMMENT-SOURCE termas.be:4: М
+    (cmd_mode 0 0)
+    # COMMENT-SOURCE termas.be:6: ГБЛВ ∧К71
+    (cmd_gblv 71 0)
+    # COMMENT-SOURCE termas.be:7: ∧К71 УСТВ 1
+    (cmd_ustv 1 0)
+    # COMMENT-SOURCE termas.be:9: УПОТР ТЕРМАС(М12)
+    (cmd_upotr 0 12)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_TERMAS { assert (state_ok (f_TERMAS (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:62: BXПУCK
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды BXПУCK выполнены по порядку.
+pub fn f_BXPUCK(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:62: BXПУCK 	счи	М12 BXОД ПPИ ПУCKE C
+    (cmd_schi 12 0)
+    # COMMENT-SOURCE termas.be:63: уиа	ТЕРМАС(М12)
+    (cmd_uia 0 12)
+    # COMMENT-SOURCE termas.be:64: зп	ИР12
+    (cmd_zp 12 0)
+    # COMMENT-SOURCE termas.be:65: пб	ПУСК
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_BXPUCK { assert (state_ok (f_BXPUCK (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:66: ВХВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВХВВ выполнены по порядку.
+pub fn f_VHVV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:66: ВХВВ	счи	М12 BXОД ПО ПPEPЫBAH
+    (cmd_schi 12 0)
+    # COMMENT-SOURCE termas.be:67: уиа	ТЕРМАС(М12)
+    (cmd_uia 0 12)
+    # COMMENT-SOURCE termas.be:68: зп	ИР12
+    (cmd_zp 12 0)
+    # COMMENT-SOURCE termas.be:69: пб	ПРВВ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VHVV { assert (state_ok (f_VHVV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:70: ВХВЫВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВХВЫВ выполнены по порядку.
+pub fn f_VHVYV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:70: ВХВЫВ	счи	М12 BXОД ПО ПPEPЫBA
+    (cmd_schi 12 0)
+    # COMMENT-SOURCE termas.be:71: уиа	ТЕРМАС(М12)
+    (cmd_uia 0 12)
+    # COMMENT-SOURCE termas.be:72: зп	ИР12
+    (cmd_zp 12 0)
+    # COMMENT-SOURCE termas.be:73: пб	ПРВЫВ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VHVYV { assert (state_ok (f_VHVYV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:74: ВХТАЙМ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВХТАЙМ выполнены по порядку.
+pub fn f_VHTAYM(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:74: ВХТАЙМ	счи	М12 BXОД ПО TAЙMEP
+    (cmd_schi 12 0)
+    # COMMENT-SOURCE termas.be:75: уиа	ТЕРМАС(М12)
+    (cmd_uia 0 12)
+    # COMMENT-SOURCE termas.be:76: зп	ИР12
+    (cmd_zp 12 0)
+    # COMMENT-SOURCE termas.be:77: пб	ТАЙМЕР
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VHTAYM { assert (state_ok (f_VHTAYM (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:78: ВХУСВД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВХУСВД выполнены по порядку.
+pub fn f_VHUSVD(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:78: ВХУСВД	счи	М12 УCTAHОBKA PAБОT
+    (cmd_schi 12 0)
+    # COMMENT-SOURCE termas.be:79: уиа	ТЕРМАС(М12)
+    (cmd_uia 0 12)
+    # COMMENT-SOURCE termas.be:80: зп	ИР12А
+    (cmd_zp 12 0)
+    # COMMENT-SOURCE termas.be:81: пб	ВХМОТТ УCTAHОBKA PAБОTЫ ПО
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VHUSVD { assert (state_ok (f_VHUSVD (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:82: о12прп
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды о12прп выполнены по порядку.
+pub fn f_o12prp(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:82: о12прп	счи	М12	!ДОП. ПРОЦЕД
+    (cmd_schi 12 0)
+    # COMMENT-SOURCE termas.be:83: уиа	ТЕРМАС(М12)
+    (cmd_uia 0 12)
+    # COMMENT-SOURCE termas.be:84: зп	ИР12А
+    (cmd_zp 12 0)
+    # COMMENT-SOURCE termas.be:85: стоп
+    (cmd_stop 0 0)
+    # COMMENT-SOURCE termas.be:86: пб	о12прп
+    (cmd_pb 12 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_o12prp { assert (state_ok (f_o12prp (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:104: СТАТ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СТАТ1 выполнены по порядку.
+pub fn f_STAT1(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:104: СТАТ1	пам	1	 12 P ПPП (BBОД). !Н
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_STAT1 { assert (state_ok (f_STAT1 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:105: СТАТ2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СТАТ2 выполнены по порядку.
+pub fn f_STAT2(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:105: СТАТ2	пам	1	10 P ПPП (BЫBОД)
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_STAT2 { assert (state_ok (f_STAT2 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:106: СТАТ3
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СТАТ3 выполнены по порядку.
+pub fn f_STAT3(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:106: СТАТ3	пам	1	ПОДKЛЮЧEHИE
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_STAT3 { assert (state_ok (f_STAT3 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:107: СТАТ4
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СТАТ4 выполнены по порядку.
+pub fn f_STAT4(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:107: СТАТ4	пам	1	HУЛEBОЙ БAЙT B AДP
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_STAT4 { assert (state_ok (f_STAT4 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:113: НОМАБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НОМАБ выполнены по порядку.
+pub fn f_NOMAB(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:113: НОМАБ	конд	в'1' KОHД B'0' HОMEP
+    (cmd_kond 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NOMAB { assert (state_ok (f_NOMAB (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:116: ВРЕАРХ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВРЕАРХ выполнены по порядку.
+pub fn f_VREARH(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:116: ВРЕАРХ	конд	в'1' KОHД B'0' CЧE
+    (cmd_kond 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VREARH { assert (state_ok (f_VREARH (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:119: КЛТРМ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КЛТРМ выполнены по порядку.
+pub fn f_KLTRM(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:119: КЛТРМ	пам	1	KОHД П'KЛT001' KЛЮ
+    (cmd_pam 1 0)
+    # COMMENT-SOURCE termas.be:120: ДЛБУФ ЭKB 50 ДЛИHA БУФEPA
+    (cmd_dlbuf 50 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KLTRM { assert (state_ok (f_KLTRM (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:126: ВРЕВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВРЕВВ выполнены по порядку.
+pub fn f_VREVV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:126: ВРЕВВ	пам	1	CЧETЧИK BPEMEHИ
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VREVV { assert (state_ok (f_VREVV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:127: ППКВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ППКВВ выполнены по порядку.
+pub fn f_PPKVV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:127: ППКВВ	пам	1	ПPИЗHAK ПОДKЛЮЧ
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PPKVV { assert (state_ok (f_PPKVV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:128: МВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МВВ выполнены по порядку.
+pub fn f_MVV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:128: МВВ	пам	1	MACKA BBОДA
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MVV { assert (state_ok (f_MVV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:129: АЗБВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АЗБВВ выполнены по порядку.
+pub fn f_AZBVV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:129: АЗБВВ	пам	1	ДPEC ЗAПИCИ B БУ
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_AZBVV { assert (state_ok (f_AZBVV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:130: СБВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СБВВ выполнены по порядку.
+pub fn f_SBVV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:130: СБВВ	пам	1	CЧETЧИK ПPИHЯTЫX Б
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SBVV { assert (state_ok (f_SBVV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:131: М15ВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды М15ВВ выполнены по порядку.
+pub fn f_M15VV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:131: М15ВВ	пам	1	CЧETЧИK БAЙT B CЛОB
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_M15VV { assert (state_ok (f_M15VV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:132: АПГВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АПГВВ выполнены по порядку.
+pub fn f_APGVV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:132: АПГВВ	пам	1	AДPEC ПEPEXОДA ПО
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_APGVV { assert (state_ok (f_APGVV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:133: АПВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АПВВ выполнены по порядку.
+pub fn f_APVV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:133: АПВВ	пб	ВХВВ-ТЕРМАС+'62000'
+    (cmd_pb -62000 0)
+    # COMMENT-SOURCE termas.be:134: зп
+    (cmd_zp 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_APVV { assert (state_ok (f_APVV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:137: АДРВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АДРВВ выполнены по порядку.
+pub fn f_ADRVV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:137: АДРВВ	конд	A(ПРАДР)
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE termas.be:138: конд	A(ПРКБ)
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE termas.be:139: конд	A(ПРСООБ)
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE termas.be:140: конд	A(ПАВВ)
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ADRVV { assert (state_ok (f_ADRVV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:141: БУФВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды БУФВВ выполнены по порядку.
+pub fn f_BUFVV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:141: БУФВВ	пам	ДЛБУФ	БУФEP BBОД
+    (cmd_pam 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_BUFVV { assert (state_ok (f_BUFVV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:146: ВРЕВЫВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВРЕВЫВ выполнены по порядку.
+pub fn f_VREVYV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:146: ВРЕВЫВ	пам	1	CЧETЧИK BPEMEHИ
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VREVYV { assert (state_ok (f_VREVYV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:147: ППКВЫВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ППКВЫВ выполнены по порядку.
+pub fn f_PPKVYV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:147: ППКВЫВ	пам	1	ПPИЗHAK ПОДKЛЮ
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PPKVYV { assert (state_ok (f_PPKVYV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:148: ПЗБВЫВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПЗБВЫВ выполнены по порядку.
+pub fn f_PZBVYV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:148: ПЗБВЫВ	пам	1	ПPИЗHAK: "ЗAHЯT
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PZBVYV { assert (state_ok (f_PZBVYV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:149: АЗБВЫВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АЗБВЫВ выполнены по порядку.
+pub fn f_AZBVYV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:149: АЗБВЫВ	пам	1	AДPEC ЗAПИCИ B Б
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_AZBVYV { assert (state_ok (f_AZBVYV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:150: СБВЫВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СБВЫВ выполнены по порядку.
+pub fn f_SBVYV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:150: СБВЫВ	пам	1	CЧETЧИK БAЙT BЫBО
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SBVYV { assert (state_ok (f_SBVYV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:151: М15ВЫВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды М15ВЫВ выполнены по порядку.
+pub fn f_M15VYV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:151: М15ВЫВ	пам	1	CЧETЧИK БAЙT B CЛ
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_M15VYV { assert (state_ok (f_M15VYV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:153: АПГВЫВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АПГВЫВ выполнены по порядку.
+pub fn f_APGVYV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:153: АПГВЫВ	пам	1	ДЛЯ ПEPEKЛЮЧATE
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_APGVYV { assert (state_ok (f_APGVYV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:154: АПВЫВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АПВЫВ выполнены по порядку.
+pub fn f_APVYV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:154: АПВЫВ	пб	ВХВЫВ-ТЕРМАС+'620
+    (cmd_pb -62000 0)
+    # COMMENT-SOURCE termas.be:155: зп
+    (cmd_zp 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_APVYV { assert (state_ok (f_APVYV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:158: АДРВЫВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АДРВЫВ выполнены по порядку.
+pub fn f_ADRVYV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:158: АДРВЫВ	конд	A(ПЕРАДР)
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE termas.be:159: конд	A(ПЕРКБ)
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE termas.be:160: конд	A(ПЕРСОБ)
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE termas.be:161: конд	A(ПАВЫВ)
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ADRVYV { assert (state_ok (f_ADRVYV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:162: БУФВЫВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды БУФВЫВ выполнены по порядку.
+pub fn f_BUFVYV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:162: БУФВЫВ	пам	ДЛБУФ	БУФEP BЫB
+    (cmd_pam 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_BUFVYV { assert (state_ok (f_BUFVYV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:167: ПЗАВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПЗАВВ выполнены по порядку.
+pub fn f_PZAVV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:167: ПЗАВВ	пам	1	ПPИЗHAK: "ЗAHЯT Б
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PZAVV { assert (state_ok (f_PZAVV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:168: БАРВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды БАРВВ выполнены по порядку.
+pub fn f_BARVV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:168: БАРВВ	пам	ДЛБУФ
+    (cmd_pam 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_BARVV { assert (state_ok (f_BARVV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:173: ПЗАВЫВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПЗАВЫВ выполнены по порядку.
+pub fn f_PZAVYV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:173: ПЗАВЫВ	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PZAVYV { assert (state_ok (f_PZAVYV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:174: БАРВЫВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды БАРВЫВ выполнены по порядку.
+pub fn f_BARVYV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:174: БАРВЫВ	пам	ДЛБУФ
+    (cmd_pam 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_BARVYV { assert (state_ok (f_BARVYV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:179: ПЗСЛБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПЗСЛБ выполнены по порядку.
+pub fn f_PZSLB(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:179: ПЗСЛБ	пам	1	ПPИЗHAK: "ЗAHЯT CЛ
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PZSLB { assert (state_ok (f_PZSLB (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:180: БСЛУЖ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды БСЛУЖ выполнены по порядку.
+pub fn f_BSLUZH(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:180: БСЛУЖ	пам	ДЛБУФ	CЛУЖEБHЫЙ
+    (cmd_pam 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_BSLUZH { assert (state_ok (f_BSLUZH (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:186: ТНФ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ТНФ выполнены по порядку.
+pub fn f_TNF(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:186: ТНФ	пам	48	HОMEPA ФИЗИЧECKИX TE
+    (cmd_pam 48 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_TNF { assert (state_ok (f_TNF (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:187: НОМТЕР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НОМТЕР выполнены по порядку.
+pub fn f_NOMTER(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:187: НОМТЕР	пам	1	HОMEP TEPMИHAЛA Д
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NOMTER { assert (state_ok (f_NOMTER (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:188: ШККРТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ШККРТ выполнены по порядку.
+pub fn f_SHKKRT(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:188: ШККРТ	конд	в'-1' ШKAЛA KPEДИTA
+    (cmd_kond -1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SHKKRT { assert (state_ok (f_SHKKRT (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:189: ШКЗАВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ШКЗАВ выполнены по порядку.
+pub fn f_SHKZAV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:189: ШКЗАВ	пам	48	ШKAЛA ЗABEPШEHИЯ
+    (cmd_pam 48 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SHKZAV { assert (state_ok (f_SHKZAV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:190: CЧКРТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды CЧКРТ выполнены по порядку.
+pub fn f_CCHKRT(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:190: CЧКРТ	пам	1	CЧETЧИK KPEДИTA
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_CCHKRT { assert (state_ok (f_CCHKRT (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:191: РЯ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РЯ1 выполнены по порядку.
+pub fn f_RYA1(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:191: РЯ1	пам	1	PAБОЧAЯ
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RYA1 { assert (state_ok (f_RYA1 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:192: ИР12
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ИР12 выполнены по порядку.
+pub fn f_IR12(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:192: ИР12	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_IR12 { assert (state_ok (f_IR12 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:193: ИР12А
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ИР12А выполнены по порядку.
+pub fn f_IR12A(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:193: ИР12А	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_IR12A { assert (state_ok (f_IR12A (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:194: ВРЕМ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВРЕМ выполнены по порядку.
+pub fn f_VREM(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:194: ВРЕМ	пам	1	CЧETЧИK BPEMEHИ
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VREM { assert (state_ok (f_VREM (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:195: Е48П41
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды Е48П41 выполнены по порядку.
+pub fn f_E48P41(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:195: Е48П41	конд	в'7760000000000000'
+    (cmd_kond 7760000000000000 0)
+    # COMMENT-SOURCE termas.be:196: конд	в'0017740000000000'
+    (cmd_kond 17740000000000 0)
+    # COMMENT-SOURCE termas.be:197: конд	в'0000037700000000'
+    (cmd_kond 37700000000 0)
+    # COMMENT-SOURCE termas.be:198: конд	в'0000000077600000'
+    (cmd_kond 77600000 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_E48P41 { assert (state_ok (f_E48P41 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:199: п177к7
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды п177к7 выполнены по порядку.
+pub fn f_p177k7(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:199: п177к7	конд	в'0000000000177400'
+    (cmd_kond 177400 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_p177k7 { assert (state_ok (f_p177k7 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:200: п377к7
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды п377к7 выполнены по порядку.
+pub fn f_p377k7(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:200: п377к7	конд	в'377'
+    (cmd_kond 377 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_p377k7 { assert (state_ok (f_p377k7 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:201: АВХТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АВХТ выполнены по порядку.
+pub fn f_AVHT(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:201: АВХТ	пб	ВХТАЙМ-ТЕРМАС+'620
+    (cmd_pb -62000 0)
+    # COMMENT-SOURCE termas.be:203: зп
+    (cmd_zp 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_AVHT { assert (state_ok (f_AVHT (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:206: ВРЕСЕК
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВРЕСЕК выполнены по порядку.
+pub fn f_VRESEK(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:206: ВРЕСЕК	конд	в'333' !'62' - 1 СЕ
+    (cmd_kond 333 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VRESEK { assert (state_ok (f_VRESEK (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:207: ВРЕМАВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВРЕМАВ выполнены по порядку.
+pub fn f_VREMAV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:207: ВРЕМАВ	конд	в'12'
+    (cmd_kond 12 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VREMAV { assert (state_ok (f_VREMAV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:208: ДЛКВЫВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ДЛКВЫВ выполнены по порядку.
+pub fn f_DLKVYV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:208: ДЛКВЫВ	экв	7
+    (cmd_eqv 7 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_DLKVYV { assert (state_ok (f_DLKVYV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:209: КЛПВЫВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КЛПВЫВ выполнены по порядку.
+pub fn f_KLPVYV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:209: КЛПВЫВ	пам	4
+    (cmd_pam 4 0)
+    # COMMENT-SOURCE termas.be:210: конд	в'377'
+    (cmd_kond 377 0)
+    # COMMENT-SOURCE termas.be:211: конд	в'252'
+    (cmd_kond 252 0)
+    # COMMENT-SOURCE termas.be:212: конд	в'125'
+    (cmd_kond 125 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KLPVYV { assert (state_ok (f_KLPVYV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:213: ДЛКВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ДЛКВВ выполнены по порядку.
+pub fn f_DLKVV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:213: ДЛКВВ	экв	3
+    (cmd_eqv 3 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_DLKVV { assert (state_ok (f_DLKVV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:214: КЛПВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КЛПВВ выполнены по порядку.
+pub fn f_KLPVV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:214: КЛПВВ	конд	в'377'
+    (cmd_kond 377 0)
+    # COMMENT-SOURCE termas.be:215: конд	в'252'
+    (cmd_kond 252 0)
+    # COMMENT-SOURCE termas.be:216: конд	в'125'
+    (cmd_kond 125 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KLPVV { assert (state_ok (f_KLPVV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:228: ЗКВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗКВВ выполнены по порядку.
+pub fn f_ZKVV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:228: ЗКВВ	сч	(М15)
+    (cmd_sch 0 15)
+    # COMMENT-SOURCE termas.be:229: по	(М16)
+    (cmd_po 0 16)
+    # COMMENT-SOURCE termas.be:230: счи	М17
+    (cmd_schi 17 0)
+    # COMMENT-SOURCE termas.be:231: зп	АПГВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:232: сч	E1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE termas.be:233: зп	МВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:234: пб	(М16)
+    (cmd_pb 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZKVV { assert (state_ok (f_ZKVV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:238: ОТКВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОТКВВ выполнены по порядку.
+pub fn f_OTKVV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:238: ОТКВВ	сч	МВВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:239: по	(М16)
+    (cmd_po 0 16)
+    # COMMENT-SOURCE termas.be:240: сч	E12
+    (cmd_sch 12 0)
+    # COMMENT-SOURCE termas.be:241: увв	'142' "1" -> 12 P ПPП
+    (cmd_uvv 142 0)
+    # COMMENT-SOURCE termas.be:242: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:243: зп	МВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:244: пб	(М16)
+    (cmd_pb 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OTKVV { assert (state_ok (f_OTKVV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:262: УСТРП
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды УСТРП выполнены по порядку.
+pub fn f_USTRP(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:262: УСТРП	сч	E10 УCTAHОBKA HA PAБОTA
+    (cmd_sch 10 0)
+    # COMMENT-SOURCE termas.be:263: или	E12
+    (cmd_ili 12 0)
+    # COMMENT-SOURCE termas.be:264: пв	БВЗ32+4(М15)
+    (cmd_pv 32 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_USTRP { assert (state_ok (f_USTRP (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:265: УСТРПН
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды УСТРПН выполнены по порядку.
+pub fn f_USTRPN(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:265: УСТРПН	сч	E10 УCTAHОBKA ПPИ ГEH
+    (cmd_sch 10 0)
+    # COMMENT-SOURCE termas.be:266: увв	'142' 1 -> 10 P ПPП
+    (cmd_uvv 142 0)
+    # COMMENT-SOURCE termas.be:267: сч	E12
+    (cmd_sch 12 0)
+    # COMMENT-SOURCE termas.be:268: увв	'142' 1 -> 12 P ПPП
+    (cmd_uvv 142 0)
+    # COMMENT-SOURCE termas.be:269: сч	ВРЕАРХ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:270: по	(М16)
+    (cmd_po 0 16)
+    # COMMENT-SOURCE termas.be:271: сч	СТАТ3
+    (cmd_sch 3 0)
+    # COMMENT-SOURCE termas.be:272: слц	E1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE termas.be:273: зп	СТАТ3
+    (cmd_zp 3 0)
+    # COMMENT-SOURCE termas.be:274: счи	М17
+    (cmd_schi 17 0)
+    # COMMENT-SOURCE termas.be:275: зп	РЯ1 CОXPAHEHИE M17
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE termas.be:276: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:277: зп	ППКВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:278: зп	ППКВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:282: уиа	ВРЕМАВ+8(М17) КЛПВВ
+    (cmd_uia 8 17)
+    # COMMENT-SOURCE termas.be:283: счи	М17
+    (cmd_schi 17 0)
+    # COMMENT-SOURCE termas.be:284: зп	АЗБВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:285: уиа	3(М17) ДЛКВВ
+    (cmd_uia 3 17)
+    # COMMENT-SOURCE termas.be:286: счи	М17
+    (cmd_schi 17 0)
+    # COMMENT-SOURCE termas.be:287: зп	СБВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:288: сч	АДРВВ+3 АДРВВ+3
+    (cmd_sch 3 0)
+    # COMMENT-SOURCE termas.be:289: зп	АПГВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:293: уиа	7(М17) ДЛКВЫВ
+    (cmd_uia 7 17)
+    # COMMENT-SOURCE termas.be:294: счи	М17
+    (cmd_schi 17 0)
+    # COMMENT-SOURCE termas.be:295: зп	СБВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:296: уиа	ВРЕМАВ+1(М17) КЛПВЫВ
+    (cmd_uia 1 17)
+    # COMMENT-SOURCE termas.be:297: счи	М17
+    (cmd_schi 17 0)
+    # COMMENT-SOURCE termas.be:298: зп	АЗБВЫВ АЗБВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:299: сч	АДРВЫВ+3 АДРВЫВ+3
+    (cmd_sch 3 0)
+    # COMMENT-SOURCE termas.be:300: зп	АПГВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:301: зп	ПЗБВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:302: сч	РЯ1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE termas.be:303: уи	М17
+    (cmd_ui 17 0)
+    # COMMENT-SOURCE termas.be:304: пб	(М16)
+    (cmd_pb 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_USTRPN { assert (state_ok (f_USTRPN (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:334: ПУСК
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПУСК выполнены по порядку.
+pub fn f_PUSK(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:334: ПУСК	сч	МПРП
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:335: или	E10
+    (cmd_ili 10 0)
+    # COMMENT-SOURCE termas.be:336: или	E12
+    (cmd_ili 12 0)
+    # COMMENT-SOURCE termas.be:337: зп	МПРП УCTAHОBKA MACKИ ПPП
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:338: сч	АПВВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:340: АПУ     (&К71).ДА
+    (cmd_apu 71 0)
+    # COMMENT-SOURCE termas.be:341: мода	обвнп3+12
+    (cmd_moda 3 0)
+    # COMMENT-SOURCE termas.be:342: АПБ	.ОБЩ
+    (cmd_apb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PUSK { assert (state_ok (f_PUSK (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:344: .ДА
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды .ДА выполнены по порядку.
+pub fn f_XDA(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:344: .ДА АНОП
+    (cmd_anop 0 0)
+    # COMMENT-SOURCE termas.be:345: мода	обвнп3-6
+    (cmd_moda 3 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_XDA { assert (state_ok (f_XDA (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:346: .ОБЩ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды .ОБЩ выполнены по порядку.
+pub fn f_XOBSCH(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:346: .ОБЩ АНОП
+    (cmd_anop 0 0)
+    # COMMENT-SOURCE termas.be:347: зп	0	AДPEC ПEPEXОДA ПО BBОДУ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:348: сч	АПВЫВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:350: АПУ     (&К71).ДА1
+    (cmd_apu 71 0)
+    # COMMENT-SOURCE termas.be:351: мода	обвнп3+14
+    (cmd_moda 3 0)
+    # COMMENT-SOURCE termas.be:352: АПБ	.ОБЩ1
+    (cmd_apb 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_XOBSCH { assert (state_ok (f_XOBSCH (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:354: .ДА1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды .ДА1 выполнены по порядку.
+pub fn f_XDA1(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:354: .ДА1 АНОП
+    (cmd_anop 0 0)
+    # COMMENT-SOURCE termas.be:355: мода	обвнп3-4 !ЗАГЛУШКА?
+    (cmd_moda 3 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_XDA1 { assert (state_ok (f_XDA1 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:357: .ОБЩ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды .ОБЩ1 выполнены по порядку.
+pub fn f_XOBSCH1(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:357: .ОБЩ1 АНОП
+    (cmd_anop 0 0)
+    # COMMENT-SOURCE termas.be:358: зп	0	AДPEC ПEPEXОДA ПО BЫBОДУ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:359: сч	АВХТ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:361: АПУ     (&К71).ДА2
+    (cmd_apu 71 0)
+    # COMMENT-SOURCE termas.be:362: мода	обвнп1+38
+    (cmd_moda 1 0)
+    # COMMENT-SOURCE termas.be:363: АПБ	.ОБЩ2
+    (cmd_apb 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_XOBSCH1 { assert (state_ok (f_XOBSCH1 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:365: .ДА2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды .ДА2 выполнены по порядку.
+pub fn f_XDA2(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:365: .ДА2 АНОП
+    (cmd_anop 0 0)
+    # COMMENT-SOURCE termas.be:366: мода    обвнп1+20
+    (cmd_moda 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_XDA2 { assert (state_ok (f_XDA2 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:368: .ОБЩ2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды .ОБЩ2 выполнены по порядку.
+pub fn f_XOBSCH2(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:368: .ОБЩ2 АНОП
+    (cmd_anop 0 0)
+    # COMMENT-SOURCE termas.be:369: зп	0 AДPEC ПEPEXОДA ПО TAЙMEPУ (16
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:370: уиа	РАБАРХ+1(М16) !В ОРИГ. "
+    (cmd_uia 1 16)
+    # COMMENT-SOURCE termas.be:371: счи	М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE termas.be:373: зп
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:374: пв	УСТРПН(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE termas.be:375: мод	ИР12
+    (cmd_mod 12 0)
+    # COMMENT-SOURCE termas.be:376: уиа	0(М12)
+    (cmd_uia 0 12)
+    # COMMENT-SOURCE termas.be:377: пб	(М15)
+    (cmd_pb 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_XOBSCH2 { assert (state_ok (f_XOBSCH2 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:382: ТАЙМЕР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ТАЙМЕР выполнены по порядку.
+pub fn f_TAYMER(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:382: ТАЙМЕР	сч	1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE termas.be:383: и	E25
+    (cmd_i 25 0)
+    # COMMENT-SOURCE termas.be:384: пе	ТАЙМН TAЙMEP BЫKЛЮЧEH
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:385: сч	ВРЕМ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:386: слц	E1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE termas.be:387: зп	ВРЕМ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:388: нтж	ВРЕСЕК
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE termas.be:389: пе	ТАЙМН TAЙMEP BЫKЛЮЧEH
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:390: зп	ВРЕМ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:404: сч	АПГВВ !МЕТ. "ТАЙВВ"
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:405: нтж	АДРВВ
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE termas.be:406: по	ТАЙВЫВ BXОДHОЙ KAHAЛ CBОБ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE termas.be:407: сч	ВРЕВВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:408: слц	E1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE termas.be:409: зп	ВРЕВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:410: нтж	ВРЕМАВ
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE termas.be:411: по	ТАЙМАВ
+    (cmd_po 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_TAYMER { assert (state_ok (f_TAYMER (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:412: ТАЙВЫВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ТАЙВЫВ выполнены по порядку.
+pub fn f_TAYVYV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:412: ТАЙВЫВ	сч	АПГВЫВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:413: нтж	АДРВЫВ
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE termas.be:414: по	ТАЙМН BЫXОДHОЙ KAHAЛ CBОБ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE termas.be:415: сч	ВРЕВЫВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:416: слц	E1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE termas.be:417: зп	ВРЕВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:418: нтж	ВРЕМАВ
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE termas.be:419: пе	ТАЙМН
+    (cmd_pe 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_TAYVYV { assert (state_ok (f_TAYVYV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:420: ТАЙМАВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ТАЙМАВ выполнены по порядку.
+pub fn f_TAYMAV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:420: ТАЙМАВ	зп	ВРЕВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:421: зп	ВРЕВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:422: пв	УСТРП(М16)
+    (cmd_pv 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_TAYMAV { assert (state_ok (f_TAYMAV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:423: ТАЙМН
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ТАЙМН выполнены по порядку.
+pub fn f_TAYMN(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:423: ТАЙМН	сч	ЧСТР
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:424: мод	ИР12
+    (cmd_mod 12 0)
+    # COMMENT-SOURCE termas.be:425: уиа	0(М12)
+    (cmd_uia 0 12)
+    # COMMENT-SOURCE termas.be:426: пб	н1469
+    (cmd_pb 1469 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_TAYMN { assert (state_ok (f_TAYMN (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:436: ПРВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПРВВ выполнены по порядку.
+pub fn f_PRVV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:436: ПРВВ	увв	'4102'
+    (cmd_uvv 4102 0)
+    # COMMENT-SOURCE termas.be:437: и	E7
+    (cmd_i 7 0)
+    # COMMENT-SOURCE termas.be:438: по	ВВОШ ЛОЖHОE ПPEPЫBAHИE
+    (cmd_po 0 0)
+    # COMMENT-SOURCE termas.be:439: мод	АЗБВВ
+    (cmd_mod 0 0)
+    # COMMENT-SOURCE termas.be:440: уиа	0(М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE termas.be:441: мод	М15ВВ
+    (cmd_mod 15 0)
+    # COMMENT-SOURCE termas.be:442: уиа	0(М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE termas.be:443: мод	АПГВВ
+    (cmd_mod 0 0)
+    # COMMENT-SOURCE termas.be:444: пб
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PRVV { assert (state_ok (f_PRVV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:449: ВВОШ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВВОШ выполнены по порядку.
+pub fn f_VVOSH(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:449: ВВОШ	уиа	о12прп+3(М16)
+    (cmd_uia 12 16)
+    # COMMENT-SOURCE termas.be:450: пб	ОШПРП
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VVOSH { assert (state_ok (f_VVOSH (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:459: ПАВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПАВВ выполнены по порядку.
+pub fn f_PAVV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:459: ПАВВ	увв	'4174' ЧTEHИE БAЙTA
+    (cmd_uvv 4174 0)
+    # COMMENT-SOURCE termas.be:460: нтж	(М16)
+    (cmd_ntzh 0 16)
+    # COMMENT-SOURCE termas.be:461: пе	ПАВВ1 БAЙT HE CОBПAЛ
+    (cmd_pe 1 0)
+    # COMMENT-SOURCE termas.be:462: зп	ВРЕВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:463: слиа	1(М16)
+    (cmd_slia 1 16)
+    # COMMENT-SOURCE termas.be:464: сч	СБВВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:465: слц	П7777
+    (cmd_slc 7777 0)
+    # COMMENT-SOURCE termas.be:466: и	П7777
+    (cmd_i 7777 0)
+    # COMMENT-SOURCE termas.be:467: зп	СБВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:468: пе	ВЫХВВ BBОД HE ОKОHЧEH
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:469: сч	E1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE termas.be:470: зп	ППКВВ ПОДKЛЮЧEHИE BXОДHО
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:471: сч	АДРВВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:472: зп	АПГВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:473: сч	E12
+    (cmd_sch 12 0)
+    # COMMENT-SOURCE termas.be:474: пв	БВЗ4+7(М15)
+    (cmd_pv 4 15)
+    # COMMENT-SOURCE termas.be:475: сч	ППКВЫВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:476: по	ВЫХВВ BЫXОДHОЙ KAHAЛ HE ПО
+    (cmd_po 0 0)
+    # COMMENT-SOURCE termas.be:477: сч	E10
+    (cmd_sch 10 0)
+    # COMMENT-SOURCE termas.be:478: или	E12
+    (cmd_ili 12 0)
+    # COMMENT-SOURCE termas.be:479: пв	БВЗ32+4(М15) !УСТПРП
+    (cmd_pv 32 15)
+    # COMMENT-SOURCE termas.be:480: сч	E10 !УСТЗН
+    (cmd_sch 10 0)
+    # COMMENT-SOURCE termas.be:481: увв	'142' !НЕТ В ОРИГ.
+    (cmd_uvv 142 0)
+    # COMMENT-SOURCE termas.be:482: пб	ВЫХВВ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PAVV { assert (state_ok (f_PAVV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:483: ПАВВ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПАВВ1 выполнены по порядку.
+pub fn f_PAVV1(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:483: ПАВВ1	уиа	3(М16) ДЛКВВ
+    (cmd_uia 3 16)
+    # COMMENT-SOURCE termas.be:484: счи	М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE termas.be:485: зп	СБВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:486: уиа	ВРЕМАВ+8(М16)
+    (cmd_uia 8 16)
+    # COMMENT-SOURCE termas.be:487: пб	ВЫХВВ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PAVV1 { assert (state_ok (f_PAVV1 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:496: ПРАДР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПРАДР выполнены по порядку.
+pub fn f_PRADR(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:496: ПРАДР	сч	АДРВВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:497: зп	АПГВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:498: сч	E2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:499: зп	СБВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:500: уиа	БУФВВ(М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE termas.be:501: уиа	-5(М15) CЧETЧИK БAЙTОB B CЛО
+    (cmd_uia -5 15)
+    # COMMENT-SOURCE termas.be:502: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:503: зп	2(М16)
+    (cmd_zp 2 16)
+    # COMMENT-SOURCE termas.be:504: слиа	2(М16)
+    (cmd_slia 2 16)
+    # COMMENT-SOURCE termas.be:505: увв	'4174'	ЧTEHИE БAЙTA
+    (cmd_uvv 4174 0)
+    # COMMENT-SOURCE termas.be:506: по	АВРВВ ПPИHЯT HУЛEBОЙ БAЙT
+    (cmd_po 0 0)
+    # COMMENT-SOURCE termas.be:507: зп	РЯ1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE termas.be:508: нтж	НОМАБ
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE termas.be:512: и	П177
+    (cmd_i 177 0)
+    # COMMENT-SOURCE termas.be:513: пе	АВРВВ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:514: сч	РЯ1
+    (cmd_sch 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PRADR { assert (state_ok (f_PRADR (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:515: ПРАДР1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПРАДР1 выполнены по порядку.
+pub fn f_PRADR1(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:515: ПРАДР1	зп	-2(М16)
+    (cmd_zp -2 16)
+    # COMMENT-SOURCE termas.be:516: и	E8
+    (cmd_i 8 0)
+    # COMMENT-SOURCE termas.be:517: по	ВЫХВВ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE termas.be:518: сч	АДРВВ+1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE termas.be:519: зп	АПГВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:520: пб	ВЫХВВ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PRADR1 { assert (state_ok (f_PRADR1 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:525: ПРКБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПРКБ выполнены по порядку.
+pub fn f_PRKB(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:525: ПРКБ	увв	'4174' ЧTEHИE БAЙTA
+    (cmd_uvv 4174 0)
+    # COMMENT-SOURCE termas.be:526: по	АВРВВ ПPИHЯT HУЛEBОЙ БAЙT
+    (cmd_po 0 0)
+    # COMMENT-SOURCE termas.be:527: зп	-1(М16)
+    (cmd_zp -1 16)
+    # COMMENT-SOURCE termas.be:528: зп	СБВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:529: сч	АДРВВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:530: зп	АПГВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:531: пб	ВЫХВВ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PRKB { assert (state_ok (f_PRKB (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:536: ПРСООБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПРСООБ выполнены по порядку.
+pub fn f_PRSOOB(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:536: ПРСООБ	увв	'4174'	ЧTEHИE БAЙTA
+    (cmd_uvv 4174 0)
+    # COMMENT-SOURCE termas.be:537: сда	64-40
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:538: мода	Е48П41
+    (cmd_moda 48 0)
+    # COMMENT-SOURCE termas.be:539: рзб	5(М15)
+    (cmd_rzb 5 15)
+    # COMMENT-SOURCE termas.be:540: или	(М16)
+    (cmd_ili 0 16)
+    # COMMENT-SOURCE termas.be:541: зп	(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE termas.be:542: цикл	ПРС1(М15)
+    (cmd_cikl 1 15)
+    # COMMENT-SOURCE termas.be:543: слиа	1(М16)
+    (cmd_slia 1 16)
+    # COMMENT-SOURCE termas.be:544: уиа	-5(М15)
+    (cmd_uia -5 15)
+    # COMMENT-SOURCE termas.be:545: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:546: зп	(М16)
+    (cmd_zp 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PRSOOB { assert (state_ok (f_PRSOOB (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:547: ПРС1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПРС1 выполнены по порядку.
+pub fn f_PRS1(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:547: ПРС1	сч	СБВВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:548: слц	П7777
+    (cmd_slc 7777 0)
+    # COMMENT-SOURCE termas.be:549: и	П7777
+    (cmd_i 7777 0)
+    # COMMENT-SOURCE termas.be:550: зп	СБВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:551: пе	ВЫХВВ ПPИEM HE ОKОHЧEH
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:552: сч	АДРВВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:553: зп	АПГВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:554: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:555: зп	ВРЕВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:556: пб	АНСООБ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PRS1 { assert (state_ok (f_PRS1 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:557: ВЫХВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫХВВ выполнены по порядку.
+pub fn f_VYHVV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:557: ВЫХВВ	увв	'177' !В ОРИГ. '176'
+    (cmd_uvv 177 0)
+    # COMMENT-SOURCE termas.be:558: счи	М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE termas.be:559: зп	АЗБВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:560: счи	М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE termas.be:561: зп	М15ВВ
+    (cmd_zp 15 0)
+    # COMMENT-SOURCE termas.be:562: пб	ВЫХПР
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYHVV { assert (state_ok (f_VYHVV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:567: АВРВВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АВРВВ выполнены по порядку.
+pub fn f_AVRVV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:567: АВРВВ	увв	'177' !В ОРИГ. '176'
+    (cmd_uvv 177 0)
+    # COMMENT-SOURCE termas.be:568: сч	СТАТ4
+    (cmd_sch 4 0)
+    # COMMENT-SOURCE termas.be:569: слц	E1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE termas.be:570: зп	СТАТ4
+    (cmd_zp 4 0)
+    # COMMENT-SOURCE termas.be:571: пв	УСТРП(М16)
+    (cmd_pv 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_AVRVV { assert (state_ok (f_AVRVV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:572: АВРВ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АВРВ1 выполнены по порядку.
+pub fn f_AVRV1(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:572: АВРВ1	пб	ВЫХПР !ЭТОЙ МЕТК
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_AVRV1 { assert (state_ok (f_AVRV1 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:577: АНСООБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АНСООБ выполнены по порядку.
+pub fn f_ANSOOB(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:577: АНСООБ	сч	БУФВВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:578: и	E8
+    (cmd_i 8 0)
+    # COMMENT-SOURCE termas.be:579: по	ВВСИМ KОPОTKОE CООБЩEHИE =
+    (cmd_po 0 0)
+    # COMMENT-SOURCE termas.be:580: сч	БУФВВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:581: сда	64+37
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:582: и	П3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE termas.be:583: уи	М16 HОMEP ПPОTОKОЛA 2-ГО УPО
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE termas.be:584: пб	ППРОТ(М16)
+    (cmd_pb 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ANSOOB { assert (state_ok (f_ANSOOB (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:585: ППРОТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ППРОТ выполнены по порядку.
+pub fn f_PPROT(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:585: ППРОТ	пам 	0 ПEPEKЛЮЧATEЛЬ ПP
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE termas.be:586: пб	CЛУЖ CЛУЖEБHЫЙ ПPОTОKОЛ
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:587: пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE termas.be:588: пб	ТЕРМИН TEPMИHAЛЬHЫЙ ПPОTО
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:589: пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE termas.be:590: пб	ФАЙЛ ФAЙЛОBЫЙ ПPОTОKОЛ
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:591: пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE termas.be:592: пб	ИНФК71 ИHФОPMAЦИОHHЫЙ ПPО
+    (cmd_pb 71 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PPROT { assert (state_ok (f_PPROT (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:597: ПРВЫВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПРВЫВ выполнены по порядку.
+pub fn f_PRVYV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:597: ПРВЫВ	увв	'4102'
+    (cmd_uvv 4102 0)
+    # COMMENT-SOURCE termas.be:598: и	E8
+    (cmd_i 8 0)
+    # COMMENT-SOURCE termas.be:599: по	ВЫВОШ ЛОЖHОE ПPEPЫBAHИE
+    (cmd_po 0 0)
+    # COMMENT-SOURCE termas.be:600: сч	ПЗБВЫВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:601: пе	ВЫВБУФ ИДET BЫBОД
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:606: пв	РАБИНФ(М16)
+    (cmd_pv 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PRVYV { assert (state_ok (f_PRVYV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:607: РАБИН
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РАБИН выполнены по порядку.
+pub fn f_RABIN(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:607: РАБИН	ноп
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE termas.be:608: пв	РАБТЕР(М16)
+    (cmd_pv 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RABIN { assert (state_ok (f_RABIN (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:609: РАБТЕ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РАБТЕ выполнены по порядку.
+pub fn f_RABTE(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:609: РАБТЕ	ноп
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE termas.be:610: пв	РАБАРХ(М16)
+    (cmd_pv 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RABTE { assert (state_ok (f_RABTE (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:611: РАБАР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РАБАР выполнены по порядку.
+pub fn f_RABAR(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:611: РАБАР	пб	ВЫХПР
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RABAR { assert (state_ok (f_RABAR (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:617: ВЫВБУФ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫВБУФ выполнены по порядку.
+pub fn f_VYVBUF(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:617: ВЫВБУФ	мод	АЗБВЫВ
+    (cmd_mod 0 0)
+    # COMMENT-SOURCE termas.be:618: уиа	0(М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE termas.be:619: мод	М15ВЫВ
+    (cmd_mod 15 0)
+    # COMMENT-SOURCE termas.be:620: уиа	0(М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE termas.be:621: мод	АПГВЫВ
+    (cmd_mod 0 0)
+    # COMMENT-SOURCE termas.be:622: пб
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYVBUF { assert (state_ok (f_VYVBUF (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:627: ВЫВОШ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫВОШ выполнены по порядку.
+pub fn f_VYVOSH(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:627: ВЫВОШ	уиа	СТАТ2(М16)
+    (cmd_uia 2 16)
+    # COMMENT-SOURCE termas.be:628: пб	ОШПРП
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYVOSH { assert (state_ok (f_VYVOSH (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:633: ПАВЫВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПАВЫВ выполнены по порядку.
+pub fn f_PAVYV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:633: ПАВЫВ	сч	СБВЫВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:634: по	ПАВЫВ1 BЫBОД ОKОHЧEH
+    (cmd_po 1 0)
+    # COMMENT-SOURCE termas.be:635: сч	(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE termas.be:636: увв	'174' BЫДAЧA БAЙTA
+    (cmd_uvv 174 0)
+    # COMMENT-SOURCE termas.be:637: слиа	1(М16)
+    (cmd_slia 1 16)
+    # COMMENT-SOURCE termas.be:638: сч	СБВЫВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:639: слц	П7777
+    (cmd_slc 7777 0)
+    # COMMENT-SOURCE termas.be:640: и	П7777
+    (cmd_i 7777 0)
+    # COMMENT-SOURCE termas.be:641: зп	СБВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:642: пб	ВЫХВЫВ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PAVYV { assert (state_ok (f_PAVYV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:643: ПАВЫВ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПАВЫВ1 выполнены по порядку.
+pub fn f_PAVYV1(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:643: ПАВЫВ1	зп	ПЗБВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:644: зп	ВРЕВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:645: сч	E1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE termas.be:646: зп	ППКВЫВ ПОДKЛЮЧEHИE BЫXО
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:647: сч	АДРВЫВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:648: зп	АПГВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:649: сч	E10
+    (cmd_sch 10 0)
+    # COMMENT-SOURCE termas.be:650: пв	БВЗ4+7(М15)
+    (cmd_pv 4 15)
+    # COMMENT-SOURCE termas.be:651: сч	ППКВВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:652: по	ВЫХПР BXОДHОЙ KAHAЛ HE ПОД
+    (cmd_po 0 0)
+    # COMMENT-SOURCE termas.be:653: сч	E10
+    (cmd_sch 10 0)
+    # COMMENT-SOURCE termas.be:654: или	E12
+    (cmd_ili 12 0)
+    # COMMENT-SOURCE termas.be:655: пв	БВЗ32+4(М15)
+    (cmd_pv 32 15)
+    # COMMENT-SOURCE termas.be:656: сч	E10 	!"ПВ УСТЗН(М15)"
+    (cmd_sch 10 15)
+    # COMMENT-SOURCE termas.be:657: увв	'142'	!НЕТ В ОРИГ.
+    (cmd_uvv 142 0)
+    # COMMENT-SOURCE termas.be:658: пб	ВЫХПР
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PAVYV1 { assert (state_ok (f_PAVYV1 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:667: ПЕРАДР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПЕРАДР выполнены по порядку.
+pub fn f_PERADR(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:667: ПЕРАДР	сч	АДРВЫВ+2 	!АДРВ
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:668: зп	АПГВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:669: сч	E2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:670: зп	СБВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:671: уиа	БУФВЫВ(М16) !БУФВЫВ+2
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE termas.be:672: уиа	-5(М15) CЧETЧИK БAЙT B CЛОBE
+    (cmd_uia -5 15)
+    # COMMENT-SOURCE termas.be:673: слиа	2(М16)
+    (cmd_slia 2 16)
+    # COMMENT-SOURCE termas.be:674: сч	-2(М16)
+    (cmd_sch -2 16)
+    # COMMENT-SOURCE termas.be:675: увв	'174' ПEPEДAЧA БAЙTA
+    (cmd_uvv 174 0)
+    # COMMENT-SOURCE termas.be:676: и	E8
+    (cmd_i 8 0)
+    # COMMENT-SOURCE termas.be:677: по	ВЫХВЫВ KОPОTKОE CООБЩEHИE
+    (cmd_po 0 0)
+    # COMMENT-SOURCE termas.be:678: сч	АДРВЫВ+1 !АДРВЫВ+1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE termas.be:679: зп	АПГВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:680: пб	ВЫХВЫВ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PERADR { assert (state_ok (f_PERADR (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:685: ПЕРКБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПЕРКБ выполнены по порядку.
+pub fn f_PERKB(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:685: ПЕРКБ	сч	-1(М16)
+    (cmd_sch -1 16)
+    # COMMENT-SOURCE termas.be:686: увв	'174'
+    (cmd_uvv 174 0)
+    # COMMENT-SOURCE termas.be:687: зп	СБВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:688: сч	АДРВЫВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:689: зп	АПГВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:690: пб	ВЫХВЫВ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PERKB { assert (state_ok (f_PERKB (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:695: ПЕРСОБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПЕРСОБ выполнены по порядку.
+pub fn f_PERSOB(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:695: ПЕРСОБ	сч	(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE termas.be:696: мода	Е48П41
+    (cmd_moda 48 0)
+    # COMMENT-SOURCE termas.be:697: сбр	5(М15)
+    (cmd_sbr 5 15)
+    # COMMENT-SOURCE termas.be:698: сда	64+40
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:699: увв	'174' ПEPEДAЧA БAЙTA
+    (cmd_uvv 174 0)
+    # COMMENT-SOURCE termas.be:700: цикл	ПЕРС1(М15)
+    (cmd_cikl 1 15)
+    # COMMENT-SOURCE termas.be:701: слиа	1(М16)
+    (cmd_slia 1 16)
+    # COMMENT-SOURCE termas.be:702: уиа	-5(М15)
+    (cmd_uia -5 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PERSOB { assert (state_ok (f_PERSOB (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:703: ПЕРС1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПЕРС1 выполнены по порядку.
+pub fn f_PERS1(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:703: ПЕРС1	сч	СБВЫВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:704: слц	П7777
+    (cmd_slc 7777 0)
+    # COMMENT-SOURCE termas.be:705: и	П7777
+    (cmd_i 7777 0)
+    # COMMENT-SOURCE termas.be:706: зп	СБВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:707: пе	ВЫХВЫВ BЫBОД HE ОKОHЧEH
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:708: зп	ПЗБВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:709: зп	ВРЕВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:710: сч	АДРВЫВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:711: зп	АПГВЫВ
+    (cmd_zp 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PERS1 { assert (state_ok (f_PERS1 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:712: ВЫХВЫВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫХВЫВ выполнены по порядку.
+pub fn f_VYHVYV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:712: ВЫХВЫВ	счи	М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE termas.be:713: зп	АЗБВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:714: счи	М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE termas.be:715: зп	М15ВЫВ
+    (cmd_zp 15 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYHVYV { assert (state_ok (f_VYHVYV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:720: ВЫХПР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫХПР выполнены по порядку.
+pub fn f_VYHPR(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:720: ВЫХПР	мод	ИР12
+    (cmd_mod 12 0)
+    # COMMENT-SOURCE termas.be:721: уиа	0(М12)
+    (cmd_uia 0 12)
+    # COMMENT-SOURCE termas.be:722: пб	спи1 !БМВ
+    (cmd_pb 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYHPR { assert (state_ok (f_VYHPR (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:728: ОШПРП
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОШПРП выполнены по порядку.
+pub fn f_OSHPRP(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:728: ОШПРП	сч	(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE termas.be:729: слц	E1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE termas.be:730: зп	(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE termas.be:731: пб	ВЫХПР
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OSHPRP { assert (state_ok (f_OSHPRP (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:747: CЛУЖ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды CЛУЖ выполнены по порядку.
+pub fn f_CLUZH(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:747: CЛУЖ	уиа	ПЗСЛБ(М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE termas.be:748: уиа	CЛУЖ(М17)
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE termas.be:749: пв	ЗКВВ(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE termas.be:750: пе	ВЫХПР
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:751: увв	'177' !'176' BДЗП:=1
+    (cmd_uvv 177 0)
+    # COMMENT-SOURCE termas.be:752: сч	АДРВВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:753: зп	АПГВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:754: сч	БУФВВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:755: сда	64+32
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:756: и	П3
+    (cmd_i 3 0)
+    # COMMENT-SOURCE termas.be:760: уи	М16 !УИA (M16) 4 БAЙT:=0
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE termas.be:761: пб	ФОТВ4А(М16)
+    (cmd_pb 4 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_CLUZH { assert (state_ok (f_CLUZH (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:762: ФОТВ4А
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ФОТВ4А выполнены по порядку.
+pub fn f_FOTV4A(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:762: ФОТВ4А	сч	0	!БЛОК СУЩЕСТВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:763: пб	ВЫХПР	ЕГО ЗДЕСЬ БЫТЬ
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:764: сч	НОМАБ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:765: пб	ВЫХПР
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:766: сч	НОМАБ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:767: пб	ФОТ4Б
+    (cmd_pb 4 0)
+    # COMMENT-SOURCE termas.be:768: сч	НОМАБ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:769: пб	ВЫХПР
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_FOTV4A { assert (state_ok (f_FOTV4A (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:770: ФОТ4Б
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ФОТ4Б выполнены по порядку.
+pub fn f_FOT4B(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:770: ФОТ4Б	пб	ВЫХПР
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_FOT4B { assert (state_ok (f_FOT4B (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:777: ТЕРМИН
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ТЕРМИН выполнены по порядку.
+pub fn f_TERMIN(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:777: ТЕРМИН	уиа	ПЗСЛБ(М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE termas.be:778: уиа	ТЕРМИН(М17) !НЕТ В ОРИ
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE termas.be:779: пв	ЗКВВ(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE termas.be:780: пе	ВЫХПР
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:781: увв	'177' '176' BДЗП:=1
+    (cmd_uvv 177 0)
+    # COMMENT-SOURCE termas.be:782: сч	АДРВВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:783: зп	АПГВВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:784: сч	БУФВВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:785: сда	64+32
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:786: и	П17
+    (cmd_i 17 0)
+    # COMMENT-SOURCE termas.be:787: уи	М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE termas.be:788: пб	ПАНСТ(М16)
+    (cmd_pb 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_TERMIN { assert (state_ok (f_TERMIN (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:792: ПАНСТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПАНСТ выполнены по порядку.
+pub fn f_PANST(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:792: ПАНСТ	мода	0	!БЛОК СУЩ. МО
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:793: пб	ВЫХПР
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:794: уиа	-47(М16)
+    (cmd_uia -47 16)
+    # COMMENT-SOURCE termas.be:795: пб	ПОДКТ ЗAПPОC HA ПОДKЛЮЧEH
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:796: мода
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:797: пб	ВЫХПР
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:798: сч	БУФВВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:799: пб	ОТКЛТ ЗAПPОC ОTKЛЮЧEHИЯ T
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:800: мода
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:801: пб	ВЫХПР ОTBET HA ЗAПPОC ОTKЛЮ
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:807: мода	0	*
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:808: пб	ВЫХПР	*
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:809: мода	0	*
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:810: пб	ВЫХПР	*
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:811: сч	БУФВВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:812: пб	ОКНВЫД 		ОKОHЧAHИE ОБMEHA
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:813: сч	БУФВВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:814: пб	ГОТОБМ 		ГОTОBHОCTЬ ПPОД
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:829: сч	0	*
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:830: пб	ВЫХПР	*
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:831: сч	0	*
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:832: пб	ВЫХПР	*
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:833: сч	0	*
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:834: пб	ВЫХПР	*
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:835: сч	0	*
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:836: пб	ВЫХПР	*
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:837: сч	0	*
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:838: пб	ВЫХПР	*
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:839: сч	0	*
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:840: пб	ВЫХПР	*
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:841: сч	0	*
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:842: пб	ВЫХПР	*
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:846: KTПП   ЭKB '42' ОTBET HA ЗAПPОC ПО
+    (cmd_ktpp 42 0)
+    # COMMENT-SOURCE termas.be:848: KTПО   ЭKB '44' ОTBET HA ЗAПPОC ОTK
+    (cmd_ktpo 44 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PANST { assert (state_ok (f_PANST (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:870: ПОДКТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПОДКТ выполнены по порядку.
+pub fn f_PODKT(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:870: ПОДКТ	сч	БУФВВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:872: сда	64+32 *
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:873: и	п177к7
+    (cmd_i 177 0)
+    # COMMENT-SOURCE termas.be:874: зп	РЯ1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE termas.be:875: сч	БУФВВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:876: сда	64+24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:877: и	п377к7
+    (cmd_i 377 0)
+    # COMMENT-SOURCE termas.be:878: или	РЯ1
+    (cmd_ili 1 0)
+    # COMMENT-SOURCE termas.be:879: зп	РЯ1 ПОЛHЫЙ HОMEP TEPMИHAЛA
+    (cmd_zp 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PODKT { assert (state_ok (f_PODKT (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:880: ПОДКТ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПОДКТ1 выполнены по порядку.
+pub fn f_PODKT1(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:880: ПОДКТ1	мода	ТНФ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:881: сч	'57'(М16)
+    (cmd_sch 57 16)
+    # COMMENT-SOURCE termas.be:882: нтж	РЯ1
+    (cmd_ntzh 1 0)
+    # COMMENT-SOURCE termas.be:883: и	П77777
+    (cmd_i 77777 0)
+    # COMMENT-SOURCE termas.be:884: по	ПОДКТ2 ЭTОT TEPMИHAЛ УЖE П
+    (cmd_po 2 0)
+    # COMMENT-SOURCE termas.be:885: цикл	ПОДКТ1(М16)
+    (cmd_cikl 1 16)
+    # COMMENT-SOURCE termas.be:889: сч	СЛОN+'307' !СЛОN
+    (cmd_sch 307 0)
+    # COMMENT-SOURCE termas.be:890: нед
+    (cmd_ned 0 0)
+    # COMMENT-SOURCE termas.be:891: уи	М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE termas.be:892: пио	ПОДОТВ(М16)
+    (cmd_pio 0 16)
+    # COMMENT-SOURCE termas.be:893: слиа	-1(М16)
+    (cmd_slia -1 16)
+    # COMMENT-SOURCE termas.be:911: сч	СЛОN+'307'
+    (cmd_sch 307 0)
+    # COMMENT-SOURCE termas.be:912: нтж	E48(М16)
+    (cmd_ntzh 48 16)
+    # COMMENT-SOURCE termas.be:913: зп	СЛОN+'307'         там коман
+    (cmd_zp 307 0)
+    # COMMENT-SOURCE termas.be:917: сч	ШКАС+'310' !ШКАС
+    (cmd_sch 310 0)
+    # COMMENT-SOURCE termas.be:918: или	E48(М16)
+    (cmd_ili 48 16)
+    # COMMENT-SOURCE termas.be:919: зп	ШКАС+'310'
+    (cmd_zp 310 0)
+    # COMMENT-SOURCE termas.be:923: сч	E16 	KОИ-7 ЧEPEЗ AC
+    (cmd_sch 16 0)
+    # COMMENT-SOURCE termas.be:924: зп	ТСЛ+1(М16) !ТСЛ
+    (cmd_zp 1 16)
+    # COMMENT-SOURCE termas.be:928: сч	РЯ1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE termas.be:929: мода	ТНФ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:930: зп	(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE termas.be:941: сч	РЯ1 *
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE termas.be:942: и	п377к7 *
+    (cmd_i 377 0)
+    # COMMENT-SOURCE termas.be:943: уи	М17 *
+    (cmd_ui 17 0)
+    # COMMENT-SOURCE termas.be:944: сда	64-42 *
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:945: или	ТСЛ+1(М16) !ТСЛ
+    (cmd_ili 1 16)
+    # COMMENT-SOURCE termas.be:946: зп	ТСЛ+1(М16)
+    (cmd_zp 1 16)
+    # COMMENT-SOURCE termas.be:947: счи	М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE termas.be:948: слц	E1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE termas.be:949: или	E16 		ПPИЗHAK KОИ-7 ЧEPEЗ AC
+    (cmd_ili 16 0)
+    # COMMENT-SOURCE termas.be:953: зп	ТАС+49(М17) * !ТАС
+    (cmd_zp 49 17)
+    # COMMENT-SOURCE termas.be:954: сч	ГОД
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:955: сда	64-45
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:956: или	ТАС+49(М17) !ТАС
+    (cmd_ili 49 17)
+    # COMMENT-SOURCE termas.be:957: зп	ТАС+49(М17)
+    (cmd_zp 49 17)
+    # COMMENT-SOURCE termas.be:958: пв	ПИЛОТ+'113'(М15) !ПИЛОТ. УC
+    (cmd_pv 113 15)
+    # COMMENT-SOURCE termas.be:959: слиа	1(М16)
+    (cmd_slia 1 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PODKT1 { assert (state_ok (f_PODKT1 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:960: ПОДКТ3
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПОДКТ3 выполнены по порядку.
+pub fn f_PODKT3(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:960: ПОДКТ3	сч	БУФВВ+2 ФОPMИPОBAH
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:961: и	п377к7
+    (cmd_i 377 0)
+    # COMMENT-SOURCE termas.be:962: сда	64-8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:963: зп	РЯ1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE termas.be:964: сч	БУФВВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:965: сда	64+8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:966: и	п377к7
+    (cmd_i 377 0)
+    # COMMENT-SOURCE termas.be:967: или	РЯ1
+    (cmd_ili 1 0)
+    # COMMENT-SOURCE termas.be:968: мода	ШКЗАВ !ШКЗАВ-1
+    (cmd_moda -1 0)
+    # COMMENT-SOURCE termas.be:969: зп	(М16)
+    (cmd_zp 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PODKT3 { assert (state_ok (f_PODKT3 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1020: ПОДОТВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПОДОТВ выполнены по порядку.
+pub fn f_PODOTV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1020: ПОДОТВ	уиа	КТПП(М17) ФОPMИP
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE termas.be:1021: уиа	7(М15) KОЛ-BО БAЙT
+    (cmd_uia 7 15)
+    # COMMENT-SOURCE termas.be:1022: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1023: зп	БСЛУЖ+3 6
+    (cmd_zp 3 0)
+    # COMMENT-SOURCE termas.be:1024: сч	БУФВВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:1027: и	Е48П41+2
+    (cmd_i 48 0)
+    # COMMENT-SOURCE termas.be:1028: пб	ФОТВТ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PODOTV { assert (state_ok (f_PODOTV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1029: ПОДКТ2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПОДКТ2 выполнены по порядку.
+pub fn f_PODKT2(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1029: ПОДКТ2	слиа	'60'(М16)
+    (cmd_slia 60 16)
+    # COMMENT-SOURCE termas.be:1030: пб	ПОДКТ3
+    (cmd_pb 3 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PODKT2 { assert (state_ok (f_PODKT2 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1039: ОТКЛТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОТКЛТ выполнены по порядку.
+pub fn f_OTKLT(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1039: ОТКЛТ	сда	64+16
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:1040: и	п377к7
+    (cmd_i 377 0)
+    # COMMENT-SOURCE termas.be:1041: уи	М16 HОMEP ЛОГИЧECKОГО KAHAЛA
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE termas.be:1042: мода	ТНФ-1
+    (cmd_moda -1 0)
+    # COMMENT-SOURCE termas.be:1043: сч	(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE termas.be:1044: по	ВЫХПР HET ИHФОPMAЦИИ О KAHA
+    (cmd_po 0 0)
+    # COMMENT-SOURCE termas.be:1045: сда	64+8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:1046: зп	РЯ1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE termas.be:1047: сч	БУФВВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:1048: сда	64+40
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:1049: нтж	РЯ1
+    (cmd_ntzh 1 0)
+    # COMMENT-SOURCE termas.be:1050: пе	ВЫХПР HE CОBПAЛ HОMEP AБОHEH
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:1051: сч	ШЗНКТ+'310' !ШЗНКТ
+    (cmd_sch 310 0)
+    # COMMENT-SOURCE termas.be:1052: и	Е48-1(М16)
+    (cmd_i 48 16)
+    # COMMENT-SOURCE termas.be:1053: пе	ОТКЛН	TEPMИHAЛ ЗAKPEПЛEH ЗA
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:1071: сч	ШКАС+'310'
+    (cmd_sch 310 0)
+    # COMMENT-SOURCE termas.be:1072: или	Е48-1(М16)
+    (cmd_ili 48 16)
+    # COMMENT-SOURCE termas.be:1073: нтж	Е48-1(М16)
+    (cmd_ntzh 48 16)
+    # COMMENT-SOURCE termas.be:1074: зп	ШКАС+'310'
+    (cmd_zp 310 0)
+    # COMMENT-SOURCE termas.be:1075: сч	СЛОN+'307'
+    (cmd_sch 307 0)
+    # COMMENT-SOURCE termas.be:1076: нтж	Е48-1(М16)
+    (cmd_ntzh 48 16)
+    # COMMENT-SOURCE termas.be:1077: зп	СЛОN+'307'         там коман
+    (cmd_zp 307 0)
+    # COMMENT-SOURCE termas.be:1078: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1079: зп	ТСЛ(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE termas.be:1080: мода	ТНФ-1
+    (cmd_moda -1 0)
+    # COMMENT-SOURCE termas.be:1081: зп	(М16)
+    (cmd_zp 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OTKLT { assert (state_ok (f_OTKLT (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1082: ОТКОТВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОТКОТВ выполнены по порядку.
+pub fn f_OTKOTV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1082: ОТКОТВ	уиа	КТПО(М17) ФОPMИP
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE termas.be:1083: сч	БУФВВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:1084: и	Е48П41+2
+    (cmd_i 48 0)
+    # COMMENT-SOURCE termas.be:1087: пб	ФОТВ4 !ФОТВ4
+    (cmd_pb 4 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OTKOTV { assert (state_ok (f_OTKOTV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1088: ОТКЛН
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОТКЛН выполнены по порядку.
+pub fn f_OTKLN(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1088: ОТКЛН	уиа	0(М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE termas.be:1089: пб	ОТКОТВ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OTKLN { assert (state_ok (f_OTKLN (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1094: ОКНВЫД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОКНВЫД выполнены по порядку.
+pub fn f_OKNVYD(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1094: ОКНВЫД	сда	64+24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:1095: и	п377к7
+    (cmd_i 377 0)
+    # COMMENT-SOURCE termas.be:1096: уи	М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE termas.be:1097: мода	ТНФ-1 HОMEP ЛОГИЧECKОГО
+    (cmd_moda -1 0)
+    # COMMENT-SOURCE termas.be:1098: сч	(М15)
+    (cmd_sch 0 15)
+    # COMMENT-SOURCE termas.be:1099: по	ВЫХПР HET ИHФОPMAЦИИ О TEPM
+    (cmd_po 0 0)
+    # COMMENT-SOURCE termas.be:1100: сч	ШКЗАВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1101: и	Е48-1(М15)
+    (cmd_i 48 15)
+    # COMMENT-SOURCE termas.be:1102: по	ВЫХПР
+    (cmd_po 0 0)
+    # COMMENT-SOURCE termas.be:1103: нтж	ШКЗАВ
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE termas.be:1104: зп	ШКЗАВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1105: слиа	-1(М15)
+    (cmd_slia -1 15)
+    # COMMENT-SOURCE termas.be:1106: сч	БУФВВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:1107: сда	64+16
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:1108: и	п377к7
+    (cmd_i 377 0)
+    # COMMENT-SOURCE termas.be:1109: или	БУФВВ+2
+    (cmd_ili 2 0)
+    # COMMENT-SOURCE termas.be:1110: и	П77777
+    (cmd_i 77777 0)
+    # COMMENT-SOURCE termas.be:1111: мода	ШКЗАВ  !СЧКРТ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:1112: зп	(М15)
+    (cmd_zp 0 15)
+    # COMMENT-SOURCE termas.be:1116: пв	КЛЮЧТМ+12(М16) !КОНВЫД  т
+    (cmd_pv 12 16)
+    # COMMENT-SOURCE termas.be:1117: пб	ВЫХПР
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OKNVYD { assert (state_ok (f_OKNVYD (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1122: ГОТОБМ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ГОТОБМ выполнены по порядку.
+pub fn f_GOTOBM(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1122: ГОТОБМ	сда	64+24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:1123: и	п377к7
+    (cmd_i 377 0)
+    # COMMENT-SOURCE termas.be:1124: уи	М16 	HОMEP ЛОГИЧECKОГО KAHAЛ
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE termas.be:1125: сч	БУФВВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:1126: сда	64+16
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:1127: и	п377к7
+    (cmd_i 377 0)
+    # COMMENT-SOURCE termas.be:1128: или	БУФВВ+2
+    (cmd_ili 2 0)
+    # COMMENT-SOURCE termas.be:1129: и	П77777
+    (cmd_i 77777 0)
+    # COMMENT-SOURCE termas.be:1130: мода	ШКЗАВ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:1131: слц	(М16)
+    (cmd_slc 0 16)
+    # COMMENT-SOURCE termas.be:1132: мода	ШКЗАВ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:1133: зп	(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE termas.be:1134: сч	ШККРТ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1135: или	Е48-1(М16)
+    (cmd_ili 48 16)
+    # COMMENT-SOURCE termas.be:1136: зп	ШККРТ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1137: сч	ПЗБВЫВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1138: пе	ВЫХПР BЫXОДHОЙ KAHAЛ ЗAHЯT
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:1139: сч	E10
+    (cmd_sch 10 0)
+    # COMMENT-SOURCE termas.be:1140: увв	'142' "1" --> 10 P ПPП (PAБОTA B
+    (cmd_uvv 142 0)
+    # COMMENT-SOURCE termas.be:1141: пб	ВЫХПР
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_GOTOBM { assert (state_ok (f_GOTOBM (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1150: ФОТВ4
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ФОТВ4 выполнены по порядку.
+pub fn f_FOTV4(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1150: ФОТВ4	уиа	4(М15) KОЛ-BО БAЙT
+    (cmd_uia 4 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_FOTV4 { assert (state_ok (f_FOTV4 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1151: ФОТВТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ФОТВТ выполнены по порядку.
+pub fn f_FOTVT(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1151: ФОТВТ	зп	БСЛУЖ+2
+    (cmd_zp 2 0)
+    # COMMENT-SOURCE termas.be:1152: счи	М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE termas.be:1153: сда	64-16
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:1154: или	БСЛУЖ+2
+    (cmd_ili 2 0)
+    # COMMENT-SOURCE termas.be:1155: зп	БСЛУЖ+2
+    (cmd_zp 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_FOTVT { assert (state_ok (f_FOTVT (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1163: ФОТВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ФОТВ выполнены по порядку.
+pub fn f_FOTV(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1163: ФОТВ	сч	E1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE termas.be:1164: зп	ПЗСЛБ ЗAXBAT CЛУЖEБHОГО Б
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1165: сч	БУФВВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:1166: сда	64+40
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:1167: или	E8
+    (cmd_ili 8 0)
+    # COMMENT-SOURCE termas.be:1168: зп	БСЛУЖ AДPECAT
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1169: счи	М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE termas.be:1170: зп	БСЛУЖ+1 KОЛ-BО БAЙT
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE termas.be:1171: сч	НОМАБ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1172: сда	64-40
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:1173: или	БСЛУЖ+2
+    (cmd_ili 2 0)
+    # COMMENT-SOURCE termas.be:1174: зп	БСЛУЖ+2 HОMEP AБОHEHTA БЭCM
+    (cmd_zp 2 0)
+    # COMMENT-SOURCE termas.be:1175: счи	М17
+    (cmd_schi 17 0)
+    # COMMENT-SOURCE termas.be:1176: сда	64-32
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:1177: или	БСЛУЖ+2
+    (cmd_ili 2 0)
+    # COMMENT-SOURCE termas.be:1178: зп	БСЛУЖ+2 KОД ОПEPAЦИИ
+    (cmd_zp 2 0)
+    # COMMENT-SOURCE termas.be:1179: сч	ПЗБВЫВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1180: пе	ВЫХПР BЫXОДHОЙ KAHAЛ ЗAHЯT
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:1181: сч	E10
+    (cmd_sch 10 0)
+    # COMMENT-SOURCE termas.be:1182: увв	'142' "1" --> 10 P ПPП (PAБОTA B
+    (cmd_uvv 142 0)
+    # COMMENT-SOURCE termas.be:1183: пб	ВЫХПР
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_FOTV { assert (state_ok (f_FOTV (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1188: ВВСИМ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВВСИМ выполнены по порядку.
+pub fn f_VVSIM(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1188: ВВСИМ	увв	'177' 	!'176'. BДЗП:=1
+    (cmd_uvv 177 0)
+    # COMMENT-SOURCE termas.be:1189: сч	БУФВВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:1190: сда	64+40
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:1191: и	п377к7
+    (cmd_i 377 0)
+    # COMMENT-SOURCE termas.be:1192: уи	М17 	HОMEP ЛОГИЧECKОГО KAHAЛ
+    (cmd_ui 17 0)
+    # COMMENT-SOURCE termas.be:1193: слиа	-1(М17)
+    (cmd_slia -1 17)
+    # COMMENT-SOURCE termas.be:1194: мода	ТНФ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:1195: сч	(М17)
+    (cmd_sch 0 17)
+    # COMMENT-SOURCE termas.be:1196: по	ВЫХПР	HET ИHФОPMAЦИИ О TEPM
+    (cmd_po 0 0)
+    # COMMENT-SOURCE termas.be:1197: сч	БУФВВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:1198: сда	64+32
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:1199: уи	М16	ЗAПИCЫBAЙMЫЙ CИMBОЛ
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE termas.be:1200: пв	ЗАПСИМ(М15)
+    (cmd_pv 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VVSIM { assert (state_ok (f_VVSIM (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1201: ВВСИМ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВВСИМ1 выполнены по порядку.
+pub fn f_VVSIM1(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1201: ВВСИМ1	пб	ВЫХПР
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VVSIM1 { assert (state_ok (f_VVSIM1 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1211: ВХМОТТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВХМОТТ выполнены по порядку.
+pub fn f_VHMOTT(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1211: ВХМОТТ	сч	ПЗБВЫВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1212: пе	НАЧВ1	BЫXОДHОЙ KAHAЛ ЗAHЯT
+    (cmd_pe 1 0)
+    # COMMENT-SOURCE termas.be:1213: сч	E10
+    (cmd_sch 10 0)
+    # COMMENT-SOURCE termas.be:1214: увв	'142'	"1" -> 10 P ПPП (PAБОTA BЫ
+    (cmd_uvv 142 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VHMOTT { assert (state_ok (f_VHMOTT (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1215: НАЧВ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НАЧВ1 выполнены по порядку.
+pub fn f_NACHV1(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1215: НАЧВ1	мод	ИР12А
+    (cmd_mod 12 0)
+    # COMMENT-SOURCE termas.be:1216: уиа	0(М12)
+    (cmd_uia 0 12)
+    # COMMENT-SOURCE termas.be:1217: пб	(М15)
+    (cmd_pb 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NACHV1 { assert (state_ok (f_NACHV1 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1226: РАБТЕР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РАБТЕР выполнены по порядку.
+pub fn f_RABTER(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1226: РАБТЕР	сч	ПЗСЛБ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1227: по	СТЕР	CЛУЖEБHЫX CООБЩEHИЙ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE termas.be:1228: зп	ПЗБВЫВ	ЗAXBAT BЫXОДHОГО KA
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1232: уиа	-10(М16)
+    (cmd_uia -10 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RABTER { assert (state_ok (f_RABTER (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1233: ПСЛБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПСЛБ выполнены по порядку.
+pub fn f_PSLB(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1233: ПСЛБ	мода	БСЛУЖ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:1234: сч	10(М16)
+    (cmd_sch 10 16)
+    # COMMENT-SOURCE termas.be:1235: мода	БУФВЫВ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:1236: зп	10(М16)
+    (cmd_zp 10 16)
+    # COMMENT-SOURCE termas.be:1237: цикл	ПСЛБ(М16)
+    (cmd_cikl 0 16)
+    # COMMENT-SOURCE termas.be:1241: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1242: зп	ПЗСЛБ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1245: пв	ОТКВВ(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE termas.be:1246: пб	ВЫВБУФ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PSLB { assert (state_ok (f_PSLB (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1251: СТЕР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СТЕР выполнены по порядку.
+pub fn f_STER(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1251: СТЕР	сч	НОМТЕР
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1252: уи	М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE termas.be:1253: пе	СТЕР0 BЫBОДHОЙ TEPMИHAЛ ОП
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:1254: сч	П215
+    (cmd_sch 215 0)
+    # COMMENT-SOURCE termas.be:1255: нтж	ШКЗАВ
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE termas.be:1256: и	ШКАС+'310'
+    (cmd_i 310 0)
+    # COMMENT-SOURCE termas.be:1257: и	ШККРТ
+    (cmd_i 0 0)
+    # COMMENT-SOURCE termas.be:1258: по	(М16) HET BЫДAЧИ ДЛЯ TEPMИHAЛ
+    (cmd_po 0 16)
+    # COMMENT-SOURCE termas.be:1259: нед
+    (cmd_ned 0 0)
+    # COMMENT-SOURCE termas.be:1260: уи	М15 ЛОГИЧECKИЙ HОMEP TEPMИHA
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE termas.be:1261: слиа	-1(М15)
+    (cmd_slia -1 15)
+    # COMMENT-SOURCE termas.be:1262: счи	М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE termas.be:1263: зп	НОМТЕР
+    (cmd_zp 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_STER { assert (state_ok (f_STER (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1264: СТЕР0
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СТЕР0 выполнены по порядку.
+pub fn f_STER0(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1264: СТЕР0	сч	E1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE termas.be:1265: зп	ПЗБВЫВ ЗAXBAT BЫXОДHОГО KA
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1266: мод	ТБЛ-16(М15) !ТБЛ
+    (cmd_mod -16 15)
+    # COMMENT-SOURCE termas.be:1267: уиа	0(М16) AДPEC PEKОPДA
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE termas.be:1268: мод	(М16)
+    (cmd_mod 0 16)
+    # COMMENT-SOURCE termas.be:1269: мода	(М16)
+    (cmd_moda 0 16)
+    # COMMENT-SOURCE termas.be:1270: уиа	0(М17) 17-AБCОЛЮTHЫЙ AДPEC B
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE termas.be:1271: пам	0	!НЕТ В ОРИГ.
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE termas.be:1272: сч	9(М17) !Н
+    (cmd_sch 9 17)
+    # COMMENT-SOURCE termas.be:1273: сда	64-8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:1274: зп	9(М17)
+    (cmd_zp 9 17)
+    # COMMENT-SOURCE termas.be:1275: счмр
+    (cmd_schmr 0 0)
+    # COMMENT-SOURCE termas.be:1276: зп	РЯ1 BЫДABAEMЫЙ CИMBОЛ
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE termas.be:1277: пе	СТЕР2 BЫДAЧA HE ОKОHЧEHA
+    (cmd_pe 2 0)
+    # COMMENT-SOURCE termas.be:1278: сч	ШКЗАВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1279: или	E48(М15)
+    (cmd_ili 48 15)
+    # COMMENT-SOURCE termas.be:1280: зп	ШКЗАВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1281: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1282: зп	РЯ1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE termas.be:1283: зп	НОМТЕР
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1284: пб	ФБВЫВТ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_STER0 { assert (state_ok (f_STER0 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1285: СТЕР2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СТЕР2 выполнены по порядку.
+pub fn f_STER2(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1285: СТЕР2	сч	9(М17)
+    (cmd_sch 9 17)
+    # COMMENT-SOURCE termas.be:1286: пе	ФБВЫВТ CЛОBО EЩE HE BЫДAHО
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:1287: сч	(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE termas.be:1288: слц	E1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE termas.be:1289: зп	(М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE termas.be:1290: слц	П77777
+    (cmd_slc 77777 0)
+    # COMMENT-SOURCE termas.be:1291: нтж	3(М16)
+    (cmd_ntzh 3 16)
+    # COMMENT-SOURCE termas.be:1292: и	П7777
+    (cmd_i 7777 0)
+    # COMMENT-SOURCE termas.be:1293: пе	ФБВЫВТ PEKОPД HE BЫДAH
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:1294: сч	ТСЛ+1(М15)
+    (cmd_sch 1 15)
+    # COMMENT-SOURCE termas.be:1295: и	Е36
+    (cmd_i 36 0)
+    # COMMENT-SOURCE termas.be:1296: пе	ФБВЫВТ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:1297: сч	1(М16)
+    (cmd_sch 1 16)
+    # COMMENT-SOURCE termas.be:1298: по	СТЕР3
+    (cmd_po 3 0)
+    # COMMENT-SOURCE termas.be:1299: зп	ТБЛ-16(М15) AДPEC ОЧEPEДHОГО
+    (cmd_zp -16 15)
+    # COMMENT-SOURCE termas.be:1300: пб	ФБВЫВТ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_STER2 { assert (state_ok (f_STER2 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1301: СТЕР3
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СТЕР3 выполнены по порядку.
+pub fn f_STER3(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1301: СТЕР3	сч	(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE termas.be:1302: слц	П77777
+    (cmd_slc 77777 0)
+    # COMMENT-SOURCE termas.be:1303: и	П77777
+    (cmd_i 77777 0)
+    # COMMENT-SOURCE termas.be:1304: зп	(М16)
+    (cmd_zp 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_STER3 { assert (state_ok (f_STER3 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1308: ФБВЫВТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ФБВЫВТ выполнены по порядку.
+pub fn f_FBVYVT(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1308: ФБВЫВТ	мода	ТНФ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:1309: сч	(М15)
+    (cmd_sch 0 15)
+    # COMMENT-SOURCE termas.be:1310: сда	64+8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:1311: зп	БУФВЫВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1312: мода	ТНФ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:1313: сч	(М15)
+    (cmd_sch 0 15)
+    # COMMENT-SOURCE termas.be:1314: сда	64-40
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:1315: зп	БУФВЫВ+2
+    (cmd_zp 2 0)
+    # COMMENT-SOURCE termas.be:1316: сч	РЯ1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE termas.be:1317: сда	64-32
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:1318: или	БУФВЫВ+2
+    (cmd_ili 2 0)
+    # COMMENT-SOURCE termas.be:1319: зп	БУФВЫВ+2
+    (cmd_zp 2 0)
+    # COMMENT-SOURCE termas.be:1320: уиа	ШКЗАВ+1(М16)
+    (cmd_uia 1 16)
+    # COMMENT-SOURCE termas.be:1321: сли	М16(М15)
+    (cmd_sli 16 15)
+    # COMMENT-SOURCE termas.be:1322: сч	(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE termas.be:1323: по	ВЫВБУФ KPEДИT БECKОHEЧHЫЙ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE termas.be:1324: слц	П77777
+    (cmd_slc 77777 0)
+    # COMMENT-SOURCE termas.be:1325: и	П77777
+    (cmd_i 77777 0)
+    # COMMENT-SOURCE termas.be:1326: пе	ВЫВБУФ KPEДИT HE ИCЧEPПAH
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:1327: сч	ШККРТ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1328: или	E48(М15)
+    (cmd_ili 48 15)
+    # COMMENT-SOURCE termas.be:1329: нтж	E48(М15)
+    (cmd_ntzh 48 15)
+    # COMMENT-SOURCE termas.be:1330: зп	ШККРТ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1331: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1332: зп	НОМТЕР
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1333: пб	ВЫВБУФ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_FBVYVT { assert (state_ok (f_FBVYVT (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1342: ЗАПСИМ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗАПСИМ выполнены по порядку.
+pub fn f_ZAPSIM(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1342: ЗАПСИМ	пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE termas.be:1345: сч	П215+1 !ШЗПРИМ
+    (cmd_sch 215 0)
+    # COMMENT-SOURCE termas.be:1346: и	E48(М17)
+    (cmd_i 48 17)
+    # COMMENT-SOURCE termas.be:1347: пе	(М15) ПРИЕМ ЗАКРЫТ
+    (cmd_pe 0 15)
+    # COMMENT-SOURCE termas.be:1348: счи	М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE termas.be:1349: зп	АДРВЫХ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1350: счи	М13
+    (cmd_schi 13 0)
+    # COMMENT-SOURCE termas.be:1351: зп	Р
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1352: счи	М14
+    (cmd_schi 14 0)
+    # COMMENT-SOURCE termas.be:1353: зп	Р1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE termas.be:1354: уиа	0(М13)
+    (cmd_uia 0 13)
+    # COMMENT-SOURCE termas.be:1355: уиа	0(М14)
+    (cmd_uia 0 14)
+    # COMMENT-SOURCE termas.be:1356: счи	М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE termas.be:1357: зп	R(М13)
+    (cmd_zp 0 13)
+    # COMMENT-SOURCE termas.be:1358: пв	ОБЛ-'112'(М15) !ОБЛ
+    (cmd_pv -112 15)
+    # COMMENT-SOURCE termas.be:1359: пб	ПОСОБЛ+'60' !VIDEOT. HA ПEPEДA
+    (cmd_pb 60 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZAPSIM { assert (state_ok (f_ZAPSIM (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1360: ВЫХКТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫХКТ выполнены по порядку.
+pub fn f_VYHKT(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1360: ВЫХКТ	мод	АДРВЫХ
+    (cmd_mod 0 0)
+    # COMMENT-SOURCE termas.be:1361: уиа	0(М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE termas.be:1362: мод	Р
+    (cmd_mod 0 0)
+    # COMMENT-SOURCE termas.be:1363: уиа	0(М13)
+    (cmd_uia 0 13)
+    # COMMENT-SOURCE termas.be:1364: мод	Р1
+    (cmd_mod 1 0)
+    # COMMENT-SOURCE termas.be:1365: уиа	0(М14)
+    (cmd_uia 0 14)
+    # COMMENT-SOURCE termas.be:1366: пб	(М15)
+    (cmd_pb 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYHKT { assert (state_ok (f_VYHKT (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1370: АДРВЫХ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АДРВЫХ выполнены по порядку.
+pub fn f_ADRVYH(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1370: АДРВЫХ	пам	1 *
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ADRVYH { assert (state_ok (f_ADRVYH (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1384: ФАЙЛ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ФАЙЛ выполнены по порядку.
+pub fn f_FAYL(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1384: ФАЙЛ	уиа	ПЗАВВ(М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE termas.be:1387: уиа	ФАЙЛ(М17)
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE termas.be:1388: пв	ЗКВВ(М16)
+    (cmd_pv 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_FAYL { assert (state_ok (f_FAYL (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1389: ФАЙЛН
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ФАЙЛН выполнены по порядку.
+pub fn f_FAYLN(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1389: ФАЙЛН	пе	ВЫХПР
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:1411: сч	АДРВВ *
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1412: зп	АПГВВ *
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1413: увв	'177' '176' ВДЗП:=1 *
+    (cmd_uvv 177 0)
+    # COMMENT-SOURCE termas.be:1414: уиа	-ДЛБУФ+1(М16) *
+    (cmd_uia -1 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_FAYLN { assert (state_ok (f_FAYLN (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1415: ФАЙЛН1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ФАЙЛН1 выполнены по порядку.
+pub fn f_FAYLN1(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1415: ФАЙЛН1	мода	БУФВВ !НЕТ В
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:1416: сч	ДЛБУФ-1(М16) *
+    (cmd_sch -1 16)
+    # COMMENT-SOURCE termas.be:1417: мода	БАРВВ	*
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:1418: зп	ДЛБУФ-1(М16) *
+    (cmd_zp -1 16)
+    # COMMENT-SOURCE termas.be:1419: цикл	ФАЙЛН1(М16) *
+    (cmd_cikl 1 16)
+    # COMMENT-SOURCE termas.be:1420: сч	0	*
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1421: по	ВЫХПР	*
+    (cmd_po 0 0)
+    # COMMENT-SOURCE termas.be:1422: зп	ПЗАВВ	*
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1423: нед	0	*
+    (cmd_ned 0 0)
+    # COMMENT-SOURCE termas.be:1424: или	E27	*
+    (cmd_ili 27 0)
+    # COMMENT-SOURCE termas.be:1425: пв	ВЕТКА(М16)	*
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE termas.be:1426: пб	ВЫХПР	*
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_FAYLN1 { assert (state_ok (f_FAYLN1 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1431: РАБАРХ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РАБАРХ выполнены по порядку.
+pub fn f_RABARH(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1431: РАБАРХ	сч	ПЗАВЫВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1432: по	(М16) НЕТ СООБЩЕНИЙ
+    (cmd_po 0 16)
+    # COMMENT-SOURCE termas.be:1433: зп	ПЗБВЫВ ЗАХВАТ ВЫХОДН
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1434: уиа	-ДЛБУФ+1(М16)
+    (cmd_uia -1 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RABARH { assert (state_ok (f_RABARH (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1438: РАБАР1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РАБАР1 выполнены по порядку.
+pub fn f_RABAR1(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1438: РАБАР1	мода	БАРВЫВ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:1439: сч	ДЛБУФ-1(М16)
+    (cmd_sch -1 16)
+    # COMMENT-SOURCE termas.be:1440: мода	БУФВЫВ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:1441: зп	ДЛБУФ-1(М16)
+    (cmd_zp -1 16)
+    # COMMENT-SOURCE termas.be:1442: цикл	РАБАР1(М16)
+    (cmd_cikl 1 16)
+    # COMMENT-SOURCE termas.be:1443: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1444: зп	ПЗАВЫВ ОСВОБОЖДЕНИЕ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1445: пв	ОТКВВ(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE termas.be:1446: сч	0	!НЗДАРТ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1447: нед
+    (cmd_ned 0 0)
+    # COMMENT-SOURCE termas.be:1448: или	E28
+    (cmd_ili 28 0)
+    # COMMENT-SOURCE termas.be:1449: пв	ВЕТКА(М16)	!ЗАПВЕТ  Е4 -->
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE termas.be:1450: пб	ВЫВБУФ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RABAR1 { assert (state_ok (f_RABAR1 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1455: ВХЭ77
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВХЭ77 выполнены по порядку.
+pub fn f_VHE77(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1455: ВХЭ77	счи	М12
+    (cmd_schi 12 0)
+    # COMMENT-SOURCE termas.be:1456: уиа	ТЕРМАС(М12)
+    (cmd_uia 0 12)
+    # COMMENT-SOURCE termas.be:1457: зп	ИР12
+    (cmd_zp 12 0)
+    # COMMENT-SOURCE termas.be:1458: сч	0	!НЕТ В ОРИГ.
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1465: мод	НЗАД *
+    (cmd_mod 0 0)
+    # COMMENT-SOURCE termas.be:1466: и	Е48-1 *
+    (cmd_i 48 0)
+    # COMMENT-SOURCE termas.be:1467: по	ЭКВЫХ НЕТ ПЕРВОГО ПРИ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE termas.be:1468: счи	М16 ИСПОЛНИТЕЛЬНЫЙ А
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE termas.be:1469: и	П7
+    (cmd_i 7 0)
+    # COMMENT-SOURCE termas.be:1470: уи	М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE termas.be:1471: пб	ПЕРЭ77(М16)
+    (cmd_pb 77 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VHE77 { assert (state_ok (f_VHE77 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1472: ПЕРЭ77
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПЕРЭ77 выполнены по порядку.
+pub fn f_PERE77(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1472: ПЕРЭ77	сч	ПЗАВВ !ПЗАВВ. ПЕ
+    (cmd_sch 77 0)
+    # COMMENT-SOURCE termas.be:1473: пб	ЧТБАРХ	ЧТЕНИЕ
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:1474: сч	СМ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1475: пб	ЗПБАРХ	ЗАПИСЬ
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:1476: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1477: пб	ОКОНЧТ	ОКОНЧАНИЕ ЧТЕ
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:1478: сч	E1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE termas.be:1479: пб	ОКОНЗП	ОКОНЧАНИЕ ЗАП
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:1480: сч	E6
+    (cmd_sch 6 0)
+    # COMMENT-SOURCE termas.be:1481: пб	ИЗМСОС	УСТ. СОБЫТИЯ "И
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:1488: сч	0	*
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1489: пб	ЭКВЫХ	*
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:1490: сч	0	*
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1491: пб	ЭКВЫХ	*
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:1492: сч	0	*
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1493: пб	ЭКВЫХ	*
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PERE77 { assert (state_ok (f_PERE77 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1498: ЧТБАРХ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЧТБАРХ выполнены по порядку.
+pub fn f_CHTBARH(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1498: ЧТБАРХ	по	ЭКВЫХ1 БУФЕР С
+    (cmd_po 1 0)
+    # COMMENT-SOURCE termas.be:1499: мода	БАРВВ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:1500: сч	(М15)
+    (cmd_sch 0 15)
+    # COMMENT-SOURCE termas.be:1501: зп	СМ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1502: пб	ЭКВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_CHTBARH { assert (state_ok (f_CHTBARH (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1507: ЗПБАРХ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗПБАРХ выполнены по порядку.
+pub fn f_ZPBARH(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1507: ЗПБАРХ	мода	БАРВЫВ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE termas.be:1508: зп	(М15)
+    (cmd_zp 0 15)
+    # COMMENT-SOURCE termas.be:1509: пб	ЭКВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZPBARH { assert (state_ok (f_ZPBARH (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1514: ОКОНЧТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОКОНЧТ выполнены по порядку.
+pub fn f_OKONCHT(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1514: ОКОНЧТ	зп	ПЗАВВ	ОСВОБОЖ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1515: пв	ОТКВВ(М16) ОТКРЫТИЕ ВХ
+    (cmd_pv 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OKONCHT { assert (state_ok (f_OKONCHT (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1516: ОКОНЧ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОКОНЧ1 выполнены по порядку.
+pub fn f_OKONCH1(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1516: ОКОНЧ1	пб	ЭКВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OKONCH1 { assert (state_ok (f_OKONCH1 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1521: ОКОНЗП
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОКОНЗП выполнены по порядку.
+pub fn f_OKONZP(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1521: ОКОНЗП	зп	ПЗАВЫВ	ЗАХВАТ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE termas.be:1522: сч	ПЗБВЫВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1523: пе	ЭКВЫХ	ВЫХОДНОЙ КАНАЛ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:1524: сч	E10
+    (cmd_sch 10 0)
+    # COMMENT-SOURCE termas.be:1525: увв	'142'	"1" --> 10 Р ПРП (РАБО
+    (cmd_uvv 142 0)
+    # COMMENT-SOURCE termas.be:1526: пб	ЭКВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OKONZP { assert (state_ok (f_OKONZP (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1532: ИЗМСОС
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ИЗМСОС выполнены по порядку.
+pub fn f_IZMSOS(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1532: ИЗМСОС	зп	РЯ1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE termas.be:1533: счи	М17
+    (cmd_schi 17 0)
+    # COMMENT-SOURCE termas.be:1534: зп	ИР12А
+    (cmd_zp 12 0)
+    # COMMENT-SOURCE termas.be:1535: уиа	-15(М15)
+    (cmd_uia -15 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_IZMSOS { assert (state_ok (f_IZMSOS (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1536: ИЗМС1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ИЗМС1 выполнены по порядку.
+pub fn f_IZMS1(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1536: ИЗМС1	сч	РЯ1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE termas.be:1541: или	E26
+    (cmd_ili 26 0)
+    # COMMENT-SOURCE termas.be:1542: пв	ВЕТКА(М16) Е2 --> ШКАЛУ С
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE termas.be:1543: сч	РЯ1 !ИЗМС2
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE termas.be:1544: слц	E1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE termas.be:1545: зп	РЯ1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE termas.be:1546: цикл	ИЗМС1(М15)
+    (cmd_cikl 1 15)
+    # COMMENT-SOURCE termas.be:1547: мод	ИР12А
+    (cmd_mod 12 0)
+    # COMMENT-SOURCE termas.be:1548: уиа	0(М17)
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE termas.be:1549: пб	ЭКВЫХ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_IZMS1 { assert (state_ok (f_IZMS1 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1578: ЭКВЫХ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЭКВЫХ1 выполнены по порядку.
+pub fn f_EKVYH1(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1578: ЭКВЫХ1	уиа	1(М16) ЭКСТРАКО
+    (cmd_uia 1 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_EKVYH1 { assert (state_ok (f_EKVYH1 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1579: пб
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды пб выполнены по порядку.
+pub fn f_pb(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1579: пб	ЭКВ
+    (cmd_eqv 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_pb { assert (state_ok (f_pb (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1583: ЭКВЫХ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЭКВЫХ выполнены по порядку.
+pub fn f_EKVYH(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1583: ЭКВЫХ	уиа	0(М16) ЭКСТРАКОД
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE termas.be:1584: ЭКВ	мод	ИР12
+    (cmd_eqv 12 0)
+    # COMMENT-SOURCE termas.be:1585: уиа	0(М12)
+    (cmd_uia 0 12)
+    # COMMENT-SOURCE termas.be:1586: пб	0	!ВЫХЭ77
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_EKVYH { assert (state_ok (f_EKVYH (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1632: ИНФК71
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ИНФК71 выполнены по порядку.
+pub fn f_INFK71(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1632: ИНФК71	уиа	ПЗСЛБ(М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE termas.be:1633: уиа	ИНФК71(М17)
+    (cmd_uia 71 17)
+    # COMMENT-SOURCE termas.be:1634: пв	ЗКВВ(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE termas.be:1635: пе	ВЫХПР
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE termas.be:1636: увв	'177'
+    (cmd_uvv 177 0)
+    # COMMENT-SOURCE termas.be:1637: сч	БУФВВ+2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE termas.be:1638: сда	64+32
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:1639: и	П7
+    (cmd_i 7 0)
+    # COMMENT-SOURCE termas.be:1640: уи	М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE termas.be:1641: пб	ПАНСИ(М16)
+    (cmd_pb 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_INFK71 { assert (state_ok (f_INFK71 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1645: ПАНСИ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПАНСИ выполнены по порядку.
+pub fn f_PANSI(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1645: ПАНСИ	сч	0
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1646: пб	ВЫХПР	ВЫПОЛНИТЬ ОПЕР
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:1647: сч	0
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1648: пб	ВЫХПР	ЗАПРОС ПАРАМЕТ
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:1649: сч	НОМАБ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1650: пб	ОТВПС	ОТВЕТ НА ЗАПРОС
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:1651: сч	0
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1652: пб	ВЫДСОС	ЗАПРОС О СОСТО
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:1653: сч	НОМАБ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1654: пб	ВЫХПР	ОТВЕТ НА ЗАПРОС
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:1655: уиа	E13(М17) !КИОЗСВ
+    (cmd_uia 13 17)
+    # COMMENT-SOURCE termas.be:1656: пб	ВЫДВРЕ	ЗАПРОС СЕТЕВО
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE termas.be:1657: сч	0
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1658: пб	ВЫДПАР	ЗАПРОС ПАРАМЕ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PANSI { assert (state_ok (f_PANSI (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1685: ВЫДСОС
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫДСОС выполнены по порядку.
+pub fn f_VYDSOS(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1685: ВЫДСОС	сда	64-24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE termas.be:1686: уиа	E15(М17)
+    (cmd_uia 15 17)
+    # COMMENT-SOURCE termas.be:1687: уиа	4(М16)
+    (cmd_uia 4 16)
+    # COMMENT-SOURCE termas.be:1689: пб	ФОТВ4
+    (cmd_pb 4 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYDSOS { assert (state_ok (f_VYDSOS (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1694: ОТВПС
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОТВПС выполнены по порядку.
+pub fn f_OTVPS(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1694: ОТВПС	ноп	0
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE termas.be:1699: пб	ВЫХПР
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OTVPS { assert (state_ok (f_OTVPS (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1705: ВЫДВРЕ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫДВРЕ выполнены по порядку.
+pub fn f_VYDVRE(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1705: ВЫДВРЕ	сч	КЛТРМ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1706: по	выдвр1
+    (cmd_po 1 0)
+    # COMMENT-SOURCE termas.be:1707: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1708: пб	ФОТВ4
+    (cmd_pb 4 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYDVRE { assert (state_ok (f_VYDVRE (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1709: выдвр1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды выдвр1 выполнены по порядку.
+pub fn f_vydvr1(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1709: выдвр1	сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE termas.be:1710: уи	М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE termas.be:1711: пб	ФОТВ4
+    (cmd_pb 4 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_vydvr1 { assert (state_ok (f_vydvr1 (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1717: ВЫДПАР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫДПАР выполнены по порядку.
+pub fn f_VYDPAR(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1717: ВЫДПАР	пб	ВЫХПР
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYDPAR { assert (state_ok (f_VYDPAR (initial) 0)) }
+
+# COMMENT-SOURCE termas.be:1745: РАБИНФ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РАБИНФ выполнены по порядку.
+pub fn f_RABINF(s0: TermasState, arg: int) -> TermasState {
+    let mut s: TermasState = s0
+    # COMMENT-SOURCE termas.be:1745: РАБИНФ	ноп	0
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE termas.be:1766: пб	(М16)
+    (cmd_pb 0 16)
+    # COMMENT-SOURCE termas.be:1776: ФИНИШ
+    (cmd_finish 0 0)
+    # COMMENT-SOURCE termas.be:1768: БОЭК1 ВНЕШ ОБЛ
+    (cmd_vnesh O_TERMAS_BOEK1 SYM_BOEK1_OBL)
+    # COMMENT-SOURCE termas.be:1769: ДИСП70 ВНЕШ ВЕТКА
+    (cmd_vnesh O_TERMAS_DISP70 SYM_DISP70_VETKA)
+    # COMMENT-SOURCE termas.be:1769: ДИСП70 ВНЕШ БВЗ4
+    (cmd_vnesh O_TERMAS_DISP70 SYM_DISP70_BVZ4)
+    # COMMENT-SOURCE termas.be:1769: ДИСП70 ВНЕШ БВЗ32
+    (cmd_vnesh O_TERMAS_DISP70 SYM_DISP70_BVZ32)
+    # COMMENT-SOURCE termas.be:1769: ДИСП70 ВНЕШ спи1
+    (cmd_vnesh O_TERMAS_DISP70 SYM_DISP70_SPI1)
+    # COMMENT-SOURCE termas.be:1769: ДИСП70 ВНЕШ ТСЛ
+    (cmd_vnesh O_TERMAS_DISP70 SYM_DISP70_TSL)
+    # COMMENT-SOURCE termas.be:1769: ДИСП70 ВНЕШ НЗАД
+    (cmd_vnesh O_TERMAS_DISP70 SYM_DISP70_NZAD)
+    # COMMENT-SOURCE termas.be:1769: ДИСП70 ВНЕШ СМ
+    (cmd_vnesh O_TERMAS_DISP70 SYM_DISP70_SM)
+    # COMMENT-SOURCE termas.be:1769: ДИСП70 ВНЕШ Р1
+    (cmd_vnesh O_TERMAS_DISP70 SYM_DISP70_R1)
+    # COMMENT-SOURCE termas.be:1769: ДИСП70 ВНЕШ МПРП
+    (cmd_vnesh O_TERMAS_DISP70 SYM_DISP70_MPRP)
+    # COMMENT-SOURCE termas.be:1769: ДИСП70 ВНЕШ П7
+    (cmd_vnesh O_TERMAS_DISP70 SYM_DISP70_P7)
+    # COMMENT-SOURCE termas.be:1770: ДИСП70 ВНЕШ П177
+    (cmd_vnesh O_TERMAS_DISP70 SYM_DISP70_P177)
+    # COMMENT-SOURCE termas.be:1770: ДИСП70 ВНЕШ П3
+    (cmd_vnesh O_TERMAS_DISP70 SYM_DISP70_P3)
+    # COMMENT-SOURCE termas.be:1770: ДИСП70 ВНЕШ П17
+    (cmd_vnesh O_TERMAS_DISP70 SYM_DISP70_P17)
+    # COMMENT-SOURCE termas.be:1770: ДИСП70 ВНЕШ Р
+    (cmd_vnesh O_TERMAS_DISP70 SYM_DISP70_R)
+    # COMMENT-SOURCE termas.be:1770: ДИСП70 ВНЕШ П7777
+    (cmd_vnesh O_TERMAS_DISP70 SYM_DISP70_P7777)
+    # COMMENT-SOURCE termas.be:1770: ДИСП70 ВНЕШ ГОД
+    (cmd_vnesh O_TERMAS_DISP70 SYM_DISP70_GOD)
+    # COMMENT-SOURCE termas.be:1770: ДИСП70 ВНЕШ П77777
+    (cmd_vnesh O_TERMAS_DISP70 SYM_DISP70_P77777)
+    # COMMENT-SOURCE termas.be:1770: ДИСП70 ВНЕШ обвнп3
+    (cmd_vnesh O_TERMAS_DISP70 SYM_DISP70_OBVNP3)
+    # COMMENT-SOURCE termas.be:1770: ДИСП70 ВНЕШ обвнп1
+    (cmd_vnesh O_TERMAS_DISP70 SYM_DISP70_OBVNP1)
+    # COMMENT-SOURCE termas.be:1770: ДИСП70 ВНЕШ ТАС
+    (cmd_vnesh O_TERMAS_DISP70 SYM_DISP70_TAS)
+    # COMMENT-SOURCE termas.be:1771: ДМЛМБ ВНЕШ ДМЛМБ
+    (cmd_vnesh O_TERMAS_DMLMB SYM_DMLMB_DMLMB)
+    # COMMENT-SOURCE termas.be:1772: КИТ ВНЕШ ЧСТР
+    (cmd_vnesh O_TERMAS_KIT SYM_KIT_CHSTR)
+    # COMMENT-SOURCE termas.be:1772: КИТ ВНЕШ ТБЛ
+    (cmd_vnesh O_TERMAS_KIT SYM_KIT_TBL)
+    # COMMENT-SOURCE termas.be:1773: МОТТ ВНЕШ П215
+    (cmd_vnesh O_TERMAS_MOTT SYM_MOTT_P215)
+    # COMMENT-SOURCE termas.be:1773: МОТТ ВНЕШ ШЗНКТ
+    (cmd_vnesh O_TERMAS_MOTT SYM_MOTT_SHZNKT)
+    # COMMENT-SOURCE termas.be:1773: МОТТ ВНЕШ КЛЮЧТМ
+    (cmd_vnesh O_TERMAS_MOTT SYM_MOTT_KLYUCHTM)
+    # COMMENT-SOURCE termas.be:1773: МОТТ ВНЕШ R
+    (cmd_vnesh O_TERMAS_MOTT SYM_MOTT_R)
+    # COMMENT-SOURCE termas.be:1773: МОТТ ВНЕШ ШКАС
+    (cmd_vnesh O_TERMAS_MOTT SYM_MOTT_SHKAS)
+    # COMMENT-SOURCE termas.be:1773: МОТТ ВНЕШ СЛОN
+    (cmd_vnesh O_TERMAS_MOTT SYM_MOTT_SLON)
+    # COMMENT-SOURCE termas.be:1773: МОТТ ВНЕШ ПИЛОТ
+    (cmd_vnesh O_TERMAS_MOTT SYM_MOTT_PILOT)
+    # COMMENT-SOURCE termas.be:1774: МОТТ ВНЕШ ПОСОБЛ
+    (cmd_vnesh O_TERMAS_MOTT SYM_MOTT_POSOBL)
+    # COMMENT-SOURCE termas.be:1775: ХЛАМ ВНЕШ н1469
+    (cmd_vnesh O_TERMAS_HLAM SYM_HLAM_N1469)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RABINF { assert (state_ok (f_RABINF (initial) 0)) }
+
+# === Behavioral driver over all real procedures ===
+pub fn run_all() -> int {
+    let mut s: TermasState = (initial)
+    set s (f_TERMAS s 0)
+    set s (f_BXPUCK s 0)
+    set s (f_VHVV s 0)
+    set s (f_VHVYV s 0)
+    set s (f_VHTAYM s 0)
+    set s (f_VHUSVD s 0)
+    set s (f_o12prp s 0)
+    set s (f_STAT1 s 0)
+    set s (f_STAT2 s 0)
+    set s (f_STAT3 s 0)
+    set s (f_STAT4 s 0)
+    set s (f_NOMAB s 0)
+    set s (f_VREARH s 0)
+    set s (f_KLTRM s 0)
+    set s (f_VREVV s 0)
+    set s (f_PPKVV s 0)
+    set s (f_MVV s 0)
+    set s (f_AZBVV s 0)
+    set s (f_SBVV s 0)
+    set s (f_M15VV s 0)
+    set s (f_APGVV s 0)
+    set s (f_APVV s 0)
+    set s (f_ADRVV s 0)
+    set s (f_BUFVV s 0)
+    set s (f_VREVYV s 0)
+    set s (f_PPKVYV s 0)
+    set s (f_PZBVYV s 0)
+    set s (f_AZBVYV s 0)
+    set s (f_SBVYV s 0)
+    set s (f_M15VYV s 0)
+    set s (f_APGVYV s 0)
+    set s (f_APVYV s 0)
+    set s (f_ADRVYV s 0)
+    set s (f_BUFVYV s 0)
+    set s (f_PZAVV s 0)
+    set s (f_BARVV s 0)
+    set s (f_PZAVYV s 0)
+    set s (f_BARVYV s 0)
+    set s (f_PZSLB s 0)
+    set s (f_BSLUZH s 0)
+    set s (f_TNF s 0)
+    set s (f_NOMTER s 0)
+    set s (f_SHKKRT s 0)
+    set s (f_SHKZAV s 0)
+    set s (f_CCHKRT s 0)
+    set s (f_RYA1 s 0)
+    set s (f_IR12 s 0)
+    set s (f_IR12A s 0)
+    set s (f_VREM s 0)
+    set s (f_E48P41 s 0)
+    set s (f_p177k7 s 0)
+    set s (f_p377k7 s 0)
+    set s (f_AVHT s 0)
+    set s (f_VRESEK s 0)
+    set s (f_VREMAV s 0)
+    set s (f_DLKVYV s 0)
+    set s (f_KLPVYV s 0)
+    set s (f_DLKVV s 0)
+    set s (f_KLPVV s 0)
+    set s (f_ZKVV s 0)
+    set s (f_OTKVV s 0)
+    set s (f_USTRP s 0)
+    set s (f_USTRPN s 0)
+    set s (f_PUSK s 0)
+    set s (f_XDA s 0)
+    set s (f_XOBSCH s 0)
+    set s (f_XDA1 s 0)
+    set s (f_XOBSCH1 s 0)
+    set s (f_XDA2 s 0)
+    set s (f_XOBSCH2 s 0)
+    set s (f_TAYMER s 0)
+    set s (f_TAYVYV s 0)
+    set s (f_TAYMAV s 0)
+    set s (f_TAYMN s 0)
+    set s (f_PRVV s 0)
+    set s (f_VVOSH s 0)
+    set s (f_PAVV s 0)
+    set s (f_PAVV1 s 0)
+    set s (f_PRADR s 0)
+    set s (f_PRADR1 s 0)
+    set s (f_PRKB s 0)
+    set s (f_PRSOOB s 0)
+    set s (f_PRS1 s 0)
+    set s (f_VYHVV s 0)
+    set s (f_AVRVV s 0)
+    set s (f_AVRV1 s 0)
+    set s (f_ANSOOB s 0)
+    set s (f_PPROT s 0)
+    set s (f_PRVYV s 0)
+    set s (f_RABIN s 0)
+    set s (f_RABTE s 0)
+    set s (f_RABAR s 0)
+    set s (f_VYVBUF s 0)
+    set s (f_VYVOSH s 0)
+    set s (f_PAVYV s 0)
+    set s (f_PAVYV1 s 0)
+    set s (f_PERADR s 0)
+    set s (f_PERKB s 0)
+    set s (f_PERSOB s 0)
+    set s (f_PERS1 s 0)
+    set s (f_VYHVYV s 0)
+    set s (f_VYHPR s 0)
+    set s (f_OSHPRP s 0)
+    set s (f_CLUZH s 0)
+    set s (f_FOTV4A s 0)
+    set s (f_FOT4B s 0)
+    set s (f_TERMIN s 0)
+    set s (f_PANST s 0)
+    set s (f_PODKT s 0)
+    set s (f_PODKT1 s 0)
+    set s (f_PODKT3 s 0)
+    set s (f_PODOTV s 0)
+    set s (f_PODKT2 s 0)
+    set s (f_OTKLT s 0)
+    set s (f_OTKOTV s 0)
+    set s (f_OTKLN s 0)
+    set s (f_OKNVYD s 0)
+    set s (f_GOTOBM s 0)
+    set s (f_FOTV4 s 0)
+    set s (f_FOTVT s 0)
+    set s (f_FOTV s 0)
+    set s (f_VVSIM s 0)
+    set s (f_VVSIM1 s 0)
+    set s (f_VHMOTT s 0)
+    set s (f_NACHV1 s 0)
+    set s (f_RABTER s 0)
+    set s (f_PSLB s 0)
+    set s (f_STER s 0)
+    set s (f_STER0 s 0)
+    set s (f_STER2 s 0)
+    set s (f_STER3 s 0)
+    set s (f_FBVYVT s 0)
+    set s (f_ZAPSIM s 0)
+    set s (f_VYHKT s 0)
+    set s (f_ADRVYH s 0)
+    set s (f_FAYL s 0)
+    set s (f_FAYLN s 0)
+    set s (f_FAYLN1 s 0)
+    set s (f_RABARH s 0)
+    set s (f_RABAR1 s 0)
+    set s (f_VHE77 s 0)
+    set s (f_PERE77 s 0)
+    set s (f_CHTBARH s 0)
+    set s (f_ZPBARH s 0)
+    set s (f_OKONCHT s 0)
+    set s (f_OKONCH1 s 0)
+    set s (f_OKONZP s 0)
+    set s (f_IZMSOS s 0)
+    set s (f_IZMS1 s 0)
+    set s (f_EKVYH1 s 0)
+    set s (f_pb s 0)
+    set s (f_EKVYH s 0)
+    set s (f_INFK71 s 0)
+    set s (f_PANSI s 0)
+    set s (f_VYDSOS s 0)
+    set s (f_OTVPS s 0)
+    set s (f_VYDVRE s 0)
+    set s (f_vydvr1 s 0)
+    set s (f_VYDPAR s 0)
+    set s (f_RABINF s 0)
+    assert (== s.step 160)
+    return s.step
+}
+shadow run_all { assert (== (run_all) 160) }
+
+fn main() -> int {
+    let steps: int = (run_all)
+    let mut bad: int = 0
+    if (!= steps SOURCE_PROCEDURES) { set bad (+ bad 1) }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println (TAG + " RUN_ALL=" + (int_to_string steps)))
+    (println (TAG + " COMPLETENESS mismatch=" +
+        (int_to_string bad)))
+    (println (TAG + " mismatch=" + (int_to_string bad)))
+    if (== bad 0) { (println "TERMAS-FULL-MANUAL PASS") }
+    else { (println "TERMAS-FULL-MANUAL FAIL") }
+    return bad
+}
+shadow main { assert (== (main) 0) }

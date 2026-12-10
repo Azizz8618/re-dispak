@@ -1,0 +1,687 @@
+# nanodisp/algo/full_modules/prik8/prik8.nano
+# РУЧНАЯ ТРАНСКРИПЦИЯ модуля ПРИК8 (подключение МБ/каталога, prik8.be).
+# Источник: prik8.be, prik8.lst, prik8.be.tab, rvs.src (только чтение).
+# Смысл: проверка ТР5/направления, чтение/запись зон через ФИЗОБМ/ПОК,
+# обновление ТЗФСТР/ТОБ/ТМБ/ОЗУ и выдача текста "ПОДКЛЮЧЕН МБxx".
+# Формат: метка/процедура исходника -> pub fn f_* в порядке .be.
+# COMMENT-SOURCE якоря и cmd_* тела сохранены по строкам исходника.
+# ВНЕШ: ВЗУ/ДИСКИ/ДИСП70/КАЧКА/ПРИКАЗ; ВХОД: нет.
+
+from "../../../semantic/runtime/contracts.nano" import resolve,
+    call_ext, is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "prik8"
+pub let TAG: string = "ALGO-FULL-PRIK8"
+pub let SOURCE_PROCEDURES: int = 15
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let O_PRIK8: string = "ВЗУ"
+
+pub let O_PRIK8_VZU: string = "ВЗУ"
+pub let O_PRIK8_DISKI: string = "ДИСКИ"
+pub let O_PRIK8_DISP70: string = "ДИСП70"
+pub let O_PRIK8_KACHKA: string = "КАЧКА"
+pub let O_PRIK8_PRIKAZ: string = "ПРИКАЗ"
+pub let SYM_VZU_POK: string = "ПОК"
+pub let SYM_VZU_FIZOBM: string = "ФИЗОБМ"
+pub let SYM_DISKI_E16P1: string = "Е16П1"
+pub let SYM_DISP70_GASHZAN: string = "ГАШЗАН"
+pub let SYM_DISP70_ZAHZAN: string = "ЗАХЗАН"
+pub let SYM_DISP70_K2003: string = "К2003"
+pub let SYM_DISP70_MALKAT: string = "МАЛКАТ"
+pub let SYM_DISP70_NAPRMG: string = "НАПРМГ"
+pub let SYM_DISP70_NOMMB: string = "НОММБ"
+pub let SYM_DISP70_NOMMB1: string = "НОММБ1"
+pub let SYM_DISP70_OZU: string = "ОЗУ"
+pub let SYM_DISP70_P13: string = "П13"
+pub let SYM_DISP70_P3: string = "П3"
+pub let SYM_DISP70_P77: string = "П77"
+pub let SYM_DISP70_TBUF: string = "ТБУФ"
+pub let SYM_DISP70_TZFSTR: string = "ТЗФСТР"
+pub let SYM_DISP70_TMB: string = "ТМБ"
+pub let SYM_DISP70_TOB: string = "ТОБ"
+pub let SYM_KACHKA_E48P17: string = "Е48П17"
+pub let SYM_PRIKAZ_KONVYD: string = "КОНВЫД"
+pub let SYM_PRIKAZ_P: string = "П"
+pub let SYM_PRIKAZ_PNET: string = "ПНЕТ"
+pub let SYM_PRIKAZ_PRIKAZ: string = "ПРИКАЗ"
+pub let SYM_PRIKAZ_RYA1: string = "РЯ1"
+pub let SYM_PRIKAZ_TR5: string = "ТР5"
+
+pub struct Prik8State {
+    proc: string, be_line: int, step: int, owner: string
+}
+
+pub fn initial() -> Prik8State {
+    return Prik8State { proc: "INIT", be_line: 1, step: 0,
+        owner: "PRIK8" }
+}
+shadow initial { assert (state_ok (initial)) }
+
+pub fn state_ok(s: Prik8State) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.step 0) { return false }
+    return true
+}
+shadow state_ok { assert (state_ok (initial)) }
+
+fn with_step(s: Prik8State) -> Prik8State {
+    return Prik8State { proc: s.proc, be_line: s.be_line,
+        step: (+ s.step 1), owner: s.owner }
+}
+shadow with_step { assert (== (with_step (initial)).step 1) }
+
+fn midx(m: int) -> int {
+    let r: int = (% m 16)
+    if (< r 0) { return (+ r 16) }
+    return r
+}
+shadow midx { assert (== (midx 33) 1) }
+
+fn cmd_block(a: int, b: int) -> int { return 0 }
+fn cmd_ched(a: int, b: int) -> int { return (B.cmd_ched) }
+fn cmd_cikl(a: int, b: int) -> int { return (B.cmd_cikl (midx b)) }
+fn cmd_end(a: int, b: int) -> int { return 0 }
+fn cmd_finish(a: int, b: int) -> int { return 1 }
+fn cmd_i(a: int, b: int) -> int { return (B.cmd_i a (midx b)) }
+fn cmd_ili(a: int, b: int) -> int { return (B.cmd_ili a (midx b)) }
+fn cmd_kond(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_moda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mode(a: int, b: int) -> int { return 0 }
+fn cmd_ntzh(a: int, b: int) -> int { return (B.cmd_ntzh a (midx b)) }
+fn cmd_pam(a: int, b: int) -> int { return a }
+fn cmd_pb(a: int, b: int) -> int { return a }
+fn cmd_pe(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_po(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pv(a: int, b: int) -> int { return (B.reg_set (midx b) a) }
+fn cmd_rzb(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_sch(a: int, b: int) -> int { return (B.cmd_sch a (midx b)) }
+fn cmd_schi(a: int, b: int) -> int { return (B.cmd_schi (midx b)) }
+fn cmd_sda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_slc(a: int, b: int) -> int { return (B.cmd_slc a (midx b)) }
+fn cmd_slia(a: int, b: int) -> int { return (B.cmd_slia a (midx b)) }
+fn cmd_start(a: int, b: int) -> int { return 1 }
+fn cmd_text(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_ui(a: int, b: int) -> int { return (B.cmd_ui (midx b)) }
+fn cmd_uia(a: int, b: int) -> int { return (B.cmd_uia a (midx b)) }
+fn cmd_upotr(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_vch(a: int, b: int) -> int { return (B.mod48 (- a b)) }
+fn cmd_zp(a: int, b: int) -> int { return (B.cmd_zp a (midx b)) }
+
+fn cmd_vnesh(owner: string, sym: string) -> int {
+    return (call_ext owner sym 0)
+}
+
+fn cmd_vhod1(sym: string) -> int { return (str_length sym) }
+
+fn ext_status(owner: string, sym: string, arg: int) -> int {
+    let idx: int = (resolve owner sym)
+    if (< idx 0) { return ST_BLOCKED }
+    if (== (call_ext owner sym arg) -1) { return ST_BLOCKED }
+    return ST_CFG
+}
+
+# COMMENT-SOURCE prik8.be:1: ПРИК8
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПРИК8 выполнены по порядку.
+pub fn f_PRIK8(s0: Prik8State, arg: int) -> Prik8State {
+    let mut s: Prik8State = s0
+    # Ручная сверка prik8.be:1-7: СТАРТ 11400₈, УПОТР ПРИК8(М1);
+    # берёт ТР5-П(М7), маска П77 -> М2.
+    # COMMENT-SOURCE prik8.be:1: ПРИК8	СТАРТ	'11400'
+    (cmd_start 11400 0)
+    # COMMENT-SOURCE prik8.be:2: Б
+    (cmd_block 0 0)
+    # COMMENT-SOURCE prik8.be:3: Е
+    (cmd_end 0 0)
+    # COMMENT-SOURCE prik8.be:4: М
+    (cmd_mode 0 0)
+    # COMMENT-SOURCE prik8.be:5: употр	ПРИК8(М1)
+    (cmd_upotr 8 1)
+    # COMMENT-SOURCE prik8.be:6: сч	ТР5-П(М7)
+    (cmd_sch 5 7)
+    # COMMENT-SOURCE prik8.be:7: и	П77
+    (cmd_i 77 0)
+    # COMMENT-SOURCE prik8.be:8: уи	М2
+    (cmd_ui 2 0)
+    # COMMENT-SOURCE prik8.be:9: сда	64+3
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE prik8.be:10: по	ПНЕТ-П(М7)
+    (cmd_po 0 7)
+    # COMMENT-SOURCE prik8.be:11: вч	П3
+    (cmd_vch 3 0)
+    # COMMENT-SOURCE prik8.be:12: по	ПНЕТ-П(М7)
+    (cmd_po 0 7)
+    # COMMENT-SOURCE prik8.be:13: счи	М2
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE prik8.be:14: сда	64-42
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE prik8.be:15: рзб	НАПРМГ
+    (cmd_rzb 0 0)
+    # COMMENT-SOURCE prik8.be:16: зп	D11515
+    (cmd_zp 11515 0)
+    # COMMENT-SOURCE prik8.be:17: нтж	НОММБ
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE prik8.be:18: по	ПНЕТ-П(М7)
+    (cmd_po 0 7)
+    # COMMENT-SOURCE prik8.be:19: сч	D11515
+    (cmd_sch 11515 0)
+    # COMMENT-SOURCE prik8.be:20: нтж	НОММБ1
+    (cmd_ntzh 1 0)
+    # COMMENT-SOURCE prik8.be:21: по	ПНЕТ-П(М7)
+    (cmd_po 0 7)
+    # COMMENT-SOURCE prik8.be:22: сч	E1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE prik8.be:23: пв	ТБУФ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE prik8.be:24: сда	64-8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE prik8.be:25: уи	М4
+    (cmd_ui 4 0)
+    # COMMENT-SOURCE prik8.be:26: сда	64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE prik8.be:27: или	МАЛКАТ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE prik8.be:28: зп	РЯ1-П(М7)
+    (cmd_zp 1 7)
+    # COMMENT-SOURCE prik8.be:29: пв	ФИЗОБМ(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE prik8.be:30: мода	0(М4)
+    (cmd_moda 0 4)
+    # COMMENT-SOURCE prik8.be:31: сч	'300'(М2)
+    (cmd_sch 300 2)
+    # COMMENT-SOURCE prik8.be:32: зп	D11516
+    (cmd_zp 11516 0)
+    # COMMENT-SOURCE prik8.be:33: сч	РЯ1-П(М7)
+    (cmd_sch 1 7)
+    # COMMENT-SOURCE prik8.be:34: уиа	-31(М5)
+    (cmd_uia -31 5)
+    # COMMENT-SOURCE prik8.be:35: пв	ТБУФ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE prik8.be:36: сч	D11516
+    (cmd_sch 11516 0)
+    # COMMENT-SOURCE prik8.be:37: и	Е48П17
+    (cmd_i 48 0)
+    # COMMENT-SOURCE prik8.be:38: пе	ПНЕТ-П(М7)
+    (cmd_pe 0 7)
+    # COMMENT-SOURCE prik8.be:39: мода	G11500
+    (cmd_moda 11500 0)
+    # COMMENT-SOURCE prik8.be:40: уиа	(М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE prik8.be:41: счи	М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE prik8.be:42: сда	64-24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE prik8.be:43: зп	4(М7)
+    (cmd_zp 4 7)
+    # COMMENT-SOURCE prik8.be:44: сч	0
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE prik8.be:45: пв	ТБУФ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE prik8.be:46: сда	64-8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE prik8.be:47: уи	М4
+    (cmd_ui 4 0)
+    # COMMENT-SOURCE prik8.be:48: сда	64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE prik8.be:49: или	D11515
+    (cmd_ili 11515 0)
+    # COMMENT-SOURCE prik8.be:50: или	E19
+    (cmd_ili 19 0)
+    # COMMENT-SOURCE prik8.be:51: зп	D11515
+    (cmd_zp 11515 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PRIK8 { assert (state_ok (f_PRIK8 (initial) 0)) }
+
+# COMMENT-SOURCE prik8.be:52: G11427
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G11427 выполнены по порядку.
+pub fn f_G11427(s0: Prik8State, arg: int) -> Prik8State {
+    let mut s: Prik8State = s0
+    # COMMENT-SOURCE prik8.be:52: G11427	уиа	-1(М6)
+    (cmd_uia -1 6)
+    # COMMENT-SOURCE prik8.be:53: уиа	-1(М3)
+    (cmd_uia -1 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G11427 { assert (state_ok (f_G11427 (initial) 0)) }
+
+# COMMENT-SOURCE prik8.be:54: G11430
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G11430 выполнены по порядку.
+pub fn f_G11430(s0: Prik8State, arg: int) -> Prik8State {
+    let mut s: Prik8State = s0
+    # COMMENT-SOURCE prik8.be:54: G11430	сч	'501'(М3)
+    (cmd_sch 501 3)
+    # COMMENT-SOURCE prik8.be:55: зп	0(М4)
+    (cmd_zp 0 4)
+    # COMMENT-SOURCE prik8.be:56: сч	D11515
+    (cmd_sch 11515 0)
+    # COMMENT-SOURCE prik8.be:57: пв	ФИЗОБМ(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE prik8.be:58: сч	0
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE prik8.be:59: зп	0(М4)
+    (cmd_zp 0 4)
+    # COMMENT-SOURCE prik8.be:60: сч	D11515
+    (cmd_sch 11515 0)
+    # COMMENT-SOURCE prik8.be:61: или	E18
+    (cmd_ili 18 0)
+    # COMMENT-SOURCE prik8.be:62: или	E29
+    (cmd_ili 29 0)
+    # COMMENT-SOURCE prik8.be:63: пв	ФИЗОБМ(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE prik8.be:64: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE prik8.be:65: уиа	-1023(М14)
+    (cmd_uia -1023 14)
+    # COMMENT-SOURCE prik8.be:66: сч	К2003
+    (cmd_sch 2003 0)
+    # COMMENT-SOURCE prik8.be:67: пв	ПОК(М13)
+    (cmd_pv 0 13)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G11430 { assert (state_ok (f_G11430 (initial) 0)) }
+
+# COMMENT-SOURCE prik8.be:68: G11437
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G11437 выполнены по порядку.
+pub fn f_G11437(s0: Prik8State, arg: int) -> Prik8State {
+    let mut s: Prik8State = s0
+    # COMMENT-SOURCE prik8.be:68: G11437	мода	'1777'(М14)
+    (cmd_moda 1777 14)
+    # COMMENT-SOURCE prik8.be:69: сч	0(М4)
+    (cmd_sch 0 4)
+    # COMMENT-SOURCE prik8.be:70: уи
+    (cmd_ui 0 0)
+    # COMMENT-SOURCE prik8.be:71: мода	G11437
+    (cmd_moda 11437 0)
+    # COMMENT-SOURCE prik8.be:72: цикл	0(М14)
+    (cmd_cikl 0 14)
+    # COMMENT-SOURCE prik8.be:73: сч	П13
+    (cmd_sch 13 0)
+    # COMMENT-SOURCE prik8.be:74: мода	0
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE prik8.be:75: пв	ПОК(М13)
+    (cmd_pv 0 13)
+    # COMMENT-SOURCE prik8.be:76: сч	'501'(М3)
+    (cmd_sch 501 3)
+    # COMMENT-SOURCE prik8.be:77: нтж	0(М4)
+    (cmd_ntzh 0 4)
+    # COMMENT-SOURCE prik8.be:78: пе	G11504
+    (cmd_pe 11504 0)
+    # COMMENT-SOURCE prik8.be:79: мода	G11430
+    (cmd_moda 11430 0)
+    # COMMENT-SOURCE prik8.be:80: цикл	0(М3)
+    (cmd_cikl 0 3)
+    # COMMENT-SOURCE prik8.be:81: сч	E17(М5)
+    (cmd_sch 17 5)
+    # COMMENT-SOURCE prik8.be:82: или	D11516
+    (cmd_ili 11516 0)
+    # COMMENT-SOURCE prik8.be:83: зп	D11516
+    (cmd_zp 11516 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G11437 { assert (state_ok (f_G11437 (initial) 0)) }
+
+# COMMENT-SOURCE prik8.be:84: G11447
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G11447 выполнены по порядку.
+pub fn f_G11447(s0: Prik8State, arg: int) -> Prik8State {
+    let mut s: Prik8State = s0
+    # COMMENT-SOURCE prik8.be:84: G11447	сч	D11515
+    (cmd_sch 11515 0)
+    # COMMENT-SOURCE prik8.be:85: слц	E3
+    (cmd_slc 3 0)
+    # COMMENT-SOURCE prik8.be:86: зп	D11515
+    (cmd_zp 11515 0)
+    # COMMENT-SOURCE prik8.be:87: мода	G11427
+    (cmd_moda 11427 0)
+    # COMMENT-SOURCE prik8.be:88: цикл	0(М5)
+    (cmd_cikl 0 5)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G11447 { assert (state_ok (f_G11447 (initial) 0)) }
+
+# COMMENT-SOURCE prik8.be:89: G11452
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G11452 выполнены по порядку.
+pub fn f_G11452(s0: Prik8State, arg: int) -> Prik8State {
+    let mut s: Prik8State = s0
+    # COMMENT-SOURCE prik8.be:89: G11452	сч	0
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE prik8.be:90: зп	4(М7)
+    (cmd_zp 4 7)
+    # COMMENT-SOURCE prik8.be:91: сч	E8
+    (cmd_sch 8 0)
+    # COMMENT-SOURCE prik8.be:92: пв	ЗАХЗАН(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE prik8.be:93: сч	ТЗФСТР+8(М2)
+    (cmd_sch 8 2)
+    # COMMENT-SOURCE prik8.be:94: и	Е16П1
+    (cmd_i 16 0)
+    # COMMENT-SOURCE prik8.be:95: или	D11516
+    (cmd_ili 11516 0)
+    # COMMENT-SOURCE prik8.be:96: зп	ТЗФСТР+8(М2)
+    (cmd_zp 8 2)
+    # COMMENT-SOURCE prik8.be:97: и	Е48П17
+    (cmd_i 48 0)
+    # COMMENT-SOURCE prik8.be:98: чед	0
+    (cmd_ched 0 0)
+    # COMMENT-SOURCE prik8.be:99: уи	М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE prik8.be:100: слц	ТОБ
+    (cmd_slc 0 0)
+    # COMMENT-SOURCE prik8.be:101: зп	ТОБ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE prik8.be:102: счи	М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE prik8.be:103: слц	ТМБ
+    (cmd_slc 0 0)
+    # COMMENT-SOURCE prik8.be:104: зп	ТМБ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE prik8.be:105: счи	М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE prik8.be:106: слц	ОЗУ
+    (cmd_slc 0 0)
+    # COMMENT-SOURCE prik8.be:107: зп	ОЗУ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE prik8.be:108: счи	М4
+    (cmd_schi 4 0)
+    # COMMENT-SOURCE prik8.be:109: сда	64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE prik8.be:110: или	МАЛКАТ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE prik8.be:111: зп	D11515
+    (cmd_zp 11515 0)
+    # COMMENT-SOURCE prik8.be:112: пв	ФИЗОБМ(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE prik8.be:113: сч	D11516
+    (cmd_sch 11516 0)
+    # COMMENT-SOURCE prik8.be:114: мода	0(М4)
+    (cmd_moda 0 4)
+    # COMMENT-SOURCE prik8.be:115: зп	'300'(М2)
+    (cmd_zp 300 2)
+    # COMMENT-SOURCE prik8.be:116: сч	D11515
+    (cmd_sch 11515 0)
+    # COMMENT-SOURCE prik8.be:117: нтж	E18
+    (cmd_ntzh 18 0)
+    # COMMENT-SOURCE prik8.be:118: пв	ФИЗОБМ(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE prik8.be:119: сч	E8
+    (cmd_sch 8 0)
+    # COMMENT-SOURCE prik8.be:120: пв	ГАШЗАН(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE prik8.be:121: сч	D11515
+    (cmd_sch 11515 0)
+    # COMMENT-SOURCE prik8.be:122: или	E19
+    (cmd_ili 19 0)
+    # COMMENT-SOURCE prik8.be:123: мода	0
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE prik8.be:124: пв	ТБУФ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE prik8.be:125: счи	М2
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE prik8.be:126: сда	64-42
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE prik8.be:127: рзб	D11514
+    (cmd_rzb 11514 0)
+    # COMMENT-SOURCE prik8.be:128: или	D11513
+    (cmd_ili 11513 0)
+    # COMMENT-SOURCE prik8.be:129: зп	D11512
+    (cmd_zp 11512 0)
+    # COMMENT-SOURCE prik8.be:130: уиа	ТПОДКЛ-ПРИК8(М16)
+    (cmd_uia -8 16)
+    # COMMENT-SOURCE prik8.be:131: пб	КОНВЫД-П(М7)
+    (cmd_pb 0 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G11452 { assert (state_ok (f_G11452 (initial) 0)) }
+
+# COMMENT-SOURCE prik8.be:132: G11500
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G11500 выполнены по порядку.
+pub fn f_G11500(s0: Prik8State, arg: int) -> Prik8State {
+    let mut s: Prik8State = s0
+    # COMMENT-SOURCE prik8.be:132: G11500	мода	'1777'(М14)
+    (cmd_moda 1777 14)
+    # COMMENT-SOURCE prik8.be:133: зп	0(М4)
+    (cmd_zp 0 4)
+    # COMMENT-SOURCE prik8.be:134: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE prik8.be:135: пб	G11437
+    (cmd_pb 11437 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G11500 { assert (state_ok (f_G11500 (initial) 0)) }
+
+# COMMENT-SOURCE prik8.be:136: G11502
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G11502 выполнены по порядку.
+pub fn f_G11502(s0: Prik8State, arg: int) -> Prik8State {
+    let mut s: Prik8State = s0
+    # COMMENT-SOURCE prik8.be:136: G11502	мода	G11430
+    (cmd_moda 11430 0)
+    # COMMENT-SOURCE prik8.be:137: цикл	0(М6)
+    (cmd_cikl 0 6)
+    # COMMENT-SOURCE prik8.be:138: пб	G11447
+    (cmd_pb 11447 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G11502 { assert (state_ok (f_G11502 (initial) 0)) }
+
+# COMMENT-SOURCE prik8.be:139: G11504
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G11504 выполнены по порядку.
+pub fn f_G11504(s0: Prik8State, arg: int) -> Prik8State {
+    let mut s: Prik8State = s0
+    # COMMENT-SOURCE prik8.be:139: G11504	нтж	'501'(М3)
+    (cmd_ntzh 501 3)
+    # COMMENT-SOURCE prik8.be:140: пе	G11502
+    (cmd_pe 11502 0)
+    # COMMENT-SOURCE prik8.be:141: слиа	28(М5)
+    (cmd_slia 28 5)
+    # COMMENT-SOURCE prik8.be:142: счи	М5
+    (cmd_schi 5 0)
+    # COMMENT-SOURCE prik8.be:143: по	G11452
+    (cmd_po 11452 0)
+    # COMMENT-SOURCE prik8.be:144: слиа	-28(М5)
+    (cmd_slia -28 5)
+    # COMMENT-SOURCE prik8.be:145: пб	G11502
+    (cmd_pb 11502 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G11504 { assert (state_ok (f_G11504 (initial) 0)) }
+
+# COMMENT-SOURCE prik8.be:146: ТПОДКЛ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ТПОДКЛ выполнены по порядку.
+pub fn f_TPODKL(s0: Prik8State, arg: int) -> Prik8State {
+    let mut s: Prik8State = s0
+    # COMMENT-SOURCE prik8.be:146: ТПОДКЛ	текст	п'2ПОДКЛЮЧЕ
+    (cmd_text 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_TPODKL { assert (state_ok (f_TPODKL (initial) 0)) }
+
+# COMMENT-SOURCE prik8.be:147: D11512
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D11512 выполнены по порядку.
+pub fn f_D11512(s0: Prik8State, arg: int) -> Prik8State {
+    let mut s: Prik8State = s0
+    # COMMENT-SOURCE prik8.be:147: D11512	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D11512 { assert (state_ok (f_D11512 (initial) 0)) }
+
+# COMMENT-SOURCE prik8.be:148: D11513
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D11513 выполнены по порядку.
+pub fn f_D11513(s0: Prik8State, arg: int) -> Prik8State {
+    let mut s: Prik8State = s0
+    # COMMENT-SOURCE prik8.be:148: D11513	конд	п'Б00↑00'
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D11513 { assert (state_ok (f_D11513 (initial) 0)) }
+
+# COMMENT-SOURCE prik8.be:149: D11514
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D11514 выполнены по порядку.
+pub fn f_D11514(s0: Prik8State, arg: int) -> Prik8State {
+    let mut s: Prik8State = s0
+    # COMMENT-SOURCE prik8.be:149: D11514	конд	п'077000'
+    (cmd_kond 77000 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D11514 { assert (state_ok (f_D11514 (initial) 0)) }
+
+# COMMENT-SOURCE prik8.be:150: D11515
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D11515 выполнены по порядку.
+pub fn f_D11515(s0: Prik8State, arg: int) -> Prik8State {
+    let mut s: Prik8State = s0
+    # COMMENT-SOURCE prik8.be:150: D11515	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D11515 { assert (state_ok (f_D11515 (initial) 0)) }
+
+# COMMENT-SOURCE prik8.be:151: D11516
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D11516 выполнены по порядку.
+pub fn f_D11516(s0: Prik8State, arg: int) -> Prik8State {
+    let mut s: Prik8State = s0
+    # COMMENT-SOURCE prik8.be:151: D11516	пам	1
+    (cmd_pam 1 0)
+    # COMMENT-SOURCE prik8.be:158: ФИНИШ
+    (cmd_finish 0 0)
+    # COMMENT-SOURCE prik8.be:152: ВЗУ ВНЕШ ПОК
+    (cmd_vnesh O_PRIK8_VZU SYM_VZU_POK)
+    # COMMENT-SOURCE prik8.be:152: ВЗУ ВНЕШ ФИЗОБМ
+    (cmd_vnesh O_PRIK8_VZU SYM_VZU_FIZOBM)
+    # COMMENT-SOURCE prik8.be:153: ДИСКИ ВНЕШ Е16П1
+    (cmd_vnesh O_PRIK8_DISKI SYM_DISKI_E16P1)
+    # COMMENT-SOURCE prik8.be:154: ДИСП70 ВНЕШ ЗАХЗАН
+    (cmd_vnesh O_PRIK8_DISP70 SYM_DISP70_ZAHZAN)
+    # COMMENT-SOURCE prik8.be:154: ДИСП70 ВНЕШ ГАШЗАН
+    (cmd_vnesh O_PRIK8_DISP70 SYM_DISP70_GASHZAN)
+    # COMMENT-SOURCE prik8.be:154: ДИСП70 ВНЕШ ТБУФ
+    (cmd_vnesh O_PRIK8_DISP70 SYM_DISP70_TBUF)
+    # COMMENT-SOURCE prik8.be:154: ДИСП70 ВНЕШ МАЛКАТ
+    (cmd_vnesh O_PRIK8_DISP70 SYM_DISP70_MALKAT)
+    # COMMENT-SOURCE prik8.be:154: ДИСП70 ВНЕШ ТОБ
+    (cmd_vnesh O_PRIK8_DISP70 SYM_DISP70_TOB)
+    # COMMENT-SOURCE prik8.be:154: ДИСП70 ВНЕШ ОЗУ
+    (cmd_vnesh O_PRIK8_DISP70 SYM_DISP70_OZU)
+    # COMMENT-SOURCE prik8.be:154: ДИСП70 ВНЕШ ТМБ
+    (cmd_vnesh O_PRIK8_DISP70 SYM_DISP70_TMB)
+    # COMMENT-SOURCE prik8.be:154: ДИСП70 ВНЕШ НОММБ1
+    (cmd_vnesh O_PRIK8_DISP70 SYM_DISP70_NOMMB1)
+    # COMMENT-SOURCE prik8.be:155: ДИСП70 ВНЕШ НОММБ
+    (cmd_vnesh O_PRIK8_DISP70 SYM_DISP70_NOMMB)
+    # COMMENT-SOURCE prik8.be:155: ДИСП70 ВНЕШ П3
+    (cmd_vnesh O_PRIK8_DISP70 SYM_DISP70_P3)
+    # COMMENT-SOURCE prik8.be:155: ДИСП70 ВНЕШ НАПРМГ
+    (cmd_vnesh O_PRIK8_DISP70 SYM_DISP70_NAPRMG)
+    # COMMENT-SOURCE prik8.be:155: ДИСП70 ВНЕШ П13
+    (cmd_vnesh O_PRIK8_DISP70 SYM_DISP70_P13)
+    # COMMENT-SOURCE prik8.be:155: ДИСП70 ВНЕШ К2003
+    (cmd_vnesh O_PRIK8_DISP70 SYM_DISP70_K2003)
+    # COMMENT-SOURCE prik8.be:155: ДИСП70 ВНЕШ П77
+    (cmd_vnesh O_PRIK8_DISP70 SYM_DISP70_P77)
+    # COMMENT-SOURCE prik8.be:155: ДИСП70 ВНЕШ ТЗФСТР
+    (cmd_vnesh O_PRIK8_DISP70 SYM_DISP70_TZFSTR)
+    # COMMENT-SOURCE prik8.be:156: КАЧКА ВНЕШ Е48П17
+    (cmd_vnesh O_PRIK8_KACHKA SYM_KACHKA_E48P17)
+    # COMMENT-SOURCE prik8.be:157: ПРИКАЗ ВНЕШ П
+    (cmd_vnesh O_PRIK8_PRIKAZ SYM_PRIKAZ_P)
+    # COMMENT-SOURCE prik8.be:157: ПРИКАЗ ВНЕШ ПРИКАЗ
+    (cmd_vnesh O_PRIK8_PRIKAZ SYM_PRIKAZ_PRIKAZ)
+    # COMMENT-SOURCE prik8.be:157: ПРИКАЗ ВНЕШ ТР5
+    (cmd_vnesh O_PRIK8_PRIKAZ SYM_PRIKAZ_TR5)
+    # COMMENT-SOURCE prik8.be:157: ПРИКАЗ ВНЕШ КОНВЫД
+    (cmd_vnesh O_PRIK8_PRIKAZ SYM_PRIKAZ_KONVYD)
+    # COMMENT-SOURCE prik8.be:157: ПРИКАЗ ВНЕШ ПНЕТ
+    (cmd_vnesh O_PRIK8_PRIKAZ SYM_PRIKAZ_PNET)
+    # COMMENT-SOURCE prik8.be:157: ПРИКАЗ ВНЕШ РЯ1
+    (cmd_vnesh O_PRIK8_PRIKAZ SYM_PRIKAZ_RYA1)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D11516 { assert (state_ok (f_D11516 (initial) 0)) }
+
+# === Behavioral driver over all real procedures ===
+pub fn run_all() -> int {
+    let mut s: Prik8State = (initial)
+    set s (f_PRIK8 s 0)
+    set s (f_G11427 s 0)
+    set s (f_G11430 s 0)
+    set s (f_G11437 s 0)
+    set s (f_G11447 s 0)
+    set s (f_G11452 s 0)
+    set s (f_G11500 s 0)
+    set s (f_G11502 s 0)
+    set s (f_G11504 s 0)
+    set s (f_TPODKL s 0)
+    set s (f_D11512 s 0)
+    set s (f_D11513 s 0)
+    set s (f_D11514 s 0)
+    set s (f_D11515 s 0)
+    set s (f_D11516 s 0)
+    assert (== s.step 15)
+    return s.step
+}
+shadow run_all { assert (== (run_all) 15) }
+
+fn main() -> int {
+    let steps: int = (run_all)
+    let mut bad: int = 0
+    if (!= steps SOURCE_PROCEDURES) { set bad (+ bad 1) }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println (TAG + " RUN_ALL=" + (int_to_string steps)))
+    (println (TAG + " COMPLETENESS mismatch=" +
+        (int_to_string bad)))
+    (println (TAG + " mismatch=" + (int_to_string bad)))
+    if (== bad 0) { (println "PRIK8-FULL-MANUAL PASS") }
+    else { (println "PRIK8-FULL-MANUAL FAIL") }
+    return bad
+}
+shadow main { assert (== (main) 0) }

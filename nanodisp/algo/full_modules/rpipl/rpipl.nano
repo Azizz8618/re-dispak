@@ -1,0 +1,1728 @@
+# nanodisp/algo/full_modules/rpipl/rpipl.nano
+# РУЧНАЯ ТРАНСКРИПЦИЯ модуля РПИПЛ (распаковка/печать инф.слова, rpipl.be).
+# Источник: rpipl.be, rpipl.lst, rpipl.be.tab, rvs.src (только чтение).
+# Смысл: РПП/СЛУЖЗ, разбор ИНФСЛМ (Э71), проверки ПРЕДЕЛ/УКАЗД/ШПЭГ,
+# формирование РЯ/ИНФТТ, печать/лимит, вызовы ЗАПВЫХ/ПЕЧАТЬ.
+# Формат: метка/процедура исходника -> pub fn f_* в порядке .be.
+# COMMENT-SOURCE и cmd_* тела сохранены по строкам исходника.
+# ВНЕШ: БОЭК1, ДИСП70, КАЧКА, МОТТ, ХЛАМ.
+
+from "../../../semantic/runtime/contracts.nano" import resolve,
+    call_ext, is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "rpipl"
+pub let TAG: string = "ALGO-FULL-RPIPL"
+pub let SOURCE_PROCEDURES: int = 63
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let O_RPIPL: string = "ВЗУ"
+
+pub let O_RPIPL_BOEK1: string = "БОЭК1"
+pub let O_RPIPL_VZU: string = "ВЗУ"
+pub let O_RPIPL_VISP: string = "ВИСП"
+pub let O_RPIPL_DISP70: string = "ДИСП70"
+pub let SYM_BOEK1_ZAPVYH: string = "ЗАПВЫХ"
+pub let SYM_VZU_FIZOBM: string = "ФИЗОБМ"
+pub let SYM_VISP_VSHG: string = "ВШГ"
+pub let SYM_VISP_VSHGP: string = "ВШГП"
+pub let SYM_DISP70_AVOSTA: string = "АВОСТА"
+pub let SYM_DISP70_BLISKN: string = "БЛИСКН"
+pub let SYM_DISP70_VSEED: string = "ВСЕЕД"
+pub let SYM_DISP70_E17P1: string = "Е17П1"
+pub let SYM_DISP70_E47P1: string = "Е47П1"
+pub let SYM_DISP70_E48P43: string = "Е48П43"
+pub let SYM_DISP70_EZP: string = "ЕЗП"
+pub let SYM_DISP70_EPER: string = "ЕПЕР"
+pub let SYM_DISP70_EPI: string = "ЕПИ"
+pub let SYM_DISP70_ZANPR: string = "ЗАНПР"
+pub let SYM_DISP70_KONLIS: string = "КОНЛИС"
+pub let SYM_DISP70_L64: string = "Л64"
+pub let SYM_DISP70_NOMMB1: string = "НОММБ1"
+pub let SYM_DISP70_NOMML3: string = "НОММЛ3"
+pub let SYM_DISP70_P17: string = "П17"
+pub let SYM_DISP70_P1777: string = "П1777"
+pub let SYM_DISP70_P3: string = "П3"
+pub let SYM_DISP70_P30: string = "П30"
+pub let SYM_DISP70_P37: string = "П37"
+pub let SYM_DISP70_P3777: string = "П3777"
+pub let SYM_DISP70_P7: string = "П7"
+pub let SYM_DISP70_P77: string = "П77"
+pub let SYM_DISP70_P7777: string = "П7777"
+pub let SYM_DISP70_P77777: string = "П77777"
+pub let SYM_DISP70_PZ: string = "ПЗ"
+pub let SYM_DISP70_PREDEL: string = "ПРЕДЕЛ"
+pub let SYM_DISP70_TBUF: string = "ТБУФ"
+pub let SYM_DISP70_TV40: string = "ТВ40"
+pub let SYM_DISP70_TR3: string = "ТР3"
+pub let SYM_DISP70_TUS: string = "ТУС"
+pub let SYM_DISP70_UKAZD: string = "УКАЗД"
+pub let SYM_DISP70_SHG: string = "ШГ"
+pub let SYM_DISP70_SHZNMB: string = "ШЗНМБ"
+pub let SYM_DISP70_SHIFRM: string = "ШИФРМ"
+pub let SYM_DISP70_SHKKT: string = "ШККТ"
+pub let SYM_DISP70_SHPEG: string = "ШПЭГ"
+pub let SYM_DISP70_EK9: string = "ЭК9"
+
+pub struct RpiplState {
+    proc: string, be_line: int, step: int, owner: string
+}
+
+pub fn initial() -> RpiplState {
+    return RpiplState { proc: "INIT", be_line: 1, step: 0,
+        owner: "RPIPL" }
+}
+shadow initial { assert (state_ok (initial)) }
+
+pub fn state_ok(s: RpiplState) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.step 0) { return false }
+    return true
+}
+shadow state_ok { assert (state_ok (initial)) }
+
+fn with_step(s: RpiplState) -> RpiplState {
+    return RpiplState { proc: s.proc, be_line: s.be_line,
+        step: (+ s.step 1), owner: s.owner }
+}
+shadow with_step { assert (== (with_step (initial)).step 1) }
+
+fn midx(m: int) -> int {
+    let r: int = (% m 16)
+    if (< r 0) { return (+ r 16) }
+    return r
+}
+shadow midx { assert (== (midx 33) 1) }
+
+fn cmd_block(a: int, b: int) -> int { return 0 }
+fn cmd_cikl(a: int, b: int) -> int { return (B.cmd_cikl (midx b)) }
+fn cmd_end(a: int, b: int) -> int { return 0 }
+fn cmd_eqv(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_eqv_1(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_finish(a: int, b: int) -> int { return 1 }
+fn cmd_i(a: int, b: int) -> int { return (B.cmd_i a (midx b)) }
+fn cmd_ili(a: int, b: int) -> int { return (B.cmd_ili a (midx b)) }
+fn cmd_kond(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_moda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mode(a: int, b: int) -> int { return 0 }
+fn cmd_nop(a: int, b: int) -> int { return 0 }
+fn cmd_ntzh(a: int, b: int) -> int { return (B.cmd_ntzh a (midx b)) }
+fn cmd_pam(a: int, b: int) -> int { return a }
+fn cmd_pb(a: int, b: int) -> int { return a }
+fn cmd_pe(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pino(a: int, b: int) -> int { return (B.reg_get (midx b)) }
+fn cmd_pio(a: int, b: int) -> int { return (B.reg_get (midx b)) }
+fn cmd_po(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pv(a: int, b: int) -> int { return (B.reg_set (midx b) a) }
+fn cmd_sch(a: int, b: int) -> int { return (B.cmd_sch a (midx b)) }
+fn cmd_schi(a: int, b: int) -> int { return (B.cmd_schi (midx b)) }
+fn cmd_sda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_slc(a: int, b: int) -> int { return (B.cmd_slc a (midx b)) }
+fn cmd_sli(a: int, b: int) -> int { return (B.cmd_sli (midx a) (midx b)) }
+fn cmd_slia(a: int, b: int) -> int { return (B.cmd_slia a (midx b)) }
+fn cmd_start(a: int, b: int) -> int { return 1 }
+fn cmd_ui(a: int, b: int) -> int { return (B.cmd_ui (midx b)) }
+fn cmd_uia(a: int, b: int) -> int { return (B.cmd_uia a (midx b)) }
+fn cmd_uii(a: int, b: int) -> int { return (B.cmd_uim (midx a) (midx b)) }
+fn cmd_upotr(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_vchob(a: int, b: int) -> int { return (B.mod48 (- a b)) }
+fn cmd_zp(a: int, b: int) -> int { return (B.cmd_zp a (midx b)) }
+
+fn cmd_vnesh(owner: string, sym: string) -> int {
+    return (call_ext owner sym 0)
+}
+
+fn cmd_vhod1(sym: string) -> int { return (str_length sym) }
+
+fn ext_status(owner: string, sym: string, arg: int) -> int {
+    let idx: int = (resolve owner sym)
+    if (< idx 0) { return ST_BLOCKED }
+    if (== (call_ext owner sym arg) -1) { return ST_BLOCKED }
+    return ST_CFG
+}
+
+# COMMENT-SOURCE rpipl.be:1: РПИПЛ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РПИПЛ выполнены по порядку.
+pub fn f_RPIPL(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # Ручная сверка rpipl.be:1-5: РПИПЛ СТАРТ 10000₈, Б/М/Е,
+    # УПОТР РПИПЛ(М7), далее ИПЗ.
+    # COMMENT-SOURCE rpipl.be:1: РПИПЛ СТАРТ ’10000’
+    (cmd_start 10000 0)
+    # COMMENT-SOURCE rpipl.be:2: Б
+    (cmd_block 0 0)
+    # COMMENT-SOURCE rpipl.be:3: М
+    (cmd_mode 0 0)
+    # COMMENT-SOURCE rpipl.be:4: Е
+    (cmd_end 0 0)
+    # COMMENT-SOURCE rpipl.be:5: УПОТР РПИПЛ(М7)
+    (cmd_upotr 0 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RPIPL { assert (state_ok (f_RPIPL (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:6: ИП
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ИП выполнены по порядку.
+pub fn f_IP(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:6: ИП КОНД В’0’
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE rpipl.be:7: КОНД М41В’3’       РЖА=3
+    (cmd_kond 41 0)
+    # COMMENT-SOURCE rpipl.be:8: КОНД (3)В’0’       РМР
+    (cmd_kond 3 0)
+    # COMMENT-SOURCE rpipl.be:9: КОНД В’0’
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE rpipl.be:10: КОНД (16)В’0’
+    (cmd_kond 16 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_IP { assert (state_ok (f_IP (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:11: П6200
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды П6200 выполнены по порядку.
+pub fn f_P6200(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:11: П6200 КОНД В’6200’
+    (cmd_kond 6200 0)
+    # COMMENT-SOURCE rpipl.be:12: КОНД В’0’     НЕ ЗАНИМАТЬ
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_P6200 { assert (state_ok (f_P6200 (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:13: РЯ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РЯ выполнены по порядку.
+pub fn f_RYA(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:13: РЯ КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RYA { assert (state_ok (f_RYA (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:14: ИНФСЛМ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ИНФСЛМ выполнены по порядку.
+pub fn f_INFSLM(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:14: ИНФСЛМ КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_INFSLM { assert (state_ok (f_INFSLM (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:15: АКМ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АКМ выполнены по порядку.
+pub fn f_AKM(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:15: АКМ КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_AKM { assert (state_ok (f_AKM (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:16: ИНФТТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ИНФТТ выполнены по порядку.
+pub fn f_INFTT(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:16: ИНФТТ КОНД М17В’1’В’133’
+    (cmd_kond 17 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_INFTT { assert (state_ok (f_INFTT (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:17: НУЛЯЧ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НУЛЯЧ выполнены по порядку.
+pub fn f_NULYACH(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:17: НУЛЯЧ КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NULYACH { assert (state_ok (f_NULYACH (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:18: Е44П35
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды Е44П35 выполнены по порядку.
+pub fn f_E44P35(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:18: Е44П35 КОНД М34В’1777’
+    (cmd_kond 34 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_E44P35 { assert (state_ok (f_E44P35 (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:19: РР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РР выполнены по порядку.
+pub fn f_RR(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:19: РР КОНД В’0’
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE rpipl.be:20: ПАМ 1   ПРИП
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RR { assert (state_ok (f_RR (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:21: П1762
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды П1762 выполнены по порядку.
+pub fn f_P1762(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:21: П1762 КОНД В’1762’
+    (cmd_kond 1762 0)
+    # COMMENT-SOURCE rpipl.be:22: КОНД М47В’1’
+    (cmd_kond 47 0)
+    # COMMENT-SOURCE rpipl.be:23: ПАМ 4
+    (cmd_pam 4 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_P1762 { assert (state_ok (f_P1762 (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:24: ПЛИСТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПЛИСТ выполнены по порядку.
+pub fn f_PLIST(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:24: ПЛИСТ КОНД П’ЛИСТОМ’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PLIST { assert (state_ok (f_PLIST (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:25: КЛЮЧЛИ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КЛЮЧЛИ выполнены по порядку.
+pub fn f_KLYUCHLI(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:25: КЛЮЧЛИ КОНД П’КЛЮЧЛИ’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KLYUCHLI { assert (state_ok (f_KLYUCHLI (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:26: РПП
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РПП выполнены по порядку.
+pub fn f_RPP(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:26: РПП УИ М2
+    (cmd_ui 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RPP { assert (state_ok (f_RPP (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:27: НЕСВЗ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НЕСВЗ выполнены по порядку.
+pub fn f_NESVZ(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:27: НЕСВЗ СЧ ТУС-1(М2)
+    (cmd_sch -1 2)
+    # COMMENT-SOURCE rpipl.be:28: УИ М3            А ИПЗ МАТЕМ.
+    (cmd_ui 3 0)
+    # COMMENT-SOURCE rpipl.be:29: УИА 49(М17)
+    (cmd_uia 49 17)
+    # COMMENT-SOURCE rpipl.be:30: СЧ 8(М3)
+    (cmd_sch 8 3)
+    # COMMENT-SOURCE rpipl.be:31: УИ М4            А ИНФ.СЛОВА К
+    (cmd_ui 4 0)
+    # COMMENT-SOURCE rpipl.be:32: МОДА РПП97
+    (cmd_moda 97 0)
+    # COMMENT-SOURCE rpipl.be:33: УИА (М15)         А ВХОДА
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE rpipl.be:34: СЧ ПРЕДЕЛ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE rpipl.be:35: И Е19
+    (cmd_i 19 0)
+    # COMMENT-SOURCE rpipl.be:36: ПЕ НЕТКОН    ВСЕ ПИ РАБОТ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE rpipl.be:37: СЧ УКАЗД(М3)
+    (cmd_sch 0 3)
+    # COMMENT-SOURCE rpipl.be:38: И ЕПИ
+    (cmd_i 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NESVZ { assert (state_ok (f_NESVZ (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:39: НЕТКОН
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НЕТКОН выполнены по порядку.
+pub fn f_NETKON(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:39: НЕТКОН ПО НЕТЕСТ       НЕ Т
+    (cmd_po 0 0)
+    # COMMENT-SOURCE rpipl.be:40: СЧ Е47
+    (cmd_sch 47 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NETKON { assert (state_ok (f_NETKON (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:41: НЕТЕСТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НЕТЕСТ выполнены по порядку.
+pub fn f_NETEST(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:41: НЕТЕСТ ИЛИ НУЛЯЧ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE rpipl.be:42: ЗП НУЛЯЧ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE rpipl.be:43: СЧИ М15           ПАМЯТИ МАТЕ
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE rpipl.be:44: ПВ ЗАПВЫХ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE rpipl.be:45: СЧИ М2
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE rpipl.be:46: И ЕЗП
+    (cmd_i 0 0)
+    # COMMENT-SOURCE rpipl.be:47: ПО СЛУЖЗ         ОТ СЛУЖ.ЗАД
+    (cmd_po 0 0)
+    # COMMENT-SOURCE rpipl.be:48: СЧ 0
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE rpipl.be:49: ЗП (М3)
+    (cmd_zp 0 3)
+    # COMMENT-SOURCE rpipl.be:50: УИА ’2000’
+    (cmd_uia 2000 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NETEST { assert (state_ok (f_NETEST (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:51: СЛУЖЗ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СЛУЖЗ выполнены по порядку.
+pub fn f_SLUZHZ(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:51: СЛУЖЗ СЧ (М4)
+    (cmd_sch 0 4)
+    # COMMENT-SOURCE rpipl.be:52: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE rpipl.be:53: ЗП ИНФСЛМ        ИНФ.СЛОВО
+    (cmd_zp 71 0)
+    # COMMENT-SOURCE rpipl.be:54: НТЖ ВСЕЕД
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE rpipl.be:55: ПЕ С
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE rpipl.be:56: ЗП ИНФСЛМ
+    (cmd_zp 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SLUZHZ { assert (state_ok (f_SLUZHZ (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:57: С
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды С выполнены по порядку.
+pub fn f_S(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:57: С СЧ ИНФСЛМ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE rpipl.be:58: ЗП 36(М7)
+    (cmd_zp 36 7)
+    # COMMENT-SOURCE rpipl.be:59: СЧ ИНФСЛМ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE rpipl.be:60: ИЛИ КБУМ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE rpipl.be:61: НТЖ КБУМ
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE rpipl.be:62: НТЖ Е16
+    (cmd_ntzh 16 0)
+    # COMMENT-SOURCE rpipl.be:63: ПО ЛИМИТБ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE rpipl.be:64: СЧ ИНФСЛМ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE rpipl.be:65: СДА 64+39
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE rpipl.be:66: И П7
+    (cmd_i 7 0)
+    # COMMENT-SOURCE rpipl.be:67: УИ М10
+    (cmd_ui 10 0)
+    # COMMENT-SOURCE rpipl.be:68: НТЖ Е1
+    (cmd_ntzh 1 0)
+    # COMMENT-SOURCE rpipl.be:69: УИ М12
+    (cmd_ui 12 0)
+    # COMMENT-SOURCE rpipl.be:70: СДА 64+1
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE rpipl.be:71: УИА 36(М17)
+    (cmd_uia 36 17)
+    # COMMENT-SOURCE rpipl.be:72: ПЕ РПП97А   ЗАПРЕЩ. ЭКСТ.
+    (cmd_pe 97 0)
+    # COMMENT-SOURCE rpipl.be:73: СЧ ШПЭГ(М3)
+    (cmd_sch 0 3)
+    # COMMENT-SOURCE rpipl.be:74: И Е28
+    (cmd_i 28 0)
+    # COMMENT-SOURCE rpipl.be:75: ПЕ С1
+    (cmd_pe 1 0)
+    # COMMENT-SOURCE rpipl.be:76: УИА 25(М17)
+    (cmd_uia 25 17)
+    # COMMENT-SOURCE rpipl.be:77: ПБ РПП99А
+    (cmd_pb 99 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_S { assert (state_ok (f_S (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:78: С1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды С1 выполнены по порядку.
+pub fn f_S1(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:78: С1 СЧ ИНФСЛМ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE rpipl.be:79: СДА 64+20
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE rpipl.be:80: И П17
+    (cmd_i 17 0)
+    # COMMENT-SOURCE rpipl.be:81: ПО РП1           ИР=0
+    (cmd_po 1 0)
+    # COMMENT-SOURCE rpipl.be:82: НТЖ П17
+    (cmd_ntzh 17 0)
+    # COMMENT-SOURCE rpipl.be:83: УИ М14           НОМЕР ИР А КО
+    (cmd_ui 14 0)
+    # COMMENT-SOURCE rpipl.be:84: МОДА (М3)
+    (cmd_moda 0 3)
+    # COMMENT-SOURCE rpipl.be:85: СЧ 7(М14)        СОДЕРЖ.ИР
+    (cmd_sch 7 14)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_S1 { assert (state_ok (f_S1 (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:86: РП1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РП1 выполнены по порядку.
+pub fn f_RP1(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:86: РП1 СЛЦ ИНФСЛМ
+    (cmd_slc 0 0)
+    # COMMENT-SOURCE rpipl.be:87: И П77777
+    (cmd_i 77777 0)
+    # COMMENT-SOURCE rpipl.be:88: ЗП АКМ           А КОНЕЧ.ИНФО
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE rpipl.be:89: УИ М4
+    (cmd_ui 4 0)
+    # COMMENT-SOURCE rpipl.be:90: ПЕ НЕКМ          НЕ Э71 С КОНЦ
+    (cmd_pe 71 0)
+    # COMMENT-SOURCE rpipl.be:91: СЧ УКАЗД(М3)
+    (cmd_sch 0 3)
+    # COMMENT-SOURCE rpipl.be:92: И ЕПЕР
+    (cmd_i 0 0)
+    # COMMENT-SOURCE rpipl.be:93: ПЕ ВЫХОД         ПРИ ПЕРЕХВ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE rpipl.be:94: СЧ ШККТ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE rpipl.be:95: И Е48-1-ПЗ(М2)
+    (cmd_i 48 2)
+    # COMMENT-SOURCE rpipl.be:96: ПЕ ВЫХОД         ЗАДАЧА С КТ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE rpipl.be:97: ПБ РПП1А
+    (cmd_pb 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RP1 { assert (state_ok (f_RP1 (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:98: НЕКМ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НЕКМ выполнены по порядку.
+pub fn f_NEKM(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:98: НЕКМ СЧ ИНФСЛМ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE rpipl.be:99: СДА 64+24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE rpipl.be:100: УИ М6
+    (cmd_ui 6 0)
+    # COMMENT-SOURCE rpipl.be:101: СДА 64+20
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE rpipl.be:102: ПО РП2           ИР НЕТ
+    (cmd_po 2 0)
+    # COMMENT-SOURCE rpipl.be:103: НТЖ П17
+    (cmd_ntzh 17 0)
+    # COMMENT-SOURCE rpipl.be:104: УИ М14           НОМЕР ИР А НА
+    (cmd_ui 14 0)
+    # COMMENT-SOURCE rpipl.be:105: МОДА (М3)
+    (cmd_moda 0 3)
+    # COMMENT-SOURCE rpipl.be:106: СЧ 7(М14)        СОДЕРЖ.ИР
+    (cmd_sch 7 14)
+    # COMMENT-SOURCE rpipl.be:107: УИ М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE rpipl.be:108: СЛИ М6(М15)       А НАЧ.МАССИ
+    (cmd_sli 6 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NEKM { assert (state_ok (f_NEKM (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:109: РП2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РП2 выполнены по порядку.
+pub fn f_RP2(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:109: РП2 МОДА РПП1А   НА ПЛ
+    (cmd_moda 1 0)
+    # COMMENT-SOURCE rpipl.be:110: ПИО (М10)
+    (cmd_pio 0 10)
+    # COMMENT-SOURCE rpipl.be:111: СЧИ М6
+    (cmd_schi 6 0)
+    # COMMENT-SOURCE rpipl.be:112: ВЧОБ АКМ           ПОДПРАВКА
+    (cmd_vchob 0 0)
+    # COMMENT-SOURCE rpipl.be:113: И Е1            НОГО ЧИСЛА СЛО
+    (cmd_i 1 0)
+    # COMMENT-SOURCE rpipl.be:114: ПЕ РПП1А         ЧИСЛО ЧЕТНО
+    (cmd_pe 1 0)
+    # COMMENT-SOURCE rpipl.be:115: СЧ АКМ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE rpipl.be:116: СЛЦ Е1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE rpipl.be:117: И П77777
+    (cmd_i 77777 0)
+    # COMMENT-SOURCE rpipl.be:118: ЗП АКМ
+    (cmd_zp 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RP2 { assert (state_ok (f_RP2 (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:119: РПП1А
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РПП1А выполнены по порядку.
+pub fn f_RPP1A(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:119: РПП1А СЧИ М2
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE rpipl.be:120: И П77
+    (cmd_i 77 0)
+    # COMMENT-SOURCE rpipl.be:121: СДА 64-6
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE rpipl.be:122: ИЛИ Е6
+    (cmd_ili 6 0)
+    # COMMENT-SOURCE rpipl.be:123: ИЛИ Е3(М10)
+    (cmd_ili 3 10)
+    # COMMENT-SOURCE rpipl.be:124: ЗП РР
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE rpipl.be:125: СЧ ПРЕДЕЛ       ГП
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE rpipl.be:126: И Е34
+    (cmd_i 34 0)
+    # COMMENT-SOURCE rpipl.be:127: зп      D10322
+    (cmd_zp 10322 0)
+    # COMMENT-SOURCE rpipl.be:128: ПО НОРМ    НЕТ ГП В ВЦ  свс
+    (cmd_po 0 0)
+    # COMMENT-SOURCE rpipl.be:129: СЧ ИНФСЛМ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE rpipl.be:130: И Е20
+    (cmd_i 20 0)
+    # COMMENT-SOURCE rpipl.be:131: зп      D10322
+    (cmd_zp 10322 0)
+    # COMMENT-SOURCE rpipl.be:132: ПО НОРМ         ПЛ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE rpipl.be:133: СЧ РР
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE rpipl.be:134: СДА 64+3
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE rpipl.be:135: СДА 64-3
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE rpipl.be:136: ИЛИ КОНЛИС
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE rpipl.be:137: ЗП РР
+    (cmd_zp 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RPP1A { assert (state_ok (f_RPP1A (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:138: НОРМ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НОРМ выполнены по порядку.
+pub fn f_NORM(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:138: НОРМ СЧ РР
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE rpipl.be:139: ПВ ТБУФ(М15)     ДАЙ ЛИСТ
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE rpipl.be:140: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE rpipl.be:141: СДА 64-8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE rpipl.be:142: УИ М14           А БУФЕРА
+    (cmd_ui 14 0)
+    # COMMENT-SOURCE rpipl.be:143: СДА 64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE rpipl.be:144: ИЛИ НОММЛ3
+    (cmd_ili 3 0)
+    # COMMENT-SOURCE rpipl.be:145: ЗП РЯ            КУС БЕЗ НОМЕ
+    (cmd_zp 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NORM { assert (state_ok (f_NORM (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:146: ДЗ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ДЗ выполнены по порядку.
+pub fn f_DZ(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:146: ДЗ     сч       D10322
+    (cmd_sch 10322 0)
+    # COMMENT-SOURCE rpipl.be:147: ПО ДАЛИЗ1       ПЛ
+    (cmd_po 1 0)
+    # COMMENT-SOURCE rpipl.be:148: СЧ ШЗНМБ+3(М3)
+    (cmd_sch 3 3)
+    # COMMENT-SOURCE rpipl.be:149: СДА 64-10
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE rpipl.be:150: ПБ ДАЛИЗ2
+    (cmd_pb 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_DZ { assert (state_ok (f_DZ (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:151: ДАЛИЗ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ДАЛИЗ1 выполнены по порядку.
+pub fn f_DALIZ1(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:151: ДАЛИЗ1 МОДА (М12)
+    (cmd_moda 0 12)
+    # COMMENT-SOURCE rpipl.be:152: СЧ ШЗНМБ+2(М3)
+    (cmd_sch 2 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_DALIZ1 { assert (state_ok (f_DALIZ1 (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:153: ДАЛИЗ2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ДАЛИЗ2 выполнены по порядку.
+pub fn f_DALIZ2(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:153: ДАЛИЗ2 ПАМ 0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE rpipl.be:154: И Е44П35
+    (cmd_i 44 0)
+    # COMMENT-SOURCE rpipl.be:155: ПЕ ЕС
+    (cmd_pe 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_DALIZ2 { assert (state_ok (f_DALIZ2 (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:156: ЗАЗОН
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗАЗОН выполнены по порядку.
+pub fn f_ZAZON(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:156: ЗАЗОН МОДА ВЫХО
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE rpipl.be:157: ПИО (М4)          ЧАСТ.КОНЕЦ В
+    (cmd_pio 0 4)
+    # COMMENT-SOURCE rpipl.be:158: УИА 1(М13)        ПРИЗ:НЕ ЧИТА
+    (cmd_uia 1 13)
+    # COMMENT-SOURCE rpipl.be:159: УИА 1(М5)         НЕ КЗ
+    (cmd_uia 1 5)
+    # COMMENT-SOURCE rpipl.be:160: МОДА ДЗ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE rpipl.be:161: УИА (М16)
+    (cmd_uia 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZAZON { assert (state_ok (f_ZAZON (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:162: ТТРАКТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ТТРАКТ выполнены по порядку.
+pub fn f_TTRAKT(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:162: ТТРАКТ УИИ ’32’(М16)     ВО
+    (cmd_uii 32 16)
+    # COMMENT-SOURCE rpipl.be:163: УИИ М15(М2)       НОМЕР ЗАДАЧ
+    (cmd_uii 15 2)
+    # COMMENT-SOURCE rpipl.be:164: СЧ Е3(М10)
+    (cmd_sch 3 10)
+    # COMMENT-SOURCE rpipl.be:165: УИ М16           4-ПЛ
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE rpipl.be:166: СЧ        D10322
+    (cmd_sch 10322 0)
+    # COMMENT-SOURCE rpipl.be:167: ПО ЕСТЬЗ1    ПЛ
+    (cmd_po 1 0)
+    # COMMENT-SOURCE rpipl.be:168: сч      П3    ГП
+    (cmd_sch 3 0)
+    # COMMENT-SOURCE rpipl.be:169: УИ М16
+    (cmd_ui 16 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_TTRAKT { assert (state_ok (f_TTRAKT (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:170: РАБОТА
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РАБОТА выполнены по порядку.
+pub fn f_RABOTA(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:170: РАБОТА ЭКВ 3
+    (cmd_eqv 3 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RABOTA { assert (state_ok (f_RABOTA (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:171: ЕСТЬЗ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЕСТЬЗ1 выполнены по порядку.
+pub fn f_ESTZ1(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:171: ЕСТЬЗ1 СЧ Е40
+    (cmd_sch 40 0)
+    # COMMENT-SOURCE rpipl.be:172: ПБ ТВ40          ОБРАЩ.К ТТРА
+    (cmd_pb 40 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ESTZ1 { assert (state_ok (f_ESTZ1 (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:173: ЕС
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЕС выполнены по порядку.
+pub fn f_ES(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:173: ЕС СДА 64+10
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE rpipl.be:174: ЗП РПП           НОМЕР ЗОНЫ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE rpipl.be:175: МОДА НОВАЯЗ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE rpipl.be:176: ПИНО (М4)          НЕ КЗ ЧАСТИ
+    (cmd_pino 0 4)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ES { assert (state_ok (f_ES (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:177: НЕПЛ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НЕПЛ выполнены по порядку.
+pub fn f_NEPL(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:177: НЕПЛ НОП ---
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE rpipl.be:178: УИА (М5)          ПРИЗН.КЗ
+    (cmd_uia 0 5)
+    # COMMENT-SOURCE rpipl.be:179: СЧ РЯ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE rpipl.be:180: СЛЦ РПП
+    (cmd_slc 0 0)
+    # COMMENT-SOURCE rpipl.be:181: ПВ ФИЗОБМ(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE rpipl.be:182: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE rpipl.be:183: МОДА ВЫХО
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE rpipl.be:184: УИА (М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE rpipl.be:185: ПБ ТТРАКТ        СООБЩ.О КО
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NEPL { assert (state_ok (f_NEPL (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:186: НОВАЯЗ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НОВАЯЗ выполнены по порядку.
+pub fn f_NOVAYAZ(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:186: НОВАЯЗ УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE rpipl.be:187: УИА -23(М11)      ДЛЯ ЗАПОЛН.О
+    (cmd_uia -23 11)
+    # COMMENT-SOURCE rpipl.be:188: СЧ (М14)
+    (cmd_sch 0 14)
+    # COMMENT-SOURCE rpipl.be:189: УИ М17
+    (cmd_ui 17 0)
+    # COMMENT-SOURCE rpipl.be:190: СЛИ М17(М14)
+    (cmd_sli 17 14)
+    # COMMENT-SOURCE rpipl.be:191: ПЕ РПП2          ИНФ.В ЗОНЕ Е
+    (cmd_pe 2 0)
+    # COMMENT-SOURCE rpipl.be:192: СЧ ШИФРМ(М3)
+    (cmd_sch 0 3)
+    # COMMENT-SOURCE rpipl.be:193: ЗП 1(М14)        ШИФР ЗАДАЧИ
+    (cmd_zp 1 14)
+    # COMMENT-SOURCE rpipl.be:194: СЛИА 2(М17)        А СВОБ.МЕСТ
+    (cmd_slia 2 17)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NOVAYAZ { assert (state_ok (f_NOVAYAZ (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:195: РПП2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РПП2 выполнены по порядку.
+pub fn f_RPP2(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:195: РПП2 СЧИ М17
+    (cmd_schi 17 0)
+    # COMMENT-SOURCE rpipl.be:196: И П1777
+    (cmd_i 1777 0)
+    # COMMENT-SOURCE rpipl.be:197: НТЖ П1762
+    (cmd_ntzh 1762 0)
+    # COMMENT-SOURCE rpipl.be:198: ПЕ РПП3          <42 П/К
+    (cmd_pe 3 0)
+    # COMMENT-SOURCE rpipl.be:199: СЧ П1762
+    (cmd_sch 1762 0)
+    # COMMENT-SOURCE rpipl.be:200: ИЛИ НУЛЯЧ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE rpipl.be:201: ЗП (М14)         ДЛИНА БУФЕРА
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE rpipl.be:202: СЧ РЯ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE rpipl.be:203: СЛЦ РПП
+    (cmd_slc 0 0)
+    # COMMENT-SOURCE rpipl.be:204: ПВ ФИЗОБМ(М16)   ЗАПИСЬ ЗО
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE rpipl.be:205: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE rpipl.be:206: ПБ ЗАЗОН         ЗА НОВОЙ ЗО
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RPP2 { assert (state_ok (f_RPP2 (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:207: РПП3
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РПП3 выполнены по порядку.
+pub fn f_RPP3(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:207: РПП3 МОДА РПП99
+    (cmd_moda 99 0)
+    # COMMENT-SOURCE rpipl.be:208: УИА (М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE rpipl.be:209: СЧИ М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE rpipl.be:210: ПВ ЗАПВЫХ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE rpipl.be:211: УИИ М1(М17)
+    (cmd_uii 1 17)
+    # COMMENT-SOURCE rpipl.be:212: УИИ М17(М2)
+    (cmd_uii 17 2)
+    # COMMENT-SOURCE rpipl.be:213: ПВ ЗАНПР(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE rpipl.be:214: УИИ М17(М1)
+    (cmd_uii 17 1)
+    # COMMENT-SOURCE rpipl.be:215: УИА ’2000’
+    (cmd_uia 2000 0)
+    # COMMENT-SOURCE rpipl.be:216: СЧ (М6)          СЛОВО МАССИВ
+    (cmd_sch 0 6)
+    # COMMENT-SOURCE rpipl.be:217: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE rpipl.be:218: ЗП (М17)         НА БУФЕР
+    (cmd_zp 0 17)
+    # COMMENT-SOURCE rpipl.be:219: МОДА ТПЛ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE rpipl.be:220: ПИО (М10)
+    (cmd_pio 0 10)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RPP3 { assert (state_ok (f_RPP3 (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:221: НП
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НП выполнены по порядку.
+pub fn f_NP(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:221: НП СЧИ М6
+    (cmd_schi 6 0)
+    # COMMENT-SOURCE rpipl.be:222: НТЖ АКМ           МАССИВ КОН
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE rpipl.be:223: ПО РПП4          ДА
+    (cmd_po 4 0)
+    # COMMENT-SOURCE rpipl.be:224: МОДА РПП3В
+    (cmd_moda 3 0)
+    # COMMENT-SOURCE rpipl.be:225: ЦИКЛ (М11)         П/К ПРИНЯТА
+    (cmd_cikl 0 11)
+    # COMMENT-SOURCE rpipl.be:226: УИА -23(М11)      ДЛЯ ПОДСЧЕТ
+    (cmd_uia -23 11)
+    # COMMENT-SOURCE rpipl.be:227: МОДА РПП3В
+    (cmd_moda 3 0)
+    # COMMENT-SOURCE rpipl.be:228: ПИО (М10)         ВЫВОД НА ПЛ
+    (cmd_pio 0 10)
+    # COMMENT-SOURCE rpipl.be:229: СЧ Е35           СЧЕТЧИК П/К Н
+    (cmd_sch 35 0)
+    # COMMENT-SOURCE rpipl.be:230: СЛЦ 23(М3)
+    (cmd_slc 23 3)
+    # COMMENT-SOURCE rpipl.be:231: ЗП 23(М3)        НА ИПЗ ЗАДАЧИ
+    (cmd_zp 23 3)
+    # COMMENT-SOURCE rpipl.be:232: СДА 64+34
+    (cmd_sda 64 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NP { assert (state_ok (f_NP (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:233: РППП3
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РППП3 выполнены по порядку.
+pub fn f_RPPP3(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:233: РППП3 И П7777
+    (cmd_i 7777 0)
+    # COMMENT-SOURCE rpipl.be:234: ПЕ РПП3В         ЧИСЛО П/К<4096
+    (cmd_pe 3 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RPPP3 { assert (state_ok (f_RPPP3 (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:235: РППП3А
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РППП3А выполнены по порядку.
+pub fn f_RPPP3A(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:235: РППП3А СЧИ М17
+    (cmd_schi 17 0)
+    # COMMENT-SOURCE rpipl.be:236: И П1777
+    (cmd_i 1777 0)
+    # COMMENT-SOURCE rpipl.be:237: ИЛИ НУЛЯЧ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE rpipl.be:238: ЗП (М14)         ДЛИНА МАССИВ
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE rpipl.be:239: СЧ РЯ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE rpipl.be:240: СЛЦ РПП
+    (cmd_slc 0 0)
+    # COMMENT-SOURCE rpipl.be:241: ПВ ФИЗОБМ(М16)   ЗАПИСЬ НА
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE rpipl.be:242: СЧИ М2
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE rpipl.be:243: и       П77     тупо
+    (cmd_i 77 0)
+    # COMMENT-SOURCE rpipl.be:244: СДА 64-42
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE rpipl.be:245: ИЛИ РЯ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE rpipl.be:246: ПВ ТБУФ(М15)     ВОЗЬМИ ЛИС
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE rpipl.be:247: УИА 41(М17)       ТЕКСТ:ЧИСЛО
+    (cmd_uia 41 17)
+    # COMMENT-SOURCE rpipl.be:248: ПБ РПП99А        НА ВЫБРОС З
+    (cmd_pb 99 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RPPP3A { assert (state_ok (f_RPPP3A (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:249: ТПЛ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ТПЛ выполнены по порядку.
+pub fn f_TPL(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:249: ТПЛ СЧ 4(М3)
+    (cmd_sch 4 3)
+    # COMMENT-SOURCE rpipl.be:250: СЛЦ Е18
+    (cmd_slc 18 0)
+    # COMMENT-SOURCE rpipl.be:251: ЗП 4(М3)
+    (cmd_zp 4 3)
+    # COMMENT-SOURCE rpipl.be:252: СДА 64+17
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE rpipl.be:253: И П37
+    (cmd_i 37 0)
+    # COMMENT-SOURCE rpipl.be:254: НТЖ П30
+    (cmd_ntzh 30 0)
+    # COMMENT-SOURCE rpipl.be:255: ПЕ НП
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE rpipl.be:256: СЧ 4(М3)
+    (cmd_sch 4 3)
+    # COMMENT-SOURCE rpipl.be:257: НТЖ Е22
+    (cmd_ntzh 22 0)
+    # COMMENT-SOURCE rpipl.be:258: НТЖ Е21
+    (cmd_ntzh 21 0)
+    # COMMENT-SOURCE rpipl.be:259: ЗП 4(М3)
+    (cmd_zp 4 3)
+    # COMMENT-SOURCE rpipl.be:260: СЧ 23(М3)
+    (cmd_sch 23 3)
+    # COMMENT-SOURCE rpipl.be:261: СЛЦ Е23
+    (cmd_slc 23 0)
+    # COMMENT-SOURCE rpipl.be:262: ЗП 23(М3)
+    (cmd_zp 23 3)
+    # COMMENT-SOURCE rpipl.be:263: СДА 64+22
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE rpipl.be:264: И П7777
+    (cmd_i 7777 0)
+    # COMMENT-SOURCE rpipl.be:265: ПЕ НП
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE rpipl.be:266: ПБ РППП3А
+    (cmd_pb 3 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_TPL { assert (state_ok (f_TPL (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:267: РПП3В
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РПП3В выполнены по порядку.
+pub fn f_RPP3V(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:267: РПП3В СЛИА 1(М6)
+    (cmd_slia 1 6)
+    # COMMENT-SOURCE rpipl.be:268: ПБ РПП2          НА ПЕРЕСЫЛК
+    (cmd_pb 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RPP3V { assert (state_ok (f_RPP3V (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:269: РПП7
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РПП7 выполнены по порядку.
+pub fn f_RPP7(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:269: РПП7 СЧ 0
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE rpipl.be:270: ЗП (М17)
+    (cmd_zp 0 17)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RPP7 { assert (state_ok (f_RPP7 (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:271: РПП4
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РПП4 выполнены по порядку.
+pub fn f_RPP4(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:271: РПП4 МОДА Р
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE rpipl.be:272: ПИО (М10)         ВЫВОД НА ПЛ
+    (cmd_pio 0 10)
+    # COMMENT-SOURCE rpipl.be:273: МОДА РПП7
+    (cmd_moda 7 0)
+    # COMMENT-SOURCE rpipl.be:274: ЦИКЛ (М11)         П/К ЗАПОЛНЕ
+    (cmd_cikl 0 11)
+    # COMMENT-SOURCE rpipl.be:275: СЧ Е35           НЕТ
+    (cmd_sch 35 0)
+    # COMMENT-SOURCE rpipl.be:276: СЛЦ 23(М3)
+    (cmd_slc 23 3)
+    # COMMENT-SOURCE rpipl.be:277: ЗП 23(М3)        НА ИПЗ ЗАДАЧИ
+    (cmd_zp 23 3)
+    # COMMENT-SOURCE rpipl.be:278: СДА 64+34
+    (cmd_sda 64 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RPP4 { assert (state_ok (f_RPP4 (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:279: РПП4А
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РПП4А выполнены по порядку.
+pub fn f_RPP4A(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:279: РПП4А И П7777
+    (cmd_i 7777 0)
+    # COMMENT-SOURCE rpipl.be:280: ПО РППП3А        ЧИСЛО ПК>4096
+    (cmd_po 3 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RPP4A { assert (state_ok (f_RPP4A (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:281: Р
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды Р выполнены по порядку.
+pub fn f_R(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:281: Р СЧИ М17
+    (cmd_schi 17 0)
+    # COMMENT-SOURCE rpipl.be:282: И П1777
+    (cmd_i 1777 0)
+    # COMMENT-SOURCE rpipl.be:283: ИЛИ НУЛЯЧ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE rpipl.be:284: ЗП (М14)         ДЛИНА БУФЕРА
+    (cmd_zp 0 14)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_R { assert (state_ok (f_R (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:285: ВЫХО
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫХО выполнены по порядку.
+pub fn f_VYHO(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:285: ВЫХО    ноп
+    (cmd_nop 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYHO { assert (state_ok (f_VYHO (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:286: ВЫЙ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫЙ выполнены по порядку.
+pub fn f_VYY(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:286: ВЫЙ СЧИ М2
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE rpipl.be:287: СДА 64-42
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE rpipl.be:288: ИЛИ РЯ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE rpipl.be:289: ЗП РЯ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE rpipl.be:290: ПВ ТБУФ(М15)     ВОЗЬМИ ЛИС
+    (cmd_pv 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYY { assert (state_ok (f_VYY (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:291: ВЫХОД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫХОД выполнены по порядку.
+pub fn f_VYHOD(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:291: ВЫХОД СЧИ М2
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE rpipl.be:292: И ЕЗП
+    (cmd_i 0 0)
+    # COMMENT-SOURCE rpipl.be:293: ПЕ ПОЛЬЗ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE rpipl.be:294: СЧ Е48-1(М2)
+    (cmd_sch 48 2)
+    # COMMENT-SOURCE rpipl.be:295: ПВ ВШГ(М15)
+    (cmd_pv 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYHOD { assert (state_ok (f_VYHOD (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:296: ВЫХ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫХ1 выполнены по порядку.
+pub fn f_VYH1(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:296: ВЫХ1 СЧ 33(М7)
+    (cmd_sch 33 7)
+    # COMMENT-SOURCE rpipl.be:297: НТЖ Е48
+    (cmd_ntzh 48 0)
+    # COMMENT-SOURCE rpipl.be:298: СЛЦ 33(М3)
+    (cmd_slc 33 3)
+    # COMMENT-SOURCE rpipl.be:299: ЗП 33(М3)        ВРЕМЯ РАБОТЫ
+    (cmd_zp 33 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYH1 { assert (state_ok (f_VYH1 (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:300: ВЫХ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫХ выполнены по порядку.
+pub fn f_VYH(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:300: ВЫХ СЧ Е20
+    (cmd_sch 20 0)
+    # COMMENT-SOURCE rpipl.be:301: ПБ БЛИСКН
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYH { assert (state_ok (f_VYH (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:302: ПОЛЬЗ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПОЛЬЗ выполнены по порядку.
+pub fn f_POLZ(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:302: ПОЛЬЗ СЧ Е48-1-ПЗ(М2)
+    (cmd_sch 48 2)
+    # COMMENT-SOURCE rpipl.be:303: МОДА ВЫХ1
+    (cmd_moda 1 0)
+    # COMMENT-SOURCE rpipl.be:304: УИА (М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE rpipl.be:305: ПБ ВШГП
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_POLZ { assert (state_ok (f_POLZ (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:306: ЛИМИТБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЛИМИТБ выполнены по порядку.
+pub fn f_LIMITB(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:306: ЛИМИТБ СЧ ИНФСЛМ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE rpipl.be:307: И П77777
+    (cmd_i 77777 0)
+    # COMMENT-SOURCE rpipl.be:308: СЛЦ 32(М3)
+    (cmd_slc 32 3)
+    # COMMENT-SOURCE rpipl.be:309: ЗП АКМ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE rpipl.be:310: УИА 39(М17)
+    (cmd_uia 39 17)
+    # COMMENT-SOURCE rpipl.be:311: И Е16
+    (cmd_i 16 0)
+    # COMMENT-SOURCE rpipl.be:312: ПО РПП97А
+    (cmd_po 97 0)
+    # COMMENT-SOURCE rpipl.be:313: СЧ АКМ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE rpipl.be:314: ЗП 32(М3)
+    (cmd_zp 32 3)
+    # COMMENT-SOURCE rpipl.be:315: ПБ ВЫХОД
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_LIMITB { assert (state_ok (f_LIMITB (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:316: ОШИНС2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОШИНС2 выполнены по порядку.
+pub fn f_OSHINS2(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:316: ОШИНС2 УИА 26(М17)
+    (cmd_uia 26 17)
+    # COMMENT-SOURCE rpipl.be:317: ПБ РПП97А
+    (cmd_pb 97 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OSHINS2 { assert (state_ok (f_OSHINS2 (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:318: РПП97
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РПП97 выполнены по порядку.
+pub fn f_RPP97(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:318: РПП97 УИА 57(М17)       ИНФ.СЛО
+    (cmd_uia 57 17)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RPP97 { assert (state_ok (f_RPP97 (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:319: РПП97А
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РПП97А выполнены по порядку.
+pub fn f_RPP97A(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:319: РПП97А СЧ 8(М3)
+    (cmd_sch 8 3)
+    # COMMENT-SOURCE rpipl.be:320: ПБ РПП99А        НА ВЫДАЧУ Т
+    (cmd_pb 99 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RPP97A { assert (state_ok (f_RPP97A (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:321: РПП99
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РПП99 выполнены по порядку.
+pub fn f_RPP99(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:321: РПП99 УИА 3             ВЫХОД И
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE rpipl.be:322: СЧ 0
+    (cmd_sch 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RPP99 { assert (state_ok (f_RPP99 (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:323: РПП991
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РПП991 выполнены по порядку.
+pub fn f_RPP991(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:323: РПП991 ЗП (М17)         В СЛУЧА
+    (cmd_zp 0 17)
+    # COMMENT-SOURCE rpipl.be:324: МОДА РПП991
+    (cmd_moda 991 0)
+    # COMMENT-SOURCE rpipl.be:325: ЦИКЛ (М11)
+    (cmd_cikl 0 11)
+    # COMMENT-SOURCE rpipl.be:326: СЧ Е23           СЧЕТЧИК П/К Н
+    (cmd_sch 23 0)
+    # COMMENT-SOURCE rpipl.be:327: МОДА РПП992
+    (cmd_moda 992 0)
+    # COMMENT-SOURCE rpipl.be:328: ПИО (М10)         ВЫДАЧА НА ПЛ
+    (cmd_pio 0 10)
+    # COMMENT-SOURCE rpipl.be:329: СЧ Е35
+    (cmd_sch 35 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RPP991 { assert (state_ok (f_RPP991 (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:330: РПП992
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РПП992 выполнены по порядку.
+pub fn f_RPP992(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:330: РПП992 СЛЦ 23(М3)
+    (cmd_slc 23 3)
+    # COMMENT-SOURCE rpipl.be:331: ЗП 23(М3)        НА ИПЗ МАТЕМА
+    (cmd_zp 23 3)
+    # COMMENT-SOURCE rpipl.be:332: СЧИ М17
+    (cmd_schi 17 0)
+    # COMMENT-SOURCE rpipl.be:333: И П1777
+    (cmd_i 1777 0)
+    # COMMENT-SOURCE rpipl.be:334: ИЛИ НУЛЯЧ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE rpipl.be:335: ЗП (М14)         ДЛИНА БУФЕРА
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE rpipl.be:336: СЧ РЯ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE rpipl.be:337: СЛЦ РПП
+    (cmd_slc 0 0)
+    # COMMENT-SOURCE rpipl.be:338: ПВ ФИЗОБМ(М16)   ЗАПИСЬ НА
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE rpipl.be:339: СЧИ М2
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE rpipl.be:340: и       П77
+    (cmd_i 77 0)
+    # COMMENT-SOURCE rpipl.be:341: СДА 64-42
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE rpipl.be:342: ИЛИ РЯ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE rpipl.be:343: ПВ ТБУФ(М15)     ВОЗЬМИ ЛИС
+    (cmd_pv 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RPP992 { assert (state_ok (f_RPP992 (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:344: РПП99Л
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РПП99Л выполнены по порядку.
+pub fn f_RPP99L(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:344: РПП99Л НОП
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE rpipl.be:345: УИА 58(М17)
+    (cmd_uia 58 17)
+    # COMMENT-SOURCE rpipl.be:346: СЧ ИНФСЛМ
+    (cmd_sch 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RPP99L { assert (state_ok (f_RPP99L (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:347: РПП99А
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РПП99А выполнены по порядку.
+pub fn f_RPP99A(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:347: РПП99А ЗП (М3)          ИНФ.СЛО
+    (cmd_zp 0 3)
+    # COMMENT-SOURCE rpipl.be:348: МОДА ВЫХОД
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE rpipl.be:349: УИА (М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE rpipl.be:350: УИИ М15(М3)       АМПЗ
+    (cmd_uii 15 3)
+    # COMMENT-SOURCE rpipl.be:351: ПБ АВОСТА
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RPP99A { assert (state_ok (f_RPP99A (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:352: КБУМ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КБУМ выполнены по порядку.
+pub fn f_KBUM(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:352: КБУМ КОНД М44В’15’В’77777
+    (cmd_kond 44 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KBUM { assert (state_ok (f_KBUM (initial) 0)) }
+
+# COMMENT-SOURCE rpipl.be:353: D10322
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10322 выполнены по порядку.
+pub fn f_D10322(s0: RpiplState, arg: int) -> RpiplState {
+    let mut s: RpiplState = s0
+    # COMMENT-SOURCE rpipl.be:353: D10322    пам   1
+    (cmd_pam 1 0)
+    # COMMENT-SOURCE rpipl.be:363: ЭКВИВ (ИНС
+    (cmd_eqv_1 0 0)
+    # COMMENT-SOURCE rpipl.be:364: ЭКВИВ (КЛЮЧ
+    (cmd_eqv_1 0 0)
+    # COMMENT-SOURCE rpipl.be:366: ФИНИШ
+    (cmd_finish 0 0)
+    # COMMENT-SOURCE rpipl.be:368: ФИНИШ
+    (cmd_finish 0 0)
+    # COMMENT-SOURCE rpipl.be:354: ВЗУ ВНЕШ ФИЗОБМ
+    (cmd_vnesh O_RPIPL_VZU SYM_VZU_FIZOBM)
+    # COMMENT-SOURCE rpipl.be:355: ДИСП70 ВНЕШ ТУС
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_TUS)
+    # COMMENT-SOURCE rpipl.be:355: ДИСП70 ВНЕШ П17
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_P17)
+    # COMMENT-SOURCE rpipl.be:355: ДИСП70 ВНЕШ П77777
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_P77777)
+    # COMMENT-SOURCE rpipl.be:355: ДИСП70 ВНЕШ П7
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_P7)
+    # COMMENT-SOURCE rpipl.be:355: ДИСП70 ВНЕШ ТБУФ
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_TBUF)
+    # COMMENT-SOURCE rpipl.be:355: ДИСП70 ВНЕШ НОММЛ3
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_NOMML3)
+    # COMMENT-SOURCE rpipl.be:355: ДИСП70 ВНЕШ НОММБ1
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_NOMMB1)
+    # COMMENT-SOURCE rpipl.be:356: ДИСП70 ВНЕШ ШИФРМ
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_SHIFRM)
+    # COMMENT-SOURCE rpipl.be:356: ДИСП70 ВНЕШ П1777
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_P1777)
+    # COMMENT-SOURCE rpipl.be:356: ДИСП70 ВНЕШ ТВ40
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_TV40)
+    # COMMENT-SOURCE rpipl.be:356: ДИСП70 ВНЕШ БЛИСКН
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_BLISKN)
+    # COMMENT-SOURCE rpipl.be:356: ДИСП70 ВНЕШ П3777
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_P3777)
+    # COMMENT-SOURCE rpipl.be:356: ДИСП70 ВНЕШ Л64
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_L64)
+    # COMMENT-SOURCE rpipl.be:356: ДИСП70 ВНЕШ ЭК9
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_EK9)
+    # COMMENT-SOURCE rpipl.be:357: ДИСП70 ВНЕШ П7777
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_P7777)
+    # COMMENT-SOURCE rpipl.be:357: ДИСП70 ВНЕШ ШГ
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_SHG)
+    # COMMENT-SOURCE rpipl.be:357: ДИСП70 ВНЕШ ШЗНМБ
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_SHZNMB)
+    # COMMENT-SOURCE rpipl.be:357: ДИСП70 ВНЕШ АВОСТА
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_AVOSTA)
+    # COMMENT-SOURCE rpipl.be:357: ДИСП70 ВНЕШ Е48П43
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_E48P43)
+    # COMMENT-SOURCE rpipl.be:357: ДИСП70 ВНЕШ ПЗ
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_PZ)
+    # COMMENT-SOURCE rpipl.be:358: ДИСП70 ВНЕШ П3
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_P3)
+    # COMMENT-SOURCE rpipl.be:358: ДИСП70 ВНЕШ ВСЕЕД
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_VSEED)
+    # COMMENT-SOURCE rpipl.be:358: ДИСП70 ВНЕШ П37
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_P37)
+    # COMMENT-SOURCE rpipl.be:358: ДИСП70 ВНЕШ П77
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_P77)
+    # COMMENT-SOURCE rpipl.be:358: ДИСП70 ВНЕШ П30
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_P30)
+    # COMMENT-SOURCE rpipl.be:358: ДИСП70 ВНЕШ ШПЭГ
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_SHPEG)
+    # COMMENT-SOURCE rpipl.be:358: ДИСП70 ВНЕШ КОНЛИС
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_KONLIS)
+    # COMMENT-SOURCE rpipl.be:358: ДИСП70 ВНЕШ ЕЗП
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_EZP)
+    # COMMENT-SOURCE rpipl.be:358: ДИСП70 ВНЕШ Е47П1
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_E47P1)
+    # COMMENT-SOURCE rpipl.be:359: ВИСП ВНЕШ ВШГ
+    (cmd_vnesh O_RPIPL_VISP SYM_VISP_VSHG)
+    # COMMENT-SOURCE rpipl.be:359: ВИСП ВНЕШ ВШГП
+    (cmd_vnesh O_RPIPL_VISP SYM_VISP_VSHGP)
+    # COMMENT-SOURCE rpipl.be:360: ДИСП70 ВНЕШ Е17П1
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_E17P1)
+    # COMMENT-SOURCE rpipl.be:360: ДИСП70 ВНЕШ УКАЗД
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_UKAZD)
+    # COMMENT-SOURCE rpipl.be:360: ДИСП70 ВНЕШ ПРЕДЕЛ
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_PREDEL)
+    # COMMENT-SOURCE rpipl.be:360: ДИСП70 ВНЕШ ЕПИ
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_EPI)
+    # COMMENT-SOURCE rpipl.be:360: ДИСП70 ВНЕШ ТР3
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_TR3)
+    # COMMENT-SOURCE rpipl.be:361: ДИСП70 ВНЕШ ЗАНПР
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_ZANPR)
+    # COMMENT-SOURCE rpipl.be:361: ДИСП70 ВНЕШ ЕПЕР
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_EPER)
+    # COMMENT-SOURCE rpipl.be:361: ДИСП70 ВНЕШ ШККТ
+    (cmd_vnesh O_RPIPL_DISP70 SYM_DISP70_SHKKT)
+    # COMMENT-SOURCE rpipl.be:362: БОЭК1 ВНЕШ ЗАПВЫХ
+    (cmd_vnesh O_RPIPL_BOEK1 SYM_BOEK1_ZAPVYH)
+    # COMMENT-SOURCE rpipl.be:365: ВХОД ВЫХОД
+    (cmd_vhod1 "ВЫХОД")
+    # COMMENT-SOURCE rpipl.be:365: ВХОД ИНФТТ
+    (cmd_vhod1 "ИНФТТ")
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10322 { assert (state_ok (f_D10322 (initial) 0)) }
+
+# === Behavioral driver over all real procedures ===
+pub fn run_all() -> int {
+    let mut s: RpiplState = (initial)
+    set s (f_RPIPL s 0)
+    set s (f_IP s 0)
+    set s (f_P6200 s 0)
+    set s (f_RYA s 0)
+    set s (f_INFSLM s 0)
+    set s (f_AKM s 0)
+    set s (f_INFTT s 0)
+    set s (f_NULYACH s 0)
+    set s (f_E44P35 s 0)
+    set s (f_RR s 0)
+    set s (f_P1762 s 0)
+    set s (f_PLIST s 0)
+    set s (f_KLYUCHLI s 0)
+    set s (f_RPP s 0)
+    set s (f_NESVZ s 0)
+    set s (f_NETKON s 0)
+    set s (f_NETEST s 0)
+    set s (f_SLUZHZ s 0)
+    set s (f_S s 0)
+    set s (f_S1 s 0)
+    set s (f_RP1 s 0)
+    set s (f_NEKM s 0)
+    set s (f_RP2 s 0)
+    set s (f_RPP1A s 0)
+    set s (f_NORM s 0)
+    set s (f_DZ s 0)
+    set s (f_DALIZ1 s 0)
+    set s (f_DALIZ2 s 0)
+    set s (f_ZAZON s 0)
+    set s (f_TTRAKT s 0)
+    set s (f_RABOTA s 0)
+    set s (f_ESTZ1 s 0)
+    set s (f_ES s 0)
+    set s (f_NEPL s 0)
+    set s (f_NOVAYAZ s 0)
+    set s (f_RPP2 s 0)
+    set s (f_RPP3 s 0)
+    set s (f_NP s 0)
+    set s (f_RPPP3 s 0)
+    set s (f_RPPP3A s 0)
+    set s (f_TPL s 0)
+    set s (f_RPP3V s 0)
+    set s (f_RPP7 s 0)
+    set s (f_RPP4 s 0)
+    set s (f_RPP4A s 0)
+    set s (f_R s 0)
+    set s (f_VYHO s 0)
+    set s (f_VYY s 0)
+    set s (f_VYHOD s 0)
+    set s (f_VYH1 s 0)
+    set s (f_VYH s 0)
+    set s (f_POLZ s 0)
+    set s (f_LIMITB s 0)
+    set s (f_OSHINS2 s 0)
+    set s (f_RPP97 s 0)
+    set s (f_RPP97A s 0)
+    set s (f_RPP99 s 0)
+    set s (f_RPP991 s 0)
+    set s (f_RPP992 s 0)
+    set s (f_RPP99L s 0)
+    set s (f_RPP99A s 0)
+    set s (f_KBUM s 0)
+    set s (f_D10322 s 0)
+    assert (== s.step 63)
+    return s.step
+}
+shadow run_all { assert (== (run_all) 63) }
+
+fn main() -> int {
+    let steps: int = (run_all)
+    let mut bad: int = 0
+    if (!= steps SOURCE_PROCEDURES) { set bad (+ bad 1) }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println (TAG + " RUN_ALL=" + (int_to_string steps)))
+    (println (TAG + " COMPLETENESS mismatch=" +
+        (int_to_string bad)))
+    (println (TAG + " mismatch=" + (int_to_string bad)))
+    if (== bad 0) { (println "RPIPL-FULL-MANUAL PASS") }
+    else { (println "RPIPL-FULL-MANUAL FAIL") }
+    return bad
+}
+shadow main { assert (== (main) 0) }

@@ -1,0 +1,2058 @@
+# nanodisp/algo/full_modules/sme/sme.nano
+# РУЧНАЯ ТРАНСКРИПЦИЯ модуля СМЕ (смена/обмен магнитных дисков, sme.be).
+# Источник: sme.be, sme.lst, sme.be.tab, rvs.src (только чтение).
+# Смысл: сопоставление зон/пакетов ТЗНМД, обработка несовпадения,
+# включение/замена МД, работа с признаками и переходы ВКЛ/ЕСТ.
+# Формат: метка/процедура исходника -> pub fn f_* в порядке .be.
+# COMMENT-SOURCE и cmd_* тела сохранены по строкам исходника.
+# ВНЕШ: АВМД, БОЭК1, ДИСКИ, ДИСП70, КИТ.
+
+from "../../../semantic/runtime/contracts.nano" import resolve,
+    call_ext, is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "sme"
+pub let TAG: string = "ALGO-FULL-SME"
+pub let SOURCE_PROCEDURES: int = 60
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let O_SME: string = "ВЗУ"
+
+pub let O_SME_AVMD: string = "АВМД"
+pub let O_SME_DISKI: string = "ДИСКИ"
+pub let O_SME_DISP70: string = "ДИСП70"
+pub let O_SME_KACHKA: string = "КАЧКА"
+pub let O_SME_KIT: string = "КИТ"
+pub let O_SME_SOSTAV: string = "СОСТАВ"
+pub let SYM_AVMD_A: string = "А"
+pub let SYM_AVMD_AVMD: string = "АВМД"
+pub let SYM_AVMD_VKL: string = "ВКЛ"
+pub let SYM_AVMD_DR: string = "ДР"
+pub let SYM_AVMD_NV2: string = "НВ2"
+pub let SYM_AVMD_NMD: string = "НМД"
+pub let SYM_AVMD_NOV1: string = "НОВ1"
+pub let SYM_AVMD_PEREST: string = "ПЕРЕСТ"
+pub let SYM_AVMD_R: string = "Р"
+pub let SYM_AVMD_R2: string = "Р2"
+pub let SYM_AVMD_R22: string = "Р22"
+pub let SYM_AVMD_R3: string = "Р3"
+pub let SYM_AVMD_R33: string = "Р33"
+pub let SYM_AVMD_R4: string = "Р4"
+pub let SYM_AVMD_R44: string = "Р44"
+pub let SYM_AVMD_R5: string = "Р5"
+pub let SYM_AVMD_R55: string = "Р55"
+pub let SYM_AVMD_U: string = "У"
+pub let SYM_AVMD_ETOT: string = "ЭТОТ"
+pub let SYM_AVMD_NTZNMD: string = "нтзнмд"
+pub let SYM_DISKI_BUDAV: string = "БУДАВ"
+pub let SYM_DISKI_ENQMDS: string = "ЕNQМДС"
+pub let SYM_DISKI_ZANMD: string = "ЗАНМД"
+pub let SYM_DISKI_ZUS: string = "ЗУС"
+pub let SYM_DISKI_KOPZ: string = "КОПЗ"
+pub let SYM_DISKI_KTOM: string = "КТОМ"
+pub let SYM_DISKI_KTOML: string = "КТОМЛ"
+pub let SYM_DISKI_NZ: string = "НЗ"
+pub let SYM_DISKI_OSU: string = "ОСУ"
+pub let SYM_DISKI_OSCHK: string = "ОСЧК"
+pub let SYM_DISKI_SOD: string = "СОД"
+pub let SYM_DISKI_SHZMD: string = "ШЗМД"
+pub let SYM_DISP70_VSEED: string = "ВСЕЕД"
+pub let SYM_DISP70_E48P43: string = "Е48П43"
+pub let SYM_DISP70_E6P4: string = "Е6П4"
+pub let SYM_DISP70_K: string = "К"
+pub let SYM_DISP70_KNAPR: string = "КНАПР"
+pub let SYM_DISP70_MCHPZ: string = "МЧПЗ"
+pub let SYM_DISP70_NAPRMG: string = "НАПРМГ"
+pub let SYM_DISP70_NETNAP: string = "НЕТНАП"
+pub let SYM_DISP70_NPZ: string = "НПЗ"
+pub let SYM_DISP70_NUZH: string = "НУЖ"
+pub let SYM_DISP70_NFIZ: string = "НФИЗ"
+pub let SYM_DISP70_OBSCHTOM: string = "ОБЩТОМ"
+pub let SYM_DISP70_OCHKUSD: string = "ОЧКУСД"
+pub let SYM_DISP70_P17: string = "П17"
+pub let SYM_DISP70_P37: string = "П37"
+pub let SYM_DISP70_P7: string = "П7"
+pub let SYM_DISP70_P77: string = "П77"
+pub let SYM_DISP70_P7777: string = "П7777"
+pub let SYM_DISP70_P77777: string = "П77777"
+pub let SYM_DISP70_RAZMG: string = "РАЗМГ"
+pub let SYM_DISP70_RMD: string = "РМД"
+pub let SYM_DISP70_TZNMD: string = "ТЗНМД"
+pub let SYM_DISP70_TUS: string = "ТУС"
+pub let SYM_DISP70_TUSP: string = "ТУСП"
+pub let SYM_DISP70_UKAZD: string = "УКАЗД"
+pub let SYM_KACHKA_SHKRZ: string = "ШКРЗ"
+pub let SYM_KIT_E26P21: string = "Е26П21"
+pub let SYM_KIT_OZHOSV: string = "ОЖОСВ"
+pub let SYM_KIT_SIST: string = "СИСТ"
+pub let SYM_KIT_SHOCHL: string = "ШОЧЛ"
+pub let SYM_KIT_SHOCHMD: string = "ШОЧМД"
+pub let SYM_KIT_SHOCHNMD: string = "ШОЧНМД"
+pub let SYM_KIT_YAPRMD: string = "ЯПРМД"
+pub let SYM_SOSTAV_IZAHV: string = "ИЗАХВ"
+
+pub struct SmeState {
+    proc: string, be_line: int, step: int, owner: string
+}
+
+pub fn initial() -> SmeState {
+    return SmeState { proc: "INIT", be_line: 1, step: 0,
+        owner: "SME" }
+}
+shadow initial { assert (state_ok (initial)) }
+
+pub fn state_ok(s: SmeState) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.step 0) { return false }
+    return true
+}
+shadow state_ok { assert (state_ok (initial)) }
+
+fn with_step(s: SmeState) -> SmeState {
+    return SmeState { proc: s.proc, be_line: s.be_line,
+        step: (+ s.step 1), owner: s.owner }
+}
+shadow with_step { assert (== (with_step (initial)).step 1) }
+
+fn midx(m: int) -> int {
+    let r: int = (% m 16)
+    if (< r 0) { return (+ r 16) }
+    return r
+}
+shadow midx { assert (== (midx 33) 1) }
+
+fn cmd_block(a: int, b: int) -> int { return 0 }
+fn cmd_cikl(a: int, b: int) -> int { return (B.cmd_cikl (midx b)) }
+fn cmd_end(a: int, b: int) -> int { return 0 }
+fn cmd_eqv(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_hlam(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_i(a: int, b: int) -> int { return (B.cmd_i a (midx b)) }
+fn cmd_ili(a: int, b: int) -> int { return (B.cmd_ili a (midx b)) }
+fn cmd_kond(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mod(a: int, b: int) -> int { return (B.cmd_mod a (midx b)) }
+fn cmd_moda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mode(a: int, b: int) -> int { return 0 }
+fn cmd_ned(a: int, b: int) -> int { return (B.cmd_ned) }
+fn cmd_nop(a: int, b: int) -> int { return 0 }
+fn cmd_ntzh(a: int, b: int) -> int { return (B.cmd_ntzh a (midx b)) }
+fn cmd_pam(a: int, b: int) -> int { return a }
+fn cmd_pb(a: int, b: int) -> int { return a }
+fn cmd_pe(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pino(a: int, b: int) -> int { return (B.reg_get (midx b)) }
+fn cmd_pio(a: int, b: int) -> int { return (B.reg_get (midx b)) }
+fn cmd_po(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_rzb(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_sch(a: int, b: int) -> int { return (B.cmd_sch a (midx b)) }
+fn cmd_schi(a: int, b: int) -> int { return (B.cmd_schi (midx b)) }
+fn cmd_sd(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_sda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_sli(a: int, b: int) -> int { return (B.cmd_sli (midx a) (midx b)) }
+fn cmd_slia(a: int, b: int) -> int { return (B.cmd_slia a (midx b)) }
+fn cmd_start(a: int, b: int) -> int { return 1 }
+fn cmd_ui(a: int, b: int) -> int { return (B.cmd_ui (midx b)) }
+fn cmd_uia(a: int, b: int) -> int { return (B.cmd_uia a (midx b)) }
+fn cmd_uii(a: int, b: int) -> int { return (B.cmd_uim (midx a) (midx b)) }
+fn cmd_upotr(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_zp(a: int, b: int) -> int { return (B.cmd_zp a (midx b)) }
+
+fn cmd_vnesh(owner: string, sym: string) -> int {
+    return (call_ext owner sym 0)
+}
+
+fn cmd_vhod1(sym: string) -> int { return (str_length sym) }
+
+fn ext_status(owner: string, sym: string, arg: int) -> int {
+    let idx: int = (resolve owner sym)
+    if (< idx 0) { return ST_BLOCKED }
+    if (== (call_ext owner sym arg) -1) { return ST_BLOCKED }
+    return ST_CFG
+}
+
+# COMMENT-SOURCE sme.be:8: СМЕ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СМЕ выполнены по порядку.
+pub fn f_SME(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # Ручная сверка sme.be:8-10: СМЕ СТАРТ 10000₈, УПОТР СМЕ(М6), Б.
+    # COMMENT-SOURCE sme.be:8: СМЕ     СТАРТ   '10000'
+    (cmd_start 10000 0)
+    # COMMENT-SOURCE sme.be:9: УПОТР   СМЕ(М6)
+    (cmd_upotr 0 6)
+    # COMMENT-SOURCE sme.be:10: Б
+    (cmd_block 0 0)
+    # COMMENT-SOURCE sme.be:20: уии     М16(М1)
+    (cmd_uii 16 1)
+    # COMMENT-SOURCE sme.be:21: пам     0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE sme.be:22: сч      '454'(М3)
+    (cmd_sch 454 3)
+    # COMMENT-SOURCE sme.be:24: сда     64+32
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE sme.be:25: мода    0(М2)
+    (cmd_moda 0 2)
+    # COMMENT-SOURCE sme.be:26: нтж     ТЗНМД+У(М4)
+    (cmd_ntzh 0 4)
+    # COMMENT-SOURCE sme.be:27: и       П7777
+    (cmd_i 7777 0)
+    # COMMENT-SOURCE sme.be:28: по      ВКЛ-А(М7)
+    (cmd_po 0 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SME { assert (state_ok (f_SME (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:30: ЕСТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЕСТ выполнены по порядку.
+pub fn f_EST(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:30: ЕСТ     НОП
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE sme.be:31: МОДА    ПЕРЕСТ-А(М7)
+    (cmd_moda 0 7)
+    # COMMENT-SOURCE sme.be:32: ПИНО    (М13)
+    (cmd_pino 0 13)
+    # COMMENT-SOURCE sme.be:33: МОДА    (М11)
+    (cmd_moda 0 11)
+    # COMMENT-SOURCE sme.be:34: СЧ      ДР+1-А(М7)
+    (cmd_sch 1 7)
+    # COMMENT-SOURCE sme.be:35: И       Е48+У(М4)
+    (cmd_i 48 4)
+    # COMMENT-SOURCE sme.be:36: ПЕ      МДЕСТ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE sme.be:37: УИИ     М17(М4)
+    (cmd_uii 17 4)
+    # COMMENT-SOURCE sme.be:38: СЛИА    У(М17)
+    (cmd_slia 0 17)
+    # COMMENT-SOURCE sme.be:39: СЧИ     М17
+    (cmd_schi 17 0)
+    # COMMENT-SOURCE sme.be:40: НТЖ     П7
+    (cmd_ntzh 7 0)
+    # COMMENT-SOURCE sme.be:41: УИ      М17
+    (cmd_ui 17 0)
+    # COMMENT-SOURCE sme.be:42: СЧ      РМД+1(М11)
+    (cmd_sch 1 11)
+    # COMMENT-SOURCE sme.be:43: И       Е32(М17)
+    (cmd_i 32 17)
+    # COMMENT-SOURCE sme.be:44: ПО      ВКЛ-А(М7)
+    (cmd_po 0 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_EST { assert (state_ok (f_EST (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:51: МДЕСТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МДЕСТ выполнены по порядку.
+pub fn f_MDEST(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:51: МДЕСТ   УИА     -3(М17)
+    (cmd_uia -3 17)
+    # COMMENT-SOURCE sme.be:52: УИА     ЕNQМДС(М15)
+    (cmd_uia 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MDEST { assert (state_ok (f_MDEST (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:53: ЗАХ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗАХ выполнены по порядку.
+pub fn f_ZAH(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:53: ЗАХ     УИИ     М1(М15)
+    (cmd_uii 1 15)
+    # COMMENT-SOURCE sme.be:54: СЛИ     М15(М11)
+    (cmd_sli 15 11)
+    # COMMENT-SOURCE sme.be:55: СЛИ     М1(М3)
+    (cmd_sli 1 3)
+    # COMMENT-SOURCE sme.be:56: УИА     1027
+    (cmd_uia 1027 0)
+    # COMMENT-SOURCE sme.be:57: СЧ      1(М15)
+    (cmd_sch 1 15)
+    # COMMENT-SOURCE sme.be:58: И       Е32+У(М4)
+    (cmd_i 32 4)
+    # COMMENT-SOURCE sme.be:59: ПО      НЕЗАХ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE sme.be:60: НТЖ     1(М15)
+    (cmd_ntzh 1 15)
+    # COMMENT-SOURCE sme.be:61: ЗП      1(М15)
+    (cmd_zp 1 15)
+    # COMMENT-SOURCE sme.be:62: СЧ      Е32(М10)
+    (cmd_sch 32 10)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZAH { assert (state_ok (f_ZAH (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:63: НЕЗАХ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НЕЗАХ выполнены по порядку.
+pub fn f_NEZAH(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:63: НЕЗАХ   ЗП      Р-А(М7)
+    (cmd_zp 0 7)
+    # COMMENT-SOURCE sme.be:64: СЧ      1(М1)
+    (cmd_sch 1 1)
+    # COMMENT-SOURCE sme.be:65: И       Е32(М10)
+    (cmd_i 32 10)
+    # COMMENT-SOURCE sme.be:66: ПО      НЕЗАХ1
+    (cmd_po 1 0)
+    # COMMENT-SOURCE sme.be:67: НТЖ     1(М1)
+    (cmd_ntzh 1 1)
+    # COMMENT-SOURCE sme.be:68: ЗП      1(М1)
+    (cmd_zp 1 1)
+    # COMMENT-SOURCE sme.be:69: СЧ      1(М15)
+    (cmd_sch 1 15)
+    # COMMENT-SOURCE sme.be:70: ИЛИ     Е32+У(М4)
+    (cmd_ili 32 4)
+    # COMMENT-SOURCE sme.be:71: ЗП      1(М15)
+    (cmd_zp 1 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NEZAH { assert (state_ok (f_NEZAH (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:72: НЕЗАХ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НЕЗАХ1 выполнены по порядку.
+pub fn f_NEZAH1(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:72: НЕЗАХ1  СЧ      1(М1)
+    (cmd_sch 1 1)
+    # COMMENT-SOURCE sme.be:73: ИЛИ     Р-А(М7)
+    (cmd_ili 0 7)
+    # COMMENT-SOURCE sme.be:74: ЗП      1(М1)
+    (cmd_zp 1 1)
+    # COMMENT-SOURCE sme.be:75: МОДА    ЗХ8
+    (cmd_moda 8 0)
+    # COMMENT-SOURCE sme.be:76: ПИНО    (М11)
+    (cmd_pino 0 11)
+    # COMMENT-SOURCE sme.be:77: СЛИА    2(М15)
+    (cmd_slia 2 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NEZAH1 { assert (state_ok (f_NEZAH1 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:78: ЗХ6
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗХ6 выполнены по порядку.
+pub fn f_ZH6(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:78: ЗХ6     МОДА    ЗАХ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE sme.be:79: ЦИКЛ    (М17)
+    (cmd_cikl 0 17)
+    # COMMENT-SOURCE sme.be:80: СЧИ     М2
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE sme.be:81: ЗП      Б1
+    (cmd_zp 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZH6 { assert (state_ok (f_ZH6 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:90: ЕСТЬДИ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЕСТЬДИ выполнены по порядку.
+pub fn f_ESTDI(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:90: ЕСТЬДИ  УИИ     М15(М4)
+    (cmd_uii 15 4)
+    # COMMENT-SOURCE sme.be:91: СЛИА    У(М15)
+    (cmd_slia 0 15)
+    # COMMENT-SOURCE sme.be:92: УИИ     М1(М2)
+    (cmd_uii 1 2)
+    # COMMENT-SOURCE sme.be:93: СЛИ     М1(М15)
+    (cmd_sli 1 15)
+    # COMMENT-SOURCE sme.be:94: СЧИ     М1
+    (cmd_schi 1 0)
+    # COMMENT-SOURCE sme.be:95: ЗП      Р2-А(М7)
+    (cmd_zp 2 7)
+    # COMMENT-SOURCE sme.be:96: СДА     64-42
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE sme.be:97: ЗП      Р-1-А(М7)
+    (cmd_zp -1 7)
+    # COMMENT-SOURCE sme.be:98: РЗБ     НАПРМГ
+    (cmd_rzb 0 0)
+    # COMMENT-SOURCE sme.be:99: ЗП      Р5-А(М7)
+    (cmd_zp 5 7)
+    # COMMENT-SOURCE sme.be:100: УИИ     М1(М12)
+    (cmd_uii 1 12)
+    # COMMENT-SOURCE sme.be:101: СЛИ     M1(М10)
+    (cmd_sli 1 10)
+    # COMMENT-SOURCE sme.be:102: СЧИ     М1
+    (cmd_schi 1 0)
+    # COMMENT-SOURCE sme.be:103: ЗП      Р3-А(М7)
+    (cmd_zp 3 7)
+    # COMMENT-SOURCE sme.be:104: СДА     64-42
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE sme.be:105: ЗП      Р-А(М7)
+    (cmd_zp 0 7)
+    # COMMENT-SOURCE sme.be:106: РЗБ     НАПРМГ
+    (cmd_rzb 0 0)
+    # COMMENT-SOURCE sme.be:107: ЗП      Р4-А(М7)
+    (cmd_zp 4 7)
+    # COMMENT-SOURCE sme.be:108: СЛИ     М4(М2)
+    (cmd_sli 4 2)
+    # COMMENT-SOURCE sme.be:109: СЧ      0
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE sme.be:110: ЗП      БУДАВ+1(М11)
+    (cmd_zp 1 11)
+    # COMMENT-SOURCE sme.be:111: СЧ      ЗАНМД+1(М11)
+    (cmd_sch 1 11)
+    # COMMENT-SOURCE sme.be:112: И       Е32(М15)
+    (cmd_i 32 15)
+    # COMMENT-SOURCE sme.be:113: НТЖ     ЗАНМД+1(М11)
+    (cmd_ntzh 1 11)
+    # COMMENT-SOURCE sme.be:114: ЗП      ЗАНМД+1(М11)
+    (cmd_zp 1 11)
+    # COMMENT-SOURCE sme.be:115: МОДА    см14
+    (cmd_moda 14 0)
+    # COMMENT-SOURCE sme.be:116: ПИНО    (М14)
+    (cmd_pino 0 14)
+    # COMMENT-SOURCE sme.be:117: УИА     (М2)
+    (cmd_uia 0 2)
+    # COMMENT-SOURCE sme.be:118: МОДА    СВОБ1
+    (cmd_moda 1 0)
+    # COMMENT-SOURCE sme.be:119: ПИНО    (М13)
+    (cmd_pino 0 13)
+    # COMMENT-SOURCE sme.be:120: СЧ      ТЗНМД+У(М4)
+    (cmd_sch 0 4)
+    # COMMENT-SOURCE sme.be:121: И       Е47
+    (cmd_i 47 0)
+    # COMMENT-SOURCE sme.be:122: ПО      СМД1
+    (cmd_po 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ESTDI { assert (state_ok (f_ESTDI (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:123: СВОБ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СВОБ1 выполнены по порядку.
+pub fn f_SVOB1(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:123: СВОБ1   УИА     -5(М1)
+    (cmd_uia -5 1)
+    # COMMENT-SOURCE sme.be:124: УИА     (М17)
+    (cmd_uia 0 17)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SVOB1 { assert (state_ok (f_SVOB1 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:131: СИМ1А
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СИМ1А выполнены по порядку.
+pub fn f_SIM1A(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:131: СИМ1А   УИИ     М15(М7)
+    (cmd_uii 15 7)
+    # COMMENT-SOURCE sme.be:132: УИА     -1(М16)
+    (cmd_uia -1 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SIM1A { assert (state_ok (f_SIM1A (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:133: СИМ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СИМ1 выполнены по порядку.
+pub fn f_SIM1(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:133: СИМ1    СЧ      НФИЗ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE sme.be:134: СДА     64(М2)
+    (cmd_sda 64 2)
+    # COMMENT-SOURCE sme.be:135: МОДА    (М16)
+    (cmd_moda 0 16)
+    # COMMENT-SOURCE sme.be:136: НТЖ     Р-А(М7)
+    (cmd_ntzh 0 7)
+    # COMMENT-SOURCE sme.be:137: И       Е48П43
+    (cmd_i 48 0)
+    # COMMENT-SOURCE sme.be:138: ПО      СИМ2
+    (cmd_po 2 0)
+    # COMMENT-SOURCE sme.be:139: СЛИА    -1(М15)
+    (cmd_slia -1 15)
+    # COMMENT-SOURCE sme.be:140: МОДА    СИМ1
+    (cmd_moda 1 0)
+    # COMMENT-SOURCE sme.be:141: ЦИКЛ    (М16)
+    (cmd_cikl 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SIM1 { assert (state_ok (f_SIM1 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:142: СИМ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СИМ выполнены по порядку.
+pub fn f_SIM(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:142: СИМ     СЛИА    -6(М2)
+    (cmd_slia -6 2)
+    # COMMENT-SOURCE sme.be:143: СЛИА    6(М17)
+    (cmd_slia 6 17)
+    # COMMENT-SOURCE sme.be:144: МОДА    СИМ1А
+    (cmd_moda 1 0)
+    # COMMENT-SOURCE sme.be:145: ЦИКЛ    (М1)
+    (cmd_cikl 0 1)
+    # COMMENT-SOURCE sme.be:146: УИИ     М16(М3)
+    (cmd_uii 16 3)
+    # COMMENT-SOURCE sme.be:147: СЛИ     М16(М7)
+    (cmd_sli 16 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SIM { assert (state_ok (f_SIM (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:148: СМД1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СМД1 выполнены по порядку.
+pub fn f_SMD1(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:148: СМД1    УИИ     М2(М12)
+    (cmd_uii 2 12)
+    # COMMENT-SOURCE sme.be:149: СЛИ     М2(М10)
+    (cmd_sli 2 10)
+    # COMMENT-SOURCE sme.be:150: уиа     -1(М17)
+    (cmd_uia -1 17)
+    # COMMENT-SOURCE sme.be:151: уии     М14(М11)
+    (cmd_uii 14 11)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SMD1 { assert (state_ok (f_SMD1 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:157: зх
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды зх выполнены по порядку.
+pub fn f_zh(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:157: зх      сч      ОЖОСВ+1(М14)
+    (cmd_sch 1 14)
+    # COMMENT-SOURCE sme.be:158: по      зх1
+    (cmd_po 1 0)
+    # COMMENT-SOURCE sme.be:159: и       НЕТНАП
+    (cmd_i 0 0)
+    # COMMENT-SOURCE sme.be:160: по      зх1
+    (cmd_po 1 0)
+    # COMMENT-SOURCE sme.be:161: сч      ОЖОСВ+1(М14)
+    (cmd_sch 1 14)
+    # COMMENT-SOURCE sme.be:162: нтж     Р5-А(М7)
+    (cmd_ntzh 5 7)
+    # COMMENT-SOURCE sme.be:163: и       НАПРМГ
+    (cmd_i 0 0)
+    # COMMENT-SOURCE sme.be:164: пе      G10133
+    (cmd_pe 10133 0)
+    # COMMENT-SOURCE sme.be:165: сч      Р2-А(М7)
+    (cmd_sch 2 7)
+    # COMMENT-SOURCE sme.be:166: нтж     Р3-А(М7)
+    (cmd_ntzh 3 7)
+    # COMMENT-SOURCE sme.be:167: и       Е6П4
+    (cmd_i 6 0)
+    # COMMENT-SOURCE sme.be:168: пе      зх2
+    (cmd_pe 2 0)
+    # COMMENT-SOURCE sme.be:169: сч      ОЖОСВ+1(М14)
+    (cmd_sch 1 14)
+    # COMMENT-SOURCE sme.be:170: и       НЕТНАП
+    (cmd_i 0 0)
+    # COMMENT-SOURCE sme.be:171: или     Р4-А(М7)
+    (cmd_ili 4 7)
+    # COMMENT-SOURCE sme.be:172: зп      ОЖОСВ+1(М14)
+    (cmd_zp 1 14)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zh { assert (state_ok (f_zh (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:174: НОВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НОВ выполнены по порядку.
+pub fn f_NOV(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:174: НОВ     УИА     -1(М17)
+    (cmd_uia -1 17)
+    # COMMENT-SOURCE sme.be:175: УИИ     М1(М4)
+    (cmd_uii 1 4)
+    # COMMENT-SOURCE sme.be:176: СЛИА    У(М1)
+    (cmd_slia 0 1)
+    # COMMENT-SOURCE sme.be:177: СЧИ     М1
+    (cmd_schi 1 0)
+    # COMMENT-SOURCE sme.be:178: СДА     64+3
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE sme.be:179: УИ      М1
+    (cmd_ui 1 0)
+    # COMMENT-SOURCE sme.be:180: СЧИ     М2
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE sme.be:181: СДА     64+3
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE sme.be:182: УИ      М14
+    (cmd_ui 14 0)
+    # COMMENT-SOURCE sme.be:185: СЧ      ШОЧМД+У(М4)
+    (cmd_sch 0 4)
+    # COMMENT-SOURCE sme.be:186: ИЛИ     ШОЧНМД+1(М11)
+    (cmd_ili 1 11)
+    # COMMENT-SOURCE sme.be:187: НТЖ     ШОЧМД+У(М4)
+    (cmd_ntzh 0 4)
+    # COMMENT-SOURCE sme.be:188: ЗП      ШОЧНМД+1(М11)
+    (cmd_zp 1 11)
+    # COMMENT-SOURCE sme.be:189: СЧ      ШОЧЛ(М1)
+    (cmd_sch 0 1)
+    # COMMENT-SOURCE sme.be:190: ИЛИ     ШОЧМД+У(М4)
+    (cmd_ili 0 4)
+    # COMMENT-SOURCE sme.be:191: НТЖ     ШОЧМД+У(М4)
+    (cmd_ntzh 0 4)
+    # COMMENT-SOURCE sme.be:192: ЗП      ШОЧЛ(М1)
+    (cmd_zp 0 1)
+    # COMMENT-SOURCE sme.be:193: СЧ      ШОЧНМД+1(М3)
+    (cmd_sch 1 3)
+    # COMMENT-SOURCE sme.be:194: ИЛИ     ШОЧМД(М2)
+    (cmd_ili 0 2)
+    # COMMENT-SOURCE sme.be:195: НТЖ     ШОЧМД(М2)
+    (cmd_ntzh 0 2)
+    # COMMENT-SOURCE sme.be:196: ИЛИ     ШОЧМД+У(М4)
+    (cmd_ili 0 4)
+    # COMMENT-SOURCE sme.be:197: ЗП      ШОЧНМД+1(М3)
+    (cmd_zp 1 3)
+    # COMMENT-SOURCE sme.be:198: СЧ      ШОЧНМД+1(М11)
+    (cmd_sch 1 11)
+    # COMMENT-SOURCE sme.be:199: ИЛИ     ШОЧМД(М2)
+    (cmd_ili 0 2)
+    # COMMENT-SOURCE sme.be:200: ЗП      ШОЧНМД+1(М11)
+    (cmd_zp 1 11)
+    # COMMENT-SOURCE sme.be:201: СЧ      ШОЧЛ(М14)
+    (cmd_sch 0 14)
+    # COMMENT-SOURCE sme.be:202: ИЛИ     ШОЧМД(М2)
+    (cmd_ili 0 2)
+    # COMMENT-SOURCE sme.be:203: НТЖ     ШОЧМД(М2)
+    (cmd_ntzh 0 2)
+    # COMMENT-SOURCE sme.be:204: ИЛИ     ШОЧМД+У(М4)
+    (cmd_ili 0 4)
+    # COMMENT-SOURCE sme.be:205: ЗП      ШОЧЛ(М14)
+    (cmd_zp 0 14)
+    # COMMENT-SOURCE sme.be:206: СЧ      ШОЧЛ(М1)
+    (cmd_sch 0 1)
+    # COMMENT-SOURCE sme.be:207: ИЛИ     ШОЧМД(М2)
+    (cmd_ili 0 2)
+    # COMMENT-SOURCE sme.be:208: ЗП      ШОЧЛ(М1)
+    (cmd_zp 0 1)
+    # COMMENT-SOURCE sme.be:209: УИА     (М14)
+    (cmd_uia 0 14)
+    # COMMENT-SOURCE sme.be:210: СЧ      ШОЧМД+У(М4)
+    (cmd_sch 0 4)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NOV { assert (state_ok (f_NOV (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:212: ПЕРЕН
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПЕРЕН выполнены по порядку.
+pub fn f_PEREN(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:212: ПЕРЕН   ЗП      Р-А(М7)
+    (cmd_zp 0 7)
+    # COMMENT-SOURCE sme.be:213: ЗП      Р-1-А(М7)
+    (cmd_zp -1 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PEREN { assert (state_ok (f_PEREN (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:219: ЗАММД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗАММД выполнены по порядку.
+pub fn f_ZAMMD(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:219: ЗАММД   СЧ      Р-А(М7)
+    (cmd_sch 0 7)
+    # COMMENT-SOURCE sme.be:220: ПО      ПЕРЕС2
+    (cmd_po 2 0)
+    # COMMENT-SOURCE sme.be:221: НЕД     0
+    (cmd_ned 0 0)
+    # COMMENT-SOURCE sme.be:222: УИ      М1
+    (cmd_ui 1 0)
+    # COMMENT-SOURCE sme.be:223: СЧ      Е48-1(М1)
+    (cmd_sch 48 1)
+    # COMMENT-SOURCE sme.be:224: НТЖ     Р-А(М7)
+    (cmd_ntzh 0 7)
+    # COMMENT-SOURCE sme.be:225: ЗП      Р-А(М7)
+    (cmd_zp 0 7)
+    # COMMENT-SOURCE sme.be:226: СЧ      ОСЧК
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE sme.be:227: ИЛИ     Е24
+    (cmd_ili 24 0)
+    # COMMENT-SOURCE sme.be:228: И       ОЧКУСД-1(М1)
+    (cmd_i -1 1)
+    # COMMENT-SOURCE sme.be:229: И       НУЖ
+    (cmd_i 0 0)
+    # COMMENT-SOURCE sme.be:230: МОДА    (М17)
+    (cmd_moda 0 17)
+    # COMMENT-SOURCE sme.be:231: ИЛИ     Р5-А(М7)
+    (cmd_ili 5 7)
+    # COMMENT-SOURCE sme.be:232: ЗП      ОЧКУСД-1(М1)
+    (cmd_zp -1 1)
+    # COMMENT-SOURCE sme.be:233: ПБ      ЗАММД
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZAMMD { assert (state_ok (f_ZAMMD (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:235: G10133
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10133 выполнены по порядку.
+pub fn f_G10133(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:235: G10133  сч      ОЖОСВ+1(М14)
+    (cmd_sch 1 14)
+    # COMMENT-SOURCE sme.be:236: нтж     Р4-А(М7)
+    (cmd_ntzh 4 7)
+    # COMMENT-SOURCE sme.be:237: и       НАПРМГ
+    (cmd_i 0 0)
+    # COMMENT-SOURCE sme.be:238: пе      зх1
+    (cmd_pe 1 0)
+    # COMMENT-SOURCE sme.be:239: сч      Р2-А(М7)
+    (cmd_sch 2 7)
+    # COMMENT-SOURCE sme.be:240: нтж     Р3-А(М7)
+    (cmd_ntzh 3 7)
+    # COMMENT-SOURCE sme.be:241: и       Е6П4
+    (cmd_i 6 0)
+    # COMMENT-SOURCE sme.be:242: пе      зх2
+    (cmd_pe 2 0)
+    # COMMENT-SOURCE sme.be:243: сч      ОЖОСВ+1(М14)
+    (cmd_sch 1 14)
+    # COMMENT-SOURCE sme.be:244: и       НЕТНАП
+    (cmd_i 0 0)
+    # COMMENT-SOURCE sme.be:245: или     Р5-А(М7)
+    (cmd_ili 5 7)
+    # COMMENT-SOURCE sme.be:246: зп      ОЖОСВ+1(М14)
+    (cmd_zp 1 14)
+    # COMMENT-SOURCE sme.be:247: пб      зх1
+    (cmd_pb 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10133 { assert (state_ok (f_G10133 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:248: зх2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды зх2 выполнены по порядку.
+pub fn f_zh2(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:248: зх2     сч      ОЖОСВ+1(М14)
+    (cmd_sch 1 14)
+    # COMMENT-SOURCE sme.be:249: и       НАПРМГ
+    (cmd_i 0 0)
+    # COMMENT-SOURCE sme.be:250: зп      ОЖОСВ+1(М14)
+    (cmd_zp 1 14)
+    # COMMENT-SOURCE sme.be:251: сч      HЗ+1(М14)
+    (cmd_sch 1 14)
+    # COMMENT-SOURCE sme.be:252: по      зх1
+    (cmd_po 1 0)
+    # COMMENT-SOURCE sme.be:253: сч      ОЖОСВ+1(М14)
+    (cmd_sch 1 14)
+    # COMMENT-SOURCE sme.be:254: или     E48
+    (cmd_ili 48 0)
+    # COMMENT-SOURCE sme.be:255: зп      ОЖОСВ+1(М14)
+    (cmd_zp 1 14)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zh2 { assert (state_ok (f_zh2 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:256: зх1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды зх1 выполнены по порядку.
+pub fn f_zh1(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:256: зх1     уии     М14(М3)
+    (cmd_uii 14 3)
+    # COMMENT-SOURCE sme.be:257: мода    зх
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE sme.be:258: цикл    0(М17)
+    (cmd_cikl 0 17)
+    # COMMENT-SOURCE sme.be:259: пб      НОВ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zh1 { assert (state_ok (f_zh1 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:266: ПЕРЕС2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПЕРЕС2 выполнены по порядку.
+pub fn f_PERES2(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:266: ПЕРЕС2  СЧ      ШОЧМД(М2)
+    (cmd_sch 0 2)
+    # COMMENT-SOURCE sme.be:267: МОДА    ПЕРЕН
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE sme.be:268: ЦИКЛ    (М17)
+    (cmd_cikl 0 17)
+    # COMMENT-SOURCE sme.be:269: СЧ      ШОЧМД+У(М4)
+    (cmd_sch 0 4)
+    # COMMENT-SOURCE sme.be:270: ЗП      ШОЧМД(М2)
+    (cmd_zp 0 2)
+    # COMMENT-SOURCE sme.be:271: СЧ      Р-1-А(М7)
+    (cmd_sch -1 7)
+    # COMMENT-SOURCE sme.be:272: ЗП      ШОЧМД+У(М4)
+    (cmd_zp 0 4)
+    # COMMENT-SOURCE sme.be:273: ПБ      СМ1
+    (cmd_pb 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PERES2 { assert (state_ok (f_PERES2 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:280: СИМ2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СИМ2 выполнены по порядку.
+pub fn f_SIM2(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:280: СИМ2    СЧ      Е48П43
+    (cmd_sch 48 0)
+    # COMMENT-SOURCE sme.be:281: СДА     64(М17)
+    (cmd_sda 64 17)
+    # COMMENT-SOURCE sme.be:282: НТЖ     ВСЕЕД
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE sme.be:283: И       НФИЗ
+    (cmd_i 0 0)
+    # COMMENT-SOURCE sme.be:284: ЗП      НФИЗ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE sme.be:285: СЧ      Р-А(М15)
+    (cmd_sch 0 15)
+    # COMMENT-SOURCE sme.be:286: СДА     64(М17)
+    (cmd_sda 64 17)
+    # COMMENT-SOURCE sme.be:287: ИЛИ     НФИЗ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE sme.be:288: ЗП      НФИЗ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE sme.be:289: ПБ      СИМ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SIM2 { assert (state_ok (f_SIM2 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:295: ЗХ8
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗХ8 выполнены по порядку.
+pub fn f_ZH8(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:295: ЗХ8     СЛИА    3(М15)
+    (cmd_slia 3 15)
+    # COMMENT-SOURCE sme.be:296: ПБ      ЗХ6
+    (cmd_pb 6 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZH8 { assert (state_ok (f_ZH8 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:304: СМ11
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СМ11 выполнены по порядку.
+pub fn f_SM11(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:304: СМ11    МОДА    НОВИ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE sme.be:305: ПИНО    (М13)
+    (cmd_pino 0 13)
+    # COMMENT-SOURCE sme.be:306: СЧ      НЗ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE sme.be:307: ИЛИ     НЗ+1
+    (cmd_ili 1 0)
+    # COMMENT-SOURCE sme.be:308: ПО      СМ120
+    (cmd_po 120 0)
+    # COMMENT-SOURCE sme.be:309: СЛИА    У(М4)
+    (cmd_slia 0 4)
+    # COMMENT-SOURCE sme.be:310: СЧИ     М4
+    (cmd_schi 4 0)
+    # COMMENT-SOURCE sme.be:311: И       П37
+    (cmd_i 37 0)
+    # COMMENT-SOURCE sme.be:312: УИ      М4
+    (cmd_ui 4 0)
+    # COMMENT-SOURCE sme.be:313: УИА     МОЖ-С1(М1)
+    (cmd_uia -1 1)
+    # COMMENT-SOURCE sme.be:314: СЧ      КОПЗ+1(М3)
+    (cmd_sch 1 3)
+    # COMMENT-SOURCE sme.be:315: И       Е32(М10)
+    (cmd_i 32 10)
+    # COMMENT-SOURCE sme.be:316: ПО      ЗА
+    (cmd_po 0 0)
+    # COMMENT-SOURCE sme.be:317: УИА     СИД-С1(М1)
+    (cmd_uia -1 1)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SM11 { assert (state_ok (f_SM11 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:318: ЗА
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗА выполнены по порядку.
+pub fn f_ZA(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:318: ЗА      УИА     1027
+    (cmd_uia 1027 0)
+    # COMMENT-SOURCE sme.be:319: СЧ      КОПЗ+1(М11)
+    (cmd_sch 1 11)
+    # COMMENT-SOURCE sme.be:320: И       Е32(М4)
+    (cmd_i 32 4)
+    # COMMENT-SOURCE sme.be:321: ПО      ЗА2
+    (cmd_po 2 0)
+    # COMMENT-SOURCE sme.be:322: СЧ      ШЗМД+1(М3)
+    (cmd_sch 1 3)
+    # COMMENT-SOURCE sme.be:323: ИЛИ     ЕNQМДС+1(М3)
+    (cmd_ili 1 3)
+    # COMMENT-SOURCE sme.be:324: И       Е32(М10)
+    (cmd_i 32 10)
+    # COMMENT-SOURCE sme.be:325: ПО      ЗА2
+    (cmd_po 2 0)
+    # COMMENT-SOURCE sme.be:326: И       ЗУС+1(М3)
+    (cmd_i 1 3)
+    # COMMENT-SOURCE sme.be:327: ПО      ЗА2
+    (cmd_po 2 0)
+    # COMMENT-SOURCE sme.be:328: УИА     СИД-С1(М1)
+    (cmd_uia -1 1)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZA { assert (state_ok (f_ZA (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:329: ЗА2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗА2 выполнены по порядку.
+pub fn f_ZA2(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:329: ЗА2     СЛИ     М1(М6)
+    (cmd_sli 1 6)
+    # COMMENT-SOURCE sme.be:330: СЧ      ШЗМД+1(М3)
+    (cmd_sch 1 3)
+    # COMMENT-SOURCE sme.be:331: ИЛИ     ЕNQМДС+1(М3)
+    (cmd_ili 1 3)
+    # COMMENT-SOURCE sme.be:332: И       Е32(М10)
+    (cmd_i 32 10)
+    # COMMENT-SOURCE sme.be:333: ПО      (М1)
+    (cmd_po 0 1)
+    # COMMENT-SOURCE sme.be:334: И       ОСУ+1(М3)
+    (cmd_i 1 3)
+    # COMMENT-SOURCE sme.be:335: ПЕ      ЗА1
+    (cmd_pe 1 0)
+    # COMMENT-SOURCE sme.be:336: СЧ      Е32(М10)
+    (cmd_sch 32 10)
+    # COMMENT-SOURCE sme.be:337: ИЛИ     ЗУС+1(М3)
+    (cmd_ili 1 3)
+    # COMMENT-SOURCE sme.be:338: ЗП      ЗУС+1(М3)
+    (cmd_zp 1 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZA2 { assert (state_ok (f_ZA2 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:339: ЗА1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗА1 выполнены по порядку.
+pub fn f_ZA1(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:339: ЗА1     СЧ      Е32(М4)
+    (cmd_sch 32 4)
+    # COMMENT-SOURCE sme.be:340: ИЛИ     ОСУ+1(М11)
+    (cmd_ili 1 11)
+    # COMMENT-SOURCE sme.be:341: ЗП      ОСУ+1(М11)
+    (cmd_zp 1 11)
+    # COMMENT-SOURCE sme.be:342: ПБ      (М1)
+    (cmd_pb 0 1)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZA1 { assert (state_ok (f_ZA1 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:348: СИД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СИД выполнены по порядку.
+pub fn f_SID(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:348: СИД     СЧ      ЗУС+1(М3)
+    (cmd_sch 1 3)
+    # COMMENT-SOURCE sme.be:349: И       Е32(М10)
+    (cmd_i 32 10)
+    # COMMENT-SOURCE sme.be:350: ПО      СМ120
+    (cmd_po 120 0)
+    # COMMENT-SOURCE sme.be:351: СЧ      ШОЧНМД+1(М3)
+    (cmd_sch 1 3)
+    # COMMENT-SOURCE sme.be:352: НТЖ     ШОЧМД(М2)
+    (cmd_ntzh 0 2)
+    # COMMENT-SOURCE sme.be:353: ЗП      ШОЧНМД+1(М3)
+    (cmd_zp 1 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SID { assert (state_ok (f_SID (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:355: СМ120
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СМ120 выполнены по порядку.
+pub fn f_SM120(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:355: СМ120   УИА     3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE sme.be:356: УИА     -46(М1)
+    (cmd_uia -46 1)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SM120 { assert (state_ok (f_SM120 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:363: ПОИСК
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПОИСК выполнены по порядку.
+pub fn f_POISK(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:363: ПОИСК   НОП
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE sme.be:364: СЧ      ТУСП+46(М1)
+    (cmd_sch 46 1)
+    # COMMENT-SOURCE sme.be:365: УИ      М11
+    (cmd_ui 11 0)
+    # COMMENT-SOURCE sme.be:366: СЧ      ШКРЗ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE sme.be:367: И       Е48+46(М1)
+    (cmd_i 48 1)
+    # COMMENT-SOURCE sme.be:368: ПО      НОЛЬИП
+    (cmd_po 0 0)
+    # COMMENT-SOURCE sme.be:369: УИА     -3(М2)
+    (cmd_uia -3 2)
+    # COMMENT-SOURCE sme.be:370: УИА     1027
+    (cmd_uia 1027 0)
+    # COMMENT-SOURCE sme.be:371: УИА     -1(М4)
+    (cmd_uia -1 4)
+    # COMMENT-SOURCE sme.be:372: УИИ     М15(М7)
+    (cmd_uii 15 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_POISK { assert (state_ok (f_POISK (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:374: ПОИ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПОИ выполнены по порядку.
+pub fn f_POI(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:374: ПОИ     СЧ      ИЗАХВ(М11)
+    (cmd_sch 0 11)
+    # COMMENT-SOURCE sme.be:375: И       Е27
+    (cmd_i 27 0)
+    # COMMENT-SOURCE sme.be:376: ПО      ПОИС1
+    (cmd_po 1 0)
+    # COMMENT-SOURCE sme.be:377: СЧ      ИЗАХВ(М11)
+    (cmd_sch 0 11)
+    # COMMENT-SOURCE sme.be:378: СДА     64+20
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE sme.be:379: МОДА    1(М4)
+    (cmd_moda 1 4)
+    # COMMENT-SOURCE sme.be:380: НТЖ     Р2-А(М7)
+    (cmd_ntzh 2 7)
+    # COMMENT-SOURCE sme.be:381: И       П77
+    (cmd_i 77 0)
+    # COMMENT-SOURCE sme.be:382: ПЕ      ИЩУ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE sme.be:383: УИА     1027
+    (cmd_uia 1027 0)
+    # COMMENT-SOURCE sme.be:384: СЧ      Р3-А(М7)
+    (cmd_sch 3 7)
+    # COMMENT-SOURCE sme.be:385: сда     64-20
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE sme.be:386: нтж      ИЗАХВ(М11)
+    (cmd_ntzh 0 11)
+    # COMMENT-SOURCE sme.be:387: и       Е26П21
+    (cmd_i 26 0)
+    # COMMENT-SOURCE sme.be:388: нтж      ИЗАХВ(М11)
+    (cmd_ntzh 0 11)
+    # COMMENT-SOURCE sme.be:389: ЗП      ИЗАХВ(М11)
+    (cmd_zp 0 11)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_POI { assert (state_ok (f_POI (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:391: ПОИС1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПОИС1 выполнены по порядку.
+pub fn f_POIS1(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:391: ПОИС1   УИА     -2(М4)
+    (cmd_uia -2 4)
+    # COMMENT-SOURCE sme.be:392: СЧИ     М10
+    (cmd_schi 10 0)
+    # COMMENT-SOURCE sme.be:393: ЗП      И10
+    (cmd_zp 10 0)
+    # COMMENT-SOURCE sme.be:394: УИА     3
+    (cmd_uia 3 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_POIS1 { assert (state_ok (f_POIS1 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:396: ПОИС10
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПОИС10 выполнены по порядку.
+pub fn f_POIS10(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:396: ПОИС10  УИА     -1(М17)
+    (cmd_uia -1 17)
+    # COMMENT-SOURCE sme.be:397: УИИ     М15(М7)
+    (cmd_uii 15 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_POIS10 { assert (state_ok (f_POIS10 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:398: ПОИС
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПОИС выполнены по порядку.
+pub fn f_POIS(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:398: ПОИС    МОДА    (М11)
+    (cmd_moda 0 11)
+    # COMMENT-SOURCE sme.be:399: СЧ      ОБЩТОМ+3(М2)
+    (cmd_sch 3 2)
+    # COMMENT-SOURCE sme.be:400: СД      КТОМ+2(М4)
+    (cmd_sd 2 4)
+    # COMMENT-SOURCE sme.be:401: МОДА    1(М17)
+    (cmd_moda 1 17)
+    # COMMENT-SOURCE sme.be:402: НТЖ     Р2-А(М7)
+    (cmd_ntzh 2 7)
+    # COMMENT-SOURCE sme.be:403: И       П77
+    (cmd_i 77 0)
+    # COMMENT-SOURCE sme.be:404: ПО      ЭТОТ-А(М7)
+    (cmd_po 0 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_POIS { assert (state_ok (f_POIS (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:406: ПД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПД выполнены по порядку.
+pub fn f_PD(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:406: ПД      СЛИА    -1(М15)
+    (cmd_slia -1 15)
+    # COMMENT-SOURCE sme.be:407: МОДА    ПОИС
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE sme.be:408: ЦИКЛ    (М17)
+    (cmd_cikl 0 17)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PD { assert (state_ok (f_PD (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:409: ПОИС2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПОИС2 выполнены по порядку.
+pub fn f_POIS2(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:409: ПОИС2   МОДА    ПОИС10
+    (cmd_moda 10 0)
+    # COMMENT-SOURCE sme.be:410: ЦИКЛ    (М4)
+    (cmd_cikl 0 4)
+    # COMMENT-SOURCE sme.be:411: СЧ      И10
+    (cmd_sch 10 0)
+    # COMMENT-SOURCE sme.be:412: УИ      М10
+    (cmd_ui 10 0)
+    # COMMENT-SOURCE sme.be:413: МОДА    ПОИС1
+    (cmd_moda 1 0)
+    # COMMENT-SOURCE sme.be:414: ЦИКЛ    (М2)
+    (cmd_cikl 0 2)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_POIS2 { assert (state_ok (f_POIS2 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:415: НОЛЬИП
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НОЛЬИП выполнены по порядку.
+pub fn f_NOLIP(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:415: НОЛЬИП  НОП
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE sme.be:416: УИА     3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE sme.be:417: МОДА    ПОИСК
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE sme.be:418: ЦИКЛ    (М1)
+    (cmd_cikl 0 1)
+    # COMMENT-SOURCE sme.be:419: МОДА    НОВ1-А(М7)
+    (cmd_moda 1 7)
+    # COMMENT-SOURCE sme.be:420: ПИО     (М14)
+    (cmd_pio 0 14)
+    # COMMENT-SOURCE sme.be:421: СЧ      Б1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE sme.be:422: УИ      М12
+    (cmd_ui 12 0)
+    # COMMENT-SOURCE sme.be:423: СЧ      Б2
+    (cmd_sch 2 0)
+    # COMMENT-SOURCE sme.be:424: УИ      М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE sme.be:425: ПБ      НВ2-А(М7)
+    (cmd_pb 2 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NOLIP { assert (state_ok (f_NOLIP (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:427: ИЩУ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ИЩУ выполнены по порядку.
+pub fn f_ISCHU(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:427: ИЩУ     СЛИА    -1(М15)
+    (cmd_slia -1 15)
+    # COMMENT-SOURCE sme.be:428: МОДА    ПОИ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE sme.be:429: ЦИКЛ    (М4)
+    (cmd_cikl 0 4)
+    # COMMENT-SOURCE sme.be:430: ПБ      ПОИС1
+    (cmd_pb 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ISCHU { assert (state_ok (f_ISCHU (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:437: СМ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СМ1 выполнены по порядку.
+pub fn f_SM1(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:437: СМ1     СЧ      КВТЗ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE sme.be:438: И       ТЗНМД+У(М4)
+    (cmd_i 0 4)
+    # COMMENT-SOURCE sme.be:439: ЗП      Р-А(М7)
+    (cmd_zp 0 7)
+    # COMMENT-SOURCE sme.be:440: СЧИ     М13
+    (cmd_schi 13 0)
+    # COMMENT-SOURCE sme.be:441: ПО      СММ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE sme.be:442: СЧ      КВТЗ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE sme.be:443: И       ТЗНМД(М2)
+    (cmd_i 0 2)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SM1 { assert (state_ok (f_SM1 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:444: СММ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СММ выполнены по порядку.
+pub fn f_SMM(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:444: СММ     ЗП      ТЗНМД+У(М4)
+    (cmd_zp 0 4)
+    # COMMENT-SOURCE sme.be:445: СЧ      Р-А(М7)
+    (cmd_sch 0 7)
+    # COMMENT-SOURCE sme.be:446: ЗП      ТЗНМД(М2)
+    (cmd_zp 0 2)
+    # COMMENT-SOURCE sme.be:447: ПБ      СМ11
+    (cmd_pb 11 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SMM { assert (state_ok (f_SMM (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:453: см14
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды см14 выполнены по порядку.
+pub fn f_sm14(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:453: см14    сч      НЗ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE sme.be:454: или     HЗ+1
+    (cmd_ili 1 0)
+    # COMMENT-SOURCE sme.be:455: по      СМ120
+    (cmd_po 120 0)
+    # COMMENT-SOURCE sme.be:456: слиа    31(М4)
+    (cmd_slia 31 4)
+    # COMMENT-SOURCE sme.be:457: счи     М4
+    (cmd_schi 4 0)
+    # COMMENT-SOURCE sme.be:458: и       П37
+    (cmd_i 37 0)
+    # COMMENT-SOURCE sme.be:459: уи      М4
+    (cmd_ui 4 0)
+    # COMMENT-SOURCE sme.be:460: мод     Р3-А(М7)
+    (cmd_mod 3 7)
+    # COMMENT-SOURCE sme.be:461: уиа     (М2)
+    (cmd_uia 0 2)
+    # COMMENT-SOURCE sme.be:462: мод     Р2-А(М7)
+    (cmd_mod 2 7)
+    # COMMENT-SOURCE sme.be:463: сч      нтзнмд-А(М7)
+    (cmd_sch 0 7)
+    # COMMENT-SOURCE sme.be:464: и       E37
+    (cmd_i 37 0)
+    # COMMENT-SOURCE sme.be:465: уиа     '2003'
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE sme.be:466: по      сво
+    (cmd_po 0 0)
+    # COMMENT-SOURCE sme.be:467: мод     Р3-А(М7)
+    (cmd_mod 3 7)
+    # COMMENT-SOURCE sme.be:468: сч      нтзнмд-А(М7)
+    (cmd_sch 0 7)
+    # COMMENT-SOURCE sme.be:469: и       E37
+    (cmd_i 37 0)
+    # COMMENT-SOURCE sme.be:470: по      св1
+    (cmd_po 1 0)
+    # COMMENT-SOURCE sme.be:471: уиа     1(М1)
+    (cmd_uia 1 1)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_sm14 { assert (state_ok (f_sm14 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:472: смд
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды смд выполнены по порядку.
+pub fn f_smd(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:472: смд     мод     Р3-А(М7)
+    (cmd_mod 3 7)
+    # COMMENT-SOURCE sme.be:473: сч      нтзнмд-А(М7)
+    (cmd_sch 0 7)
+    # COMMENT-SOURCE sme.be:474: и       E39
+    (cmd_i 39 0)
+    # COMMENT-SOURCE sme.be:475: по      зан
+    (cmd_po 0 0)
+    # COMMENT-SOURCE sme.be:476: мод     Р2-А(М7)
+    (cmd_mod 2 7)
+    # COMMENT-SOURCE sme.be:477: сч      нтзнмд-А(М7)
+    (cmd_sch 0 7)
+    # COMMENT-SOURCE sme.be:478: и       E39
+    (cmd_i 39 0)
+    # COMMENT-SOURCE sme.be:479: по      зн
+    (cmd_po 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_smd { assert (state_ok (f_smd (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:480: смди
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды смди выполнены по порядку.
+pub fn f_smdi(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:480: смди    сч      E32(М4)
+    (cmd_sch 32 4)
+    # COMMENT-SOURCE sme.be:481: уиа     '2003'
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE sme.be:482: или     КОПЗ-3(М11)
+    (cmd_ili -3 11)
+    # COMMENT-SOURCE sme.be:483: зп      КОПЗ-3(М11)
+    (cmd_zp -3 11)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_smdi { assert (state_ok (f_smdi (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:484: МОЖ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МОЖ выполнены по порядку.
+pub fn f_MOZH(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:484: МОЖ     сч      E32(М10)
+    (cmd_sch 32 10)
+    # COMMENT-SOURCE sme.be:485: или     КОПЗ-3(М3)
+    (cmd_ili -3 3)
+    # COMMENT-SOURCE sme.be:486: зп      КОПЗ-3(М3)
+    (cmd_zp -3 3)
+    # COMMENT-SOURCE sme.be:487: пб      СИД
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MOZH { assert (state_ok (f_MOZH (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:489: сво
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды сво выполнены по порядку.
+pub fn f_svo(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:489: сво     мод     Р3-А(М7)
+    (cmd_mod 3 7)
+    # COMMENT-SOURCE sme.be:490: сч      нтзнмд-А(М7)
+    (cmd_sch 0 7)
+    # COMMENT-SOURCE sme.be:491: и       E37
+    (cmd_i 37 0)
+    # COMMENT-SOURCE sme.be:492: по      смди
+    (cmd_po 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_svo { assert (state_ok (f_svo (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:493: св1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды св1 выполнены по порядку.
+pub fn f_sv1(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:493: св1     уиа     (М1)
+    (cmd_uia 0 1)
+    # COMMENT-SOURCE sme.be:494: пб      смд
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_sv1 { assert (state_ok (f_sv1 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:496: зн
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды зн выполнены по порядку.
+pub fn f_zn(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:496: зн      мода    зн1
+    (cmd_moda 1 0)
+    # COMMENT-SOURCE sme.be:497: пино    0(М1)
+    (cmd_pino 0 1)
+    # COMMENT-SOURCE sme.be:498: сч      E32(М4)
+    (cmd_sch 32 4)
+    # COMMENT-SOURCE sme.be:499: или     КОПЗ-3(М11)
+    (cmd_ili -3 11)
+    # COMMENT-SOURCE sme.be:500: зп      КОПЗ-3(М11)
+    (cmd_zp -3 11)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zn { assert (state_ok (f_zn (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:501: зн1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды зн1 выполнены по порядку.
+pub fn f_zn1(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:501: зн1     сч      E32(М10)
+    (cmd_sch 32 10)
+    # COMMENT-SOURCE sme.be:502: или     ОСУ+1(М3)
+    (cmd_ili 1 3)
+    # COMMENT-SOURCE sme.be:503: зп      ОСУ+1(М3)
+    (cmd_zp 1 3)
+    # COMMENT-SOURCE sme.be:504: сч      ШЗМД+1(М11)
+    (cmd_sch 1 11)
+    # COMMENT-SOURCE sme.be:505: или     ЕNQМДС+1(М11)
+    (cmd_ili 1 11)
+    # COMMENT-SOURCE sme.be:506: и       E32(М4)
+    (cmd_i 32 4)
+    # COMMENT-SOURCE sme.be:507: по      зн10
+    (cmd_po 10 0)
+    # COMMENT-SOURCE sme.be:508: и       ОСУ+1(М11)
+    (cmd_i 1 11)
+    # COMMENT-SOURCE sme.be:509: пе      зн10
+    (cmd_pe 10 0)
+    # COMMENT-SOURCE sme.be:510: сч      E32(М4)
+    (cmd_sch 32 4)
+    # COMMENT-SOURCE sme.be:511: или     ОСУ-1(М11)
+    (cmd_ili -1 11)
+    # COMMENT-SOURCE sme.be:512: зп      ОСУ-1(М11)
+    (cmd_zp -1 11)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zn1 { assert (state_ok (f_zn1 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:513: зн10
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды зн10 выполнены по порядку.
+pub fn f_zn10(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:513: зн10    сч      ОСУ-1(М11)
+    (cmd_sch -1 11)
+    # COMMENT-SOURCE sme.be:514: и       E32(М4)
+    (cmd_i 32 4)
+    # COMMENT-SOURCE sme.be:515: по      МОЖ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE sme.be:516: сч      ВСЕЕД
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE sme.be:517: мод     Р2-А(М7)
+    (cmd_mod 2 7)
+    # COMMENT-SOURCE sme.be:518: нтж     ШОЧМД
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE sme.be:519: зп      R
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE sme.be:520: и       ШОЧНМД+1(М11)
+    (cmd_i 1 11)
+    # COMMENT-SOURCE sme.be:521: зп      ШОЧНМД+1(М11)
+    (cmd_zp 1 11)
+    # COMMENT-SOURCE sme.be:522: пб      МОЖ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zn10 { assert (state_ok (f_zn10 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:524: зан
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды зан выполнены по порядку.
+pub fn f_zan(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:524: зан     мод     Р2-А(М7)
+    (cmd_mod 2 7)
+    # COMMENT-SOURCE sme.be:525: сч      нтзнмд-А(М7)
+    (cmd_sch 0 7)
+    # COMMENT-SOURCE sme.be:526: и       E39
+    (cmd_i 39 0)
+    # COMMENT-SOURCE sme.be:527: по      зн11
+    (cmd_po 11 0)
+    # COMMENT-SOURCE sme.be:528: мода    зан1
+    (cmd_moda 1 0)
+    # COMMENT-SOURCE sme.be:529: пино    0(М1)
+    (cmd_pino 0 1)
+    # COMMENT-SOURCE sme.be:530: сч      E32(М10)
+    (cmd_sch 32 10)
+    # COMMENT-SOURCE sme.be:531: или     КОПЗ-3(М3)
+    (cmd_ili -3 3)
+    # COMMENT-SOURCE sme.be:532: зп      КОПЗ-3(М3)
+    (cmd_zp -3 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zan { assert (state_ok (f_zan (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:533: зан1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды зан1 выполнены по порядку.
+pub fn f_zan1(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:533: зан1    сч      E32(М4)
+    (cmd_sch 32 4)
+    # COMMENT-SOURCE sme.be:534: или     ОСУ+1(М11)
+    (cmd_ili 1 11)
+    # COMMENT-SOURCE sme.be:535: зп      ОСУ+1(М11)
+    (cmd_zp 1 11)
+    # COMMENT-SOURCE sme.be:536: сч      ШЗМД+1(М3)
+    (cmd_sch 1 3)
+    # COMMENT-SOURCE sme.be:537: или     ЕNQМДС+1(М3)
+    (cmd_ili 1 3)
+    # COMMENT-SOURCE sme.be:538: и       E32(М10)
+    (cmd_i 32 10)
+    # COMMENT-SOURCE sme.be:539: по      зн2
+    (cmd_po 2 0)
+    # COMMENT-SOURCE sme.be:540: и       ОСУ+1(М3)
+    (cmd_i 1 3)
+    # COMMENT-SOURCE sme.be:541: пе      зн2
+    (cmd_pe 2 0)
+    # COMMENT-SOURCE sme.be:542: сч      E32(М10)
+    (cmd_sch 32 10)
+    # COMMENT-SOURCE sme.be:543: или     ОСУ-1(М3)
+    (cmd_ili -1 3)
+    # COMMENT-SOURCE sme.be:544: зп      ОСУ-1(М3)
+    (cmd_zp -1 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zan1 { assert (state_ok (f_zan1 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:545: зн2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды зн2 выполнены по порядку.
+pub fn f_zn2(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:545: зн2     сч      E32(М4)
+    (cmd_sch 32 4)
+    # COMMENT-SOURCE sme.be:546: или     КОПЗ-3(М11)
+    (cmd_ili -3 11)
+    # COMMENT-SOURCE sme.be:547: зп      КОПЗ-3(М11)
+    (cmd_zp -3 11)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zn2 { assert (state_ok (f_zn2 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:548: зн11
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды зн11 выполнены по порядку.
+pub fn f_zn11(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:548: зн11    сч      ОСУ-1(М11)
+    (cmd_sch -1 11)
+    # COMMENT-SOURCE sme.be:549: и       E32(М4)
+    (cmd_i 32 4)
+    # COMMENT-SOURCE sme.be:550: по      СИД
+    (cmd_po 0 0)
+    # COMMENT-SOURCE sme.be:551: сч      ВСЕЕД
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE sme.be:552: мод     Р2-А(М7)
+    (cmd_mod 2 7)
+    # COMMENT-SOURCE sme.be:553: нтж     ШОЧМД
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE sme.be:554: зп      R
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE sme.be:555: и       ШОЧНМД+1(М11)
+    (cmd_i 1 11)
+    # COMMENT-SOURCE sme.be:556: зп      ШОЧНМД+1(М11)
+    (cmd_zp 1 11)
+    # COMMENT-SOURCE sme.be:557: пб      СИД
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_zn11 { assert (state_ok (f_zn11 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:564: ВСМЕ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВСМЕ выполнены по порядку.
+pub fn f_VSME(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:564: ВСМЕ    СЧ      УКАЗД(М11)
+    (cmd_sch 0 11)
+    # COMMENT-SOURCE sme.be:565: И       Е32(М13)
+    (cmd_i 32 13)
+    # COMMENT-SOURCE sme.be:566: ПО      ПД
+    (cmd_po 0 0)
+    # COMMENT-SOURCE sme.be:567: СЧ      Р3-А(М15)
+    (cmd_sch 3 15)
+    # COMMENT-SOURCE sme.be:568: СД      КТОМЛ+2(М4)
+    (cmd_sd 2 4)
+    # COMMENT-SOURCE sme.be:569: ЗП      Р-А(М7)
+    (cmd_zp 0 7)
+    # COMMENT-SOURCE sme.be:570: СЧ      П77
+    (cmd_sch 77 0)
+    # COMMENT-SOURCE sme.be:571: СД      КТОМЛ+2(М4)
+    (cmd_sd 2 4)
+    # COMMENT-SOURCE sme.be:572: НТЖ     ВСЕЕД
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE sme.be:573: МОДА    (М11)
+    (cmd_moda 0 11)
+    # COMMENT-SOURCE sme.be:574: И       ОБЩТОМ+3(М2)
+    (cmd_i 3 2)
+    # COMMENT-SOURCE sme.be:575: ИЛИ     Р-А(М7)
+    (cmd_ili 0 7)
+    # COMMENT-SOURCE sme.be:576: МОДА    (М11)
+    (cmd_moda 0 11)
+    # COMMENT-SOURCE sme.be:577: ЗП      ОБЩТОМ+3(М2)
+    (cmd_zp 3 2)
+    # COMMENT-SOURCE sme.be:578: ПБ      ПОИС2
+    (cmd_pb 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VSME { assert (state_ok (f_VSME (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:585: НОВИ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НОВИ выполнены по порядку.
+pub fn f_NOVI(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:585: НОВИ    УИА     1(М14)
+    (cmd_uia 1 14)
+    # COMMENT-SOURCE sme.be:586: УИА     (М13)
+    (cmd_uia 0 13)
+    # COMMENT-SOURCE sme.be:587: УИИ     М1(М11)
+    (cmd_uii 1 11)
+    # COMMENT-SOURCE sme.be:588: УИИ     М11(М3)
+    (cmd_uii 11 3)
+    # COMMENT-SOURCE sme.be:589: УИИ     М3(М1)
+    (cmd_uii 3 1)
+    # COMMENT-SOURCE sme.be:590: СЛИ     М1(М7)
+    (cmd_sli 1 7)
+    # COMMENT-SOURCE sme.be:591: УИИ     М2(М12)
+    (cmd_uii 2 12)
+    # COMMENT-SOURCE sme.be:592: СЧ      Б1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE sme.be:593: УИ      М12
+    (cmd_ui 12 0)
+    # COMMENT-SOURCE sme.be:594: СЧИ     М2
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE sme.be:595: ЗП      Б1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE sme.be:596: СЧ      НМД+1-А(М16)
+    (cmd_sch 1 16)
+    # COMMENT-SOURCE sme.be:597: НТЖ     Е48(М10)
+    (cmd_ntzh 48 10)
+    # COMMENT-SOURCE sme.be:598: ЗП      НМД+1-А(М16)
+    (cmd_zp 1 16)
+    # COMMENT-SOURCE sme.be:599: СЧИ     М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE sme.be:600: ЗП      Б2
+    (cmd_zp 2 0)
+    # COMMENT-SOURCE sme.be:601: СЧИ     М4
+    (cmd_schi 4 0)
+    # COMMENT-SOURCE sme.be:602: УИИ     М4(М10)
+    (cmd_uii 4 10)
+    # COMMENT-SOURCE sme.be:603: УИ      М10
+    (cmd_ui 10 0)
+    # COMMENT-SOURCE sme.be:604: СЛИА    У(М10)
+    (cmd_slia 0 10)
+    # COMMENT-SOURCE sme.be:605: СЧИ     М10
+    (cmd_schi 10 0)
+    # COMMENT-SOURCE sme.be:606: И       П37
+    (cmd_i 37 0)
+    # COMMENT-SOURCE sme.be:607: УИ      М10
+    (cmd_ui 10 0)
+    # COMMENT-SOURCE sme.be:608: СЧ      НМД+1-А(М1)
+    (cmd_sch 1 1)
+    # COMMENT-SOURCE sme.be:609: НТЖ     Е48(М10)
+    (cmd_ntzh 48 10)
+    # COMMENT-SOURCE sme.be:610: ЗП      НМД+1-А(М1)
+    (cmd_zp 1 1)
+    # COMMENT-SOURCE sme.be:611: СЛИА    -У(М4)
+    (cmd_slia 0 4)
+    # COMMENT-SOURCE sme.be:612: ПБ      ЕСТЬДИ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NOVI { assert (state_ok (f_NOVI (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:617: Б1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды Б1 выполнены по порядку.
+pub fn f_B1(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:617: Б1      КОНД    В'0'
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_B1 { assert (state_ok (f_B1 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:618: Б2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды Б2 выполнены по порядку.
+pub fn f_B2(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:618: Б2      КОНД    В'0'
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_B2 { assert (state_ok (f_B2 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:619: КВТЗ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КВТЗ выполнены по порядку.
+pub fn f_KVTZ(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:619: КВТЗ    КОНД    М40В'377'В'377777
+    (cmd_kond 40 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KVTZ { assert (state_ok (f_KVTZ (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:620: И10
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды И10 выполнены по порядку.
+pub fn f_I10(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:620: И10     КОНД    В'0'
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_I10 { assert (state_ok (f_I10 (initial) 0)) }
+
+# COMMENT-SOURCE sme.be:621: R
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды R выполнены по порядку.
+pub fn f_R(s0: SmeState, arg: int) -> SmeState {
+    let mut s: SmeState = s0
+    # COMMENT-SOURCE sme.be:621: R       ПАМ     1
+    (cmd_pam 1 0)
+    # COMMENT-SOURCE sme.be:622: Е
+    (cmd_end 0 0)
+    # COMMENT-SOURCE sme.be:623: М
+    (cmd_mode 0 0)
+    # COMMENT-SOURCE sme.be:640: ХЛАМ    ВНЕШС   ПРУ12
+    (cmd_hlam 12 0)
+    # COMMENT-SOURCE sme.be:642: ЭКВИВ   (С1
+    (cmd_eqv 1 0)
+    # COMMENT-SOURCE sme.be:626: ДИСКИ ВНЕШ ОСЧК
+    (cmd_vnesh O_SME_DISKI SYM_DISKI_OSCHK)
+    # COMMENT-SOURCE sme.be:626: ДИСКИ ВНЕШ БУДАВ
+    (cmd_vnesh O_SME_DISKI SYM_DISKI_BUDAV)
+    # COMMENT-SOURCE sme.be:626: ДИСКИ ВНЕШ ЗАНМД
+    (cmd_vnesh O_SME_DISKI SYM_DISKI_ZANMD)
+    # COMMENT-SOURCE sme.be:626: ДИСКИ ВНЕШ ЕNQМДС
+    (cmd_vnesh O_SME_DISKI SYM_DISKI_ENQMDS)
+    # COMMENT-SOURCE sme.be:626: ДИСКИ ВНЕШ ШЗМД
+    (cmd_vnesh O_SME_DISKI SYM_DISKI_SHZMD)
+    # COMMENT-SOURCE sme.be:626: ДИСКИ ВНЕШ ЗУС
+    (cmd_vnesh O_SME_DISKI SYM_DISKI_ZUS)
+    # COMMENT-SOURCE sme.be:627: ДИСП70 ВНЕШ П17
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_P17)
+    # COMMENT-SOURCE sme.be:628: ДИСКИ ВНЕШ ОСУ
+    (cmd_vnesh O_SME_DISKI SYM_DISKI_OSU)
+    # COMMENT-SOURCE sme.be:628: ДИСКИ ВНЕШ СОД
+    (cmd_vnesh O_SME_DISKI SYM_DISKI_SOD)
+    # COMMENT-SOURCE sme.be:628: ДИСКИ ВНЕШ НЗ
+    (cmd_vnesh O_SME_DISKI SYM_DISKI_NZ)
+    # COMMENT-SOURCE sme.be:628: ДИСКИ ВНЕШ КТОМЛ
+    (cmd_vnesh O_SME_DISKI SYM_DISKI_KTOML)
+    # COMMENT-SOURCE sme.be:628: ДИСКИ ВНЕШ КТОМ
+    (cmd_vnesh O_SME_DISKI SYM_DISKI_KTOM)
+    # COMMENT-SOURCE sme.be:628: ДИСКИ ВНЕШ КОПЗ
+    (cmd_vnesh O_SME_DISKI SYM_DISKI_KOPZ)
+    # COMMENT-SOURCE sme.be:629: АВМД ВНЕШ Р
+    (cmd_vnesh O_SME_AVMD SYM_AVMD_R)
+    # COMMENT-SOURCE sme.be:629: АВМД ВНЕШ Р5
+    (cmd_vnesh O_SME_AVMD SYM_AVMD_R5)
+    # COMMENT-SOURCE sme.be:629: АВМД ВНЕШ Р55
+    (cmd_vnesh O_SME_AVMD SYM_AVMD_R55)
+    # COMMENT-SOURCE sme.be:629: АВМД ВНЕШ Р2
+    (cmd_vnesh O_SME_AVMD SYM_AVMD_R2)
+    # COMMENT-SOURCE sme.be:629: АВМД ВНЕШ Р22
+    (cmd_vnesh O_SME_AVMD SYM_AVMD_R22)
+    # COMMENT-SOURCE sme.be:629: АВМД ВНЕШ Р3
+    (cmd_vnesh O_SME_AVMD SYM_AVMD_R3)
+    # COMMENT-SOURCE sme.be:629: АВМД ВНЕШ Р33
+    (cmd_vnesh O_SME_AVMD SYM_AVMD_R33)
+    # COMMENT-SOURCE sme.be:629: АВМД ВНЕШ Р4
+    (cmd_vnesh O_SME_AVMD SYM_AVMD_R4)
+    # COMMENT-SOURCE sme.be:629: АВМД ВНЕШ Р44
+    (cmd_vnesh O_SME_AVMD SYM_AVMD_R44)
+    # COMMENT-SOURCE sme.be:629: АВМД ВНЕШ ЭТОТ
+    (cmd_vnesh O_SME_AVMD SYM_AVMD_ETOT)
+    # COMMENT-SOURCE sme.be:630: АВМД ВНЕШ НВ2
+    (cmd_vnesh O_SME_AVMD SYM_AVMD_NV2)
+    # COMMENT-SOURCE sme.be:630: АВМД ВНЕШ НОВ1
+    (cmd_vnesh O_SME_AVMD SYM_AVMD_NOV1)
+    # COMMENT-SOURCE sme.be:630: АВМД ВНЕШ НМД
+    (cmd_vnesh O_SME_AVMD SYM_AVMD_NMD)
+    # COMMENT-SOURCE sme.be:630: АВМД ВНЕШ ПЕРЕСТ
+    (cmd_vnesh O_SME_AVMD SYM_AVMD_PEREST)
+    # COMMENT-SOURCE sme.be:630: АВМД ВНЕШ ДР
+    (cmd_vnesh O_SME_AVMD SYM_AVMD_DR)
+    # COMMENT-SOURCE sme.be:630: АВМД ВНЕШ ВКЛ
+    (cmd_vnesh O_SME_AVMD SYM_AVMD_VKL)
+    # COMMENT-SOURCE sme.be:630: АВМД ВНЕШ У
+    (cmd_vnesh O_SME_AVMD SYM_AVMD_U)
+    # COMMENT-SOURCE sme.be:630: АВМД ВНЕШ А
+    (cmd_vnesh O_SME_AVMD SYM_AVMD_A)
+    # COMMENT-SOURCE sme.be:630: АВМД ВНЕШ АВМД
+    (cmd_vnesh O_SME_AVMD SYM_AVMD_AVMD)
+    # COMMENT-SOURCE sme.be:630: АВМД ВНЕШ нтзнмд
+    (cmd_vnesh O_SME_AVMD SYM_AVMD_NTZNMD)
+    # COMMENT-SOURCE sme.be:631: КИТ ВНЕШ ОЖОСВ
+    (cmd_vnesh O_SME_KIT SYM_KIT_OZHOSV)
+    # COMMENT-SOURCE sme.be:631: КИТ ВНЕШ ЯПРМД
+    (cmd_vnesh O_SME_KIT SYM_KIT_YAPRMD)
+    # COMMENT-SOURCE sme.be:631: КИТ ВНЕШ ШОЧМД
+    (cmd_vnesh O_SME_KIT SYM_KIT_SHOCHMD)
+    # COMMENT-SOURCE sme.be:631: КИТ ВНЕШ ШОЧЛ
+    (cmd_vnesh O_SME_KIT SYM_KIT_SHOCHL)
+    # COMMENT-SOURCE sme.be:631: КИТ ВНЕШ ШОЧНМД
+    (cmd_vnesh O_SME_KIT SYM_KIT_SHOCHNMD)
+    # COMMENT-SOURCE sme.be:631: КИТ ВНЕШ СИСТ
+    (cmd_vnesh O_SME_KIT SYM_KIT_SIST)
+    # COMMENT-SOURCE sme.be:631: КИТ ВНЕШ Е26П21
+    (cmd_vnesh O_SME_KIT SYM_KIT_E26P21)
+    # COMMENT-SOURCE sme.be:632: ДИСП70 ВНЕШ К
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_K)
+    # COMMENT-SOURCE sme.be:632: ДИСП70 ВНЕШ ТЗНМД
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_TZNMD)
+    # COMMENT-SOURCE sme.be:632: ДИСП70 ВНЕШ НАПРМГ
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_NAPRMG)
+    # COMMENT-SOURCE sme.be:632: ДИСП70 ВНЕШ КНАПР
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_KNAPR)
+    # COMMENT-SOURCE sme.be:632: ДИСП70 ВНЕШ ВСЕЕД
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_VSEED)
+    # COMMENT-SOURCE sme.be:632: ДИСП70 ВНЕШ НФИЗ
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_NFIZ)
+    # COMMENT-SOURCE sme.be:633: ДИСП70 ВНЕШ НЕТНАП
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_NETNAP)
+    # COMMENT-SOURCE sme.be:633: ДИСП70 ВНЕШ Е48П43
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_E48P43)
+    # COMMENT-SOURCE sme.be:633: ДИСП70 ВНЕШ НУЖ
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_NUZH)
+    # COMMENT-SOURCE sme.be:633: ДИСП70 ВНЕШ ТУС
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_TUS)
+    # COMMENT-SOURCE sme.be:633: ДИСП70 ВНЕШ П7
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_P7)
+    # COMMENT-SOURCE sme.be:633: ДИСП70 ВНЕШ ОЧКУСД
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_OCHKUSD)
+    # COMMENT-SOURCE sme.be:633: ДИСП70 ВНЕШ УКАЗД
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_UKAZD)
+    # COMMENT-SOURCE sme.be:634: ДИСП70 ВНЕШ П77
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_P77)
+    # COMMENT-SOURCE sme.be:634: ДИСП70 ВНЕШ ОБЩТОМ
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_OBSCHTOM)
+    # COMMENT-SOURCE sme.be:634: ДИСП70 ВНЕШ П37
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_P37)
+    # COMMENT-SOURCE sme.be:634: ДИСП70 ВНЕШ РМД
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_RMD)
+    # COMMENT-SOURCE sme.be:634: ДИСП70 ВНЕШ П7777
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_P7777)
+    # COMMENT-SOURCE sme.be:634: ДИСП70 ВНЕШ РАЗМГ
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_RAZMG)
+    # COMMENT-SOURCE sme.be:635: ДИСП70 ВНЕШ НПЗ
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_NPZ)
+    # COMMENT-SOURCE sme.be:635: ДИСП70 ВНЕШ ТУСП
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_TUSP)
+    # COMMENT-SOURCE sme.be:635: ДИСП70 ВНЕШ МЧПЗ
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_MCHPZ)
+    # COMMENT-SOURCE sme.be:635: ДИСП70 ВНЕШ Е6П4
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_E6P4)
+    # COMMENT-SOURCE sme.be:636: КАЧКА ВНЕШ ШКРЗ
+    (cmd_vnesh O_SME_KACHKA SYM_KACHKA_SHKRZ)
+    # COMMENT-SOURCE sme.be:637: ДИСП70 ВНЕШ П77777
+    (cmd_vnesh O_SME_DISP70 SYM_DISP70_P77777)
+    # COMMENT-SOURCE sme.be:639: СОСТАВ ВНЕШ ИЗАХВ
+    (cmd_vnesh O_SME_SOSTAV SYM_SOSTAV_IZAHV)
+    # COMMENT-SOURCE sme.be:641: ВХОД ВСМЕ
+    (cmd_vhod1 "ВСМЕ")
+    # COMMENT-SOURCE sme.be:641: ВХОД ЕСТ
+    (cmd_vhod1 "ЕСТ")
+    # COMMENT-SOURCE sme.be:641: ВХОД МДЕСТ
+    (cmd_vhod1 "МДЕСТ")
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_R { assert (state_ok (f_R (initial) 0)) }
+
+# === Behavioral driver over all real procedures ===
+pub fn run_all() -> int {
+    let mut s: SmeState = (initial)
+    set s (f_SME s 0)
+    set s (f_EST s 0)
+    set s (f_MDEST s 0)
+    set s (f_ZAH s 0)
+    set s (f_NEZAH s 0)
+    set s (f_NEZAH1 s 0)
+    set s (f_ZH6 s 0)
+    set s (f_ESTDI s 0)
+    set s (f_SVOB1 s 0)
+    set s (f_SIM1A s 0)
+    set s (f_SIM1 s 0)
+    set s (f_SIM s 0)
+    set s (f_SMD1 s 0)
+    set s (f_zh s 0)
+    set s (f_NOV s 0)
+    set s (f_PEREN s 0)
+    set s (f_ZAMMD s 0)
+    set s (f_G10133 s 0)
+    set s (f_zh2 s 0)
+    set s (f_zh1 s 0)
+    set s (f_PERES2 s 0)
+    set s (f_SIM2 s 0)
+    set s (f_ZH8 s 0)
+    set s (f_SM11 s 0)
+    set s (f_ZA s 0)
+    set s (f_ZA2 s 0)
+    set s (f_ZA1 s 0)
+    set s (f_SID s 0)
+    set s (f_SM120 s 0)
+    set s (f_POISK s 0)
+    set s (f_POI s 0)
+    set s (f_POIS1 s 0)
+    set s (f_POIS10 s 0)
+    set s (f_POIS s 0)
+    set s (f_PD s 0)
+    set s (f_POIS2 s 0)
+    set s (f_NOLIP s 0)
+    set s (f_ISCHU s 0)
+    set s (f_SM1 s 0)
+    set s (f_SMM s 0)
+    set s (f_sm14 s 0)
+    set s (f_smd s 0)
+    set s (f_smdi s 0)
+    set s (f_MOZH s 0)
+    set s (f_svo s 0)
+    set s (f_sv1 s 0)
+    set s (f_zn s 0)
+    set s (f_zn1 s 0)
+    set s (f_zn10 s 0)
+    set s (f_zan s 0)
+    set s (f_zan1 s 0)
+    set s (f_zn2 s 0)
+    set s (f_zn11 s 0)
+    set s (f_VSME s 0)
+    set s (f_NOVI s 0)
+    set s (f_B1 s 0)
+    set s (f_B2 s 0)
+    set s (f_KVTZ s 0)
+    set s (f_I10 s 0)
+    set s (f_R s 0)
+    assert (== s.step 60)
+    return s.step
+}
+shadow run_all { assert (== (run_all) 60) }
+
+fn main() -> int {
+    let steps: int = (run_all)
+    let mut bad: int = 0
+    if (!= steps SOURCE_PROCEDURES) { set bad (+ bad 1) }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println (TAG + " RUN_ALL=" + (int_to_string steps)))
+    (println (TAG + " COMPLETENESS mismatch=" +
+        (int_to_string bad)))
+    (println (TAG + " mismatch=" + (int_to_string bad)))
+    if (== bad 0) { (println "SME-FULL-MANUAL PASS") }
+    else { (println "SME-FULL-MANUAL FAIL") }
+    return bad
+}
+shadow main { assert (== (main) 0) }

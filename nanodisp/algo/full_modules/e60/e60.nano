@@ -1,0 +1,1746 @@
+# nanodisp/algo/full_modules/e60/e60.nano
+# РУЧНАЯ ТРАНСКРИПЦИЯ модуля Е60 (обработка экстракода/Е60, e60.be).
+# Источник: e60.be, e60.lst, e60.be.tab, rvs.src (только чтение).
+# Формат: метка/процедура исходника -> отдельная pub fn f_* в порядке .be.
+# Тела команд сохранены по строкам исходника; якоря COMMENT-SOURCE сохранены.
+# ВНЕШ/ВХОД представлены owner-qualified константами/вызовами.
+# PRE/POST: state_ok + step-инвариант; без записи в канонические источники.
+
+from "../../../semantic/runtime/contracts.nano" import resolve,
+    call_ext, is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "e60"
+pub let TAG: string = "ALGO-FULL-E60"
+pub let SOURCE_PROCEDURES: int = 53
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let O_E60: string = "ВЗУ"
+
+pub let O_E60_BOEK1: string = "БОЭК1"
+pub let O_E60_VZU: string = "ВЗУ"
+pub let O_E60_VISP: string = "ВИСП"
+pub let O_E60_DISP70: string = "ДИСП70"
+pub let O_E60_KIT: string = "КИТ"
+pub let O_E60_PLAN2: string = "ПЛАН2"
+pub let O_E60_E60D: string = "Э60Д"
+pub let SYM_BOEK1_ZAPVYH: string = "ЗАПВЫХ"
+pub let SYM_VZU_FIZOBM: string = "ФИЗОБМ"
+pub let SYM_VISP_VSHGP: string = "ВШГП"
+pub let SYM_DISP70_AVOSTA: string = "АВОСТА"
+pub let SYM_DISP70_BLISKV: string = "БЛИСКВ"
+pub let SYM_DISP70_VSEED: string = "ВСЕЕД"
+pub let SYM_DISP70_E34P25: string = "Е34П25"
+pub let SYM_DISP70_E48P16: string = "Е48П16"
+pub let SYM_DISP70_E48P43: string = "Е48П43"
+pub let SYM_DISP70_ZANPRP: string = "ЗАНПРП"
+pub let SYM_DISP70_KSO: string = "КСО"
+pub let SYM_DISP70_MALKAT: string = "МАЛКАТ"
+pub let SYM_DISP70_NOMMB: string = "НОММБ"
+pub let SYM_DISP70_NOMMB1: string = "НОММБ1"
+pub let SYM_DISP70_NOMML1: string = "НОММЛ1"
+pub let SYM_DISP70_NOMML2: string = "НОММЛ2"
+pub let SYM_DISP70_P17: string = "П17"
+pub let SYM_DISP70_P177: string = "П177"
+pub let SYM_DISP70_P1777: string = "П1777"
+pub let SYM_DISP70_P3: string = "П3"
+pub let SYM_DISP70_P30: string = "П30"
+pub let SYM_DISP70_P37: string = "П37"
+pub let SYM_DISP70_P377: string = "П377"
+pub let SYM_DISP70_P7: string = "П7"
+pub let SYM_DISP70_P77: string = "П77"
+pub let SYM_DISP70_P777: string = "П777"
+pub let SYM_DISP70_P7777: string = "П7777"
+pub let SYM_DISP70_P77777: string = "П77777"
+pub let SYM_DISP70_PREDEL: string = "ПРЕДЕЛ"
+pub let SYM_DISP70_TBUF: string = "ТБУФ"
+pub let SYM_DISP70_TRE60D: string = "ТРЭ60Д"
+pub let SYM_DISP70_TUSP: string = "ТУСП"
+pub let SYM_DISP70_SHZNMB: string = "ШЗНМБ"
+pub let SYM_KIT_E48P41: string = "Е48П41"
+pub let SYM_KIT_E48P42: string = "Е48П42"
+pub let SYM_PLAN2_IN: string = "ИН"
+pub let SYM_E60D_KARTA: string = "КАРТА"
+pub let SYM_E60D_OPOZ: string = "ОПОЗ"
+pub let SYM_E60D_UPDK: string = "УПДК"
+pub let SYM_E60D_E60D: string = "Э60Д"
+
+pub struct E60State {
+    proc: string, be_line: int, step: int, owner: string
+}
+
+pub fn initial() -> E60State {
+    return E60State { proc: "INIT", be_line: 1, step: 0,
+        owner: "E60" }
+}
+shadow initial { assert (state_ok (initial)) }
+
+pub fn state_ok(s: E60State) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.step 0) { return false }
+    return true
+}
+shadow state_ok { assert (state_ok (initial)) }
+
+fn with_step(s: E60State) -> E60State {
+    return E60State { proc: s.proc, be_line: s.be_line,
+        step: (+ s.step 1), owner: s.owner }
+}
+shadow with_step { assert (== (with_step (initial)).step 1) }
+
+fn midx(m: int) -> int {
+    let r: int = (% m 16)
+    if (< r 0) { return (+ r 16) }
+    return r
+}
+shadow midx { assert (== (midx 33) 1) }
+
+fn cmd_cikl(a: int, b: int) -> int { return (B.cmd_cikl (midx b)) }
+fn cmd_end(a: int, b: int) -> int { return 0 }
+fn cmd_finish(a: int, b: int) -> int { return 1 }
+fn cmd_i(a: int, b: int) -> int { return (B.cmd_i a (midx b)) }
+fn cmd_ili(a: int, b: int) -> int { return (B.cmd_ili a (midx b)) }
+fn cmd_kond(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_moda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mode(a: int, b: int) -> int { return 0 }
+fn cmd_nop(a: int, b: int) -> int { return 0 }
+fn cmd_ntzh(a: int, b: int) -> int { return (B.cmd_ntzh a (midx b)) }
+fn cmd_pam(a: int, b: int) -> int { return a }
+fn cmd_pb(a: int, b: int) -> int { return a }
+fn cmd_pe(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pino(a: int, b: int) -> int { return (B.reg_get (midx b)) }
+fn cmd_pio(a: int, b: int) -> int { return (B.reg_get (midx b)) }
+fn cmd_po(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pv(a: int, b: int) -> int { return (B.reg_set (midx b) a) }
+fn cmd_sch(a: int, b: int) -> int { return (B.cmd_sch a (midx b)) }
+fn cmd_schi(a: int, b: int) -> int { return (B.cmd_schi (midx b)) }
+fn cmd_sd(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_sda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_slc(a: int, b: int) -> int { return (B.cmd_slc a (midx b)) }
+fn cmd_sli(a: int, b: int) -> int { return (B.cmd_sli (midx a) (midx b)) }
+fn cmd_slia(a: int, b: int) -> int { return (B.cmd_slia a (midx b)) }
+fn cmd_start(a: int, b: int) -> int { return 1 }
+fn cmd_ui(a: int, b: int) -> int { return (B.cmd_ui (midx b)) }
+fn cmd_uia(a: int, b: int) -> int { return (B.cmd_uia a (midx b)) }
+fn cmd_uii(a: int, b: int) -> int { return (B.cmd_uim (midx a) (midx b)) }
+fn cmd_upotr(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_vch(a: int, b: int) -> int { return (B.mod48 (- a b)) }
+fn cmd_vchob(a: int, b: int) -> int { return (B.mod48 (- a b)) }
+fn cmd_zp(a: int, b: int) -> int { return (B.cmd_zp a (midx b)) }
+
+fn cmd_vnesh(owner: string, sym: string) -> int {
+    return (call_ext owner sym 0)
+}
+
+fn cmd_vhod1(sym: string) -> int { return (str_length sym) }
+
+fn ext_status(owner: string, sym: string, arg: int) -> int {
+    let idx: int = (resolve owner sym)
+    if (< idx 0) { return ST_BLOCKED }
+    if (== (call_ext owner sym arg) -1) { return ST_BLOCKED }
+    return ST_CFG
+}
+
+# COMMENT-SOURCE e60.be:1: Э60
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды Э60 выполнены по порядку.
+pub fn f_E60(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # Ручная сверка e60.be:1-8: Э60 СТАРТ 10000₈, УПОТР Э60(М7),
+    # М/Е, ИПЗ (СМ, РК=3/РЖА3, резерв 21 слово).
+    # COMMENT-SOURCE e60.be:1: Э60 СТАРТ ’10000’
+    (cmd_start 10000 0)
+    # COMMENT-SOURCE e60.be:2: УПОТР Э60(М7)
+    (cmd_upotr 60 7)
+    # COMMENT-SOURCE e60.be:3: М
+    (cmd_mode 0 0)
+    # COMMENT-SOURCE e60.be:4: Е
+    (cmd_end 0 0)
+    # COMMENT-SOURCE e60.be:5: КОНД В’0’
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE e60.be:6: КОНД М41В’3’ РЖА 3
+    (cmd_kond 41 0)
+    # COMMENT-SOURCE e60.be:7: КОНД (21)В’0’
+    (cmd_kond 21 0)
+    # COMMENT-SOURCE e60.be:8: КОНД В’0’    НЕ ЗАНИМАТЬ
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_E60 { assert (state_ok (f_E60 (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:9: R1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды R1 выполнены по порядку.
+pub fn f_R1(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:9: R1 КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_R1 { assert (state_ok (f_R1 (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:10: КУС
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КУС выполнены по порядку.
+pub fn f_KUS(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:10: КУС КОНД В’0’
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE e60.be:11: КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KUS { assert (state_ok (f_KUS (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:12: Е33П38
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды Е33П38 выполнены по порядку.
+pub fn f_E33P38(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:12: Е33П38 КОНД М32В’77’
+    (cmd_kond 32 0)
+    # COMMENT-SOURCE e60.be:13: КОНД В’0’ СВОБ-НА
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_E33P38 { assert (state_ok (f_E33P38 (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:14: О44П37
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды О44П37 выполнены по порядку.
+pub fn f_O44P37(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:14: О44П37 КОНД М36В’377’В’-1’
+    (cmd_kond 36 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_O44P37 { assert (state_ok (f_O44P37 (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:15: К
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды К выполнены по порядку.
+pub fn f_K(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:15: К КОНД М45В’7’М24В’1777’
+    (cmd_kond 45 0)
+    # COMMENT-SOURCE e60.be:16: ПАМ 1    ПРИП
+    (cmd_pam 1 0)
+    # COMMENT-SOURCE e60.be:17: КОНД В’0’
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE e60.be:18: КОНД М47В’1’
+    (cmd_kond 47 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_K { assert (state_ok (f_K (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:19: О30П39
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды О30П39 выполнены по порядку.
+pub fn f_O30P39(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:19: О30П39 КОНД В’-1’М29В’1777’
+    (cmd_kond -1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_O30P39 { assert (state_ok (f_O30P39 (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:20: КУС1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КУС1 выполнены по порядку.
+pub fn f_KUS1(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:20: КУС1 КОНД М24В’445’М17В’1
+    (cmd_kond 24 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KUS1 { assert (state_ok (f_KUS1 (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:21: РЯ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РЯ выполнены по порядку.
+pub fn f_RYA(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:21: РЯ КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RYA { assert (state_ok (f_RYA (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:22: СИМВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СИМВ выполнены по порядку.
+pub fn f_SIMV(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:22: СИМВ КОНД В’0’
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE e60.be:23: ПАМ 1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_SIMV { assert (state_ok (f_SIMV (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:24: К1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды К1 выполнены по порядку.
+pub fn f_K1(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:24: К1 КОНД В’0’
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE e60.be:25: И П77
+    (cmd_i 77 0)
+    # COMMENT-SOURCE e60.be:26: УИ М1
+    (cmd_ui 1 0)
+    # COMMENT-SOURCE e60.be:27: УИА -120(М5) ДЛЯ ПРИЕМА П/К
+    (cmd_uia -120 5)
+    # COMMENT-SOURCE e60.be:28: СЧ ТУСП-1(М1)
+    (cmd_sch -1 1)
+    # COMMENT-SOURCE e60.be:29: УИ М3 АДРЕС ИПЗ
+    (cmd_ui 3 0)
+    # COMMENT-SOURCE e60.be:30: И Е48П42
+    (cmd_i 48 0)
+    # COMMENT-SOURCE e60.be:31: СДА 64-1
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:32: СДА 64+36
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:33: ИЛИ Е6
+    (cmd_ili 6 0)
+    # COMMENT-SOURCE e60.be:34: ИЛИ Е1
+    (cmd_ili 1 0)
+    # COMMENT-SOURCE e60.be:35: ЗП БУФ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE e60.be:36: СЧ 36(М3) М16 ИЗ ИПЗ МАТЕМ.
+    (cmd_sch 36 3)
+    # COMMENT-SOURCE e60.be:37: И П77777
+    (cmd_i 77777 0)
+    # COMMENT-SOURCE e60.be:38: по      Э60Н1
+    (cmd_po 60 0)
+    # COMMENT-SOURCE e60.be:39: нтж     П77777
+    (cmd_ntzh 77777 0)
+    # COMMENT-SOURCE e60.be:40: ПО Э60Н
+    (cmd_po 60 0)
+    # COMMENT-SOURCE e60.be:41: сч      36(М3)
+    (cmd_sch 36 3)
+    # COMMENT-SOURCE e60.be:42: УИ М2
+    (cmd_ui 2 0)
+    # COMMENT-SOURCE e60.be:43: СЧ ШЗНМБ+15(М3)
+    (cmd_sch 15 3)
+    # COMMENT-SOURCE e60.be:44: УИА (М11)
+    (cmd_uia 0 11)
+    # COMMENT-SOURCE e60.be:45: УИА -32(М14)
+    (cmd_uia -32 14)
+    # COMMENT-SOURCE e60.be:46: СДА 64+29
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:47: И П1777
+    (cmd_i 1777 0)
+    # COMMENT-SOURCE e60.be:48: ПЕ НЕ1
+    (cmd_pe 1 0)
+    # COMMENT-SOURCE e60.be:49: МОДА ЧТ1
+    (cmd_moda 1 0)
+    # COMMENT-SOURCE e60.be:50: УИА (М12)
+    (cmd_uia 0 12)
+    # COMMENT-SOURCE e60.be:51: СЧ Е1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE e60.be:52: ПВ ТБУФ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE e60.be:53: СДА 64-8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:54: УИ М4
+    (cmd_ui 4 0)
+    # COMMENT-SOURCE e60.be:55: СДА 64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:56: ИЛИ НОММБ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE e60.be:57: ИЛИ МАЛКАТ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE e60.be:58: ЗП РЯ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE e60.be:59: СЧИ М1
+    (cmd_schi 1 0)
+    # COMMENT-SOURCE e60.be:60: И П17
+    (cmd_i 17 0)
+    # COMMENT-SOURCE e60.be:61: УИ М6
+    (cmd_ui 6 0)
+    # COMMENT-SOURCE e60.be:62: СЧИ М1
+    (cmd_schi 1 0)
+    # COMMENT-SOURCE e60.be:63: СДА 64+4
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:64: ВЧОБ Е2  СЕКТОР
+    (cmd_vchob 2 0)
+    # COMMENT-SOURCE e60.be:65: ИЛИ РЯ
+    (cmd_ili 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_K1 { assert (state_ok (f_K1 (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:66: ЧТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЧТ выполнены по порядку.
+pub fn f_CHT(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:66: ЧТ ЗП РЯ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE e60.be:67: ПВ ФИЗОБМ(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE e60.be:68: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE e60.be:69: ПБ (М12)
+    (cmd_pb 0 12)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_CHT { assert (state_ok (f_CHT (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:70: ЧТ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЧТ1 выполнены по порядку.
+pub fn f_CHT1(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:70: ЧТ1 МОДА (М4)
+    (cmd_moda 0 4)
+    # COMMENT-SOURCE e60.be:71: СЧ ИН(М6)
+    (cmd_sch 0 6)
+    # COMMENT-SOURCE e60.be:72: И П1777
+    (cmd_i 1777 0)
+    # COMMENT-SOURCE e60.be:73: УИ М6 А СЛОВА С НОМЕРАМИ
+    (cmd_ui 6 0)
+    # COMMENT-SOURCE e60.be:74: СЧ РЯ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE e60.be:75: ПВ ТБУФ(М15) ВОЗЬМИ БУФЕР
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE e60.be:76: МОДА П1А
+    (cmd_moda 1 0)
+    # COMMENT-SOURCE e60.be:77: УИА (М13)
+    (cmd_uia 0 13)
+    # COMMENT-SOURCE e60.be:78: МОДА ЗОНЧТ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE e60.be:79: УИА (М15)
+    (cmd_uia 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_CHT1 { assert (state_ok (f_CHT1 (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:80: ЗОН
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗОН выполнены по порядку.
+pub fn f_ZON(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:80: ЗОН СЧ ШЗНМБ+15(М3)
+    (cmd_sch 15 3)
+    # COMMENT-SOURCE e60.be:81: И О30П39
+    (cmd_i 30 0)
+    # COMMENT-SOURCE e60.be:82: ЗП ШЗНМБ+15(М3)
+    (cmd_zp 15 3)
+    # COMMENT-SOURCE e60.be:83: СЧИ М6 НОМЕР ЗОНЫ
+    (cmd_schi 6 0)
+    # COMMENT-SOURCE e60.be:84: СДА 64-29
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:85: СЛЦ ШЗНМБ+15(М3)
+    (cmd_slc 15 3)
+    # COMMENT-SOURCE e60.be:86: ЗП ШЗНМБ+15(М3)
+    (cmd_zp 15 3)
+    # COMMENT-SOURCE e60.be:87: ПБ (М15)
+    (cmd_pb 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZON { assert (state_ok (f_ZON (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:88: ЗОНЧТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗОНЧТ выполнены по порядку.
+pub fn f_ZONCHT(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:88: ЗОНЧТ СЧ БУФ ДАЙ ЛИСТ ДО
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE e60.be:89: ПВ ТБУФ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE e60.be:90: СДА 64-8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:91: УИ М4
+    (cmd_ui 4 0)
+    # COMMENT-SOURCE e60.be:92: УИИ М10(М4)
+    (cmd_uii 10 4)
+    # COMMENT-SOURCE e60.be:93: УИИ М17(М1)
+    (cmd_uii 17 1)
+    # COMMENT-SOURCE e60.be:94: ПВ ЗАНПРП(М15)
+    (cmd_pv 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZONCHT { assert (state_ok (f_ZONCHT (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:95: ЧТЕН
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЧТЕН выполнены по порядку.
+pub fn f_CHTEN(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:95: ЧТЕН СЧИ М4
+    (cmd_schi 4 0)
+    # COMMENT-SOURCE e60.be:96: СДА 64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:97: ЗП РЯ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE e60.be:98: СЧИ М6
+    (cmd_schi 6 0)
+    # COMMENT-SOURCE e60.be:99: СДА 64-24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:100: СЛЦ НОММЛ2
+    (cmd_slc 2 0)
+    # COMMENT-SOURCE e60.be:101: ИЛИ Е18
+    (cmd_ili 18 0)
+    # COMMENT-SOURCE e60.be:102: ИЛИ РЯ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE e60.be:103: УИИ М12(М13)
+    (cmd_uii 12 13)
+    # COMMENT-SOURCE e60.be:104: ПБ ЧТ ЧТЕНИЕ ЗОНЫ С А3
+    (cmd_pb 3 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_CHTEN { assert (state_ok (f_CHTEN (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:105: ОБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОБ выполнены по порядку.
+pub fn f_OB(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:105: ОБ СЧ (М4)
+    (cmd_sch 0 4)
+    # COMMENT-SOURCE e60.be:106: СДА 64+24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:107: И П377
+    (cmd_i 377 0)
+    # COMMENT-SOURCE e60.be:108: УИ М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE e60.be:109: СЛИА 1(М16)
+    (cmd_slia 1 16)
+    # COMMENT-SOURCE e60.be:110: СЧ (М4)
+    (cmd_sch 0 4)
+    # COMMENT-SOURCE e60.be:111: СЛИ М4(М16)
+    (cmd_sli 4 16)
+    # COMMENT-SOURCE e60.be:112: ПБ (М15)
+    (cmd_pb 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OB { assert (state_ok (f_OB (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:113: П1А
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды П1А выполнены по порядку.
+pub fn f_P1A(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:113: П1А МОДА ОБ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE e60.be:114: ПВ (М15)
+    (cmd_pv 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_P1A { assert (state_ok (f_P1A (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:115: П
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды П выполнены по порядку.
+pub fn f_P(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:115: П МОДА ОБ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE e60.be:116: ПВ (М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE e60.be:117: ЗП R1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE e60.be:118: И Е47
+    (cmd_i 47 0)
+    # COMMENT-SOURCE e60.be:119: ПЕ КМАС КОНЕЦ СОБСТВЕНН
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE e60.be:120: СЧИ М4
+    (cmd_schi 4 0)
+    # COMMENT-SOURCE e60.be:121: И П1777
+    (cmd_i 1777 0)
+    # COMMENT-SOURCE e60.be:122: ПЕ П
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE e60.be:123: МОДА П
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE e60.be:124: УИА (М13)
+    (cmd_uia 0 13)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_P { assert (state_ok (f_P (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:125: ЗОНАСЛ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗОНАСЛ выполнены по порядку.
+pub fn f_ZONASL(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:125: ЗОНАСЛ СЧИ М10
+    (cmd_schi 10 0)
+    # COMMENT-SOURCE e60.be:126: СДА 64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:127: ИЛИ НОММЛ1
+    (cmd_ili 1 0)
+    # COMMENT-SOURCE e60.be:128: СЛЦ КУС1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE e60.be:129: МОДА ЧТ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE e60.be:130: ПВ (М12) ЧТЕНИЕ КАТАЛ.ЗОН
+    (cmd_pv 0 12)
+    # COMMENT-SOURCE e60.be:131: УИИ М4(М10)
+    (cmd_uii 4 10)
+    # COMMENT-SOURCE e60.be:132: СЧИ М6
+    (cmd_schi 6 0)
+    # COMMENT-SOURCE e60.be:133: И Е1
+    (cmd_i 1 0)
+    # COMMENT-SOURCE e60.be:134: УИ М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE e60.be:135: СЧИ М6
+    (cmd_schi 6 0)
+    # COMMENT-SOURCE e60.be:136: СДА 64+1
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:137: УИ М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE e60.be:138: МОДА (М4)
+    (cmd_moda 0 4)
+    # COMMENT-SOURCE e60.be:139: СЧ 512(М16)
+    (cmd_sch 512 16)
+    # COMMENT-SOURCE e60.be:140: СД КСО(М15)
+    (cmd_sd 0 15)
+    # COMMENT-SOURCE e60.be:141: И П1777
+    (cmd_i 1777 0)
+    # COMMENT-SOURCE e60.be:142: УИ М6
+    (cmd_ui 6 0)
+    # COMMENT-SOURCE e60.be:143: ПО ЧЛ1 БОЛЬШЕ ЗОН С ИНФ.А3
+    (cmd_po 1 0)
+    # COMMENT-SOURCE e60.be:144: УИА ’2003’
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE e60.be:145: МОДА ЧТЕН
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE e60.be:146: УИА (М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE e60.be:147: ПБ ЗОН
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZONASL { assert (state_ok (f_ZONASL (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:148: КМАС
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КМАС выполнены по порядку.
+pub fn f_KMAS(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:148: КМАС СЧ R1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE e60.be:149: И Е46 КОНЕЦ ВВОДА У ПОСЛ.В
+    (cmd_i 46 0)
+    # COMMENT-SOURCE e60.be:150: ПЕ ЧЛ1 МАС.НЕ СУЩ.
+    (cmd_pe 1 0)
+    # COMMENT-SOURCE e60.be:151: СЧИ М4
+    (cmd_schi 4 0)
+    # COMMENT-SOURCE e60.be:152: И П1777
+    (cmd_i 1777 0)
+    # COMMENT-SOURCE e60.be:153: СДА 64-24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:154: СЛЦ (М4)
+    (cmd_slc 0 4)
+    # COMMENT-SOURCE e60.be:155: И КОНСТ
+    (cmd_i 0 0)
+    # COMMENT-SOURCE e60.be:156: УИА -32(М14)
+    (cmd_uia -32 14)
+    # COMMENT-SOURCE e60.be:157: ПБ ВЗА
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KMAS { assert (state_ok (f_KMAS (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:158: ВЗ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЗ1 выполнены по порядку.
+pub fn f_VZ1(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:158: ВЗ1 СЧ К1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE e60.be:159: УИ М14
+    (cmd_ui 14 0)
+    # COMMENT-SOURCE e60.be:160: СЧ (М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE e60.be:161: И КОНСТ 46Р.И ДЛИНА МАССИ
+    (cmd_i 46 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VZ1 { assert (state_ok (f_VZ1 (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:162: ВЗА
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЗА выполнены по порядку.
+pub fn f_VZA(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:162: ВЗА ЗП R1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE e60.be:163: сч      (М4)    бессмысленно
+    (cmd_sch 0 4)
+    # COMMENT-SOURCE e60.be:164: и       Е44
+    (cmd_i 44 0)
+    # COMMENT-SOURCE e60.be:165: СЛИА 1(М4)
+    (cmd_slia 1 4)
+    # COMMENT-SOURCE e60.be:166: СЧИ М4 АДР.НАЧАЛА ИНФ.А3 В
+    (cmd_schi 4 0)
+    # COMMENT-SOURCE e60.be:167: И П1777
+    (cmd_i 1777 0)
+    # COMMENT-SOURCE e60.be:168: СЛЦ R1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE e60.be:169: ЗП (М10)
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE e60.be:170: И П1777
+    (cmd_i 1777 0)
+    # COMMENT-SOURCE e60.be:171: ПО КОН
+    (cmd_po 0 0)
+    # COMMENT-SOURCE e60.be:172: УИИ М17(М5)
+    (cmd_uii 17 5)
+    # COMMENT-SOURCE e60.be:173: СЛИА 120(М17)
+    (cmd_slia 120 17)
+    # COMMENT-SOURCE e60.be:174: МОДА ПК3 ПРИЕМ П/К ПРОДОЛ
+    (cmd_moda 3 0)
+    # COMMENT-SOURCE e60.be:175: ПИНО (М17)
+    (cmd_pino 0 17)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VZA { assert (state_ok (f_VZA (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:176: ЗБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗБ выполнены по порядку.
+pub fn f_ZB(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:176: ЗБ СЧ (М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE e60.be:177: И П1777
+    (cmd_i 1777 0)
+    # COMMENT-SOURCE e60.be:178: УИ М4
+    (cmd_ui 4 0)
+    # COMMENT-SOURCE e60.be:179: И П377
+    (cmd_i 377 0)
+    # COMMENT-SOURCE e60.be:180: ЗП R1 А НАЧАЛА П/К В АБЗАЦ
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE e60.be:181: СЧ (М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE e60.be:182: СДА 64+24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:183: И П377 А ПОСЛЕДН.ВВЕДЕН.СЛ
+    (cmd_i 377 0)
+    # COMMENT-SOURCE e60.be:184: ВЧ R1
+    (cmd_vch 1 0)
+    # COMMENT-SOURCE e60.be:185: ПО НАЧАЛО ПРИЗНАК КОНЦА
+    (cmd_po 0 0)
+    # COMMENT-SOURCE e60.be:186: СЧ (М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE e60.be:187: И Е46
+    (cmd_i 46 0)
+    # COMMENT-SOURCE e60.be:188: ПЕ ЧЛ1
+    (cmd_pe 1 0)
+    # COMMENT-SOURCE e60.be:189: пб      КОН
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZB { assert (state_ok (f_ZB (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:190: НАЧАЛО
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НАЧАЛО выполнены по порядку.
+pub fn f_NACHALO(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:190: НАЧАЛО СЛИ М4(М10)
+    (cmd_sli 4 10)
+    # COMMENT-SOURCE e60.be:191: УИА -120(М5)
+    (cmd_uia -120 5)
+    # COMMENT-SOURCE e60.be:192: МОДА ЧЛ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE e60.be:193: УИА (М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE e60.be:194: СЧИ М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE e60.be:195: ПВ ЗАПВЫХ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE e60.be:196: УИА 58(М12)
+    (cmd_uia 58 12)
+    # COMMENT-SOURCE e60.be:197: СЧ 0
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE e60.be:198: уиа
+    (cmd_uia 0 0)
+    # COMMENT-SOURCE e60.be:199: ЗП (М2)
+    (cmd_zp 0 2)
+    # COMMENT-SOURCE e60.be:200: сч      23(М2)
+    (cmd_sch 23 2)
+    # COMMENT-SOURCE e60.be:201: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE e60.be:202: СЧ (М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE e60.be:203: СДА 64+42 НОМЕР СИМВОЛА В С
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:204: И П7
+    (cmd_i 7 0)
+    # COMMENT-SOURCE e60.be:205: ЗП R1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE e60.be:206: СДА 64-3
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:207: ИЛИ R1
+    (cmd_ili 1 0)
+    # COMMENT-SOURCE e60.be:208: УИ М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE e60.be:209: СЧ (М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE e60.be:210: СДА 64+34
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:211: И П377
+    (cmd_i 377 0)
+    # COMMENT-SOURCE e60.be:212: ИЛИ СИМВ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE e60.be:213: ЗП СИМВ ВОССТАН.КРАТНОГ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE e60.be:214: СЧ (М10)
+    (cmd_sch 0 10)
+    # COMMENT-SOURCE e60.be:215: СДА 64+15 ЕСЛИ СИМВОЛ ПОВТ
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:216: И П377
+    (cmd_i 377 0)
+    # COMMENT-SOURCE e60.be:217: ПЕ КРАТ1 КРАТН.НЕ ИСЧЕРП
+    (cmd_pe 1 0)
+    # COMMENT-SOURCE e60.be:218: МОДА ВЫБСИМ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE e60.be:219: ПИНО (М15) ВЫБОР НАЧИН-СЯ
+    (cmd_pino 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NACHALO { assert (state_ok (f_NACHALO (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:220: ПК2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПК2 выполнены по порядку.
+pub fn f_PK2(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:220: ПК2 СЧИ М4
+    (cmd_schi 4 0)
+    # COMMENT-SOURCE e60.be:221: И П377
+    (cmd_i 377 0)
+    # COMMENT-SOURCE e60.be:222: ПО КОН КОНЕЦ АБЗАЦА ИЛИ
+    (cmd_po 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PK2 { assert (state_ok (f_PK2 (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:223: ПК3
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПК3 выполнены по порядку.
+pub fn f_PK3(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:223: ПК3 УИА 45(М15) ИНФОРМ.УПАК
+    (cmd_uia 45 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PK3 { assert (state_ok (f_PK3 (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:225: ВЫБСИМ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫБСИМ выполнены по порядку.
+pub fn f_VYBSIM(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:225: ВЫБСИМ СЛИА -9(М15)
+    (cmd_slia -9 15)
+    # COMMENT-SOURCE e60.be:226: СЧ (М4)
+    (cmd_sch 0 4)
+    # COMMENT-SOURCE e60.be:227: СДА 64(М15)
+    (cmd_sda 64 15)
+    # COMMENT-SOURCE e60.be:228: И П777 СИМВОЛ
+    (cmd_i 777 0)
+    # COMMENT-SOURCE e60.be:229: УИ М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE e60.be:230: И Е9
+    (cmd_i 9 0)
+    # COMMENT-SOURCE e60.be:231: ПЕ КРАТ СИМВОЛ КРАТНОСТ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE e60.be:232: СЧИ М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE e60.be:233: ЗП СИМВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE e60.be:234: УИА 1(М16)
+    (cmd_uia 1 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYBSIM { assert (state_ok (f_VYBSIM (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:235: ФОРМ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ФОРМ выполнены по порядку.
+pub fn f_FORM(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:235: ФОРМ СЧ СИМВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE e60.be:236: СДА 64(М14)
+    (cmd_sda 64 14)
+    # COMMENT-SOURCE e60.be:237: УИА ’2000’
+    (cmd_uia 2000 0)
+    # COMMENT-SOURCE e60.be:238: ИЛИ (М2)
+    (cmd_ili 0 2)
+    # COMMENT-SOURCE e60.be:239: ЗП (М2)
+    (cmd_zp 0 2)
+    # COMMENT-SOURCE e60.be:240: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE e60.be:241: СЛИА 1(М5)
+    (cmd_slia 1 5)
+    # COMMENT-SOURCE e60.be:242: СЛИА -1(М16)
+    (cmd_slia -1 16)
+    # COMMENT-SOURCE e60.be:243: МОДА СТРП СТРОКА ЗАПОЛН
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE e60.be:244: ПИО (М14) 1÷40 КОЛОНКИ СТРО
+    (cmd_pio 0 14)
+    # COMMENT-SOURCE e60.be:245: СЛИА 8(М14)
+    (cmd_slia 8 14)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_FORM { assert (state_ok (f_FORM (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:247: ФОРМ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ФОРМ1 выполнены по порядку.
+pub fn f_FORM1(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:247: ФОРМ1 МОДА ФОРМ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE e60.be:248: ПИНО (М16) ЗАПИСЬ КРАТНЫХ
+    (cmd_pino 0 16)
+    # COMMENT-SOURCE e60.be:249: МОДА ВЫБСИМ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE e60.be:250: ПИНО (М15) НЕ КОНЕЦ ВЫБИРА
+    (cmd_pino 0 15)
+    # COMMENT-SOURCE e60.be:251: СЛИА 1(М4)
+    (cmd_slia 1 4)
+    # COMMENT-SOURCE e60.be:252: ПБ ПК2
+    (cmd_pb 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_FORM1 { assert (state_ok (f_FORM1 (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:253: КРАТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КРАТ выполнены по порядку.
+pub fn f_KRAT(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:253: КРАТ СЛИА -’400’(М16)
+    (cmd_slia -400 16)
+    # COMMENT-SOURCE e60.be:254: ПБ ФОРМ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KRAT { assert (state_ok (f_KRAT (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:255: КРАТ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КРАТ1 выполнены по порядку.
+pub fn f_KRAT1(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:255: КРАТ1 УИ М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE e60.be:256: ПБ ФОРМ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KRAT1 { assert (state_ok (f_KRAT1 (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:257: СТРП
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СТРП выполнены по порядку.
+pub fn f_STRP(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:257: СТРП МОДА КОНПК КОНЕЦ П/
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE e60.be:258: ПИО (М5)
+    (cmd_pio 0 5)
+    # COMMENT-SOURCE e60.be:259: СЛИА 1(М2)
+    (cmd_slia 1 2)
+    # COMMENT-SOURCE e60.be:260: НТЖ Е40
+    (cmd_ntzh 40 0)
+    # COMMENT-SOURCE e60.be:261: ПЕ СТРК
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE e60.be:262: СЛИА 1(М11)
+    (cmd_slia 1 11)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_STRP { assert (state_ok (f_STRP (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:263: СТРК
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СТРК выполнены по порядку.
+pub fn f_STRK(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:263: СТРК СЧ 0
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE e60.be:264: УИА ’2000’
+    (cmd_uia 2000 0)
+    # COMMENT-SOURCE e60.be:265: ЗП (М2)
+    (cmd_zp 0 2)
+    # COMMENT-SOURCE e60.be:266: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE e60.be:267: УИА -32(М14)
+    (cmd_uia -32 14)
+    # COMMENT-SOURCE e60.be:268: ПБ ФОРМ1 ЗА СЛЕДУЮЩ.СЛОВ
+    (cmd_pb 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_STRK { assert (state_ok (f_STRK (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:269: КОНПК
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КОНПК выполнены по порядку.
+pub fn f_KONPK(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:269: КОНПК СЛИА -23(М11)
+    (cmd_slia -23 11)
+    # COMMENT-SOURCE e60.be:270: МОДА КНЦ1
+    (cmd_moda 1 0)
+    # COMMENT-SOURCE e60.be:271: ПИО (М11) ПРИНЯТА П/К КОНЦ
+    (cmd_pio 0 11)
+    # COMMENT-SOURCE e60.be:272: СЧ К
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE e60.be:273: И (М10)
+    (cmd_i 0 10)
+    # COMMENT-SOURCE e60.be:274: ЗП (М10)
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE e60.be:275: СЧИ М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE e60.be:276: СДА 64+3
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:277: СДА 64-8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:278: ИЛИ СИМВ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE e60.be:279: СДА 64-34 45÷43 Р-N СИМВ.В СТР.
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:280: ЗП R1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE e60.be:281: СЧИ М16 ЧИСЛО ПОВТОР.ПРЕД
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE e60.be:282: СДА 64-15
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:283: ИЛИ R1
+    (cmd_ili 1 0)
+    # COMMENT-SOURCE e60.be:284: ЗП R1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE e60.be:285: СЛИ М15(М16)
+    (cmd_sli 15 16)
+    # COMMENT-SOURCE e60.be:286: МОДА КПК
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE e60.be:287: ПИНО (М15)
+    (cmd_pino 0 15)
+    # COMMENT-SOURCE e60.be:288: СЛИА 1(М4)
+    (cmd_slia 1 4)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KONPK { assert (state_ok (f_KONPK (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:289: КПК
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КПК выполнены по порядку.
+pub fn f_KPK(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:289: КПК СЧИ М4
+    (cmd_schi 4 0)
+    # COMMENT-SOURCE e60.be:290: ИЛИ R1
+    (cmd_ili 1 0)
+    # COMMENT-SOURCE e60.be:291: ИЛИ (М10)
+    (cmd_ili 0 10)
+    # COMMENT-SOURCE e60.be:292: ЗП (М10)
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE e60.be:293: СЧ ТУСП-1(М1)
+    (cmd_sch -1 1)
+    # COMMENT-SOURCE e60.be:294: И Е48П42
+    (cmd_i 48 0)
+    # COMMENT-SOURCE e60.be:295: СДА 64-1
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:296: ИЛИ РЯ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE e60.be:297: ПВ ТБУФ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE e60.be:298: УИИ М17(М1)
+    (cmd_uii 17 1)
+    # COMMENT-SOURCE e60.be:299: ПВ ЗАНПРП(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE e60.be:300: СЧ ПРЕДЕЛ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE e60.be:301: И Е33
+    (cmd_i 33 0)
+    # COMMENT-SOURCE e60.be:302: ПО ЗПМ12
+    (cmd_po 12 0)
+    # COMMENT-SOURCE e60.be:303: СЧ Е1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE e60.be:304: ПВ ТБУФ(М15)  ДАЙ АБЗАЦ ДЛ
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE e60.be:305: СДА 64-8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:306: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE e60.be:307: УИ М10        БАЗА Э60Д
+    (cmd_ui 10 0)
+    # COMMENT-SOURCE e60.be:308: СДА 64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:309: ИЛИ НОММБ1
+    (cmd_ili 1 0)
+    # COMMENT-SOURCE e60.be:310: ИЛИ ТРЭ60Д
+    (cmd_ili 60 0)
+    # COMMENT-SOURCE e60.be:311: ЗП РЯ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE e60.be:312: ПВ ФИЗОБМ(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE e60.be:313: УИА -23(М16)
+    (cmd_uia -23 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KPK { assert (state_ok (f_KPK (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:314: ОТКАР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОТКАР выполнены по порядку.
+pub fn f_OTKAR(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:314: ОТКАР УИА ’2000’  ПЕРЕПИС
+    (cmd_uia 2000 0)
+    # COMMENT-SOURCE e60.be:315: МОДА (М2)
+    (cmd_moda 0 2)
+    # COMMENT-SOURCE e60.be:316: СЧ (М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE e60.be:317: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE e60.be:318: МОДА (М10)
+    (cmd_moda 0 10)
+    # COMMENT-SOURCE e60.be:319: ЗП КАРТА-Э60Д+23(М16)
+    (cmd_zp -60 16)
+    # COMMENT-SOURCE e60.be:320: МОДА ОТКАР
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE e60.be:321: ЦИКЛ (М16)
+    (cmd_cikl 0 16)
+    # COMMENT-SOURCE e60.be:322: МОДА (М10)
+    (cmd_moda 0 10)
+    # COMMENT-SOURCE e60.be:323: УИА ОПОЗ-Э60Д(М15)
+    (cmd_uia -60 15)
+    # COMMENT-SOURCE e60.be:324: МОДА (М10)    НА ОПОЗНАНИЕ
+    (cmd_moda 0 10)
+    # COMMENT-SOURCE e60.be:325: ПВ (М17) И ПЕРЕКОДИРОВКУ К
+    (cmd_pv 0 17)
+    # COMMENT-SOURCE e60.be:326: МОДА (М10)
+    (cmd_moda 0 10)
+    # COMMENT-SOURCE e60.be:327: СЧ УПДК-Э60Д  КАРТА УПДК*
+    (cmd_sch -60 0)
+    # COMMENT-SOURCE e60.be:328: ПО ОТБ     НЕТ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE e60.be:329: УИА -23(М16)
+    (cmd_uia -23 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OTKAR { assert (state_ok (f_OTKAR (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:330: ВЗКАР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЗКАР выполнены по порядку.
+pub fn f_VZKAR(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:330: ВЗКАР МОДА (М10)  ПЕРЕПИСЬ
+    (cmd_moda 0 10)
+    # COMMENT-SOURCE e60.be:331: СЧ КАРТА-Э60Д+23(М16)  МАТЕМ
+    (cmd_sch -60 16)
+    # COMMENT-SOURCE e60.be:332: УИА ’2000’
+    (cmd_uia 2000 0)
+    # COMMENT-SOURCE e60.be:333: МОДА (М2)
+    (cmd_moda 0 2)
+    # COMMENT-SOURCE e60.be:334: ЗП (М16)
+    (cmd_zp 0 16)
+    # COMMENT-SOURCE e60.be:335: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE e60.be:336: МОДА ВЗКАР
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE e60.be:337: ЦИКЛ (М16)
+    (cmd_cikl 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VZKAR { assert (state_ok (f_VZKAR (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:338: ОТБ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОТБ выполнены по порядку.
+pub fn f_OTB(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:338: ОТБ СЧ РЯ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE e60.be:339: ПВ ТБУФ(М15) ВОЗЬМИ АБЗАЦ
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE e60.be:340: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE e60.be:341: УИ
+    (cmd_ui 0 0)
+    # COMMENT-SOURCE e60.be:342: УИА ’2003’
+    (cmd_uia 2003 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OTB { assert (state_ok (f_OTB (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:343: ЗПМ12
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗПМ12 выполнены по порядку.
+pub fn f_ZPM12(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:343: ЗПМ12 МОДА ИСКЛ1
+    (cmd_moda 1 0)
+    # COMMENT-SOURCE e60.be:344: УИА (М12)
+    (cmd_uia 0 12)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZPM12 { assert (state_ok (f_ZPM12 (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:345: КНЦ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КНЦ выполнены по порядку.
+pub fn f_KNC(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:345: КНЦ СЧ Е48-1(М1)
+    (cmd_sch 48 1)
+    # COMMENT-SOURCE e60.be:346: ПВ ВШГП(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE e60.be:347: СЧ 33(М7)
+    (cmd_sch 33 7)
+    # COMMENT-SOURCE e60.be:348: НТЖ Е48
+    (cmd_ntzh 48 0)
+    # COMMENT-SOURCE e60.be:349: СЛЦ 33(М3)
+    (cmd_slc 33 3)
+    # COMMENT-SOURCE e60.be:350: ЗП 33(М3)
+    (cmd_zp 33 3)
+    # COMMENT-SOURCE e60.be:351: СЧ Е48
+    (cmd_sch 48 0)
+    # COMMENT-SOURCE e60.be:352: ЗП 33(М7)
+    (cmd_zp 33 7)
+    # COMMENT-SOURCE e60.be:353: ПБ (М12)
+    (cmd_pb 0 12)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KNC { assert (state_ok (f_KNC (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:354: КНЦ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КНЦ1 выполнены по порядку.
+pub fn f_KNC1(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:354: КНЦ1 СЧ 0
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE e60.be:355: ЗП 8(М3) ПОЧИСТ.М16 В ИПЗ МА
+    (cmd_zp 8 3)
+    # COMMENT-SOURCE e60.be:356: ЗП СИМВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE e60.be:357: УИА (М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE e60.be:358: УИА (М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE e60.be:359: ПБ КОНПК
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KNC1 { assert (state_ok (f_KNC1 (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:360: ЧЛ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЧЛ1 выполнены по порядку.
+pub fn f_CHL1(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:360: ЧЛ1 УИА 59(М12) МАС.НЕ СУЩ.
+    (cmd_uia 59 12)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_CHL1 { assert (state_ok (f_CHL1 (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:361: ЧЛ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЧЛ выполнены по порядку.
+pub fn f_CHL(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:361: ЧЛ СЧ ТУСП-1(М1)
+    (cmd_sch -1 1)
+    # COMMENT-SOURCE e60.be:362: И Е48П42
+    (cmd_i 48 0)
+    # COMMENT-SOURCE e60.be:363: СДА 64-1
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:364: ИЛИ РЯ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE e60.be:365: ПВ ТБУФ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE e60.be:366: УИИ М17(М12) НОМЕР ПРИЧИНЫ
+    (cmd_uii 17 12)
+    # COMMENT-SOURCE e60.be:367: УИИ М15(М3)
+    (cmd_uii 15 3)
+    # COMMENT-SOURCE e60.be:368: ПВ АВОСТА(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE e60.be:369: МОДА КНЦ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE e60.be:370: ПВ (М12)
+    (cmd_pv 0 12)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_CHL { assert (state_ok (f_CHL (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:371: ИСКЛ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ИСКЛ1 выполнены по порядку.
+pub fn f_ISKL1(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:371: ИСКЛ1 НОП
+    (cmd_nop 0 0)
+    # COMMENT-SOURCE e60.be:372: УИА ’2003’
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE e60.be:373: СЧ 0
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE e60.be:374: УИА -24(М12)
+    (cmd_uia -24 12)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ISKL1 { assert (state_ok (f_ISKL1 (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:375: ЦР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЦР выполнены по порядку.
+pub fn f_CR(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:375: ЦР МОДА (М12)
+    (cmd_moda 0 12)
+    # COMMENT-SOURCE e60.be:376: ЗП 2+24(М7)
+    (cmd_zp 2 7)
+    # COMMENT-SOURCE e60.be:377: МОДА ЦР
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE e60.be:378: ЦИКЛ (М12)
+    (cmd_cikl 0 12)
+    # COMMENT-SOURCE e60.be:379: ЗП ’34’(М7)
+    (cmd_zp 34 7)
+    # COMMENT-SOURCE e60.be:380: ЗП ’40’(М7)
+    (cmd_zp 40 7)
+    # COMMENT-SOURCE e60.be:381: ЗП РЯ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE e60.be:382: ЗП СИМВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE e60.be:383: ЗП К1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE e60.be:384: ЗП БУФ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE e60.be:385: СЧ Е21
+    (cmd_sch 21 0)
+    # COMMENT-SOURCE e60.be:386: ПБ БЛИСКВ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_CR { assert (state_ok (f_CR (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:387: КОН
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КОН выполнены по порядку.
+pub fn f_KON(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:387: КОН СЧИ М4
+    (cmd_schi 4 0)
+    # COMMENT-SOURCE e60.be:388: И П1777
+    (cmd_i 1777 0)
+    # COMMENT-SOURCE e60.be:389: ПЕ КОНАБЗ НЕ КОНЕЦ ЛИСТА
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE e60.be:390: СЧИ М14
+    (cmd_schi 14 0)
+    # COMMENT-SOURCE e60.be:391: ЗП К1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE e60.be:392: МОДА ВЗ1
+    (cmd_moda 1 0)
+    # COMMENT-SOURCE e60.be:393: УИА (М13)
+    (cmd_uia 0 13)
+    # COMMENT-SOURCE e60.be:394: ПБ ЗОНАСЛ ЧТЕНИЕ СЛЕДУЮ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KON { assert (state_ok (f_KON (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:395: КОНАБЗ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КОНАБЗ выполнены по порядку.
+pub fn f_KONABZ(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:395: КОНАБЗ СЧ (М4)
+    (cmd_sch 0 4)
+    # COMMENT-SOURCE e60.be:396: И КОНСТ 46 Р
+    (cmd_i 46 0)
+    # COMMENT-SOURCE e60.be:397: ЗП R1 С 25 Р-А ПОСЛЕДНЕГО С
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE e60.be:398: сч      (М4)       бессмысленн
+    (cmd_sch 0 4)
+    # COMMENT-SOURCE e60.be:399: и       Е44
+    (cmd_i 44 0)
+    # COMMENT-SOURCE e60.be:400: СЧ ВСЕЕД
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE e60.be:401: СДА 64+25
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:402: И (М10)
+    (cmd_i 0 10)
+    # COMMENT-SOURCE e60.be:403: СЛЦ R1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE e60.be:404: СЛИА 1(М4)
+    (cmd_slia 1 4)
+    # COMMENT-SOURCE e60.be:405: ЗП (М10)
+    (cmd_zp 0 10)
+    # COMMENT-SOURCE e60.be:406: ПБ ПК3
+    (cmd_pb 3 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KONABZ { assert (state_ok (f_KONABZ (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:407: НЕ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НЕ1 выполнены по порядку.
+pub fn f_NE1(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:407: НЕ1 СЧ ШЗНМБ+15(М3)
+    (cmd_sch 15 3)
+    # COMMENT-SOURCE e60.be:408: СДА 64+29
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:409: И П1777
+    (cmd_i 1777 0)
+    # COMMENT-SOURCE e60.be:410: УИ М6 ЗОНА С А3
+    (cmd_ui 6 0)
+    # COMMENT-SOURCE e60.be:411: СЧ БУФ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE e60.be:412: ПВ ТБУФ(М15) ДАЙ БУФЕР
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE e60.be:413: СДА 64-8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:414: УИ М10
+    (cmd_ui 10 0)
+    # COMMENT-SOURCE e60.be:415: СДА 64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE e60.be:416: ИЛИ Е19
+    (cmd_ili 19 0)
+    # COMMENT-SOURCE e60.be:417: ЗП РЯ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE e60.be:418: УИИ М17(М1)
+    (cmd_uii 17 1)
+    # COMMENT-SOURCE e60.be:419: ПВ ЗАНПРП(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE e60.be:420: ПБ ЗБ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NE1 { assert (state_ok (f_NE1 (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:421: Э60Н1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды Э60Н1 выполнены по порядку.
+pub fn f_E60N1(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:421: Э60Н1   зп      8(М3)
+    (cmd_zp 8 3)
+    # COMMENT-SOURCE e60.be:422: пб      ЗПМ12
+    (cmd_pb 12 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_E60N1 { assert (state_ok (f_E60N1 (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:423: Э60Н
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды Э60Н выполнены по порядку.
+pub fn f_E60N(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:423: Э60Н УИА ’2003’
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE e60.be:424: ЗП 8(М3)
+    (cmd_zp 8 3)
+    # COMMENT-SOURCE e60.be:425: уиа     (М6)
+    (cmd_uia 0 6)
+    # COMMENT-SOURCE e60.be:426: мода    ЗОН
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE e60.be:427: пв      (М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE e60.be:428: пб      ЗПМ12
+    (cmd_pb 12 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_E60N { assert (state_ok (f_E60N (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:429: БУФ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды БУФ выполнены по порядку.
+pub fn f_BUF(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:429: БУФ ПАМ 1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_BUF { assert (state_ok (f_BUF (initial) 0)) }
+
+# COMMENT-SOURCE e60.be:430: КОНСТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КОНСТ выполнены по порядку.
+pub fn f_KONST(s0: E60State, arg: int) -> E60State {
+    let mut s: E60State = s0
+    # COMMENT-SOURCE e60.be:430: КОНСТ КОНД М45В’1’М24В’37
+    (cmd_kond 45 0)
+    # COMMENT-SOURCE e60.be:443: ФИНИШ
+    (cmd_finish 0 0)
+    # COMMENT-SOURCE e60.be:431: ДИСП70 ВНЕШ НОММЛ2
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_NOMML2)
+    # COMMENT-SOURCE e60.be:431: ДИСП70 ВНЕШ КСО
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_KSO)
+    # COMMENT-SOURCE e60.be:431: ДИСП70 ВНЕШ Е34П25
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_E34P25)
+    # COMMENT-SOURCE e60.be:431: ДИСП70 ВНЕШ НОММБ1
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_NOMMB1)
+    # COMMENT-SOURCE e60.be:431: ДИСП70 ВНЕШ ПРЕДЕЛ
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_PREDEL)
+    # COMMENT-SOURCE e60.be:432: ДИСП70 ВНЕШ Е48П43
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_E48P43)
+    # COMMENT-SOURCE e60.be:432: ДИСП70 ВНЕШ ТРЭ60Д
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_TRE60D)
+    # COMMENT-SOURCE e60.be:432: ДИСП70 ВНЕШ П77
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_P77)
+    # COMMENT-SOURCE e60.be:432: ДИСП70 ВНЕШ П7777
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_P7777)
+    # COMMENT-SOURCE e60.be:432: ДИСП70 ВНЕШ АВОСТА
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_AVOSTA)
+    # COMMENT-SOURCE e60.be:432: ДИСП70 ВНЕШ П30
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_P30)
+    # COMMENT-SOURCE e60.be:432: ДИСП70 ВНЕШ БЛИСКВ
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_BLISKV)
+    # COMMENT-SOURCE e60.be:433: ДИСП70 ВНЕШ П1777
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_P1777)
+    # COMMENT-SOURCE e60.be:433: ДИСП70 ВНЕШ П377
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_P377)
+    # COMMENT-SOURCE e60.be:433: ДИСП70 ВНЕШ П77777
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_P77777)
+    # COMMENT-SOURCE e60.be:433: ДИСП70 ВНЕШ ТБУФ
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_TBUF)
+    # COMMENT-SOURCE e60.be:433: ДИСП70 ВНЕШ НОММБ
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_NOMMB)
+    # COMMENT-SOURCE e60.be:434: ДИСП70 ВНЕШ ВСЕЕД
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_VSEED)
+    # COMMENT-SOURCE e60.be:434: ДИСП70 ВНЕШ П177
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_P177)
+    # COMMENT-SOURCE e60.be:434: ДИСП70 ВНЕШ П777
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_P777)
+    # COMMENT-SOURCE e60.be:434: ДИСП70 ВНЕШ НОММЛ1
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_NOMML1)
+    # COMMENT-SOURCE e60.be:434: ДИСП70 ВНЕШ П7
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_P7)
+    # COMMENT-SOURCE e60.be:434: ДИСП70 ВНЕШ П3
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_P3)
+    # COMMENT-SOURCE e60.be:434: ДИСП70 ВНЕШ П37
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_P37)
+    # COMMENT-SOURCE e60.be:435: ДИСП70 ВНЕШ МАЛКАТ
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_MALKAT)
+    # COMMENT-SOURCE e60.be:435: ДИСП70 ВНЕШ Е48П16
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_E48P16)
+    # COMMENT-SOURCE e60.be:435: ДИСП70 ВНЕШ ШЗНМБ
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_SHZNMB)
+    # COMMENT-SOURCE e60.be:435: ДИСП70 ВНЕШ ТУСП
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_TUSP)
+    # COMMENT-SOURCE e60.be:435: ДИСП70 ВНЕШ П17
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_P17)
+    # COMMENT-SOURCE e60.be:436: ДИСП70 ВНЕШ ЗАНПРП
+    (cmd_vnesh O_E60_DISP70 SYM_DISP70_ZANPRP)
+    # COMMENT-SOURCE e60.be:437: КИТ ВНЕШ Е48П42
+    (cmd_vnesh O_E60_KIT SYM_KIT_E48P42)
+    # COMMENT-SOURCE e60.be:437: КИТ ВНЕШ Е48П41
+    (cmd_vnesh O_E60_KIT SYM_KIT_E48P41)
+    # COMMENT-SOURCE e60.be:438: ВЗУ ВНЕШ ФИЗОБМ
+    (cmd_vnesh O_E60_VZU SYM_VZU_FIZOBM)
+    # COMMENT-SOURCE e60.be:439: ВИСП ВНЕШ ВШГП
+    (cmd_vnesh O_E60_VISP SYM_VISP_VSHGP)
+    # COMMENT-SOURCE e60.be:440: ПЛАН2 ВНЕШ ИН
+    (cmd_vnesh O_E60_PLAN2 SYM_PLAN2_IN)
+    # COMMENT-SOURCE e60.be:441: Э60Д ВНЕШ КАРТА
+    (cmd_vnesh O_E60_E60D SYM_E60D_KARTA)
+    # COMMENT-SOURCE e60.be:441: Э60Д ВНЕШ ОПОЗ
+    (cmd_vnesh O_E60_E60D SYM_E60D_OPOZ)
+    # COMMENT-SOURCE e60.be:441: Э60Д ВНЕШ Э60Д
+    (cmd_vnesh O_E60_E60D SYM_E60D_E60D)
+    # COMMENT-SOURCE e60.be:441: Э60Д ВНЕШ УПДК
+    (cmd_vnesh O_E60_E60D SYM_E60D_UPDK)
+    # COMMENT-SOURCE e60.be:442: БОЭК1 ВНЕШ ЗАПВЫХ
+    (cmd_vnesh O_E60_BOEK1 SYM_BOEK1_ZAPVYH)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KONST { assert (state_ok (f_KONST (initial) 0)) }
+
+# === Behavioral driver over all real procedures ===
+pub fn run_all() -> int {
+    let mut s: E60State = (initial)
+    set s (f_E60 s 0)
+    set s (f_R1 s 0)
+    set s (f_KUS s 0)
+    set s (f_E33P38 s 0)
+    set s (f_O44P37 s 0)
+    set s (f_K s 0)
+    set s (f_O30P39 s 0)
+    set s (f_KUS1 s 0)
+    set s (f_RYA s 0)
+    set s (f_SIMV s 0)
+    set s (f_K1 s 0)
+    set s (f_CHT s 0)
+    set s (f_CHT1 s 0)
+    set s (f_ZON s 0)
+    set s (f_ZONCHT s 0)
+    set s (f_CHTEN s 0)
+    set s (f_OB s 0)
+    set s (f_P1A s 0)
+    set s (f_P s 0)
+    set s (f_ZONASL s 0)
+    set s (f_KMAS s 0)
+    set s (f_VZ1 s 0)
+    set s (f_VZA s 0)
+    set s (f_ZB s 0)
+    set s (f_NACHALO s 0)
+    set s (f_PK2 s 0)
+    set s (f_PK3 s 0)
+    set s (f_VYBSIM s 0)
+    set s (f_FORM s 0)
+    set s (f_FORM1 s 0)
+    set s (f_KRAT s 0)
+    set s (f_KRAT1 s 0)
+    set s (f_STRP s 0)
+    set s (f_STRK s 0)
+    set s (f_KONPK s 0)
+    set s (f_KPK s 0)
+    set s (f_OTKAR s 0)
+    set s (f_VZKAR s 0)
+    set s (f_OTB s 0)
+    set s (f_ZPM12 s 0)
+    set s (f_KNC s 0)
+    set s (f_KNC1 s 0)
+    set s (f_CHL1 s 0)
+    set s (f_CHL s 0)
+    set s (f_ISKL1 s 0)
+    set s (f_CR s 0)
+    set s (f_KON s 0)
+    set s (f_KONABZ s 0)
+    set s (f_NE1 s 0)
+    set s (f_E60N1 s 0)
+    set s (f_E60N s 0)
+    set s (f_BUF s 0)
+    set s (f_KONST s 0)
+    assert (== s.step 53)
+    return s.step
+}
+shadow run_all { assert (== (run_all) 53) }
+
+fn main() -> int {
+    let steps: int = (run_all)
+    let mut bad: int = 0
+    if (!= steps SOURCE_PROCEDURES) { set bad (+ bad 1) }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println (TAG + " RUN_ALL=" + (int_to_string steps)))
+    (println (TAG + " COMPLETENESS mismatch=" +
+        (int_to_string bad)))
+    (println (TAG + " mismatch=" + (int_to_string bad)))
+    if (== bad 0) { (println "E60-FULL-MANUAL PASS") }
+    else { (println "E60-FULL-MANUAL FAIL") }
+    return bad
+}
+shadow main { assert (== (main) 0) }

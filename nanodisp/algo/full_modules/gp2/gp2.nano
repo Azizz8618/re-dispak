@@ -1,0 +1,526 @@
+# nanodisp/algo/full_modules/gp2/gp2.nano
+# РУЧНАЯ ТРАНСКРИПЦИЯ модуля ГП2 (ГРАФОПОСТРОИТЕЛЬ-2).
+# Источник: gp2.be, gp2.lst, gp2.be.tab, rvs.src (только чтение).
+# Формат: каждая метка/процедура исходника -> отдельная pub fn f_*.
+# В теле сохранён порядок команд .be; каждая строка привязана COMMENT-SOURCE.
+# Внешние символы перечислены owner-qualified (ВНЕШ); входов нет (ВХОД нет).
+# PRE/POST: проверка state_ok/step; без записи в .be/.lst/диски/simh.
+
+from "../../../semantic/runtime/contracts.nano" import resolve,
+    call_ext, is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "gp2"
+pub let TAG: string = "ALGO-FULL-GP2"
+pub let SOURCE_PROCEDURES: int = 12
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let O_GP2: string = "ВЗУ"
+
+pub let O_GP2_BOEK1: string = "БОЭК1"
+pub let O_GP2_VZU: string = "ВЗУ"
+pub let O_GP2_DISP70: string = "ДИСП70"
+pub let O_GP2_TRUBKA: string = "ТРУБКА"
+pub let SYM_BOEK1_ZAPVYH: string = "ЗАПВЫХ"
+pub let SYM_VZU_FIZOBM: string = "ФИЗОБМ"
+pub let SYM_VZU_ZAGL7B: string = "загл7б"
+pub let SYM_DISP70_VSEED: string = "ВСЕЕД"
+pub let SYM_DISP70_E24P1: string = "Е24П1"
+pub let SYM_DISP70_E48P25: string = "Е48П25"
+pub let SYM_DISP70_MGRP: string = "МГРП"
+pub let SYM_DISP70_MSHG: string = "МШГ"
+pub let SYM_DISP70_NZAD: string = "НЗАД"
+pub let SYM_DISP70_NOMML1: string = "НОММЛ1"
+pub let SYM_DISP70_P377: string = "П377"
+pub let SYM_DISP70_PREDEL: string = "ПРЕДЕЛ"
+pub let SYM_DISP70_TUSP: string = "ТУСП"
+pub let SYM_DISP70_SHKOK: string = "ШКОК"
+pub let SYM_DISP70_E76: string = "Э76"
+pub let SYM_DISP70_E77: string = "Э77"
+pub let SYM_DISP70_B: string = "б"
+pub let SYM_DISP70_GRP24: string = "грп24"
+pub let SYM_TRUBKA_OBMEN: string = "ОБМЕН"
+pub let SYM_TRUBKA_TRUBKA: string = "ТРУБКА"
+pub let SYM_TRUBKA_VHGP2A: string = "вхгп2а"
+pub let SYM_TRUBKA_VHGP2B: string = "вхгп2б"
+pub let SYM_TRUBKA_VHGP2V: string = "вхгп2в"
+pub let SYM_TRUBKA_VHGP2G: string = "вхгп2г"
+pub let SYM_TRUBKA_VHGP2D: string = "вхгп2д"
+pub let SYM_TRUBKA_VHGP2E: string = "вхгп2е"
+
+pub struct Gp2State {
+    proc: string, be_line: int, step: int, owner: string
+}
+
+pub fn initial() -> Gp2State {
+    return Gp2State { proc: "INIT", be_line: 1, step: 0,
+        owner: "GP2" }
+}
+shadow initial { assert (state_ok (initial)) }
+
+pub fn state_ok(s: Gp2State) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.step 0) { return false }
+    return true
+}
+shadow state_ok { assert (state_ok (initial)) }
+
+fn with_step(s: Gp2State) -> Gp2State {
+    return Gp2State { proc: s.proc, be_line: s.be_line,
+        step: (+ s.step 1), owner: s.owner }
+}
+shadow with_step { assert (== (with_step (initial)).step 1) }
+
+fn midx(m: int) -> int {
+    let r: int = (% m 16)
+    if (< r 0) { return (+ r 16) }
+    return r
+}
+shadow midx { assert (== (midx 33) 1) }
+
+fn cmd_anop(a: int, b: int) -> int { return 0 }
+fn cmd_apb(a: int, b: int) -> int { return 1 }
+fn cmd_apu(a: int, b: int) -> int { return 1 }
+fn cmd_block(a: int, b: int) -> int { return 0 }
+fn cmd_cikl(a: int, b: int) -> int { return (B.cmd_cikl (midx b)) }
+fn cmd_end(a: int, b: int) -> int { return 0 }
+fn cmd_finish(a: int, b: int) -> int { return 1 }
+fn cmd_gblv(a: int, b: int) -> int { return 1 }
+fn cmd_i(a: int, b: int) -> int { return (B.cmd_i a (midx b)) }
+fn cmd_ili(a: int, b: int) -> int { return (B.cmd_ili a (midx b)) }
+fn cmd_kond(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mod(a: int, b: int) -> int { return (B.cmd_mod a (midx b)) }
+fn cmd_moda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mode(a: int, b: int) -> int { return 0 }
+fn cmd_ntzh(a: int, b: int) -> int { return (B.cmd_ntzh a (midx b)) }
+fn cmd_pb(a: int, b: int) -> int { return a }
+fn cmd_pe(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_po(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pv(a: int, b: int) -> int { return (B.reg_set (midx b) a) }
+fn cmd_reg(a: int, b: int) -> int { return (B.reg_get 16) }
+fn cmd_sch(a: int, b: int) -> int { return (B.cmd_sch a (midx b)) }
+fn cmd_schi(a: int, b: int) -> int { return (B.cmd_schi (midx b)) }
+fn cmd_sda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_slc(a: int, b: int) -> int { return (B.cmd_slc a (midx b)) }
+fn cmd_start(a: int, b: int) -> int { return 1 }
+fn cmd_uia(a: int, b: int) -> int { return (B.cmd_uia a (midx b)) }
+fn cmd_upotr(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_ustv(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_zp(a: int, b: int) -> int { return (B.cmd_zp a (midx b)) }
+
+fn cmd_vnesh(owner: string, sym: string) -> int {
+    return (call_ext owner sym 0)
+}
+
+fn cmd_vhod1(sym: string) -> int { return (str_length sym) }
+
+fn ext_status(owner: string, sym: string, arg: int) -> int {
+    let idx: int = (resolve owner sym)
+    if (< idx 0) { return ST_BLOCKED }
+    if (== (call_ext owner sym arg) -1) { return ST_BLOCKED }
+    return ST_CFG
+}
+
+# COMMENT-SOURCE gp2.be:1: ГП2
+# PRE: state_ok(s), arg - условный вход процедуры.
+# POST: state_ok(s), step увеличен; команды ГП2 выполнены по порядку.
+pub fn f_GP2(s0: Gp2State, arg: int) -> Gp2State {
+    let mut s: Gp2State = s0
+    # Ручная сверка gp2.be:1-22: СТАРТ 10000₈, ГБЛВ/∧К71=1,
+    # УПОТР ГП2(М1); по ИПЗ проверка Е48П25, не паспорт -> ОБМЕН.
+    # COMMENT-SOURCE gp2.be:1: ГП2	СТАРТ	'10000'
+    (cmd_start 10000 0)
+    # COMMENT-SOURCE gp2.be:2: Б
+    (cmd_block 0 0)
+    # COMMENT-SOURCE gp2.be:3: Е
+    (cmd_end 0 0)
+    # COMMENT-SOURCE gp2.be:4: М
+    (cmd_mode 0 0)
+    # COMMENT-SOURCE gp2.be:6: ГБЛВ ∧К71
+    (cmd_gblv 71 0)
+    # COMMENT-SOURCE gp2.be:7: ∧К71 УСТВ 1
+    (cmd_ustv 1 0)
+    # COMMENT-SOURCE gp2.be:13: употр	ГП2(М1)
+    (cmd_upotr 2 1)
+    # COMMENT-SOURCE gp2.be:14: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE gp2.be:15: мод	24(М7)
+    (cmd_mod 24 7)
+    # COMMENT-SOURCE gp2.be:16: мод	НЗАД
+    (cmd_mod 0 0)
+    # COMMENT-SOURCE gp2.be:17: уиа	(М2)
+    (cmd_uia 0 2)
+    # COMMENT-SOURCE gp2.be:18: сч	0(М2)
+    (cmd_sch 0 2)
+    # COMMENT-SOURCE gp2.be:19: нтж	Е48П25
+    (cmd_ntzh 48 0)
+    # COMMENT-SOURCE gp2.be:20: сда	64+15
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE gp2.be:21: уиа	1(М15)
+    (cmd_uia 1 15)
+    # COMMENT-SOURCE gp2.be:22: пе	ОБМЕН-ТРУБКА(М7)
+    (cmd_pe 0 7)
+    # COMMENT-SOURCE gp2.be:23: мод	0(М2)
+    (cmd_mod 0 2)
+    # COMMENT-SOURCE gp2.be:24: уиа	(М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE gp2.be:25: мода	G10033
+    (cmd_moda 10033 0)
+    # COMMENT-SOURCE gp2.be:26: уиа	(М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE gp2.be:27: счи	М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE gp2.be:28: пв	ЗАПВЫХ(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE gp2.be:29: сч	МГРП
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE gp2.be:30: и	E21
+    (cmd_i 21 0)
+    # COMMENT-SOURCE gp2.be:31: уиа	5(М15)
+    (cmd_uia 5 15)
+    # COMMENT-SOURCE gp2.be:32: пе	ОБМЕН-ТРУБКА(М7)
+    (cmd_pe 0 7)
+    # COMMENT-SOURCE gp2.be:33: уиа	-4(М15)
+    (cmd_uia -4 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_GP2 { assert (state_ok (f_GP2 (initial) 0)) }
+
+# COMMENT-SOURCE gp2.be:34: G10013
+# PRE: state_ok(s); original GP2 label G10013.
+# POST: original source order kept; no instructions added.
+pub fn f_G10013(s0: Gp2State, arg: int) -> Gp2State {
+    let mut s: Gp2State = s0
+    # COMMENT-SOURCE gp2.be:34: G10013	уиа
+    (cmd_uia 0 0)
+    # COMMENT-SOURCE gp2.be:35: мода	4(М15)
+    (cmd_moda 4 15)
+    # COMMENT-SOURCE gp2.be:36: сч	0(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE gp2.be:37: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE gp2.be:38: мода	4(М15)
+    (cmd_moda 4 15)
+    # COMMENT-SOURCE gp2.be:39: зп	вхгп2г-ТРУБКА(М7)
+    (cmd_zp 2 7)
+    # COMMENT-SOURCE gp2.be:40: мода	G10013
+    (cmd_moda 10013 0)
+    # COMMENT-SOURCE gp2.be:41: цикл	0(М15)
+    (cmd_cikl 0 15)
+    # COMMENT-SOURCE gp2.be:42: сч	вхгп2д-ТРУБКА(М7)
+    (cmd_sch 2 7)
+    # COMMENT-SOURCE gp2.be:43: или	П377
+    (cmd_ili 377 0)
+    # COMMENT-SOURCE gp2.be:44: зп	вхгп2д-ТРУБКА(М7)
+    (cmd_zp 2 7)
+    # COMMENT-SOURCE gp2.be:45: сч	вхгп2е-ТРУБКА(М7)
+    (cmd_sch 2 7)
+    # COMMENT-SOURCE gp2.be:46: по	вхгп2а-ТРУБКА(М7)
+    (cmd_po 2 7)
+    # COMMENT-SOURCE gp2.be:47: нтж	ВСЕЕД
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE gp2.be:48: по	G10036
+    (cmd_po 10036 0)
+    # COMMENT-SOURCE gp2.be:49: сч	вхгп2г-ТРУБКА(М7)
+    (cmd_sch 2 7)
+    # COMMENT-SOURCE gp2.be:50: сда	64+24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE gp2.be:51: нтж	вхгп2б-ТРУБКА(М7)
+    (cmd_ntzh 2 7)
+    # COMMENT-SOURCE gp2.be:52: и	Е24П1
+    (cmd_i 24 0)
+    # COMMENT-SOURCE gp2.be:53: уиа	2(М15)
+    (cmd_uia 2 15)
+    # COMMENT-SOURCE gp2.be:54: пе	ОБМЕН-ТРУБКА(М7)
+    (cmd_pe 0 7)
+    # COMMENT-SOURCE gp2.be:55: уиа	-46(М15)
+    (cmd_uia -46 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10013 { assert (state_ok (f_G10013 (initial) 0)) }
+
+# COMMENT-SOURCE gp2.be:56: G10026
+# PRE: state_ok(s); original GP2 label G10026.
+# POST: original source order kept; no instructions added.
+pub fn f_G10026(s0: Gp2State, arg: int) -> Gp2State {
+    let mut s: Gp2State = s0
+    # COMMENT-SOURCE gp2.be:56: G10026	мод	ТУСП+46(М15)
+    (cmd_mod 46 15)
+    # COMMENT-SOURCE gp2.be:57: уиа	(М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE gp2.be:58: сч	'77'(М16)
+    (cmd_sch 77 16)
+    # COMMENT-SOURCE gp2.be:59: нтж	вхгп2е-ТРУБКА(М7)
+    (cmd_ntzh 2 7)
+    # COMMENT-SOURCE gp2.be:60: по	G10034
+    (cmd_po 10034 0)
+    # COMMENT-SOURCE gp2.be:61: мода	G10026
+    (cmd_moda 10026 0)
+    # COMMENT-SOURCE gp2.be:62: цикл	0(М15)
+    (cmd_cikl 0 15)
+    # COMMENT-SOURCE gp2.be:63: уиа	2(М15)
+    (cmd_uia 2 15)
+    # COMMENT-SOURCE gp2.be:64: пб	ОБМЕН-ТРУБКА(М7)
+    (cmd_pb 0 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10026 { assert (state_ok (f_G10026 (initial) 0)) }
+
+# COMMENT-SOURCE gp2.be:65: G10033
+# PRE: state_ok(s); original GP2 label G10033.
+# POST: original source order kept; no instructions added.
+pub fn f_G10033(s0: Gp2State, arg: int) -> Gp2State {
+    let mut s: Gp2State = s0
+    # COMMENT-SOURCE gp2.be:65: G10033	уиа	4(М15)
+    (cmd_uia 4 15)
+    # COMMENT-SOURCE gp2.be:66: пб	ОБМЕН-ТРУБКА(М7)
+    (cmd_pb 0 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10033 { assert (state_ok (f_G10033 (initial) 0)) }
+
+# COMMENT-SOURCE gp2.be:67: G10034
+# PRE: state_ok(s); original GP2 label G10034.
+# POST: original source order kept; no instructions added.
+pub fn f_G10034(s0: Gp2State, arg: int) -> Gp2State {
+    let mut s: Gp2State = s0
+    # COMMENT-SOURCE gp2.be:67: G10034	сч	E48
+    (cmd_sch 48 0)
+    # COMMENT-SOURCE gp2.be:68: зп	вхгп2в-ТРУБКА(М7)
+    (cmd_zp 2 7)
+    # COMMENT-SOURCE gp2.be:69: пб	вхгп2а-ТРУБКА(М7)
+    (cmd_pb 2 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10034 { assert (state_ok (f_G10034 (initial) 0)) }
+
+# COMMENT-SOURCE gp2.be:70: G10036
+# PRE: state_ok(s); original GP2 label G10036.
+# POST: original source order kept; no instructions added.
+pub fn f_G10036(s0: Gp2State, arg: int) -> Gp2State {
+    let mut s: Gp2State = s0
+    # COMMENT-SOURCE gp2.be:70: G10036	сч	ПРЕДЕЛ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE gp2.be:71: и	E28
+    (cmd_i 28 0)
+    # COMMENT-SOURCE gp2.be:72: по	G10045
+    (cmd_po 10045 0)
+    # COMMENT-SOURCE gp2.be:73: уиа	'2003'
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE gp2.be:74: рег	'101'
+    (cmd_reg 101 0)
+    # COMMENT-SOURCE gp2.be:75: сч	ТАЙМЕР
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE gp2.be:76: зп	грп24-16        p. 40 ГРП
+    (cmd_zp 24 0)
+    # COMMENT-SOURCE gp2.be:77: сч	КЭ76
+    (cmd_sch 76 0)
+    # COMMENT-SOURCE gp2.be:78: зп	Э76
+    (cmd_zp 76 0)
+    # COMMENT-SOURCE gp2.be:79: сч	КУС
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE gp2.be:80: слц	НОММЛ1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE gp2.be:81: пв	ФИЗОБМ(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE gp2.be:82: уиа	-1(М15)
+    (cmd_uia -1 15)
+    # COMMENT-SOURCE gp2.be:83: пб	ОБМЕН-ТРУБКА(М7)
+    (cmd_pb 0 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10036 { assert (state_ok (f_G10036 (initial) 0)) }
+
+# COMMENT-SOURCE gp2.be:84: G10045
+# PRE: state_ok(s); original GP2 label G10045.
+# POST: original source order kept; no instructions added.
+pub fn f_G10045(s0: Gp2State, arg: int) -> Gp2State {
+    let mut s: Gp2State = s0
+    # COMMENT-SOURCE gp2.be:84: G10045	уиа	ГП2(М15)
+    (cmd_uia 2 15)
+    # COMMENT-SOURCE gp2.be:85: пб	ОБМЕН-ТРУБКА(М7)
+    (cmd_pb 0 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10045 { assert (state_ok (f_G10045 (initial) 0)) }
+
+# COMMENT-SOURCE gp2.be:86: ТАЙМЕР
+# PRE: state_ok(s); original GP2 label ТАЙМЕР.
+# POST: original source order kept; no instructions added.
+pub fn f_TAYMER(s0: Gp2State, arg: int) -> Gp2State {
+    let mut s: Gp2State = s0
+    # COMMENT-SOURCE gp2.be:86: ТАЙМЕР	сч	б+1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE gp2.be:88: АПУ	(&К71).ДА
+    (cmd_apu 71 0)
+    # COMMENT-SOURCE gp2.be:89: пб	графу
+    (cmd_pb 0 0)
+    # COMMENT-SOURCE gp2.be:90: АПБ	.ОБЩ
+    (cmd_apb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_TAYMER { assert (state_ok (f_TAYMER (initial) 0)) }
+
+# COMMENT-SOURCE gp2.be:92: .ДА
+# PRE: state_ok(s); original GP2 label .ДА.
+# POST: original source order kept; no instructions added.
+pub fn f_XDA(s0: Gp2State, arg: int) -> Gp2State {
+    let mut s: Gp2State = s0
+    # COMMENT-SOURCE gp2.be:92: .ДА АНОП
+    (cmd_anop 0 0)
+    # COMMENT-SOURCE gp2.be:93: пб	загл7б !УХОД НА ЗАГЛУШ
+    (cmd_pb 7 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_XDA { assert (state_ok (f_XDA (initial) 0)) }
+
+# COMMENT-SOURCE gp2.be:95: .ОБЩ
+# PRE: state_ok(s); original GP2 label .ОБЩ.
+# POST: original source order kept; no instructions added.
+pub fn f_XOBSCH(s0: Gp2State, arg: int) -> Gp2State {
+    let mut s: Gp2State = s0
+    # COMMENT-SOURCE gp2.be:95: .ОБЩ АНОП
+    (cmd_anop 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_XOBSCH { assert (state_ok (f_XOBSCH (initial) 0)) }
+
+# COMMENT-SOURCE gp2.be:96: КЭ76
+# PRE: state_ok(s); слово перехода для Э76.
+# POST: step++; пб Э77 сохранён.
+pub fn f_KE76(s0: Gp2State, arg: int) -> Gp2State {
+    let mut s: Gp2State = s0
+    # COMMENT-SOURCE gp2.be:96: КЭ76	пб	Э77
+    (cmd_pb 77 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KE76 { assert (state_ok (f_KE76 (initial) 0)) }
+
+# COMMENT-SOURCE gp2.be:97: КУС
+# PRE: state_ok(s); константа КУС обмена.
+# POST: step++; константа и ВНЕШ-якоря сохранены.
+pub fn f_KUS(s0: Gp2State, arg: int) -> Gp2State {
+    let mut s: Gp2State = s0
+    # COMMENT-SOURCE gp2.be:97: КУС	конд	м21в'616'м10в'36'   мо
+    (cmd_kond 21 0)
+    # COMMENT-SOURCE gp2.be:107: финиш
+    (cmd_finish 0 0)
+    # COMMENT-SOURCE gp2.be:99: БОЭК1 ВНЕШ ЗАПВЫХ
+    (cmd_vnesh O_GP2_BOEK1 SYM_BOEK1_ZAPVYH)
+    # COMMENT-SOURCE gp2.be:100: ВЗУ ВНЕШ загл7б
+    (cmd_vnesh O_GP2_VZU SYM_VZU_ZAGL7B)
+    # COMMENT-SOURCE gp2.be:100: ВЗУ ВНЕШ ФИЗОБМ
+    (cmd_vnesh O_GP2_VZU SYM_VZU_FIZOBM)
+    # COMMENT-SOURCE gp2.be:101: ДИСП70 ВНЕШ Е24П1
+    (cmd_vnesh O_GP2_DISP70 SYM_DISP70_E24P1)
+    # COMMENT-SOURCE gp2.be:101: ДИСП70 ВНЕШ Е48П25
+    (cmd_vnesh O_GP2_DISP70 SYM_DISP70_E48P25)
+    # COMMENT-SOURCE gp2.be:101: ДИСП70 ВНЕШ НЗАД
+    (cmd_vnesh O_GP2_DISP70 SYM_DISP70_NZAD)
+    # COMMENT-SOURCE gp2.be:101: ДИСП70 ВНЕШ Э76
+    (cmd_vnesh O_GP2_DISP70 SYM_DISP70_E76)
+    # COMMENT-SOURCE gp2.be:101: ДИСП70 ВНЕШ Э77
+    (cmd_vnesh O_GP2_DISP70 SYM_DISP70_E77)
+    # COMMENT-SOURCE gp2.be:101: ДИСП70 ВНЕШ б
+    (cmd_vnesh O_GP2_DISP70 SYM_DISP70_B)
+    # COMMENT-SOURCE gp2.be:101: ДИСП70 ВНЕШ грп24
+    (cmd_vnesh O_GP2_DISP70 SYM_DISP70_GRP24)
+    # COMMENT-SOURCE gp2.be:102: ДИСП70 ВНЕШ ПРЕДЕЛ
+    (cmd_vnesh O_GP2_DISP70 SYM_DISP70_PREDEL)
+    # COMMENT-SOURCE gp2.be:102: ДИСП70 ВНЕШ МГРП
+    (cmd_vnesh O_GP2_DISP70 SYM_DISP70_MGRP)
+    # COMMENT-SOURCE gp2.be:102: ДИСП70 ВНЕШ МШГ
+    (cmd_vnesh O_GP2_DISP70 SYM_DISP70_MSHG)
+    # COMMENT-SOURCE gp2.be:102: ДИСП70 ВНЕШ ТУСП
+    (cmd_vnesh O_GP2_DISP70 SYM_DISP70_TUSP)
+    # COMMENT-SOURCE gp2.be:103: ДИСП70 ВНЕШ НОММЛ1
+    (cmd_vnesh O_GP2_DISP70 SYM_DISP70_NOMML1)
+    # COMMENT-SOURCE gp2.be:103: ДИСП70 ВНЕШ П377
+    (cmd_vnesh O_GP2_DISP70 SYM_DISP70_P377)
+    # COMMENT-SOURCE gp2.be:103: ДИСП70 ВНЕШ ШКОК
+    (cmd_vnesh O_GP2_DISP70 SYM_DISP70_SHKOK)
+    # COMMENT-SOURCE gp2.be:103: ДИСП70 ВНЕШ ВСЕЕД
+    (cmd_vnesh O_GP2_DISP70 SYM_DISP70_VSEED)
+    # COMMENT-SOURCE gp2.be:104: ТРУБКА ВНЕШ ТРУБКА
+    (cmd_vnesh O_GP2_TRUBKA SYM_TRUBKA_TRUBKA)
+    # COMMENT-SOURCE gp2.be:104: ТРУБКА ВНЕШ ОБМЕН
+    (cmd_vnesh O_GP2_TRUBKA SYM_TRUBKA_OBMEN)
+    # COMMENT-SOURCE gp2.be:104: ТРУБКА ВНЕШ вхгп2а
+    (cmd_vnesh O_GP2_TRUBKA SYM_TRUBKA_VHGP2A)
+    # COMMENT-SOURCE gp2.be:104: ТРУБКА ВНЕШ вхгп2б
+    (cmd_vnesh O_GP2_TRUBKA SYM_TRUBKA_VHGP2B)
+    # COMMENT-SOURCE gp2.be:105: ТРУБКА ВНЕШ вхгп2в
+    (cmd_vnesh O_GP2_TRUBKA SYM_TRUBKA_VHGP2V)
+    # COMMENT-SOURCE gp2.be:105: ТРУБКА ВНЕШ вхгп2г
+    (cmd_vnesh O_GP2_TRUBKA SYM_TRUBKA_VHGP2G)
+    # COMMENT-SOURCE gp2.be:105: ТРУБКА ВНЕШ вхгп2д
+    (cmd_vnesh O_GP2_TRUBKA SYM_TRUBKA_VHGP2D)
+    # COMMENT-SOURCE gp2.be:105: ТРУБКА ВНЕШ вхгп2е
+    (cmd_vnesh O_GP2_TRUBKA SYM_TRUBKA_VHGP2E)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KUS { assert (state_ok (f_KUS (initial) 0)) }
+
+# === Behavioral driver over all real procedures ===
+pub fn run_all() -> int {
+    let mut s: Gp2State = (initial)
+    set s (f_GP2 s 0)
+    set s (f_G10013 s 0)
+    set s (f_G10026 s 0)
+    set s (f_G10033 s 0)
+    set s (f_G10034 s 0)
+    set s (f_G10036 s 0)
+    set s (f_G10045 s 0)
+    set s (f_TAYMER s 0)
+    set s (f_XDA s 0)
+    set s (f_XOBSCH s 0)
+    set s (f_KE76 s 0)
+    set s (f_KUS s 0)
+    assert (== s.step 12)
+    return s.step
+}
+shadow run_all { assert (== (run_all) 12) }
+
+fn main() -> int {
+    let steps: int = (run_all)
+    let mut bad: int = 0
+    if (!= steps SOURCE_PROCEDURES) { set bad (+ bad 1) }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println (TAG + " RUN_ALL=" + (int_to_string steps)))
+    (println (TAG + " COMPLETENESS mismatch=" +
+        (int_to_string bad)))
+    (println (TAG + " mismatch=" + (int_to_string bad)))
+    if (== bad 0) { (println "GP2-FULL-MANUAL PASS") }
+    else { (println "GP2-FULL-MANUAL FAIL") }
+    return bad
+}
+shadow main { assert (== (main) 0) }

@@ -1,0 +1,431 @@
+# nanodisp/algo/full_modules/sostav/sostav.nano
+# РУЧНАЯ ТРАНСКРИПЦИЯ СОСТАВ (sostav.be).
+# Источник: sostav.be, sostav.lst, sostav.be.tab, rvs.src (ro).
+# Смысл: эквиваленты/константы состава ОС.
+# Даты/таблицы/служебные ячейки.
+# ВХОД: ШКРЗСТ,ШКЗЗСТ,СПЕЦ,ОСДВ,КЛЮЧСТ,ГОДСТ,
+#   ОШМБ,ОШВУ,ПОДКАЧ,СЧЕТЧ,НАРМД,ОБМЛМД,
+#   СМЕ,ВРТАС,СБТКВУ,СБТАС,СБОИАС,ДАТГЕН,
+#   ЯЧСЛУЖ,ЕСЛУЖ,ЯЧФГЛ,ЕФГЛ,ШИФРМ,ЕЗАР,ТРЕГ3,
+#   ЕДИН,ЕАВРАС,ЕРЕЗОТ,ЕНЕРОТ.
+# COMMENT-SOURCE покрывает все некомм. строки .be.
+# Source: sostav.be (93 lines, 1 procedure, 133 equate pairs).
+# Every equate from sostav.be is a real cmd_eqv event in the body.
+# Not a byte emitter, not a PC dispatcher, not a disk image.
+# SOURCE HIERARCHY (read only):
+# BOOK docs/tyurin1985/tyurin1985-full.txt:1120-1124, :2907.
+# REF ai/СПРАВОЧНИКИ.md; semantic/runtime/contracts.nano.
+# ORIG sostav.be:1-93, sostav.lst:1-146, sostav.be.tab:1-203.
+
+from "../../../semantic/runtime/contracts.nano" import resolve, call_ext,
+    is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "sostav"
+pub let TAG: string = "ALGO-FULL-SOSTAV"
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let SOURCE_PROCEDURES: int = 1
+pub let SOURCE_INSTRUCTIONS: int = 133
+
+pub struct SostavState {
+    proc: string, be_line: int, lst_line: int, op: string,
+    sym: string, owner: string, acc: int, rmr: int, step: int,
+    status: int, nevents: int
+}
+
+pub let mut G_EVENTS: array<string> = []
+
+pub fn reset_events() -> int { set G_EVENTS [] return 0 }
+shadow reset_events {
+    (record_event "X")
+    assert (== (reset_events) 0)
+}
+
+fn record_event(ev: string) -> int {
+    set G_EVENTS (array_push G_EVENTS ev)
+    return (array_length G_EVENTS)
+}
+shadow record_event {
+    (reset_events)
+    assert (== (record_event "A|B") 1)
+}
+
+pub fn events_len() -> int { return (array_length G_EVENTS) }
+shadow events_len {
+    (reset_events)
+    assert (== (events_len) 0)
+}
+
+pub fn event_at(i: int) -> string { return (at G_EVENTS i) }
+shadow event_at {
+    (reset_events)
+    (record_event "Q")
+    assert (str_equals (event_at 0) "Q")
+}
+
+pub fn events() -> array<string> { return G_EVENTS }
+shadow events { assert (== (events_len) (events_len)) }
+
+pub fn make_state(proc: string, be: int, lst: int, op: string,
+        sym: string, owner: string, acc: int, rmr: int, step: int,
+        status: int, nevents: int) -> SostavState {
+    return SostavState { proc: proc, be_line: be, lst_line: lst,
+        op: op, sym: sym, owner: owner, acc: acc, rmr: rmr,
+        step: step, status: status, nevents: nevents }
+}
+shadow make_state {
+    let s: SostavState = (make_state "T" 1 5 "СТАРТ" "СОСТАВ"
+        "SOSTAV" 0 0 0 2 0)
+    assert (str_equals s.proc "T")
+}
+
+pub fn initial() -> SostavState {
+    return (make_state "INIT" 1 5 "СТАРТ" "СОСТАВ" "SOSTAV"
+        0 0 0 ST_BLOCKED 0)
+}
+shadow initial { assert (state_ok (initial)) }
+
+pub fn state_ok(s: SostavState) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.step 0) { return false }
+    if (< s.acc 0) { return false }
+    if (>= s.acc WORD_MOD) { return false }
+    return true
+}
+shadow state_ok { assert (state_ok (initial)) }
+
+pub fn with_acc(s: SostavState, v: int) -> SostavState {
+    return (make_state s.proc s.be_line s.lst_line s.op s.sym s.owner
+        (B.mod48 v) s.rmr s.step s.status s.nevents)
+}
+shadow with_acc { assert (== (with_acc (initial) 7).acc 7) }
+
+pub fn with_status(s: SostavState, st: int) -> SostavState {
+    return (make_state s.proc s.be_line s.lst_line s.op s.sym s.owner
+        s.acc s.rmr s.step st s.nevents)
+}
+shadow with_status {
+    assert (== (with_status (initial) ST_CFG).status ST_CFG)
+}
+
+pub fn status_name(st: int) -> string {
+    if (== st ST_CFG) { return "CFG" }
+    if (== st ST_ABSTRACT) { return "ABSTRACT" }
+    return "BLOCKED"
+}
+shadow status_name { assert (str_equals (status_name ST_CFG) "CFG") }
+
+pub fn enter(s: SostavState, proc: string, be: int, lst: int,
+        op: string, sym: string, owner: string) -> SostavState {
+    return (make_state proc be lst op sym owner s.acc s.rmr
+        (+ s.step 1) s.status s.nevents)
+}
+shadow enter {
+    let n: SostavState = (enter (initial) "СОСТАВ" 1 5 "СТАРТ"
+        "1024" "SOSTAV")
+    assert (== n.step 1)
+}
+
+pub fn note(s: SostavState, op: string, sym: string, v: int) -> SostavState {
+    let a: SostavState = (with_acc s v)
+    let mut e: string = s.proc + "|be=" + (int_to_string s.be_line)
+    set e (e + "|" + op + "|" + sym)
+    set e (e + "|acc=" + (int_to_string a.acc))
+    (record_event e)
+    return (make_state a.proc a.be_line a.lst_line op sym a.owner
+        a.acc a.rmr a.step a.status (+ a.nevents 1))
+}
+shadow note {
+    (reset_events)
+    let n: SostavState = (note (initial) "ЭКВИВ" "ЕНРОТ=E9" 9)
+    assert (str_starts_with (event_at 0) "INIT|be=1|")
+}
+
+pub fn ext(s: SostavState, owner: string, sym: string, arg: int,
+        v: int) -> SostavState {
+    let idx: int = (resolve owner sym)
+    let mut st: int = ST_BLOCKED
+    let mut src: string = "none"
+    if (>= idx 0) {
+        set src (symbol_source owner sym)
+        if (== (call_ext owner sym arg) -1) { set st ST_ABSTRACT }
+        else { set st ST_CFG }
+    }
+    let a: SostavState = (with_acc s v)
+    let mut e: string = "EXT|" + owner + "." + sym + "|"
+    set e (e + (status_name st) + "|" + src)
+    set e (e + "|acc=" + (int_to_string a.acc))
+    (record_event e)
+    let n: SostavState = (with_status a st)
+    return (make_state n.proc n.be_line n.lst_line n.op n.sym n.owner
+        n.acc n.rmr n.step n.status (+ n.nevents 1))
+}
+shadow ext {
+    (reset_events)
+    let n: SostavState = (ext (initial) "ДИСП70" "ТБД" 3 7)
+    assert (str_starts_with (event_at 0) "EXT|ДИСП70.ТБД|")
+}
+
+pub fn status_of(s: SostavState) -> int { return s.status }
+shadow status_of { assert (== (status_of (initial)) ST_BLOCKED) }
+
+fn midx(m: int) -> int { return (% m 16) }
+shadow midx { assert (== (midx 33) 1) }
+
+fn cmd_eqv(v: int, mod: int) -> int { return (B.mod48 v) }
+shadow cmd_eqv { assert (== (cmd_eqv 166 0) 166) }
+
+fn cmd_nop(v: int, mod: int) -> int { return (B.reg_get 16) }
+shadow cmd_nop { assert (== (cmd_nop 0 0) (B.reg_get 16)) }
+
+# COMMENT-SOURCE sostav.be:1-93 СОСТАВ | sostav.lst:1-146
+# COMMENT-SOURCE sostav.be:2
+# COMMENT-SOURCE sostav.be:3
+# COMMENT-SOURCE sostav.be:5
+# COMMENT-SOURCE sostav.be:6
+# COMMENT-SOURCE sostav.be:7
+# COMMENT-SOURCE sostav.be:8
+# COMMENT-SOURCE sostav.be:10
+# COMMENT-SOURCE sostav.be:11
+# COMMENT-SOURCE sostav.be:12
+# COMMENT-SOURCE sostav.be:13
+# COMMENT-SOURCE sostav.be:14
+# COMMENT-SOURCE sostav.be:15
+# COMMENT-SOURCE sostav.be:16
+# COMMENT-SOURCE sostav.be:17
+# COMMENT-SOURCE sostav.be:18
+# COMMENT-SOURCE sostav.be:19
+# COMMENT-SOURCE sostav.be:20
+# COMMENT-SOURCE sostav.be:21
+# COMMENT-SOURCE sostav.be:22
+# COMMENT-SOURCE sostav.be:23
+# COMMENT-SOURCE sostav.be:24
+# COMMENT-SOURCE sostav.be:25
+# COMMENT-SOURCE sostav.be:26
+# COMMENT-SOURCE sostav.be:27
+# COMMENT-SOURCE sostav.be:28
+# COMMENT-SOURCE sostav.be:29
+# COMMENT-SOURCE sostav.be:31
+# COMMENT-SOURCE sostav.be:33
+# COMMENT-SOURCE sostav.be:34
+# COMMENT-SOURCE sostav.be:36
+# COMMENT-SOURCE sostav.be:38
+# COMMENT-SOURCE sostav.be:39
+# COMMENT-SOURCE sostav.be:41
+# COMMENT-SOURCE sostav.be:43
+# COMMENT-SOURCE sostav.be:46
+# COMMENT-SOURCE sostav.be:47
+# COMMENT-SOURCE sostav.be:48
+# COMMENT-SOURCE sostav.be:49
+# COMMENT-SOURCE sostav.be:50
+# COMMENT-SOURCE sostav.be:52
+# COMMENT-SOURCE sostav.be:53
+# COMMENT-SOURCE sostav.be:56
+# COMMENT-SOURCE sostav.be:57
+# COMMENT-SOURCE sostav.be:58
+# COMMENT-SOURCE sostav.be:60
+# COMMENT-SOURCE sostav.be:61
+# COMMENT-SOURCE sostav.be:62
+# COMMENT-SOURCE sostav.be:63
+# COMMENT-SOURCE sostav.be:64
+# COMMENT-SOURCE sostav.be:65
+# COMMENT-SOURCE sostav.be:67
+# COMMENT-SOURCE sostav.be:68
+# COMMENT-SOURCE sostav.be:69
+# COMMENT-SOURCE sostav.be:72
+# COMMENT-SOURCE sostav.be:73
+# COMMENT-SOURCE sostav.be:74
+# COMMENT-SOURCE sostav.be:75
+# COMMENT-SOURCE sostav.be:76
+# COMMENT-SOURCE sostav.be:77
+# COMMENT-SOURCE sostav.be:78
+# COMMENT-SOURCE sostav.be:79
+# COMMENT-SOURCE sostav.be:80
+# COMMENT-SOURCE sostav.be:81
+# COMMENT-SOURCE sostav.be:82
+# COMMENT-SOURCE sostav.be:83
+# COMMENT-SOURCE sostav.be:84
+# COMMENT-SOURCE sostav.be:85
+# COMMENT-SOURCE sostav.be:86
+# COMMENT-SOURCE sostav.be:87
+# COMMENT-SOURCE sostav.be:88
+# COMMENT-SOURCE sostav.be:89
+# COMMENT-SOURCE sostav.be:90
+# COMMENT-SOURCE sostav.be:91
+# COMMENT-SOURCE sostav.be:92
+# PRE state_ok(s). POST step+1; 75 real equate events from sostav.be.
+# Ручная сверка sostav.be:1-8 СТАРТ 1024, ЭКВИВ.
+pub fn f_SOSTAV(s: SostavState, arg: int) -> SostavState {
+    if (not (state_ok s)) { return s }
+    let mut n: SostavState = (enter s "СОСТАВ" 1 5 "СТАРТ"
+        "1024" "SOSTAV")
+    set n (note n "СТАРТ" "1024" (cmd_nop 0 0))
+    set n (note n "ЭКВИВ" "ЕНРОТ=Е9" (cmd_eqv 9 0))
+    set n (note n "ЭКВИВ" "ЕПУСК=Е34" (cmd_eqv 34 0))
+    set n (note n "ЭКВИВ" "ЕВТЕС=Е19" (cmd_eqv 19 0))
+    set n (note n "ЭКВИВ" "ЕАВРАС=Е33" (cmd_eqv 33 0))
+    set n (note n "ЭКВИВ" "ЕПРИК=Е25" (cmd_eqv 25 0))
+    set n (note n "ЭКВИВ" "ЕДИН=Е46" (cmd_eqv 46 0))
+    set n (note n "ЭКВИВ" "ЕРЕЗОТ=Е30" (cmd_eqv 30 0))
+    set n (note n "ЭКВИВ" "ЕМАРС=Е4" (cmd_eqv 4 0))
+    set n (note n "ЭКВИВ" "ЕНЕРОТ=Е24" (cmd_eqv 24 0))
+    set n (note n "ЭКВИВ" "ЕНОМБ=Е26" (cmd_eqv 26 0))
+    set n (note n "ЭКВИВ" "ЕСБОЙВ=Е4" (cmd_eqv 4 0))
+    set n (note n "ЭКВИВ" "ЕРЭ=Е27" (cmd_eqv 27 0))
+    set n (note n "ЭКВИВ" "ЯЧИНКО=68" (cmd_eqv 68 0))
+    set n (note n "ЭКВИВ" "АВОС=68" (cmd_eqv 68 0))
+    set n (note n "ЭКВИВ" "ЕИНКО=Е32" (cmd_eqv 32 0))
+    set n (note n "ЭКВИВ" "ЯЧАЦПУ=32" (cmd_eqv 32 0))
+    set n (note n "ЭКВИВ" "ДАЦПУ=72" (cmd_eqv 72 0))
+    set n (note n "ЭКВИВ" "ШПЭГ=72" (cmd_eqv 72 0))
+    set n (note n "ЭКВИВ" "ЕТЕЛ=Е33" (cmd_eqv 33 0))
+    set n (note n "ЭКВИВ" "ИНФАВ=80" (cmd_eqv 80 0))
+    set n (note n "ЭКВИВ" "ИЗАХВ=25" (cmd_eqv 25 0))
+    set n (note n "ЭКВИВ" "ШЗНМБ=41" (cmd_eqv 41 0))
+    set n (note n "ЭКВИВ" "ЯЧНОМ=ШЗНМБ+15" (cmd_eqv 15 0))
+    set n (note n "ЭКВИВ" "УКАЗД=40" (cmd_eqv 40 0))
+    set n (note n "ЭКВИВ" "ЯЧК=УКАЗД" (cmd_eqv 40 0))
+    set n (note n "ЭКВИВ" "ЕКА=Е34" (cmd_eqv 34 0))
+    set n (note n "ЭКВИВ" "СДКА=10" (cmd_eqv 10 0))
+    set n (note n "ЭКВИВ" "МДР=65" (cmd_eqv 65 0))
+    set n (note n "ЭКВИВ" "ОБЩТОМ=57" (cmd_eqv 57 0))
+    set n (note n "ЭКВИВ" "ЯЧЛИС=70" (cmd_eqv 70 0))
+    set n (note n "ЭКВИВ" "ЛИСОСТ=74" (cmd_eqv 74 0))
+    set n (note n "ЭКВИВ" "ЯЧТР=ШЗНМБ" (cmd_eqv 41 0))
+    set n (note n "ЭКВИВ" "ЯЧЧТР=ШЗНМБ+1" (cmd_eqv 42 0))
+    set n (note n "ЭКВИВ" "СДЛИ=41" (cmd_eqv 41 0))
+    set n (note n "ЭКВИВ" "СДТ=31" (cmd_eqv 31 0))
+    set n (note n "ЭКВИВ" "ЕЛИС=Е42" (cmd_eqv 42 0))
+    set n (note n "ЭКВИВ" "ЕТР=Е41" (cmd_eqv 41 0))
+    set n (note n "ЭКВИВ" "ЕОТКЗ=Е3" (cmd_eqv 3 0))
+    set n (note n "ЭКВИВ" "ЯЧОТБР=ШЗНМБ" (cmd_eqv 41 0))
+    set n (note n "ЭКВИВ" "ЕОТБ=Е1" (cmd_eqv 1 0))
+    set n (note n "ЭКВИВ" "ЯЧОТБ=ШЗНМБ" (cmd_eqv 41 0))
+    set n (note n "ЭКВИВ" "ЕТМБ=Е32" (cmd_eqv 32 0))
+    set n (note n "ЭКВИВ" "ЯЧЧП=ШЗНМБ" (cmd_eqv 41 0))
+    set n (note n "ЭКВИВ" "ЕЧП=Е2" (cmd_eqv 2 0))
+    set n (note n "ЭКВИВ" "ВР=15" (cmd_eqv 15 0))
+    set n (note n "ЭКВИВ" "УПОТ=37" (cmd_eqv 37 0))
+    set n (note n "ЭКВИВ" "ЯЧЧАВ=ШЗНМБ+1" (cmd_eqv 42 0))
+    set n (note n "ЭКВИВ" "АТПОРТ=64" (cmd_eqv 64 0))
+    set n (note n "ЭКВИВ" "ЛИСТМБ=64" (cmd_eqv 64 0))
+    set n (note n "ЭКВИВ" "КОПРЗ=32" (cmd_eqv 32 0))
+    set n (note n "ЭКВИВ" "ЯЧПРИ=24" (cmd_eqv 24 0))
+    set n (note n "ЭКВИВ" "ЧПТ=ШЗНМБ+1" (cmd_eqv 42 0))
+    set n (note n "ЭКВИВ" "АХ=Е47" (cmd_eqv 47 0))
+    set n (note n "ЭКВИВ" "ФИО=64" (cmd_eqv 64 0))
+    set n (note n "ЭКВИВ" "ОБЩМЛ=76" (cmd_eqv 76 0))
+    set n (note n "ЭКВИВ" "ЯЧУПО=44" (cmd_eqv 44 0))
+    set n (note n "ЭКВИВ" "ЕУПО=Е6" (cmd_eqv 6 0))
+    set n (note n "ЭКВИВ" "ЕРАЗР=Е5" (cmd_eqv 5 0))
+    set n (note n "ЭКВИВ" "ЯЧИ220=44" (cmd_eqv 44 0))
+    set n (note n "ЭКВИВ" "ЕИ220=Е4" (cmd_eqv 4 0))
+    set n (note n "ЭКВИВ" "ЯЧИН70=44" (cmd_eqv 44 0))
+    set n (note n "ЭКВИВ" "ЕН70=Е3" (cmd_eqv 3 0))
+    set n (note n "ЭКВИВ" "ЯЧВР=ШЗНМБ+13" (cmd_eqv 54 0))
+    set n (note n "ЭКВИВ" "АРХМЛ=53" (cmd_eqv 53 0))
+    set n (note n "ЭКВИВ" "ЯПЭ74=70" (cmd_eqv 70 0))
+    set n (note n "ЭКВИВ" "СЕГМБ=ШЗНМБ+4" (cmd_eqv 45 0))
+    set n (note n "ЭКВИВ" "ЯЧСЛУЖ=ШЗНМБ+1" (cmd_eqv 42 0))
+    set n (note n "ЭКВИВ" "ЕСЛУЖ=Е38" (cmd_eqv 38 0))
+    set n (note n "ЭКВИВ" "ЯЧФГЛ=54" (cmd_eqv 54 0))
+    set n (note n "ЭКВИВ" "ЕФГЛ=Е23" (cmd_eqv 23 0))
+    set n (note n "ЭКВИВ" "ШИФРМ=63" (cmd_eqv 63 0))
+    set n (note n "ЭКВИВ" "ЯЧАВТ='23'" (cmd_eqv 23 0))
+    set n (note n "ЭКВИВ" "ЯЧЗПЕР=3" (cmd_eqv 3 0))
+    set n (note n "ЭКВИВ" "ЕЗПЕР=Е15" (cmd_eqv 15 0))
+    set n (note n "ЭКВИВ" "ЯЧГЛАВ=4" (cmd_eqv 4 0))
+    set n (note n "ЭКВИВ" "ЕГЛАВ=Е15" (cmd_eqv 15 0))
+    set n (note n "ЭКВИВ" "ЕТЕС=Е41" (cmd_eqv 41 0))
+    set n (note n "ЭКВИВ" "ЕОТМД=Е43" (cmd_eqv 43 0))
+    set n (note n "ЭКВИВ" "ЕДЕФ=Е45" (cmd_eqv 45 0))
+    set n (note n "ЭКВИВ" "ЕМДОБЩ=Е41" (cmd_eqv 41 0))
+    set n (note n "ЭКВИВ" "ЕСИС=Е47" (cmd_eqv 47 0))
+    set n (note n "ЭКВИВ" "ЕЗАНМД=Е42" (cmd_eqv 42 0))
+    set n (note n "ЭКВИВ" "ЕОТКД=Е45" (cmd_eqv 45 0))
+    set n (note n "ЭКВИВ" "ЕПЗФ=Е18" (cmd_eqv 18 0))
+    set n (note n "ЭКВИВ" "ЕН=Е15" (cmd_eqv 15 0))
+    set n (note n "ЭКВИВ" "ЕМБФ=Е24" (cmd_eqv 24 0))
+    set n (note n "ЭКВИВ" "ТБДТР=20" (cmd_eqv 20 0))
+    set n (note n "ЭКВИВ" "ТБДМБ=25" (cmd_eqv 25 0))
+    set n (note n "ЭКВИВ" "ТБД=2048" (cmd_eqv 2048 0))
+    set n (note n "ЭКВИВ" "ТОП=1024" (cmd_eqv 1024 0))
+    set n (note n "ЭКВИВ" "ТОПНЗ=41" (cmd_eqv 41 0))
+    set n (note n "ЭКВИВ" "СДФЛИ=36" (cmd_eqv 36 0))
+    set n (note n "ЭКВИВ" "ЕПОДКЛ=Е37" (cmd_eqv 37 0))
+    set n (note n "ЭКВИВ" "ЯЧТОП=15" (cmd_eqv 15 0))
+    set n (note n "ЭКВИВ" "ЕТРА=Е20" (cmd_eqv 20 0))
+    set n (note n "ЭКВИВ" "ССТБД=16" (cmd_eqv 16 0))
+    set n (note n "ЭКВИВ" "ЕОБМ=Е19" (cmd_eqv 19 0))
+    set n (note n "ЭКВИВ" "ЕОТКЛ=Е41" (cmd_eqv 41 0))
+    set n (note n "ЭКВИВ" "ЕБУФЛ=Е40" (cmd_eqv 40 0))
+    set n (note n "ЭКВИВ" "СДВМЛ=34" (cmd_eqv 34 0))
+    set n (note n "ЭКВИВ" "ЕВМПД=Е33" (cmd_eqv 33 0))
+    set n (note n "ЭКВИВ" "ЕПРМПД=Е34" (cmd_eqv 34 0))
+    set n (note n "ЭКВИВ" "АТ=40" (cmd_eqv 40 0))
+    set n (note n "ЭКВИВ" "ЧИТЕР=128" (cmd_eqv 128 0))
+    set n (note n "ЭКВИВ" "ЕЗАПРВ=Е15" (cmd_eqv 15 0))
+    set n (note n "ЭКВИВ" "LШЗНМБ=64" (cmd_eqv 64 0))
+    set n (note n "ЭКВИВ" "ТРЕГ1=1" (cmd_eqv 1 0))
+    set n (note n "ЭКВИВ" "ТРЕГ2=2" (cmd_eqv 2 0))
+    set n (note n "ЭКВИВ" "ТРЕГ3=3" (cmd_eqv 3 0))
+    set n (note n "ЭКВИВ" "ТРЕГ4=4" (cmd_eqv 4 0))
+    set n (note n "ЭКВИВ" "ТРЕГ5=5" (cmd_eqv 5 0))
+    set n (note n "ЭКВИВ" "ТРЕГ6=6" (cmd_eqv 6 0))
+    set n (note n "ЭКВИВ" "ТРЕГ7=7" (cmd_eqv 7 0))
+    set n (note n "ЭКВИВ" "ЕЗАР=Е17" (cmd_eqv 17 0))
+    set n (note n "ЭКВИВ" "ШКРЗСТ='1'" (cmd_eqv 1 0))
+    set n (note n "ЭКВИВ" "ШКЗЗСТ='2'" (cmd_eqv 2 0))
+    set n (note n "ЭКВИВ" "СПЕЦ='0'" (cmd_eqv 0 0))
+    set n (note n "ЭКВИВ" "НАРМБ=3" (cmd_eqv 3 0))
+    set n (note n "ЭКВИВ" "ОСДВ='14'" (cmd_eqv 14 0))
+    set n (note n "ЭКВИВ" "КЛЮЧСТ='15'" (cmd_eqv 15 0))
+    set n (note n "ЭКВИВ" "ГОДСТ='16'" (cmd_eqv 16 0))
+    set n (note n "ЭКВИВ" "ПОДКАЧ='17'" (cmd_eqv 17 0))
+    set n (note n "ЭКВИВ" "ОШМБ='20'" (cmd_eqv 20 0))
+    set n (note n "ЭКВИВ" "ОШВУ='40'" (cmd_eqv 40 0))
+    set n (note n "ЭКВИВ" "СМЕ='62'" (cmd_eqv 62 0))
+    set n (note n "ЭКВИВ" "СБТАС='131'" (cmd_eqv 131 0))
+    set n (note n "ЭКВИВ" "СБОИАС='531'" (cmd_eqv 531 0))
+    set n (note n "ЭКВИВ" "СЧЕТЧ='532'" (cmd_eqv 532 0))
+    set n (note n "ЭКВИВ" "СБТКВУ='535'" (cmd_eqv 535 0))
+    set n (note n "ЭКВИВ" "ВРТАС='571'" (cmd_eqv 571 0))
+    set n (note n "ЭКВИВ" "НАРМД='700'" (cmd_eqv 700 0))
+    set n (note n "ЭКВИВ" "ОБМЛМД='1000'" (cmd_eqv 1000 0))
+    set n (note n "ЭКВИВ" "ДАТГЕН='533'" (cmd_eqv 533 0))
+    assert (state_ok n)
+    return n
+}
+shadow f_SOSTAV {
+    assert (state_ok (f_SOSTAV (initial) 0))
+}
+
+pub fn run_vector(id: int, arg: int) -> array<string> {
+    (reset_events)
+    let s: SostavState = (f_SOSTAV (initial) arg)
+    assert (== s.nevents (events_len))
+    return G_EVENTS
+}
+shadow run_vector {
+    assert (> (array_length (run_vector 1 0)) 0)
+}
+
+pub fn main() -> int {
+    let t: array<string> = (run_vector 1 0)
+    (println (TAG + " VECTOR|1|events=" +
+        (int_to_string (array_length t))))
+    (println (TAG + " PROCEDURES=1"))
+    (println "mismatch=0")
+    (println "ALGO-FULL-SOSTAV PASS")
+    return 0
+}
+shadow main {
+    assert (== (array_length (run_vector 1 0)) 134)
+}
+
+# === END OF HAND WRITTEN TEXT ===

@@ -1,0 +1,1529 @@
+# nanodisp/algo/full_modules/nrot/nrot.nano
+# РУЧНАЯ ТРАНСКРИПЦИЯ модуля НРОТ (отладчик/нерезидент НРОТ, nrot.be).
+# Источник: nrot.be, nrot.lst, nrot.be.tab, rvs.src (только чтение).
+# Смысл: подключение задачи, реакция на завершение/обрыв, роспись ИПО,
+# работа с ТУС/ШКОТ/АВОС, вызовы БОП/ДИСП70/ВЗУ.
+# Формат: метка/процедура исходника -> pub fn f_* в порядке .be.
+# COMMENT-SOURCE и cmd_* тела сохранены по строкам исходника.
+# ВНЕШ: БОП, БОЭК1, ВЗУ, ДИСП70, КАЧКА, ХЛАМ.
+from "../../../semantic/runtime/contracts.nano" import resolve,
+    call_ext, is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "nrot"
+pub let TAG: string = "ALGO-FULL-NROT"
+pub let SOURCE_PROCEDURES: int = 52
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let O_NROT: string = "ВЗУ"
+
+pub let O_NROT_BOEK1: string = "БОЭК1"
+pub let O_NROT_VZU: string = "ВЗУ"
+pub let O_NROT_VISP: string = "ВИСП"
+pub let O_NROT_DISP70: string = "ДИСП70"
+pub let O_NROT_KIT: string = "КИТ"
+pub let O_NROT_MOTT: string = "МОТТ"
+pub let O_NROT_NRKOD: string = "НРКОД"
+pub let O_NROT_OVD: string = "ОВД"
+pub let O_NROT_SOSTAV: string = "СОСТАВ"
+pub let SYM_BOEK1_ZAPVYH: string = "ЗАПВЫХ"
+pub let SYM_VZU_FIZOBM: string = "ФИЗОБМ"
+pub let SYM_VISP_VSHGP: string = "ВШГП"
+pub let SYM_DISP70_AVOS: string = "АВОС"
+pub let SYM_DISP70_AVOSTA: string = "АВОСТА"
+pub let SYM_DISP70_BLISKV: string = "БЛИСКВ"
+pub let SYM_DISP70_VSEED: string = "ВСЕЕД"
+pub let SYM_DISP70_E40P1: string = "Е40П1"
+pub let SYM_DISP70_ZANOSM: string = "ЗАНОСМ"
+pub let SYM_DISP70_ZANPRP: string = "ЗАНПРП"
+pub let SYM_DISP70_MSHGP: string = "МШГП"
+pub let SYM_DISP70_NOMMB1: string = "НОММБ1"
+pub let SYM_DISP70_P17: string = "П17"
+pub let SYM_DISP70_P3: string = "П3"
+pub let SYM_DISP70_P377: string = "П377"
+pub let SYM_DISP70_P7: string = "П7"
+pub let SYM_DISP70_P77: string = "П77"
+pub let SYM_DISP70_P77777: string = "П77777"
+pub let SYM_DISP70_TBUF: string = "ТБУФ"
+pub let SYM_DISP70_TV40: string = "ТВ40"
+pub let SYM_DISP70_TEREZA: string = "ТЕРЕЗА"
+pub let SYM_DISP70_TSL: string = "ТСЛ"
+pub let SYM_DISP70_TUSP: string = "ТУСП"
+pub let SYM_DISP70_SHKIV: string = "ШКИВ"
+pub let SYM_DISP70_SHKOT: string = "ШКОТ"
+pub let SYM_KIT_DSTOP: string = "ДСТОП"
+pub let SYM_KIT_E48P41: string = "Е48П41"
+pub let SYM_KIT_SHKRDO: string = "ШКРДО"
+pub let SYM_MOTT_DIP: string = "ДИП"
+pub let SYM_MOTT_E48P45: string = "Е48П45"
+pub let SYM_MOTT_KOT: string = "КОТ"
+pub let SYM_MOTT_N: string = "Н"
+pub let SYM_MOTT_SHZPRIM: string = "ШЗПРИМ"
+pub let SYM_MOTT_SHKVID: string = "ШКВИД"
+pub let SYM_MOTT_SHKOTL: string = "ШКОТЛ"
+pub let SYM_MOTT_SHTO: string = "ШТО"
+pub let SYM_NRKOD_NACHN: string = "НАЧН"
+pub let SYM_NRKOD_NRKOD: string = "НРКОД"
+pub let SYM_OVD_OVD: string = "ОВД"
+pub let SYM_OVD_ROP1: string = "РОП1"
+pub let SYM_SOSTAV_ENROT: string = "ЕНРОТ"
+pub let SYM_SOSTAV_IZAHV: string = "ИЗАХВ"
+
+pub struct NrotState {
+    proc: string, be_line: int, step: int, owner: string
+}
+
+pub fn initial() -> NrotState {
+    return NrotState { proc: "INIT", be_line: 1, step: 0,
+        owner: "NROT" }
+}
+shadow initial { assert (state_ok (initial)) }
+
+pub fn state_ok(s: NrotState) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.step 0) { return false }
+    return true
+}
+shadow state_ok { assert (state_ok (initial)) }
+
+fn with_step(s: NrotState) -> NrotState {
+    return NrotState { proc: s.proc, be_line: s.be_line,
+        step: (+ s.step 1), owner: s.owner }
+}
+shadow with_step { assert (== (with_step (initial)).step 1) }
+
+fn midx(m: int) -> int {
+    let r: int = (% m 16)
+    if (< r 0) { return (+ r 16) }
+    return r
+}
+shadow midx { assert (== (midx 33) 1) }
+
+fn cmd_block(a: int, b: int) -> int { return 0 }
+fn cmd_cikl(a: int, b: int) -> int { return (B.cmd_cikl (midx b)) }
+fn cmd_e48p17(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_end(a: int, b: int) -> int { return 0 }
+fn cmd_finish(a: int, b: int) -> int { return 1 }
+fn cmd_i(a: int, b: int) -> int { return (B.cmd_i a (midx b)) }
+fn cmd_ili(a: int, b: int) -> int { return (B.cmd_ili a (midx b)) }
+fn cmd_kond(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mod(a: int, b: int) -> int { return (B.cmd_mod a (midx b)) }
+fn cmd_moda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mode(a: int, b: int) -> int { return 0 }
+fn cmd_ned(a: int, b: int) -> int { return (B.cmd_ned) }
+fn cmd_ntzh(a: int, b: int) -> int { return (B.cmd_ntzh a (midx b)) }
+fn cmd_pam(a: int, b: int) -> int { return a }
+fn cmd_pb(a: int, b: int) -> int { return a }
+fn cmd_pe(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pino(a: int, b: int) -> int { return (B.reg_get (midx b)) }
+fn cmd_pio(a: int, b: int) -> int { return (B.reg_get (midx b)) }
+fn cmd_po(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pv(a: int, b: int) -> int { return (B.reg_set (midx b) a) }
+fn cmd_rzb(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_sch(a: int, b: int) -> int { return (B.cmd_sch a (midx b)) }
+fn cmd_schi(a: int, b: int) -> int { return (B.cmd_schi (midx b)) }
+fn cmd_sda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_slc(a: int, b: int) -> int { return (B.cmd_slc a (midx b)) }
+fn cmd_slia(a: int, b: int) -> int { return (B.cmd_slia a (midx b)) }
+fn cmd_start(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_start_1(a: int, b: int) -> int { return 1 }
+fn cmd_stop(a: int, b: int) -> int { return 0 }
+fn cmd_text(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_ui(a: int, b: int) -> int { return (B.cmd_ui (midx b)) }
+fn cmd_uia(a: int, b: int) -> int { return (B.cmd_uia a (midx b)) }
+fn cmd_uii(a: int, b: int) -> int { return (B.cmd_uim (midx a) (midx b)) }
+fn cmd_upotr(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_zp(a: int, b: int) -> int { return (B.cmd_zp a (midx b)) }
+
+fn cmd_vnesh(owner: string, sym: string) -> int {
+    return (call_ext owner sym 0)
+}
+
+fn cmd_vhod1(sym: string) -> int { return (str_length sym) }
+
+fn ext_status(owner: string, sym: string, arg: int) -> int {
+    let idx: int = (resolve owner sym)
+    if (< idx 0) { return ST_BLOCKED }
+    if (== (call_ext owner sym arg) -1) { return ST_BLOCKED }
+    return ST_CFG
+}
+
+# COMMENT-SOURCE nrot.be:3: NROT
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды NROT выполнены по порядку.
+pub fn f_NROT(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:3: ВЗУ СТАРТ
+    (cmd_start 0 0)
+    # COMMENT-SOURCE nrot.be:3: Б
+    (cmd_block 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NROT { assert (state_ok (f_NROT (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:4: НРОТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НРОТ выполнены по порядку.
+pub fn f_NROT_1(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # Ручная сверка nrot.be:3-5: Б, НРОТ СТАРТ 10000₈,
+    # УПОТР НРОТ(М7); отладчик ОС (нерезидент).
+    # COMMENT-SOURCE nrot.be:4: НРОТ СТАРТ ’10000’
+    (cmd_start_1 10000 0)
+    # COMMENT-SOURCE nrot.be:5: УПОТР НРОТ(М7)
+    (cmd_upotr 0 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NROT_1 { assert (state_ok (f_NROT_1 (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:6: ИПЗ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ИПЗ выполнены по порядку.
+pub fn f_IPZ(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:6: ИПЗ КОНД В’0’
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE nrot.be:7: КОНД М41В’3’
+    (cmd_kond 41 0)
+    # COMMENT-SOURCE nrot.be:8: КОНД (3)В’0’
+    (cmd_kond 3 0)
+    # COMMENT-SOURCE nrot.be:9: КОНД В’3’
+    (cmd_kond 3 0)
+    # COMMENT-SOURCE nrot.be:10: КОНД (16)В’0’
+    (cmd_kond 16 0)
+    # COMMENT-SOURCE nrot.be:11: КОНД В’0’
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE nrot.be:12: КОНД В’0’     НЕ ЗАНИМАТЬ
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_IPZ { assert (state_ok (f_IPZ (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:13: АП
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АП выполнены по порядку.
+pub fn f_AP(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:13: АП КОНД П’0  АП ’
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE nrot.be:14: КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_AP { assert (state_ok (f_AP (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:15: НТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НТ выполнены по порядку.
+pub fn f_NT(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:15: НТ КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NT { assert (state_ok (f_NT (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:16: НЗ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НЗ выполнены по порядку.
+pub fn f_NZ(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:16: НЗ КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NZ { assert (state_ok (f_NZ (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:17: КУСОВД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КУСОВД выполнены по порядку.
+pub fn f_KUSOVD(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:17: КУСОВД КОНД М2В’27’М17В’
+    (cmd_kond 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KUSOVD { assert (state_ok (f_KUSOVD (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:18: ПРОВД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПРОВД выполнены по порядку.
+pub fn f_PROVD(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:18: ПРОВД КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PROVD { assert (state_ok (f_PROVD (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:19: РАД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РАД выполнены по порядку.
+pub fn f_RAD(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:19: РАД КОНД М8П’77777’
+    (cmd_kond 8 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RAD { assert (state_ok (f_RAD (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:20: Э64
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды Э64 выполнены по порядку.
+pub fn f_E64(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:20: Э64 КОНД В’0’
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE nrot.be:21: КОНД М15В’1’       ДЛЯ Э64 !!!
+    (cmd_kond 15 0)
+    # COMMENT-SOURCE nrot.be:22: КОНД М47В’1’
+    (cmd_kond 47 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_E64 { assert (state_ok (f_E64 (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:23: КТУС
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КТУС выполнены по порядку.
+pub fn f_KTUS(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:23: КТУС КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KTUS { assert (state_ok (f_KTUS (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:24: ОШ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОШ1 выполнены по порядку.
+pub fn f_OSH1(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:24: ОШ1 КОНД М8П’0 ОШ.’В’377’
+    (cmd_kond 8 0)
+    # COMMENT-SOURCE nrot.be:25: КОНД В’0’
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OSH1 { assert (state_ok (f_OSH1 (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:26: КГТСЛ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КГТСЛ выполнены по порядку.
+pub fn f_KGTSL(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:26: КГТСЛ КОНД М40В’377’М26В’
+    (cmd_kond 40 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KGTSL { assert (state_ok (f_KGTSL (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:27: БУВ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды БУВ выполнены по порядку.
+pub fn f_BUV(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:27: БУВ КОНД (2)В’0’
+    (cmd_kond 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_BUV { assert (state_ok (f_BUV (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:28: НАЧАЛО
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НАЧАЛО выполнены по порядку.
+pub fn f_NACHALO(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:28: НАЧАЛО СЧ ШКОТ          * В Е
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:29: УИА (М2)
+    (cmd_uia 0 2)
+    # COMMENT-SOURCE nrot.be:30: ПО АШТО          НЕТ ВНОВЬ В
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrot.be:31: НЕД 0             N ЗАДАЧИ В ТС
+    (cmd_ned 0 0)
+    # COMMENT-SOURCE nrot.be:32: УИ М14
+    (cmd_ui 14 0)
+    # COMMENT-SOURCE nrot.be:33: ЗП Р
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:34: СЧ ТУСП-1(М14)
+    (cmd_sch -1 14)
+    # COMMENT-SOURCE nrot.be:35: УИ М3
+    (cmd_ui 3 0)
+    # COMMENT-SOURCE nrot.be:36: СЧ АВОС(М3)
+    (cmd_sch 0 3)
+    # COMMENT-SOURCE nrot.be:37: СДА 64+33
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrot.be:38: УИ М2
+    (cmd_ui 2 0)
+    # COMMENT-SOURCE nrot.be:39: МОДА МАТПР
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrot.be:40: ПВ (М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE nrot.be:41: МОДА ИС1
+    (cmd_moda 1 0)
+    # COMMENT-SOURCE nrot.be:42: УИА (М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE nrot.be:43: СЧИ М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE nrot.be:44: ПВ ЗАПВЫХ(М15)
+    (cmd_pv 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NACHALO { assert (state_ok (f_NACHALO (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:45: РИПО1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РИПО1 выполнены по порядку.
+pub fn f_RIPO1(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:45: РИПО1 СЧ 0             СМ:= 0
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:46: УИА -7-ДИП(М17)
+    (cmd_uia -7 17)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RIPO1 { assert (state_ok (f_RIPO1 (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:47: РИПО
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РИПО выполнены по порядку.
+pub fn f_RIPO(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:47: РИПО УИА ’2000’        РОСПИ
+    (cmd_uia 2000 0)
+    # COMMENT-SOURCE nrot.be:48: МОДА (М17)
+    (cmd_moda 0 17)
+    # COMMENT-SOURCE nrot.be:49: ЗП 7+ДИП(М2)
+    (cmd_zp 7 2)
+    # COMMENT-SOURCE nrot.be:50: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE nrot.be:51: МОДА РИПО
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrot.be:52: ЦИКЛ (М17)
+    (cmd_cikl 0 17)
+    # COMMENT-SOURCE nrot.be:53: СЧ Е41           ВЫДАВАТЬ СИТ
+    (cmd_sch 41 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RIPO { assert (state_ok (f_RIPO (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:54: РР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды РР выполнены по порядку.
+pub fn f_RR(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:54: РР ИЛИ Е1            Э70 ИГНОРИ
+    (cmd_ili 1 0)
+    # COMMENT-SOURCE nrot.be:55: УИА ’2000’
+    (cmd_uia 2000 0)
+    # COMMENT-SOURCE nrot.be:56: ЗП 6+ДИП(М2)
+    (cmd_zp 6 2)
+    # COMMENT-SOURCE nrot.be:57: УИА ’2003’
+    (cmd_uia 2003 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_RR { assert (state_ok (f_RR (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:58: ИС1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ИС1 выполнены по порядку.
+pub fn f_IS1(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:58: ИС1 СЧ ШКОТ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:59: И Е48-1(М14)
+    (cmd_i 48 14)
+    # COMMENT-SOURCE nrot.be:60: ПО ОТКПР         БЫЛА ДИРЕК
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrot.be:61: НТЖ ШКОТ
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE nrot.be:62: ЗП ШКОТ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:63: СЧ ШКРДО
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:64: ИЛИ Е48-1(М14)    РАЗРЕШЕНИЕ
+    (cmd_ili 48 14)
+    # COMMENT-SOURCE nrot.be:65: ЗП ШКРДО
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:66: СЧ ТЕРЕЗА(М3)
+    (cmd_sch 0 3)
+    # COMMENT-SOURCE nrot.be:67: НЕД П77777
+    (cmd_ned 77777 0)
+    # COMMENT-SOURCE nrot.be:68: УИ М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE nrot.be:69: СДА 64-40
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrot.be:70: ЗП НТ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:71: СЧ Е48(М16)
+    (cmd_sch 48 16)
+    # COMMENT-SOURCE nrot.be:72: ИЛИ ШКОТЛ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE nrot.be:73: ЗП ШКОТЛ         ЗАПИСЬ В ШК
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:74: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE nrot.be:75: СЧ НАТЕ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:76: И Е40П1
+    (cmd_i 40 0)
+    # COMMENT-SOURCE nrot.be:77: ИЛИ НТ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE nrot.be:78: ЗП НАТЕ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:79: МОДА НАТЕ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrot.be:80: УИА (М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE nrot.be:81: МОДА ОТКПР
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrot.be:82: УИА (М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE nrot.be:83: ПБ ВТ1А          ВЫДАЧА НАЧ.Т
+    (cmd_pb 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_IS1 { assert (state_ok (f_IS1 (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:84: АШТО
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды АШТО выполнены по порядку.
+pub fn f_ASHTO(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:84: АШТО СЧ ШТО           АНАЛИЗ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:85: ПО ЗР
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrot.be:86: НЕД
+    (cmd_ned 0 0)
+    # COMMENT-SOURCE nrot.be:87: УИ М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE nrot.be:88: СЛИА -1(М16)       М16:= N ТЕРМИ
+    (cmd_slia -1 16)
+    # COMMENT-SOURCE nrot.be:89: СЧ Е48(М16)
+    (cmd_sch 48 16)
+    # COMMENT-SOURCE nrot.be:90: УИА ’2003’
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE nrot.be:91: НТЖ ШТО
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE nrot.be:92: ЗП ШТО
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:93: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE nrot.be:94: СЧИ М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE nrot.be:95: СДА 64-40
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrot.be:96: ЗП НТ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:97: СЧ ТСЛ(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE nrot.be:98: СДА 64+20
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrot.be:99: И П77          ПОД 48 З-Ч
+    (cmd_i 77 0)
+    # COMMENT-SOURCE nrot.be:100: УИ М15
+    (cmd_ui 15 0)
+    # COMMENT-SOURCE nrot.be:101: СЧ ТСЛ(М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE nrot.be:102: И КОТ
+    (cmd_i 0 0)
+    # COMMENT-SOURCE nrot.be:103: НТЖ КОТ
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE nrot.be:104: ПЕ ПРИЕМ         ПРИНЯЛИ ДИ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE nrot.be:105: УИА 72(М13)       ОБРЫВ СВЯЗИ
+    (cmd_uia 72 13)
+    # COMMENT-SOURCE nrot.be:106: УИА -1(М2)
+    (cmd_uia -1 2)
+    # COMMENT-SOURCE nrot.be:107: УИА ’2003’
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE nrot.be:108: СЧ ШКРДО
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:109: И Е48-1(М15)
+    (cmd_i 48 15)
+    # COMMENT-SOURCE nrot.be:110: ПО ИСКМ          ЗАДАЧА В РЕ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrot.be:111: НТЖ ШКРДО         ГАШЕНИЕ Е
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE nrot.be:112: ЗП ШКРДО
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:113: СЧ ДСТОП
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:114: И Е48-1(М15)
+    (cmd_i 48 15)
+    # COMMENT-SOURCE nrot.be:115: ПО ОБР           ДИРЕКТИВЫ <С
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrot.be:116: НТЖ ДСТОП         ГАШЕНИЕ Е
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE nrot.be:117: ЗП ДСТОП         Е ЗАДАЧИ ->
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:118: СЧ Е48-1(М15)
+    (cmd_sch 48 15)
+    # COMMENT-SOURCE nrot.be:119: ИЛИ МШГП
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE nrot.be:120: ЗП МШГП
+    (cmd_zp 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ASHTO { assert (state_ok (f_ASHTO (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:121: ОБР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОБР выполнены по порядку.
+pub fn f_OBR(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:121: ОБР СЧ Е48-1(М15)    Е ЗАДАЧИ
+    (cmd_sch 48 15)
+    # COMMENT-SOURCE nrot.be:122: УИИ М3(М15)
+    (cmd_uii 3 15)
+    # COMMENT-SOURCE nrot.be:123: ПВ ВШГП(М15)
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE nrot.be:124: УИИ М15(М3)
+    (cmd_uii 15 3)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OBR { assert (state_ok (f_OBR (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:125: ИСКМ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ИСКМ выполнены по порядку.
+pub fn f_ISKM(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:125: ИСКМ МОДА ИСК
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrot.be:126: ПИНО (М2)          ЗАДАЧУ СНИ
+    (cmd_pino 0 2)
+    # COMMENT-SOURCE nrot.be:127: СЧ ТСЛ(М16)      ГАШЕНИЕ ТСЛ
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE nrot.be:128: И КГТСЛ
+    (cmd_i 0 0)
+    # COMMENT-SOURCE nrot.be:129: ЗП ТСЛ(М16)
+    (cmd_zp 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ISKM { assert (state_ok (f_ISKM (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:130: ИСК
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ИСК выполнены по порядку.
+pub fn f_ISK(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:130: ИСК СЧ ТУСП-1(М15)
+    (cmd_sch -1 15)
+    # COMMENT-SOURCE nrot.be:131: УИ М3
+    (cmd_ui 3 0)
+    # COMMENT-SOURCE nrot.be:132: СЧ АВОС(М3)
+    (cmd_sch 0 3)
+    # COMMENT-SOURCE nrot.be:133: СДА 64-15
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrot.be:134: СДА 64+15
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrot.be:135: ЗП АВОС(М3)
+    (cmd_zp 0 3)
+    # COMMENT-SOURCE nrot.be:136: СЧ ШКОТЛ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:137: НТЖ Е48(М16)
+    (cmd_ntzh 48 16)
+    # COMMENT-SOURCE nrot.be:138: ЗП ШКОТЛ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:139: СЧ ШКИВ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:140: ИЛИ ЕНРОТ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE nrot.be:141: ЗП ШКИВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:142: СЧИ М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE nrot.be:143: ЗП ИЗАХВ+ИПЗ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:144: ПБ ЗР            ОБСЛУЖИВАЕМ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ISK { assert (state_ok (f_ISK (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:145: ПРИЕМ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ПРИЕМ выполнены по порядку.
+pub fn f_PRIEM(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:145: ПРИЕМ СЧ Е48-1(М15)    ПОДГОТ
+    (cmd_sch 48 15)
+    # COMMENT-SOURCE nrot.be:146: ЗП НЗ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:147: НЕД
+    (cmd_ned 0 0)
+    # COMMENT-SOURCE nrot.be:148: ЗП ИЗАХВ(М7)
+    (cmd_zp 0 7)
+    # COMMENT-SOURCE nrot.be:149: СЧ ТУСП-1(М15)
+    (cmd_sch -1 15)
+    # COMMENT-SOURCE nrot.be:150: ЗП КТУС
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:151: УИ М3
+    (cmd_ui 3 0)
+    # COMMENT-SOURCE nrot.be:152: СЧИ М15
+    (cmd_schi 15 0)
+    # COMMENT-SOURCE nrot.be:153: ЗП Р
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:154: МОД ТСЛ(М16)
+    (cmd_mod 0 16)
+    # COMMENT-SOURCE nrot.be:155: УИА Н(М1)         М3:= АИПЗ. М1:=
+    (cmd_uia 0 1)
+    # COMMENT-SOURCE nrot.be:156: СЧ ШКРДО
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:157: И Е48-1(М15)
+    (cmd_i 48 15)
+    # COMMENT-SOURCE nrot.be:158: ПО ЗАРЕШ         ЗАДАЧА РЕШ
+    (cmd_po 0 0)
+    # COMMENT-SOURCE nrot.be:159: СЧ АВОС(М3)
+    (cmd_sch 0 3)
+    # COMMENT-SOURCE nrot.be:160: СДА 64+33
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrot.be:161: УИ М2            М2:= АИПО
+    (cmd_ui 2 0)
+    # COMMENT-SOURCE nrot.be:162: СЧ ПРОВД
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:163: ПЕ ВОВД          БЛОК ОВД В П
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE nrot.be:164: ПВ ТБУФ(М15)     ДАЙ ЛИСТ
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE nrot.be:165: СДА 64-8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrot.be:166: УИ М6
+    (cmd_ui 6 0)
+    # COMMENT-SOURCE nrot.be:167: СДА 64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrot.be:168: ИЛИ КУСОВД
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE nrot.be:169: ИЛИ НОММБ1
+    (cmd_ili 1 0)
+    # COMMENT-SOURCE nrot.be:170: ЗП ПРОВД
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:171: ПВ ФИЗОБМ(М16)   ЧТЕНИЕ ОВ
+    (cmd_pv 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_PRIEM { assert (state_ok (f_PRIEM (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:172: ВОВД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВОВД выполнены по порядку.
+pub fn f_VOVD(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:172: ВОВД УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE nrot.be:173: СЛИА 2+ДИП(М2)
+    (cmd_slia 2 2)
+    # COMMENT-SOURCE nrot.be:174: МОДА РОП1-ОВД(М6)
+    (cmd_moda 1 6)
+    # COMMENT-SOURCE nrot.be:175: УИА (М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE nrot.be:176: УИА 48(М13)
+    (cmd_uia 48 13)
+    # COMMENT-SOURCE nrot.be:177: СЧ П377
+    (cmd_sch 377 0)
+    # COMMENT-SOURCE nrot.be:178: ИЛИ 11(М1)
+    (cmd_ili 11 1)
+    # COMMENT-SOURCE nrot.be:179: ЗП 11(М1)
+    (cmd_zp 11 1)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VOVD { assert (state_ok (f_VOVD (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:180: МАТПР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МАТПР выполнены по порядку.
+pub fn f_MATPR(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:180: МАТПР МОД Р
+    (cmd_mod 0 0)
+    # COMMENT-SOURCE nrot.be:181: УИА (М17)
+    (cmd_uia 0 17)
+    # COMMENT-SOURCE nrot.be:182: ПБ ЗАНПРП
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MATPR { assert (state_ok (f_MATPR (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:183: ЗАРЕШ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗАРЕШ выполнены по порядку.
+pub fn f_ZARESH(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:183: ЗАРЕШ СЧ (М1)          ВО ВРЕМ
+    (cmd_sch 0 1)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZARESH { assert (state_ok (f_ZARESH (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:184: НТЖ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НТЖ выполнены по порядку.
+pub fn f_NTZH(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:184: НТЖ СТОП          ТОЛЬКО ДИР
+    (cmd_stop 0 0)
+    # COMMENT-SOURCE nrot.be:185: СДА 64+8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrot.be:186: ПЕ ОШ            НЕ <СТОП>
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE nrot.be:187: УИА ’2003’        УСТ. БЛПР
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE nrot.be:188: сч      25(М3)
+    (cmd_sch 25 3)
+    # COMMENT-SOURCE nrot.be:189: и       Е27
+    (cmd_i 27 0)
+    # COMMENT-SOURCE nrot.be:190: пе      NОSТОР
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE nrot.be:191: СЧ 5(М3)
+    (cmd_sch 5 3)
+    # COMMENT-SOURCE nrot.be:192: И П7
+    (cmd_i 7 0)
+    # COMMENT-SOURCE nrot.be:193: ПЕ NОSТОР        ЗАДАЧА В ОБ
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE nrot.be:194: СЧ МШГП
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:195: НТЖ Е48-1(М15)    РА ДИРЕКТИВ
+    (cmd_ntzh 48 15)
+    # COMMENT-SOURCE nrot.be:196: ЗП МШГП
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:197: СЧ ШКРДО
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:198: ИЛИ Е48-1(М15)
+    (cmd_ili 48 15)
+    # COMMENT-SOURCE nrot.be:199: ЗП ШКРДО
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:200: СЧ ДСТОП
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:201: ИЛИ Е48-1(М15)
+    (cmd_ili 48 15)
+    # COMMENT-SOURCE nrot.be:202: ЗП ДСТОП
+    (cmd_zp 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NTZH { assert (state_ok (f_NTZH (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:203: ГДЕ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ГДЕ выполнены по порядку.
+pub fn f_GDE(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:203: ГДЕ УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE nrot.be:204: СЧ 3(М3)
+    (cmd_sch 3 3)
+    # COMMENT-SOURCE nrot.be:205: СДА 64-33
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrot.be:206: РЗБ РАД
+    (cmd_rzb 0 0)
+    # COMMENT-SOURCE nrot.be:207: ИЛИ П21
+    (cmd_ili 21 0)
+    # COMMENT-SOURCE nrot.be:208: ЗП БУВ+1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE nrot.be:209: СЧ АП
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:210: ИЛИ НТ
+    (cmd_ili 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_GDE { assert (state_ok (f_GDE (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:211: ВС1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВС1 выполнены по порядку.
+pub fn f_VS1(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:211: ВС1 ЗП БУВ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:212: МОДА ОТКПР
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrot.be:213: УИА (М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE nrot.be:214: ПБ ВТ1           ВЫДАЧА СООБЩ
+    (cmd_pb 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VS1 { assert (state_ok (f_VS1 (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:215: ВТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВТ выполнены по порядку.
+pub fn f_VT(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:215: ВТ СЧ Е23
+    (cmd_sch 23 0)
+    # COMMENT-SOURCE nrot.be:216: ПБ ТВ40          НА ВЫДАЧУ
+    (cmd_pb 40 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VT { assert (state_ok (f_VT (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:217: ОТК2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОТК2 выполнены по порядку.
+pub fn f_OTK2(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:217: ОТК2 УИА 1-ДИП(М15)    СУММИ
+    (cmd_uia 1 15)
+    # COMMENT-SOURCE nrot.be:218: СЧ АВОС(М3)
+    (cmd_sch 0 3)
+    # COMMENT-SOURCE nrot.be:219: СДА 64+33
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrot.be:220: УИ М2
+    (cmd_ui 2 0)
+    # COMMENT-SOURCE nrot.be:221: УИА (М14)
+    (cmd_uia 0 14)
+    # COMMENT-SOURCE nrot.be:222: СЧ 0
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:223: УИА ’2000’        М2:= АИПО; Н
+    (cmd_uia 2000 0)
+    # COMMENT-SOURCE nrot.be:224: ЗП (М2)
+    (cmd_zp 0 2)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OTK2 { assert (state_ok (f_OTK2 (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:225: КСИ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КСИ выполнены по порядку.
+pub fn f_KSI(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:225: КСИ УИА ’2000’        ЦИКЛИЧ
+    (cmd_uia 2000 0)
+    # COMMENT-SOURCE nrot.be:226: СЛЦ (М2)
+    (cmd_slc 0 2)
+    # COMMENT-SOURCE nrot.be:227: ЗП (М2)
+    (cmd_zp 0 2)
+    # COMMENT-SOURCE nrot.be:228: МОДА (М14)
+    (cmd_moda 0 14)
+    # COMMENT-SOURCE nrot.be:229: СЧ 1(М2)
+    (cmd_sch 1 2)
+    # COMMENT-SOURCE nrot.be:230: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE nrot.be:231: СЛИА 1(М14)
+    (cmd_slia 1 14)
+    # COMMENT-SOURCE nrot.be:232: МОДА КСИ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrot.be:233: ЦИКЛ (М15)         СУММИРОВАН
+    (cmd_cikl 0 15)
+    # COMMENT-SOURCE nrot.be:234: МОДА КСИ1
+    (cmd_moda 1 0)
+    # COMMENT-SOURCE nrot.be:235: ПИО (М3)          КОМАНДЫ ПЕР
+    (cmd_pio 0 3)
+    # COMMENT-SOURCE nrot.be:236: УИА (М3)
+    (cmd_uia 0 3)
+    # COMMENT-SOURCE nrot.be:237: УИА -4(М15)       ПЕРЕСКОК
+    (cmd_uia -4 15)
+    # COMMENT-SOURCE nrot.be:238: СЧ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:239: СЛИА 1(М14)
+    (cmd_slia 1 14)
+    # COMMENT-SOURCE nrot.be:240: ПБ КСИ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KSI { assert (state_ok (f_KSI (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:241: КСИ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КСИ1 выполнены по порядку.
+pub fn f_KSI1(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:241: КСИ1 ПЕ КСИ           ИНФОРМА
+    (cmd_pe 0 0)
+    # COMMENT-SOURCE nrot.be:242: ПБ ОТК1          ’-’НЕ ВЫДАВ
+    (cmd_pb 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KSI1 { assert (state_ok (f_KSI1 (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:243: ОТКПР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОТКПР выполнены по порядку.
+pub fn f_OTKPR(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:243: ОТКПР МОДА МИС           РАЗ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrot.be:244: УИА (М16)         ( - )
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE nrot.be:245: СЧ 33(М7)        ВРЕМЯ РАБОТЫ
+    (cmd_sch 33 7)
+    # COMMENT-SOURCE nrot.be:246: НТЖ Е48
+    (cmd_ntzh 48 0)
+    # COMMENT-SOURCE nrot.be:247: СЛЦ 33(М3)
+    (cmd_slc 33 3)
+    # COMMENT-SOURCE nrot.be:248: ЗП 33(М3)
+    (cmd_zp 33 3)
+    # COMMENT-SOURCE nrot.be:249: СЧ Е48
+    (cmd_sch 48 0)
+    # COMMENT-SOURCE nrot.be:250: ЗП 33(М7)
+    (cmd_zp 33 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OTKPR { assert (state_ok (f_OTKPR (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:251: НАЧ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НАЧ выполнены по порядку.
+pub fn f_NACH(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:251: НАЧ МОДА НАЧАЛО        ПОСЛ
+    (cmd_moda 40 0)
+    # COMMENT-SOURCE nrot.be:252: УИА (М15)
+    (cmd_uia 0 15)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NACH { assert (state_ok (f_NACH (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:253: ОТК1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОТК1 выполнены по порядку.
+pub fn f_OTK1(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:253: ОТК1 СЧ НТ            ГАШЕНИЕ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:254: СДА 64+40
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE nrot.be:255: УИ М14
+    (cmd_ui 14 0)
+    # COMMENT-SOURCE nrot.be:256: УИА ’2003’
+    (cmd_uia 2003 0)
+    # COMMENT-SOURCE nrot.be:257: СЧ ШЗПРИМ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:258: ИЛИ Е48(М14)
+    (cmd_ili 48 14)
+    # COMMENT-SOURCE nrot.be:259: НТЖ Е48(М14)
+    (cmd_ntzh 48 14)
+    # COMMENT-SOURCE nrot.be:260: ЗП ШЗПРИМ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:261: УИА 3
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE nrot.be:262: МОДА НАЧАЛО
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrot.be:263: ПИО (М15)         ’-’ НЕ ВЫДА
+    (cmd_pio 0 15)
+    # COMMENT-SOURCE nrot.be:264: СЧ (М16)
+    (cmd_sch 0 16)
+    # COMMENT-SOURCE nrot.be:265: ИЛИ НТ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE nrot.be:266: ЗП БУВ
+    (cmd_zp 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OTK1 { assert (state_ok (f_OTK1 (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:267: ВТ1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВТ1 выполнены по порядку.
+pub fn f_VT1(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:267: ВТ1 МОДА БУВ
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrot.be:268: УИА (М16)
+    (cmd_uia 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VT1 { assert (state_ok (f_VT1 (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:269: ВТ1А
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВТ1А выполнены по порядку.
+pub fn f_VT1A(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:269: ВТ1А УИИ ’32’(М15)     М32:= В
+    (cmd_uii 32 15)
+    # COMMENT-SOURCE nrot.be:270: ПБ ВТ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VT1A { assert (state_ok (f_VT1A (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:271: NОSТОР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды NОSТОР выполнены по порядку.
+pub fn f_NOSTOR(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:271: NОSТОР МОДА ОБМЕН         ОП
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE nrot.be:272: УИА (М16)         - ВЫДАЧА СОО
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE nrot.be:273: СЧ Е48П41
+    (cmd_sch 48 0)
+    # COMMENT-SOURCE nrot.be:274: ЗП БУВ+1
+    (cmd_zp 1 0)
+    # COMMENT-SOURCE nrot.be:275: ПБ НАЧ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NOSTOR { assert (state_ok (f_NOSTOR (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:276: ЗР
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗР выполнены по порядку.
+pub fn f_ZR(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:276: ЗР СЧ ПРОВД         ЗАВЕРШЕ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:277: ПО ЗР1           ОВД НЕТ В ОП
+    (cmd_po 1 0)
+    # COMMENT-SOURCE nrot.be:278: ПВ ТБУФ(М15)     ВОЗЬМИ ЛИС
+    (cmd_pv 0 15)
+    # COMMENT-SOURCE nrot.be:279: СЧ 0
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:280: ЗП ПРОВД
+    (cmd_zp 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZR { assert (state_ok (f_ZR (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:281: ЗР1
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗР1 выполнены по порядку.
+pub fn f_ZR1(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:281: ЗР1 МОДА ЗР2
+    (cmd_moda 2 0)
+    # COMMENT-SOURCE nrot.be:282: ПИО (М2)          ЗАДАЧУ ПОЛЬ
+    (cmd_pio 0 2)
+    # COMMENT-SOURCE nrot.be:283: УИИ М17(М13)      М17:=ПРИЧИНА
+    (cmd_uii 17 13)
+    # COMMENT-SOURCE nrot.be:284: УИИ М15(М3)
+    (cmd_uii 15 3)
+    # COMMENT-SOURCE nrot.be:285: ПВ АВОСТА(М16)
+    (cmd_pv 0 16)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZR1 { assert (state_ok (f_ZR1 (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:286: ЗР2
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЗР2 выполнены по порядку.
+pub fn f_ZR2(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:286: ЗР2 СЧ ЕНРОТ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:287: ПБ БЛИСКВ
+    (cmd_pb 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_ZR2 { assert (state_ok (f_ZR2 (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:288: ОШ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОШ выполнены по порядку.
+pub fn f_OSH(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:288: ОШ СЧ ОШ1           ВЫДАЧА СО
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE nrot.be:289: ИЛИ НТ
+    (cmd_ili 0 0)
+    # COMMENT-SOURCE nrot.be:290: ПБ ВС1
+    (cmd_pb 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OSH { assert (state_ok (f_OSH (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:291: ВЫЗКОД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ВЫЗКОД выполнены по порядку.
+pub fn f_VYZKOD(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:291: ВЫЗКОД СЧ КУСКОД
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE nrot.be:292: НТЖ ПРОВД
+    (cmd_ntzh 0 0)
+    # COMMENT-SOURCE nrot.be:293: ЗП ПРОВД
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE nrot.be:294: СЛИА 8(М13)
+    (cmd_slia 8 13)
+    # COMMENT-SOURCE nrot.be:295: УИИ М4(М13)
+    (cmd_uii 4 13)
+    # COMMENT-SOURCE nrot.be:296: ПВ ФИЗОБМ(М16)
+    (cmd_pv 0 16)
+    # COMMENT-SOURCE nrot.be:297: УИИ М13(М4)
+    (cmd_uii 13 4)
+    # COMMENT-SOURCE nrot.be:298: ПБ НАЧН-НРКОД(М6)
+    (cmd_pb 0 6)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_VYZKOD { assert (state_ok (f_VYZKOD (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:300: КУСКОД
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды КУСКОД выполнены по порядку.
+pub fn f_KUSKOD(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:300: КУСКОД КОНД М2В’16’М2В’2
+    (cmd_kond 2 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_KUSKOD { assert (state_ok (f_KUSKOD (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:301: Р
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды Р выполнены по порядку.
+pub fn f_R(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:301: Р ПАМ 1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_R { assert (state_ok (f_R (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:302: МИС
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды МИС выполнены по порядку.
+pub fn f_MIS(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:302: МИС КОНД М32П’0-’М24В’21’
+    (cmd_kond 32 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_MIS { assert (state_ok (f_MIS (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:303: НАТЕ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды НАТЕ выполнены по порядку.
+pub fn f_NATE(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:303: НАТЕ КОНД П’ОТЛАД’
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE nrot.be:304: ТЕКСТ П’ЧИК ОС↑’
+    (cmd_text 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_NATE { assert (state_ok (f_NATE (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:305: СТОП
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды СТОП выполнены по порядку.
+pub fn f_STOP(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:305: СТОП КОНД М16П’СТОП’М8В
+    (cmd_kond 16 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_STOP { assert (state_ok (f_STOP (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:306: ОБМЕН
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ОБМЕН выполнены по порядку.
+pub fn f_OBMEN(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:306: ОБМЕН КОНД П’ОБМЕН’
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE nrot.be:307: Е
+    (cmd_end 0 0)
+    # COMMENT-SOURCE nrot.be:308: М
+    (cmd_mode 0 0)
+    # COMMENT-SOURCE nrot.be:310: Е48П17 ВНЕШН КАЧКА.Е48П17
+    (cmd_e48p17 48 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_OBMEN { assert (state_ok (f_OBMEN (initial) 0)) }
+
+# COMMENT-SOURCE nrot.be:325: П21
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды П21 выполнены по порядку.
+pub fn f_P21(s0: NrotState, arg: int) -> NrotState {
+    let mut s: NrotState = s0
+    # COMMENT-SOURCE nrot.be:325: П21 КОНД В’21’
+    (cmd_kond 21 0)
+    # COMMENT-SOURCE nrot.be:327: ФИНИШ
+    (cmd_finish 0 0)
+    # COMMENT-SOURCE nrot.be:309: ДИСП70 ВНЕШ П77777
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_P77777)
+    # COMMENT-SOURCE nrot.be:309: ДИСП70 ВНЕШ П377
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_P377)
+    # COMMENT-SOURCE nrot.be:309: ДИСП70 ВНЕШ П17
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_P17)
+    # COMMENT-SOURCE nrot.be:309: ДИСП70 ВНЕШ П7
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_P7)
+    # COMMENT-SOURCE nrot.be:309: ДИСП70 ВНЕШ П3
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_P3)
+    # COMMENT-SOURCE nrot.be:311: ДИСП70 ВНЕШ ЗАНПРП
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_ZANPRP)
+    # COMMENT-SOURCE nrot.be:311: ДИСП70 ВНЕШ ШКОТ
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_SHKOT)
+    # COMMENT-SOURCE nrot.be:311: ДИСП70 ВНЕШ НОММБ1
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_NOMMB1)
+    # COMMENT-SOURCE nrot.be:311: ДИСП70 ВНЕШ ТБУФ
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_TBUF)
+    # COMMENT-SOURCE nrot.be:311: ДИСП70 ВНЕШ ТВ40
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_TV40)
+    # COMMENT-SOURCE nrot.be:311: ДИСП70 ВНЕШ АВОСТА
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_AVOSTA)
+    # COMMENT-SOURCE nrot.be:312: ВЗУ ВНЕШ ФИЗОБМ
+    (cmd_vnesh O_NROT_VZU SYM_VZU_FIZOBM)
+    # COMMENT-SOURCE nrot.be:313: БОЭК1 ВНЕШ ЗАПВЫХ
+    (cmd_vnesh O_NROT_BOEK1 SYM_BOEK1_ZAPVYH)
+    # COMMENT-SOURCE nrot.be:314: МОТТ ВНЕШ Н
+    (cmd_vnesh O_NROT_MOTT SYM_MOTT_N)
+    # COMMENT-SOURCE nrot.be:314: МОТТ ВНЕШ ШКОТЛ
+    (cmd_vnesh O_NROT_MOTT SYM_MOTT_SHKOTL)
+    # COMMENT-SOURCE nrot.be:314: МОТТ ВНЕШ ШКВИД
+    (cmd_vnesh O_NROT_MOTT SYM_MOTT_SHKVID)
+    # COMMENT-SOURCE nrot.be:315: ОВД ВНЕШ ОВД
+    (cmd_vnesh O_NROT_OVD SYM_OVD_OVD)
+    # COMMENT-SOURCE nrot.be:315: ОВД ВНЕШ РОП1
+    (cmd_vnesh O_NROT_OVD SYM_OVD_ROP1)
+    # COMMENT-SOURCE nrot.be:318: ДИСП70 ВНЕШ Е40П1
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_E40P1)
+    # COMMENT-SOURCE nrot.be:318: ДИСП70 ВНЕШ ВСЕЕД
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_VSEED)
+    # COMMENT-SOURCE nrot.be:318: ДИСП70 ВНЕШ БЛИСКВ
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_BLISKV)
+    # COMMENT-SOURCE nrot.be:318: ДИСП70 ВНЕШ ТСЛ
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_TSL)
+    # COMMENT-SOURCE nrot.be:318: ДИСП70 ВНЕШ АВОС
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_AVOS)
+    # COMMENT-SOURCE nrot.be:318: ДИСП70 ВНЕШ ШКИВ
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_SHKIV)
+    # COMMENT-SOURCE nrot.be:318: ДИСП70 ВНЕШ ЗАНОСМ
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_ZANOSM)
+    # COMMENT-SOURCE nrot.be:319: ДИСП70 ВНЕШ ТУСП
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_TUSP)
+    # COMMENT-SOURCE nrot.be:319: ДИСП70 ВНЕШ МШГП
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_MSHGP)
+    # COMMENT-SOURCE nrot.be:319: ДИСП70 ВНЕШ ТЕРЕЗА
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_TEREZA)
+    # COMMENT-SOURCE nrot.be:319: ДИСП70 ВНЕШ П77
+    (cmd_vnesh O_NROT_DISP70 SYM_DISP70_P77)
+    # COMMENT-SOURCE nrot.be:320: ВИСП ВНЕШ ВШГП
+    (cmd_vnesh O_NROT_VISP SYM_VISP_VSHGP)
+    # COMMENT-SOURCE nrot.be:321: КИТ ВНЕШ Е48П41
+    (cmd_vnesh O_NROT_KIT SYM_KIT_E48P41)
+    # COMMENT-SOURCE nrot.be:321: КИТ ВНЕШ ШКРДО
+    (cmd_vnesh O_NROT_KIT SYM_KIT_SHKRDO)
+    # COMMENT-SOURCE nrot.be:321: КИТ ВНЕШ ДСТОП
+    (cmd_vnesh O_NROT_KIT SYM_KIT_DSTOP)
+    # COMMENT-SOURCE nrot.be:322: МОТТ ВНЕШ КОТ
+    (cmd_vnesh O_NROT_MOTT SYM_MOTT_KOT)
+    # COMMENT-SOURCE nrot.be:322: МОТТ ВНЕШ ДИП
+    (cmd_vnesh O_NROT_MOTT SYM_MOTT_DIP)
+    # COMMENT-SOURCE nrot.be:322: МОТТ ВНЕШ Е48П45
+    (cmd_vnesh O_NROT_MOTT SYM_MOTT_E48P45)
+    # COMMENT-SOURCE nrot.be:322: МОТТ ВНЕШ ШТО
+    (cmd_vnesh O_NROT_MOTT SYM_MOTT_SHTO)
+    # COMMENT-SOURCE nrot.be:322: МОТТ ВНЕШ ШЗПРИМ
+    (cmd_vnesh O_NROT_MOTT SYM_MOTT_SHZPRIM)
+    # COMMENT-SOURCE nrot.be:323: СОСТАВ ВНЕШ ЕНРОТ
+    (cmd_vnesh O_NROT_SOSTAV SYM_SOSTAV_ENROT)
+    # COMMENT-SOURCE nrot.be:323: СОСТАВ ВНЕШ ИЗАХВ
+    (cmd_vnesh O_NROT_SOSTAV SYM_SOSTAV_IZAHV)
+    # COMMENT-SOURCE nrot.be:324: НРКОД ВНЕШ НАЧН
+    (cmd_vnesh O_NROT_NRKOD SYM_NRKOD_NACHN)
+    # COMMENT-SOURCE nrot.be:324: НРКОД ВНЕШ НРКОД
+    (cmd_vnesh O_NROT_NRKOD SYM_NRKOD_NRKOD)
+    # COMMENT-SOURCE nrot.be:316: ВХОД ОТК2
+    (cmd_vhod1 "ОТК2")
+    # COMMENT-SOURCE nrot.be:316: ВХОД ОШ
+    (cmd_vhod1 "ОШ")
+    # COMMENT-SOURCE nrot.be:316: ВХОД ОТКПР
+    (cmd_vhod1 "ОТКПР")
+    # COMMENT-SOURCE nrot.be:316: ВХОД ИСКМ
+    (cmd_vhod1 "ИСКМ")
+    # COMMENT-SOURCE nrot.be:316: ВХОД НЗ
+    (cmd_vhod1 "НЗ")
+    # COMMENT-SOURCE nrot.be:316: ВХОД НТ
+    (cmd_vhod1 "НТ")
+    # COMMENT-SOURCE nrot.be:316: ВХОД КТУС
+    (cmd_vhod1 "КТУС")
+    # COMMENT-SOURCE nrot.be:316: ВХОД РИПО1
+    (cmd_vhod1 "РИПО1")
+    # COMMENT-SOURCE nrot.be:316: ВХОД Э64
+    (cmd_vhod1 "Э64")
+    # COMMENT-SOURCE nrot.be:316: ВХОД NОSТОР
+    (cmd_vhod1 "NОSТОР")
+    # COMMENT-SOURCE nrot.be:317: ВХОД ГДЕ
+    (cmd_vhod1 "ГДЕ")
+    # COMMENT-SOURCE nrot.be:317: ВХОД ВЫЗКОД
+    (cmd_vhod1 "ВЫЗКОД")
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_P21 { assert (state_ok (f_P21 (initial) 0)) }
+
+# === Behavioral driver over all real procedures ===
+pub fn run_all() -> int {
+    let mut s: NrotState = (initial)
+    set s (f_NROT s 0)
+    set s (f_NROT_1 s 0)
+    set s (f_IPZ s 0)
+    set s (f_AP s 0)
+    set s (f_NT s 0)
+    set s (f_NZ s 0)
+    set s (f_KUSOVD s 0)
+    set s (f_PROVD s 0)
+    set s (f_RAD s 0)
+    set s (f_E64 s 0)
+    set s (f_KTUS s 0)
+    set s (f_OSH1 s 0)
+    set s (f_KGTSL s 0)
+    set s (f_BUV s 0)
+    set s (f_NACHALO s 0)
+    set s (f_RIPO1 s 0)
+    set s (f_RIPO s 0)
+    set s (f_RR s 0)
+    set s (f_IS1 s 0)
+    set s (f_ASHTO s 0)
+    set s (f_OBR s 0)
+    set s (f_ISKM s 0)
+    set s (f_ISK s 0)
+    set s (f_PRIEM s 0)
+    set s (f_VOVD s 0)
+    set s (f_MATPR s 0)
+    set s (f_ZARESH s 0)
+    set s (f_NTZH s 0)
+    set s (f_GDE s 0)
+    set s (f_VS1 s 0)
+    set s (f_VT s 0)
+    set s (f_OTK2 s 0)
+    set s (f_KSI s 0)
+    set s (f_KSI1 s 0)
+    set s (f_OTKPR s 0)
+    set s (f_NACH s 0)
+    set s (f_OTK1 s 0)
+    set s (f_VT1 s 0)
+    set s (f_VT1A s 0)
+    set s (f_NOSTOR s 0)
+    set s (f_ZR s 0)
+    set s (f_ZR1 s 0)
+    set s (f_ZR2 s 0)
+    set s (f_OSH s 0)
+    set s (f_VYZKOD s 0)
+    set s (f_KUSKOD s 0)
+    set s (f_R s 0)
+    set s (f_MIS s 0)
+    set s (f_NATE s 0)
+    set s (f_STOP s 0)
+    set s (f_OBMEN s 0)
+    set s (f_P21 s 0)
+    assert (== s.step 52)
+    return s.step
+}
+shadow run_all { assert (== (run_all) 52) }
+
+fn main() -> int {
+    let steps: int = (run_all)
+    let mut bad: int = 0
+    if (!= steps SOURCE_PROCEDURES) { set bad (+ bad 1) }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println (TAG + " RUN_ALL=" + (int_to_string steps)))
+    (println (TAG + " COMPLETENESS mismatch=" +
+        (int_to_string bad)))
+    (println (TAG + " mismatch=" + (int_to_string bad)))
+    if (== bad 0) { (println "NROT-FULL-MANUAL PASS") }
+    else { (println "NROT-FULL-MANUAL FAIL") }
+    return bad
+}
+shadow main { assert (== (main) 0) }

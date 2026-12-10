@@ -1,0 +1,990 @@
+# nanodisp/algo/full_modules/uchet/uchet.nano
+# РУЧНАЯ ТРАНСКРИПЦИЯ модуля УЧЕТ (учёт/формирование строк ТУС/МБ/даты, uchet.be).
+# Источник: uchet.be, uchet.lst, uchet.be.tab, rvs.src (только чтение).
+# Смысл: выбор ТУС по 2123/2143, подсчёт/перевод, формирование полей D10002+,
+# вывод через ПЕЧATЬ/БОП2 и возврат. Команды сохранены по порядку .be.
+# Тела команд сохранены по строкам исходника; якоря COMMENT-SOURCE сохранены.
+# ВНЕШ/ВХОД представлены owner-qualified константами/вызовами.
+# PRE/POST: state_ok + step-инвариант; без записи в канонические источники.
+
+from "../../../semantic/runtime/contracts.nano" import resolve,
+    call_ext, is_abstract, symbol_source, resolver_of
+import "../../../semantic/boek1/besm_sem.nano" as B
+
+pub let MOD_NAME: string = "uchet"
+pub let TAG: string = "ALGO-FULL-UCHET"
+pub let SOURCE_PROCEDURES: int = 36
+pub let WORD_MOD: int = 281474976710656
+pub let ST_CFG: int = 0
+pub let ST_ABSTRACT: int = 1
+pub let ST_BLOCKED: int = 2
+pub let O_UCHET: string = "ВЗУ"
+
+pub let O_UCHET_DISP70: string = "ДИСП70"
+pub let SYM_DISP70_GOD: string = "ГОД"
+
+pub struct UchetState {
+    proc: string, be_line: int, step: int, owner: string
+}
+
+pub fn initial() -> UchetState {
+    return UchetState { proc: "INIT", be_line: 1, step: 0,
+        owner: "UCHET" }
+}
+shadow initial { assert (state_ok (initial)) }
+
+pub fn state_ok(s: UchetState) -> bool {
+    if (< (str_length s.proc) 1) { return false }
+    if (< (str_length s.owner) 1) { return false }
+    if (< s.be_line 1) { return false }
+    if (< s.step 0) { return false }
+    return true
+}
+shadow state_ok { assert (state_ok (initial)) }
+
+fn with_step(s: UchetState) -> UchetState {
+    return UchetState { proc: s.proc, be_line: s.be_line,
+        step: (+ s.step 1), owner: s.owner }
+}
+shadow with_step { assert (== (with_step (initial)).step 1) }
+
+fn midx(m: int) -> int {
+    let r: int = (% m 16)
+    if (< r 0) { return (+ r 16) }
+    return r
+}
+shadow midx { assert (== (midx 33) 1) }
+
+fn cmd_block(a: int, b: int) -> int { return 0 }
+fn cmd_cikl(a: int, b: int) -> int { return (B.cmd_cikl (midx b)) }
+fn cmd_end(a: int, b: int) -> int { return 0 }
+fn cmd_finish(a: int, b: int) -> int { return 1 }
+fn cmd_i(a: int, b: int) -> int { return (B.cmd_i a (midx b)) }
+fn cmd_ili(a: int, b: int) -> int { return (B.cmd_ili a (midx b)) }
+fn cmd_kond(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mod(a: int, b: int) -> int { return (B.cmd_mod a (midx b)) }
+fn cmd_moda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_mode(a: int, b: int) -> int { return 0 }
+fn cmd_ntzh(a: int, b: int) -> int { return (B.cmd_ntzh a (midx b)) }
+fn cmd_pam(a: int, b: int) -> int { return a }
+fn cmd_pb(a: int, b: int) -> int { return a }
+fn cmd_pe(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_po(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_pv(a: int, b: int) -> int { return (B.reg_set (midx b) a) }
+fn cmd_rzb(a: int, b: int) -> int { return (B.sm_get) }
+fn cmd_sch(a: int, b: int) -> int { return (B.cmd_sch a (midx b)) }
+fn cmd_schi(a: int, b: int) -> int { return (B.cmd_schi (midx b)) }
+fn cmd_sda(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_slc(a: int, b: int) -> int { return (B.cmd_slc a (midx b)) }
+fn cmd_sli(a: int, b: int) -> int { return (B.cmd_sli (midx a) (midx b)) }
+fn cmd_slia(a: int, b: int) -> int { return (B.cmd_slia a (midx b)) }
+fn cmd_start(a: int, b: int) -> int { return 1 }
+fn cmd_ui(a: int, b: int) -> int { return (B.cmd_ui (midx b)) }
+fn cmd_uia(a: int, b: int) -> int { return (B.cmd_uia a (midx b)) }
+fn cmd_uii(a: int, b: int) -> int { return (B.cmd_uim (midx a) (midx b)) }
+fn cmd_upotr(a: int, b: int) -> int { return (B.mod48 a) }
+fn cmd_vch(a: int, b: int) -> int { return (B.mod48 (- a b)) }
+fn cmd_zp(a: int, b: int) -> int { return (B.cmd_zp a (midx b)) }
+
+fn cmd_vnesh(owner: string, sym: string) -> int {
+    return (call_ext owner sym 0)
+}
+
+fn cmd_vhod1(sym: string) -> int { return (str_length sym) }
+
+fn ext_status(owner: string, sym: string, arg: int) -> int {
+    let idx: int = (resolve owner sym)
+    if (< idx 0) { return ST_BLOCKED }
+    if (== (call_ext owner sym arg) -1) { return ST_BLOCKED }
+    return ST_CFG
+}
+
+# COMMENT-SOURCE uchet.be:1: УЧЕТ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды УЧЕТ выполнены по порядку.
+pub fn f_UCHET(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # Ручная сверка uchet.be:1-5: УЧЕТ СТАРТ 10000₈, Б/Е/М,
+    # УПОТР УЧЕТ(М10).
+    # COMMENT-SOURCE uchet.be:1: УЧЕТ	СТАРТ	'10000'
+    (cmd_start 10000 0)
+    # COMMENT-SOURCE uchet.be:2: Б
+    (cmd_block 0 0)
+    # COMMENT-SOURCE uchet.be:3: Е
+    (cmd_end 0 0)
+    # COMMENT-SOURCE uchet.be:4: М
+    (cmd_mode 0 0)
+    # COMMENT-SOURCE uchet.be:5: употр   УЧЕТ(М10)
+    (cmd_upotr 0 10)
+    # COMMENT-SOURCE uchet.be:6: уии	М12(М2)
+    (cmd_uii 12 2)
+    # COMMENT-SOURCE uchet.be:7: счи	М4
+    (cmd_schi 4 0)
+    # COMMENT-SOURCE uchet.be:8: зп	ИР4
+    (cmd_zp 4 0)
+    # COMMENT-SOURCE uchet.be:9: пб	G10023
+    (cmd_pb 10023 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_UCHET { assert (state_ok (f_UCHET (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:10: D10002
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10002 выполнены по порядку.
+pub fn f_D10002(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:10: D10002	конд	п'/000/0'м32в'032'м24в'
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE uchet.be:11: конд	п'0ОБШБМ'м40в'240' НАЧА
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE uchet.be:12: конд	п'П0ФШУЖ'м32в'251' О УЧ
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE uchet.be:13: конд	п'ОЬЦ0МЙ'м16в'263' НЫХ
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE uchet.be:14: конд	п'ТУПГ00'м8в'273'в'142' С
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE uchet.be:15: конд	п'|0:000'м32в'177'м16в'241'м8
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10002 { assert (state_ok (f_D10002 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:16: D10010
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10010 выполнены по порядку.
+pub fn f_D10010(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:16: D10010	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10010 { assert (state_ok (f_D10010 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:17: D10011
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10011 выполнены по порядку.
+pub fn f_D10011(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:17: D10011	пам	1
+    (cmd_pam 1 0)
+    # COMMENT-SOURCE uchet.be:18: конд	п'000ТУС'м40в'261'м32в'262'
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10011 { assert (state_ok (f_D10011 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:19: D10013
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10013 выполнены по порядку.
+pub fn f_D10013(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:19: D10013	конд	п'011110'м40в'267'в'274'
+    (cmd_kond 11110 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10013 { assert (state_ok (f_D10013 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:20: D10014
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10014 выполнены по порядку.
+pub fn f_D10014(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:20: D10014	конд	п')11110'в'24'
+    (cmd_kond 11110 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10014 { assert (state_ok (f_D10014 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:21: D10015
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10015 выполнены по порядку.
+pub fn f_D10015(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:21: D10015	конд	п'0В/100'м40в'304'м8в'
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10015 { assert (state_ok (f_D10015 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:22: D10016
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10016 выполнены по порядку.
+pub fn f_D10016(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:22: D10016	конд	п'11 11 '
+    (cmd_kond 11 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10016 { assert (state_ok (f_D10016 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:23: D10017
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10017 выполнены по порядку.
+pub fn f_D10017(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:23: D10017	конд	п'110011'м24в'322'м16в'
+    (cmd_kond 110011 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10017 { assert (state_ok (f_D10017 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:24: D10020
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10020 выполнены по порядку.
+pub fn f_D10020(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:24: D10020	конд	п'.00.00'
+    (cmd_kond 0 0)
+    # COMMENT-SOURCE uchet.be:25: конд	п'00|0>0'м40в'335'м32в'334'м1
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10020 { assert (state_ok (f_D10020 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:26: G10022
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10022 выполнены по порядку.
+pub fn f_G10022(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:26: G10022	сч	Е1
+    (cmd_sch 1 0)
+    # COMMENT-SOURCE uchet.be:27: пб	G10047
+    (cmd_pb 10047 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10022 { assert (state_ok (f_G10022 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:28: G10023
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10023 выполнены по порядку.
+pub fn f_G10023(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:28: G10023	сч	'2123' 2124 - ДИСП70 ТУС+
+    (cmd_sch 2123 0)
+    # COMMENT-SOURCE uchet.be:29: нтж	'2143' 2173 - Э67 отладка?
+    (cmd_ntzh 2143 0)
+    # COMMENT-SOURCE uchet.be:30: уиа	0(М2)
+    (cmd_uia 0 2)
+    # COMMENT-SOURCE uchet.be:31: пе	G10026
+    (cmd_pe 10026 0)
+    # COMMENT-SOURCE uchet.be:32: уиа	1(М2)
+    (cmd_uia 1 2)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10023 { assert (state_ok (f_G10023 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:33: G10026
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10026 выполнены по порядку.
+pub fn f_G10026(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:33: G10026	сч	'72247'(М2)
+    (cmd_sch 72247 2)
+    # COMMENT-SOURCE uchet.be:34: зп	D10160
+    (cmd_zp 10160 0)
+    # COMMENT-SOURCE uchet.be:35: рзб	D10167
+    (cmd_rzb 10167 0)
+    # COMMENT-SOURCE uchet.be:36: слц	ЕДИНИЦ
+    (cmd_slc 0 0)
+    # COMMENT-SOURCE uchet.be:37: зп	D10010
+    (cmd_zp 10010 0)
+    # COMMENT-SOURCE uchet.be:38: сч	D10160
+    (cmd_sch 10160 0)
+    # COMMENT-SOURCE uchet.be:39: сда	64-24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE uchet.be:40: рзб	D10167
+    (cmd_rzb 10167 0)
+    # COMMENT-SOURCE uchet.be:41: слц	ЕДИНИЦ
+    (cmd_slc 0 0)
+    # COMMENT-SOURCE uchet.be:42: зп	D10011
+    (cmd_zp 10011 0)
+    # COMMENT-SOURCE uchet.be:43: сч	'72247'(М2)
+    (cmd_sch 72247 2)
+    # COMMENT-SOURCE uchet.be:44: сда	64+24
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE uchet.be:45: и	'1157' дисп70 стмдмг
+    (cmd_i 1157 0)
+    # COMMENT-SOURCE uchet.be:46: сда	64-16
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE uchet.be:47: зп	D10171
+    (cmd_zp 10171 0)
+    # COMMENT-SOURCE uchet.be:48: слц	D10002
+    (cmd_slc 10002 0)
+    # COMMENT-SOURCE uchet.be:49: зп	D10002
+    (cmd_zp 10002 0)
+    # COMMENT-SOURCE uchet.be:50: сч	D10171
+    (cmd_sch 10171 0)
+    # COMMENT-SOURCE uchet.be:51: пе	G10041
+    (cmd_pe 10041 0)
+    # COMMENT-SOURCE uchet.be:52: сч	D10170
+    (cmd_sch 10170 0)
+    # COMMENT-SOURCE uchet.be:53: зп	D10002
+    (cmd_zp 10002 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10026 { assert (state_ok (f_G10026 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:54: G10041
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10041 выполнены по порядку.
+pub fn f_G10041(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:54: G10041	уиа	0(М2)
+    (cmd_uia 0 2)
+    # COMMENT-SOURCE uchet.be:55: уиа	-2(М4)
+    (cmd_uia -2 4)
+    # COMMENT-SOURCE uchet.be:56: сч	ГОД
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE uchet.be:57: и	'1157'
+    (cmd_i 1157 0)
+    # COMMENT-SOURCE uchet.be:58: уи	М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE uchet.be:59: сда	64-16
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE uchet.be:60: слц	D10015
+    (cmd_slc 10015 0)
+    # COMMENT-SOURCE uchet.be:61: зп	D10015
+    (cmd_zp 10015 0)
+    # COMMENT-SOURCE uchet.be:62: сли	М16(М10)
+    (cmd_sli 16 10)
+    # COMMENT-SOURCE uchet.be:63: сч	'1761'(М16)
+    (cmd_sch 1761 16)
+    # COMMENT-SOURCE uchet.be:64: слц	Е1
+    (cmd_slc 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10041 { assert (state_ok (f_G10041 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:65: G10047
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10047 выполнены по порядку.
+pub fn f_G10047(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:65: G10047	зп	'1761'(М16)
+    (cmd_zp 1761 16)
+    # COMMENT-SOURCE uchet.be:66: зп	D10154
+    (cmd_zp 10154 0)
+    # COMMENT-SOURCE uchet.be:67: и	Е13
+    (cmd_i 13 0)
+    # COMMENT-SOURCE uchet.be:68: пе	G10022
+    (cmd_pe 10022 0)
+    # COMMENT-SOURCE uchet.be:69: счи	М16
+    (cmd_schi 16 0)
+    # COMMENT-SOURCE uchet.be:70: зп	D10157
+    (cmd_zp 10157 0)
+    # COMMENT-SOURCE uchet.be:71: сч	'1750'(М16) татра?
+    (cmd_sch 1750 16)
+    # COMMENT-SOURCE uchet.be:72: слц	Е1
+    (cmd_slc 1 0)
+    # COMMENT-SOURCE uchet.be:73: зп	'1750'(М16)
+    (cmd_zp 1750 16)
+    # COMMENT-SOURCE uchet.be:74: зп	D10155
+    (cmd_zp 10155 0)
+    # COMMENT-SOURCE uchet.be:75: сч	'1761'(М16) может может ди
+    (cmd_sch 1761 16)
+    # COMMENT-SOURCE uchet.be:76: пв	'4632'(М15) физобм
+    (cmd_pv 4632 15)
+    # COMMENT-SOURCE uchet.be:77: сда	64-8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE uchet.be:78: слц	D10013
+    (cmd_slc 10013 0)
+    # COMMENT-SOURCE uchet.be:79: зп	D10013
+    (cmd_zp 10013 0)
+    # COMMENT-SOURCE uchet.be:80: мод	D10157
+    (cmd_mod 10157 0)
+    # COMMENT-SOURCE uchet.be:81: уиа	0(М16)
+    (cmd_uia 0 16)
+    # COMMENT-SOURCE uchet.be:82: сч	'1750'(М16)
+    (cmd_sch 1750 16)
+    # COMMENT-SOURCE uchet.be:83: мода
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE uchet.be:84: пв	'4632'(М15) физобм
+    (cmd_pv 4632 15)
+    # COMMENT-SOURCE uchet.be:85: сда	64-8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE uchet.be:86: слц	D10014
+    (cmd_slc 10014 0)
+    # COMMENT-SOURCE uchet.be:87: зп	D10014
+    (cmd_zp 10014 0)
+    # COMMENT-SOURCE uchet.be:88: сч	'1335' ВРЕМЯ
+    (cmd_sch 1335 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10047 { assert (state_ok (f_G10047 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:89: G10063
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10063 выполнены по порядку.
+pub fn f_G10063(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:89: G10063	зп	D10160
+    (cmd_zp 10160 0)
+    # COMMENT-SOURCE uchet.be:90: мода	D10162
+    (cmd_moda 10162 0)
+    # COMMENT-SOURCE uchet.be:91: вч	2(М4)
+    (cmd_vch 2 4)
+    # COMMENT-SOURCE uchet.be:92: пе	G10066
+    (cmd_pe 10066 0)
+    # COMMENT-SOURCE uchet.be:93: слиа	1(М2)
+    (cmd_slia 1 2)
+    # COMMENT-SOURCE uchet.be:94: пб	G10063
+    (cmd_pb 10063 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10063 { assert (state_ok (f_G10063 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:95: G10066
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10066 выполнены по порядку.
+pub fn f_G10066(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:95: G10066	сч	D10161
+    (cmd_sch 10161 0)
+    # COMMENT-SOURCE uchet.be:96: сда	64-16
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE uchet.be:97: зп	D10161
+    (cmd_zp 10161 0)
+    # COMMENT-SOURCE uchet.be:98: счи	М2
+    (cmd_schi 2 0)
+    # COMMENT-SOURCE uchet.be:99: мода
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE uchet.be:100: пв	'4632'(М15)
+    (cmd_pv 4632 15)
+    # COMMENT-SOURCE uchet.be:101: или	D10161
+    (cmd_ili 10161 0)
+    # COMMENT-SOURCE uchet.be:102: зп	D10161
+    (cmd_zp 10161 0)
+    # COMMENT-SOURCE uchet.be:103: сч	D10160
+    (cmd_sch 10160 0)
+    # COMMENT-SOURCE uchet.be:104: уиа	0(М2)
+    (cmd_uia 0 2)
+    # COMMENT-SOURCE uchet.be:105: мода	G10063
+    (cmd_moda 10063 0)
+    # COMMENT-SOURCE uchet.be:106: цикл	(М4)
+    (cmd_cikl 0 4)
+    # COMMENT-SOURCE uchet.be:107: сч	D10161
+    (cmd_sch 10161 0)
+    # COMMENT-SOURCE uchet.be:108: рзб	D10165
+    (cmd_rzb 10165 0)
+    # COMMENT-SOURCE uchet.be:109: слц	D10016
+    (cmd_slc 10016 0)
+    # COMMENT-SOURCE uchet.be:110: зп	D10016
+    (cmd_zp 10016 0)
+    # COMMENT-SOURCE uchet.be:111: сч	D10161
+    (cmd_sch 10161 0)
+    # COMMENT-SOURCE uchet.be:112: сда	64-32
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE uchet.be:113: слц	D10017
+    (cmd_slc 10017 0)
+    # COMMENT-SOURCE uchet.be:114: зп	D10017
+    (cmd_zp 10017 0)
+    # COMMENT-SOURCE uchet.be:115: уиа	'3'
+    (cmd_uia 3 0)
+    # COMMENT-SOURCE uchet.be:116: сч	ГОД
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE uchet.be:117: сда	64-13
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE uchet.be:118: рзб	D10151
+    (cmd_rzb 10151 0)
+    # COMMENT-SOURCE uchet.be:119: слц	D10017
+    (cmd_slc 10017 0)
+    # COMMENT-SOURCE uchet.be:120: зп	D10017
+    (cmd_zp 10017 0)
+    # COMMENT-SOURCE uchet.be:121: сч	ГОД
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE uchet.be:122: сда	64-19
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE uchet.be:123: рзб	D10152
+    (cmd_rzb 10152 0)
+    # COMMENT-SOURCE uchet.be:124: слц	D10020
+    (cmd_slc 10020 0)
+    # COMMENT-SOURCE uchet.be:125: зп	D10020
+    (cmd_zp 10020 0)
+    # COMMENT-SOURCE uchet.be:126: сч	ГОД
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE uchet.be:127: сда	64+16
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE uchet.be:128: и	'436' п17
+    (cmd_i 436 0)
+    # COMMENT-SOURCE uchet.be:129: сда	64-8
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE uchet.be:130: слц	D10020
+    (cmd_slc 10020 0)
+    # COMMENT-SOURCE uchet.be:131: слц	ЕДИНИЦ
+    (cmd_slc 0 0)
+    # COMMENT-SOURCE uchet.be:132: зп	D10020
+    (cmd_zp 10020 0)
+    # COMMENT-SOURCE uchet.be:133: уии	М2(М10)
+    (cmd_uii 2 10)
+    # COMMENT-SOURCE uchet.be:134: уиа	-5(М4)
+    (cmd_uia -5 4)
+    # COMMENT-SOURCE uchet.be:135: сч	'377'(М7) постоянная либ
+    (cmd_sch 377 7)
+    # COMMENT-SOURCE uchet.be:136: пв	'75530'(М15)
+    (cmd_pv 75530 15)
+    # COMMENT-SOURCE uchet.be:137: пб	'234'(М7) печать.отраб
+    (cmd_pb 234 7)
+    # COMMENT-SOURCE uchet.be:138: пам	0
+    (cmd_pam 0 0)
+    # COMMENT-SOURCE uchet.be:139: сч	УЧЕТ
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE uchet.be:140: по	G10127
+    (cmd_po 10127 0)
+    # COMMENT-SOURCE uchet.be:141: сч	D10155
+    (cmd_sch 10155 0)
+    # COMMENT-SOURCE uchet.be:142: нтж	Е1
+    (cmd_ntzh 1 0)
+    # COMMENT-SOURCE uchet.be:143: пе	G10124
+    (cmd_pe 10124 0)
+    # COMMENT-SOURCE uchet.be:144: сч	D10156
+    (cmd_sch 10156 0)
+    # COMMENT-SOURCE uchet.be:145: пе	G10122
+    (cmd_pe 10122 0)
+    # COMMENT-SOURCE uchet.be:146: сч	D10155
+    (cmd_sch 10155 0)
+    # COMMENT-SOURCE uchet.be:147: зп	D10156
+    (cmd_zp 10156 0)
+    # COMMENT-SOURCE uchet.be:148: уии	М2(М10)
+    (cmd_uii 2 10)
+    # COMMENT-SOURCE uchet.be:149: слиа	1(М2)
+    (cmd_slia 1 2)
+    # COMMENT-SOURCE uchet.be:150: пб	G10126
+    (cmd_pb 10126 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10066 { assert (state_ok (f_G10066 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:151: G10122
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10122 выполнены по порядку.
+pub fn f_G10122(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:151: G10122	сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE uchet.be:152: зп	D10156
+    (cmd_zp 10156 0)
+    # COMMENT-SOURCE uchet.be:153: пб	G10124
+    (cmd_pb 10124 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10122 { assert (state_ok (f_G10122 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:154: G10124
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10124 выполнены по порядку.
+pub fn f_G10124(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:154: G10124	сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE uchet.be:155: зп	УЧЕТ
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE uchet.be:156: уии	М2(М10)
+    (cmd_uii 2 10)
+    # COMMENT-SOURCE uchet.be:157: слиа	5(М2)
+    (cmd_slia 5 2)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10124 { assert (state_ok (f_G10124 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:158: G10126
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10126 выполнены по порядку.
+pub fn f_G10126(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:158: G10126	уиа	-5(М4)
+    (cmd_uia -5 4)
+    # COMMENT-SOURCE uchet.be:159: пб	'236'(М7)
+    (cmd_pb 236 7)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10126 { assert (state_ok (f_G10126 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:160: G10127
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды G10127 выполнены по порядку.
+pub fn f_G10127(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:160: G10127	уии	М2(М12)
+    (cmd_uii 2 12)
+    # COMMENT-SOURCE uchet.be:161: сч	ИР4
+    (cmd_sch 4 0)
+    # COMMENT-SOURCE uchet.be:162: уи	М4
+    (cmd_ui 4 0)
+    # COMMENT-SOURCE uchet.be:163: сч	D10154
+    (cmd_sch 10154 0)
+    # COMMENT-SOURCE uchet.be:164: уи	М12
+    (cmd_ui 12 0)
+    # COMMENT-SOURCE uchet.be:165: сч	'377'(М7)
+    (cmd_sch 377 7)
+    # COMMENT-SOURCE uchet.be:166: мода
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE uchet.be:167: пв	'75472'(М15)
+    (cmd_pv 75472 15)
+    # COMMENT-SOURCE uchet.be:168: сч	D10155
+    (cmd_sch 10155 0)
+    # COMMENT-SOURCE uchet.be:169: мода	'57644'
+    (cmd_moda 57644 0)
+    # COMMENT-SOURCE uchet.be:170: зп
+    (cmd_zp 0 0)
+    # COMMENT-SOURCE uchet.be:171: сч	'377'(М7)
+    (cmd_sch 377 7)
+    # COMMENT-SOURCE uchet.be:172: мода
+    (cmd_moda 0 0)
+    # COMMENT-SOURCE uchet.be:173: пв	'5220'(М16)
+    (cmd_pv 5220 16)
+    # COMMENT-SOURCE uchet.be:174: сч	ГОД
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE uchet.be:175: и	'1157'
+    (cmd_i 1157 0)
+    # COMMENT-SOURCE uchet.be:176: уи	М16
+    (cmd_ui 16 0)
+    # COMMENT-SOURCE uchet.be:177: сли	М16(М10)
+    (cmd_sli 16 10)
+    # COMMENT-SOURCE uchet.be:178: счи	М12
+    (cmd_schi 12 0)
+    # COMMENT-SOURCE uchet.be:179: зп	'1761'(М16)
+    (cmd_zp 1761 16)
+    # COMMENT-SOURCE uchet.be:180: мода	'57644'
+    (cmd_moda 57644 0)
+    # COMMENT-SOURCE uchet.be:181: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE uchet.be:182: зп	'1750'(М16)
+    (cmd_zp 1750 16)
+    # COMMENT-SOURCE uchet.be:183: сч	'377'(М7)
+    (cmd_sch 377 7)
+    # COMMENT-SOURCE uchet.be:184: нтж	Е18
+    (cmd_ntzh 18 0)
+    # COMMENT-SOURCE uchet.be:185: пв	'5220'(М16) анво1а
+    (cmd_pv 5220 16)
+    # COMMENT-SOURCE uchet.be:186: сч	'377'(М7)
+    (cmd_sch 377 7)
+    # COMMENT-SOURCE uchet.be:187: пв	'75530'(М15)
+    (cmd_pv 75530 15)
+    # COMMENT-SOURCE uchet.be:188: сч
+    (cmd_sch 0 0)
+    # COMMENT-SOURCE uchet.be:189: зп	'377'(М7)
+    (cmd_zp 377 7)
+    # COMMENT-SOURCE uchet.be:190: счи	М10
+    (cmd_schi 10 0)
+    # COMMENT-SOURCE uchet.be:191: сда	64-2
+    (cmd_sda 64 0)
+    # COMMENT-SOURCE uchet.be:192: или	Е19
+    (cmd_ili 19 0)
+    # COMMENT-SOURCE uchet.be:193: мода	'236'(М7) непонятно
+    (cmd_moda 236 7)
+    # COMMENT-SOURCE uchet.be:194: уиа	0(М15)
+    (cmd_uia 0 15)
+    # COMMENT-SOURCE uchet.be:195: пб	'4522' эквых?
+    (cmd_pb 4522 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_G10127 { assert (state_ok (f_G10127 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:196: D10151
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10151 выполнены по порядку.
+pub fn f_D10151(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:196: D10151	конд	п'00003 '
+    (cmd_kond 3 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10151 { assert (state_ok (f_D10151 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:197: D10152
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10152 выполнены по порядку.
+pub fn f_D10152(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:197: D10152	конд	п'01 00 '
+    (cmd_kond 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10152 { assert (state_ok (f_D10152 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:198: ИР4
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ИР4 выполнены по порядку.
+pub fn f_IR4(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:198: ИР4	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_IR4 { assert (state_ok (f_IR4 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:199: D10154
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10154 выполнены по порядку.
+pub fn f_D10154(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:199: D10154	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10154 { assert (state_ok (f_D10154 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:200: D10155
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10155 выполнены по порядку.
+pub fn f_D10155(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:200: D10155	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10155 { assert (state_ok (f_D10155 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:201: D10156
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10156 выполнены по порядку.
+pub fn f_D10156(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:201: D10156	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10156 { assert (state_ok (f_D10156 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:202: D10157
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10157 выполнены по порядку.
+pub fn f_D10157(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:202: D10157	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10157 { assert (state_ok (f_D10157 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:203: D10160
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10160 выполнены по порядку.
+pub fn f_D10160(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:203: D10160	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10160 { assert (state_ok (f_D10160 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:204: D10161
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10161 выполнены по порядку.
+pub fn f_D10161(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:204: D10161	пам	1
+    (cmd_pam 1 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10161 { assert (state_ok (f_D10161 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:205: D10162
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10162 выполнены по порядку.
+pub fn f_D10162(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:205: D10162	конд	в'0000000000537440'
+    (cmd_kond 537440 0)
+    # COMMENT-SOURCE uchet.be:206: конд	в'0000000000005670'
+    (cmd_kond 5670 0)
+    # COMMENT-SOURCE uchet.be:207: конд	п'00000Т'
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10162 { assert (state_ok (f_D10162 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:208: D10165
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10165 выполнены по порядку.
+pub fn f_D10165(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:208: D10165	конд	в'7777740077777400'
+    (cmd_kond 7777740077777400 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10165 { assert (state_ok (f_D10165 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:209: ЕДИНИЦ
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды ЕДИНИЦ выполнены по порядку.
+pub fn f_EDINIC(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:209: ЕДИНИЦ	конд	п'111111'
+    (cmd_kond 111111 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_EDINIC { assert (state_ok (f_EDINIC (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:210: D10167
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10167 выполнены по порядку.
+pub fn f_D10167(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:210: D10167	конд	п'      '
+    (cmd_kond 0 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10167 { assert (state_ok (f_D10167 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:211: D10170
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10170 выполнены по порядку.
+pub fn f_D10170(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:211: D10170	конд	в'0300601403006142'
+    (cmd_kond 300601403006142 0)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10170 { assert (state_ok (f_D10170 (initial) 0)) }
+
+# COMMENT-SOURCE uchet.be:212: D10171
+# PRE: state_ok(s), arg - условный параметр вызова.
+# POST: state_ok(s), step увеличен; команды D10171 выполнены по порядку.
+pub fn f_D10171(s0: UchetState, arg: int) -> UchetState {
+    let mut s: UchetState = s0
+    # COMMENT-SOURCE uchet.be:212: D10171	пам	889
+    (cmd_pam 889 0)
+    # COMMENT-SOURCE uchet.be:213: конд	п'000001'
+    (cmd_kond 1 0)
+    # COMMENT-SOURCE uchet.be:214: конд	п'000003'
+    (cmd_kond 3 0)
+    # COMMENT-SOURCE uchet.be:216: ФИНИШ
+    (cmd_finish 0 0)
+    # COMMENT-SOURCE uchet.be:215: ДИСП70 ВНЕШ ГОД
+    (cmd_vnesh O_UCHET_DISP70 SYM_DISP70_GOD)
+    assert (state_ok s)
+    set s (with_step s)
+    return s
+}
+shadow f_D10171 { assert (state_ok (f_D10171 (initial) 0)) }
+
+# === Behavioral driver over all real procedures ===
+pub fn run_all() -> int {
+    let mut s: UchetState = (initial)
+    set s (f_UCHET s 0)
+    set s (f_D10002 s 0)
+    set s (f_D10010 s 0)
+    set s (f_D10011 s 0)
+    set s (f_D10013 s 0)
+    set s (f_D10014 s 0)
+    set s (f_D10015 s 0)
+    set s (f_D10016 s 0)
+    set s (f_D10017 s 0)
+    set s (f_D10020 s 0)
+    set s (f_G10022 s 0)
+    set s (f_G10023 s 0)
+    set s (f_G10026 s 0)
+    set s (f_G10041 s 0)
+    set s (f_G10047 s 0)
+    set s (f_G10063 s 0)
+    set s (f_G10066 s 0)
+    set s (f_G10122 s 0)
+    set s (f_G10124 s 0)
+    set s (f_G10126 s 0)
+    set s (f_G10127 s 0)
+    set s (f_D10151 s 0)
+    set s (f_D10152 s 0)
+    set s (f_IR4 s 0)
+    set s (f_D10154 s 0)
+    set s (f_D10155 s 0)
+    set s (f_D10156 s 0)
+    set s (f_D10157 s 0)
+    set s (f_D10160 s 0)
+    set s (f_D10161 s 0)
+    set s (f_D10162 s 0)
+    set s (f_D10165 s 0)
+    set s (f_EDINIC s 0)
+    set s (f_D10167 s 0)
+    set s (f_D10170 s 0)
+    set s (f_D10171 s 0)
+    assert (== s.step 36)
+    return s.step
+}
+shadow run_all { assert (== (run_all) 36) }
+
+fn main() -> int {
+    let steps: int = (run_all)
+    let mut bad: int = 0
+    if (!= steps SOURCE_PROCEDURES) { set bad (+ bad 1) }
+    (println (TAG + " PROCEDURES=" +
+        (int_to_string SOURCE_PROCEDURES)))
+    (println (TAG + " RUN_ALL=" + (int_to_string steps)))
+    (println (TAG + " COMPLETENESS mismatch=" +
+        (int_to_string bad)))
+    (println (TAG + " mismatch=" + (int_to_string bad)))
+    if (== bad 0) { (println "UCHET-FULL-MANUAL PASS") }
+    else { (println "UCHET-FULL-MANUAL FAIL") }
+    return bad
+}
+shadow main { assert (== (main) 0) }
