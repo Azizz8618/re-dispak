@@ -4,7 +4,7 @@
 - Canonical source: `semantic/runtime/bemsh_regfile.nano` (cmd_stub + listed cmd_* + midx + ext_status).
 - Mnemonic/crossref table: `semantic/runtime/bemsh_commands.nano`.
 - Sync verifier: `tools/sync_bemsh_regfile_cmds.py`.
-- Verifier run: `canonical defs: 25, modules scanned 138, matching canonical defs found 1864, drift 875` (drift = module-specific non-canonical bodies).
+- Verifier run: `canonical defs: 30, modules scanned 138, matching canonical defs found 2426, drift 236` (drift = module-specific non-canonical bodies; 2426 are identical to canonical single-source).
 
 ### Blocker for "migrate modules to shared import"
 nanoc_c cannot link B.*-delegating functions imported from another module:
