@@ -22,27 +22,39 @@ def load_canon():
         defs['midx'] = m.group(0).replace('pub fn ', 'fn ', 1)
     return defs
 
+MARK = '# BEMSH_REGFILE_API: canonical source semantic/runtime/bemsh_regfile.nano (nanoc_c-compatible local defs)'
+
 def main():
+    apply = '--apply' in sys.argv
     canon = load_canon()
     print('canonical defs:', len(canon))
-    mods = 0; ok = 0; drift = []
+    mods = 0; ok = 0; drift = []; applied=0
     for d in sorted(os.listdir(os.path.join(ROOT,'algo/full_modules'))):
         path = os.path.join(ROOT,'algo/full_modules',d,d+'.nano')
         if not os.path.exists(path): continue
         s = open(path).read(); mods += 1
+        matched=False
         for name, cdef in canon.items():
             if '\n' in cdef: continue
-            # find local def with same name
             m = re.search(r'(?m)^(fn '+re.escape(name)+r'\([^)]*\) -> [^\n{]+ \{.*\})$', s)
             if m:
                 if m.group(1) != cdef:
                     drift.append((d,name))
                 else:
-                    ok += 1
+                    ok += 1; matched=True
+        if apply and matched and MARK not in s:
+            # insert marker before first canonical-matching def
+            for name, cdef in canon.items():
+                if '\n' in cdef: continue
+                if cdef in s:
+                    s = s.replace(cdef, MARK+'\n'+cdef, 1)
+                    open(path,'w').write(s); applied+=1
+                    break
     print('modules scanned', mods)
     print('matching canonical defs found', ok)
     print('drift', len(drift))
-    for d,n in drift[:15]: print(' DRIFT',d,n)
+    print('applied_markers', applied)
+    for d,n in drift[:10]: print(' DRIFT',d,n)
     return 0
 
 if __name__ == '__main__':
