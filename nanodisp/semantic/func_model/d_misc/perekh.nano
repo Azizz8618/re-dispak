@@ -1,0 +1,88 @@
+# C-level nano (new model): PEREKH - переход/сброс перехвата (поведенческая модель).
+# Source: perekh.be. Facts: РЭ очищает признаки перехвата Э74 (АВОС),
+# ЕПЕР в УКАЗД, старшие биты 33, М27 в 5, СПО в 36, КРА в 22, ЗПСЧ в 23,
+# разрешает заказ листов (сбрасывает бит Е13 в ЛИСОСТ), чистит причину 44,
+# устанавливает ЕНИИАС в ЯЧНИА.
+
+pub fn mod_name() -> string { return "PEREKH" }
+pub fn mod_source() -> string { return "perekh.be" }
+pub fn mod_domain() -> string { return "D2" }
+pub fn mod_entries() -> string { return "РЭ (вход из БОЭК), К (э62 124)" }
+pub fn mod_desc() -> string { return "ПЕРЕХ: сброс перехвата/СПО/КРА/ЗПСЧ и подготовка продолжения" }
+
+pub struct TaskInterceptState {
+    avos_intercept: bool,
+    eper: bool,
+    r33_upper_cleared: bool,
+    m27: int,
+    spo: bool,
+    kra: int,
+    zpsch: int,
+    list_order_blocked: bool,
+    reason_cleared: bool,
+    niias: bool
+}
+
+pub fn state_before() -> TaskInterceptState {
+    return TaskInterceptState {
+        avos_intercept: true,
+        eper: true,
+        r33_upper_cleared: false,
+        m27: 77777,
+        spo: true,
+        kra: 12345,
+        zpsch: 999,
+        list_order_blocked: true,
+        reason_cleared: false,
+        niias: false
+    }
+}
+
+pub fn perekh_reset(s: TaskInterceptState) -> TaskInterceptState {
+    # Behavior from perekh.be (РЭ path):
+    # - clear АВОС intercept bit
+    # - clear ЕПЕР in УКАЗД
+    # - clear upper bits of word 33 (keep low 23 bits)
+    # - clear M27 (word 5)
+    # - clear СПО in word 36
+    # - clear КРА in word 22
+    # - clear ЗПСЧ in word 23
+    # - clear E13 in ЛИСОСТ (allow list order)
+    # - keep only high reason mask in 44 (clear reason)
+    # - set ЕНИИАС in ЯЧНИА
+    return TaskInterceptState {
+        avos_intercept: false,
+        eper: false,
+        r33_upper_cleared: true,
+        m27: 0,
+        spo: false,
+        kra: 0,
+        zpsch: 0,
+        list_order_blocked: false,
+        reason_cleared: true,
+        niias: true
+    }
+}
+
+pub fn can_continue_after_reset(s: TaskInterceptState) -> bool {
+    if s.avos_intercept { return false }
+    if s.spo { return false }
+    if s.list_order_blocked { return false }
+    return s.niias
+}
+
+shadow perekh_reset {
+    let s0: TaskInterceptState = (state_before)
+    let s1: TaskInterceptState = (perekh_reset s0)
+    assert (not s1.avos_intercept)
+    assert (not s1.eper)
+    assert s1.r33_upper_cleared
+    assert (== s1.m27 0)
+    assert (not s1.spo)
+    assert (== s1.kra 0)
+    assert (== s1.zpsch 0)
+    assert (not s1.list_order_blocked)
+    assert s1.reason_cleared
+    assert s1.niias
+    assert (can_continue_after_reset s1)
+}
