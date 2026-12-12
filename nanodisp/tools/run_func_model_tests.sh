@@ -56,6 +56,11 @@ echo "== Stage C module-pack D2 (disp70/plan/plan2/proces/tupr/visp/kachka/ukach
 echo "== Stage C module-pack D2 (disp70/plan/plan2/proces/tupr/visp/kachka/ukachka/upryach/puskach/boek1): run =="
 "$OUT/stage_c_d2.bin"
 
+echo "== Stage C module-pack TERM/STATS/ARFA (mott/term/kit/ekvvod/termas/sbor80/nakzad/stat1s/stat2s/uchet/arfa): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_term_stats.nano -o "$OUT/stage_c_term_stats.bin"
+echo "== Stage C module-pack TERM/STATS/ARFA (mott/term/kit/ekvvod/termas/sbor80/nakzad/stat1s/stat2s/uchet/arfa): run =="
+"$OUT/stage_c_term_stats.bin"
+
 echo "== simh operability check (tmux besm6) =="
 if tmux has-session -t besm6 2>/dev/null; then
   tmux capture-pane -pt besm6 -S -20 | grep -E "CM1П|ЭBM-3" | tail -3 || echo "NO_CM1P_LINE_FOUND"
