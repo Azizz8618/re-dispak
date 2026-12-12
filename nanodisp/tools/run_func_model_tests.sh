@@ -76,6 +76,11 @@ echo "== Stage C module-pack MISC (v1k/v3v4/v6v7/vydins/vyzovd/nrot/nerot/nrkod/
 echo "== Stage C module-pack MISC (v1k/v3v4/v6v7/vydins/vyzovd/nrot/nerot/nrkod/rezarkh/khlam/svyaz/janus): run =="
 "$OUT/stage_c_misc.bin"
 
+echo "== Stage C module-pack MISC2 (gp1-4/bonbot/robot/benson/clock/cirkul/espi80/espl/rpipl): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_misc2.nano -o "$OUT/stage_c_misc2.bin"
+echo "== Stage C module-pack MISC2 (gp1-4/bonbot/robot/benson/clock/cirkul/espi80/espl/rpipl): run =="
+"$OUT/stage_c_misc2.bin"
+
 echo "== simh operability check (tmux besm6) =="
 if tmux has-session -t besm6 2>/dev/null; then
   tmux capture-pane -pt besm6 -S -20 | grep -E "CM1П|ЭBM-3" | tail -3 || echo "NO_CM1P_LINE_FOUND"
