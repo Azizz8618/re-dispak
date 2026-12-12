@@ -1,19 +1,54 @@
-# C-level nano (new model): PROARX.
-# Source: proarx.be. Facts: .be header.
-# ВХОД: (см. proarx.be)
-# Роль: ПРОАРХ
+# C-level nano (new model): PROARX - просмотр/сбор признаков архивных/канальных состояний.
+# Source: proarx.be. Facts: сканирование каналов (ШКАЛА1/ШКАЛА2), классификация
+# элементов (ждет -> ШКПРОС, запрос E25 -> ШКЗАПР, активность -> ШКВКЛ), выдача шкал.
 
 pub fn mod_name() -> string { return "PROARX" }
 pub fn mod_source() -> string { return "proarx.be" }
 pub fn mod_domain() -> string { return "D6" }
 pub fn mod_entries() -> string { return "(см. proarx.be)" }
-pub fn mod_desc() -> string { return "ПРОАРХ" }
+pub fn mod_desc() -> string { return "ПРОАРХ просмотр архивных/канальных признаков" }
 
-pub struct Req { op: int, arg: int, task: int }
-pub fn req(op: int, arg: int, task: int) -> Req { return Req { op: op, arg: arg, task: task } }
-pub fn valid(req0: Req) -> bool { return (>= req0.task 0) }
-shadow valid {
-    assert (valid (req 0 0 0))
-    let n: string = (mod_name)
-    assert (str_equals n "PROARX")
+pub let CLASS_NONE: int = 0
+pub let CLASS_WAIT: int = 1
+pub let CLASS_REQ: int = 2
+pub let CLASS_ACTIVE: int = 3
+
+pub fn classify(wait_bit: bool, req_bit: bool, active: bool) -> int {
+    if wait_bit { return CLASS_WAIT }
+    if req_bit { return CLASS_REQ }
+    if active { return CLASS_ACTIVE }
+    return CLASS_NONE
+}
+
+pub struct Masks { wait: int, req: int, active: int }
+
+pub fn masks_empty() -> Masks { return Masks { wait: 0, req: 0, active: 0 } }
+
+pub fn add_mask(m: Masks, cls: int, bit: int) -> Masks {
+    if (== cls CLASS_WAIT) { return Masks { wait: (+ m.wait bit), req: m.req, active: m.active } }
+    if (== cls CLASS_REQ) { return Masks { wait: m.wait, req: (+ m.req bit), active: m.active } }
+    if (== cls CLASS_ACTIVE) { return Masks { wait: m.wait, req: m.req, active: (+ m.active bit) } }
+    return m
+}
+
+pub fn has_any(m: Masks) -> bool {
+    if (> m.wait 0) { return true }
+    if (> m.req 0) { return true }
+    return (> m.active 0)
+}
+
+shadow classify {
+    assert (== (classify true false false) CLASS_WAIT)
+    assert (== (classify false true false) CLASS_REQ)
+    assert (== (classify false false true) CLASS_ACTIVE)
+    assert (== (classify false false false) CLASS_NONE)
+    let m0: Masks = (masks_empty)
+    let m1: Masks = (add_mask m0 CLASS_WAIT 1)
+    let m2: Masks = (add_mask m1 CLASS_REQ 2)
+    let m3: Masks = (add_mask m2 CLASS_ACTIVE 4)
+    assert (== m3.wait 1)
+    assert (== m3.req 2)
+    assert (== m3.active 4)
+    assert (has_any m3)
+    assert (not (has_any m0))
 }

@@ -126,6 +126,16 @@ echo "== Stage C behavior (SOSTAV from .be): compile =="
 echo "== Stage C behavior (SOSTAV from .be): run =="
 "$OUT/stage_c_sostav.bin"
 
+echo "== Stage C behavior (PRISKV/СКВ from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_priskv_behavior.nano -o "$OUT/stage_c_priskv.bin"
+echo "== Stage C behavior (PRISKV/СКВ from .be): run =="
+"$OUT/stage_c_priskv.bin"
+
+echo "== Stage C behavior (PROARX from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_proarx_behavior.nano -o "$OUT/stage_c_proarx.bin"
+echo "== Stage C behavior (PROARX from .be): run =="
+"$OUT/stage_c_proarx.bin"
+
 echo "== Stage C module-pack MISC6 (remaining be modules): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_misc6.nano -o "$OUT/stage_c_misc6.bin"
 echo "== Stage C module-pack MISC6 (remaining be modules): run =="
