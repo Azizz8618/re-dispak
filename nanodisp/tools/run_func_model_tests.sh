@@ -246,6 +246,11 @@ echo "== Stage C behavior (PRIK2 from .be): compile =="
 echo "== Stage C behavior (PRIK2 from .be): run =="
 "$OUT/stage_c_prik2.bin"
 
+echo "== Stage C behavior (PRIK1 from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_prik1_behavior.nano -o "$OUT/stage_c_prik1.bin"
+echo "== Stage C behavior (PRIK1 from .be): run =="
+"$OUT/stage_c_prik1.bin"
+
 echo "== Stage C behavior (SMENA3 from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_smena3_behavior.nano -o "$OUT/stage_c_smena3.bin"
 echo "== Stage C behavior (SMENA3 from .be): run =="
