@@ -91,6 +91,16 @@ echo "== Stage C module-pack MISC4 (gruppa/io/konvoy/nereza/osaner/ovd/pechat/pg
 echo "== Stage C module-pack MISC4 (gruppa/io/konvoy/nereza/osaner/ovd/pechat/pgs/priskv/prorok/skor1/skor2): run =="
 "$OUT/stage_c_misc4.bin"
 
+echo "== Stage C module-pack MISC5 (slojka/smena1-3/sostav/trubka/vektor/vydach1/zhurnal/perekh/proarx/consul): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_misc5.nano -o "$OUT/stage_c_misc5.bin"
+echo "== Stage C module-pack MISC5 (slojka/smena1-3/sostav/trubka/vektor/vydach1/zhurnal/perekh/proarx/consul): run =="
+"$OUT/stage_c_misc5.bin"
+
+echo "== Stage C module-pack MISC6 (remaining be modules): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_misc6.nano -o "$OUT/stage_c_misc6.bin"
+echo "== Stage C module-pack MISC6 (remaining be modules): run =="
+"$OUT/stage_c_misc6.bin"
+
 echo "== simh operability check (tmux besm6) =="
 if tmux has-session -t besm6 2>/dev/null; then
   tmux capture-pane -pt besm6 -S -20 | grep -E "CM1П|ЭBM-3" | tail -3 || echo "NO_CM1P_LINE_FOUND"
