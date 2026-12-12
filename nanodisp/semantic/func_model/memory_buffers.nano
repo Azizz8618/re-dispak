@@ -1,0 +1,41 @@
+# Stage C slice: D3 memory/buffers.
+# Sources: disp70,visp,kachka,ukachka,boek1.
+
+pub struct MemBlock { id: int, start: int, size: int, free: bool }
+
+pub fn mem_block(id: int, start: int, size: int) -> MemBlock {
+    return MemBlock { id: id, start: start, size: size, free: true }
+}
+shadow mem_block { assert (mem_block 1 0 1024).free }
+
+pub fn mem_alloc(b: MemBlock) -> MemBlock { return MemBlock { id: b.id, start: b.start, size: b.size, free: false } }
+pub fn mem_free(b: MemBlock) -> MemBlock { return MemBlock { id: b.id, start: b.start, size: b.size, free: true } }
+shadow mem_alloc {
+    let b: MemBlock = (mem_alloc (mem_block 1 0 1024))
+    assert (not b.free)
+    assert (mem_free b).free
+}
+
+pub struct MemPool { total_pages: int, free_pages: int }
+
+pub fn mem_pool(total_pages: int) -> MemPool { return MemPool { total_pages: total_pages, free_pages: total_pages } }
+shadow mem_pool { assert (== (mem_pool 32).free_pages 32) }
+
+pub fn pool_alloc(p: MemPool, pages: int) -> MemPool {
+    if (> pages p.free_pages) { return p }
+    return MemPool { total_pages: p.total_pages, free_pages: (- p.free_pages pages) }
+}
+pub fn pool_free(p: MemPool, pages: int) -> MemPool {
+    let mut n: int = (+ p.free_pages pages)
+    if (> n p.total_pages) { set n p.total_pages }
+    return MemPool { total_pages: p.total_pages, free_pages: n }
+}
+shadow pool_alloc {
+    let p0: MemPool = (mem_pool 32)
+    let p1: MemPool = (pool_alloc p0 8)
+    assert (== p1.free_pages 24)
+    let p2: MemPool = (pool_alloc p1 100)
+    assert (== p2.free_pages 24)
+    let p3: MemPool = (pool_free p1 4)
+    assert (== p3.free_pages 28)
+}

@@ -1,0 +1,45 @@
+# Stage C (slice): behavior tests for D6 ARFA and D7 budget stats.
+# No 1:1 BEMSH. Refs: dispak/arfa.c, arfa.be VХОД, sbor80/nakzad/stat1s/2s.
+
+module "../semantic/func_model/arfa_archive.nano" as ARFA
+module "../semantic/func_model/budget_stats.nano" as STAT
+
+fn main() -> int {
+    let mut fails: int = 0
+
+    let mut areas: array<ARFA.ArfaArea> = []
+    set areas (ARFA.arfa_create areas "ALPHA" "U1" ARFA.AREA_PERM 30 2)
+    set areas (ARFA.arfa_create areas "BETA" "U1" ARFA.AREA_TEMP 40 1)
+    if (== (array_length areas) 2) { (println "[OK] create 2 areas") } else { (println "[FAIL] create 2 areas") set fails (+ fails 1) }
+
+    set areas (ARFA.arfa_create areas "ALPHA" "U1" ARFA.AREA_PERM 50 1)
+    if (== (array_length areas) 2) { (println "[OK] duplicate rejected") } else { (println "[FAIL] duplicate rejected") set fails (+ fails 1) }
+
+    if (== (ARFA.arfa_enq areas "ALPHA") ARFA.ARF_OK) { (println "[OK] ENQ existing") } else { (println "[FAIL] ENQ existing") set fails (+ fails 1) }
+    if (== (ARFA.arfa_enq areas "NOPE") ARFA.ARF_NO_NAME) { (println "[OK] ENQ missing") } else { (println "[FAIL] ENQ missing") set fails (+ fails 1) }
+    if (== (ARFA.arfa_deq areas "ALPHA") ARFA.ARF_OK) { (println "[OK] DEQ existing") } else { (println "[FAIL] DEQ existing") set fails (+ fails 1) }
+
+    set areas (ARFA.arfa_open areas "ALPHA" true)
+    let a0: ARFA.ArfaArea = (at areas 0)
+    if (and a0.in_use a0.writer) { (println "[OK] open write") } else { (println "[FAIL] open write") set fails (+ fails 1) }
+
+    # writer blocks another open-for-write (model returns unchanged)
+    let areas2: array<ARFA.ArfaArea> = (ARFA.arfa_open areas "ALPHA" true)
+    let a0b: ARFA.ArfaArea = (at areas2 0)
+    if a0b.writer { (println "[OK] busy writer preserved") } else { (println "[FAIL] busy writer preserved") set fails (+ fails 1) }
+
+    let areas3: array<ARFA.ArfaArea> = (ARFA.arfa_close areas "ALPHA")
+    let a0c: ARFA.ArfaArea = (at areas3 0)
+    if (and (not a0c.in_use) (not a0c.writer)) { (println "[OK] close") } else { (println "[FAIL] close") set fails (+ fails 1) }
+
+    let t0: STAT.StatTotals = (STAT.stat_totals_empty)
+    let t1: STAT.StatTotals = (STAT.stat_add t0 (STAT.stat_event 10 100 5 20 1))
+    let t2: STAT.StatTotals = (STAT.stat_add t1 (STAT.stat_event 11 50 2 10 1))
+    let t3: STAT.StatTotals = (STAT.stat_add t2 (STAT.stat_event 12 25 1 5 2))
+    if (and (== t3.jobs 3) (== t3.cpu_ms 175)) { (println "[OK] stats accumulate cpu") } else { (println "[FAIL] stats accumulate cpu") set fails (+ fails 1) }
+    if (and (== t3.io_ops 8) (== t3.mem_pages 35)) { (println "[OK] stats accumulate io/mem") } else { (println "[FAIL] stats accumulate io/mem") set fails (+ fails 1) }
+
+    if (== fails 0) { (println "STAGE_C_ARFA_STATS_PASS") return 0 } else { (println (+ "STAGE_C_FAIL " (int_to_string fails))) return 1 }
+}
+
+shadow main { assert true }

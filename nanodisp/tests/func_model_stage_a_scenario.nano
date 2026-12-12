@@ -1,0 +1,88 @@
+# Stage A verification: functional model skeletons compile and satisfy
+# basic contracts/mappings. No .be modification, no simh.
+
+module "../semantic/func_model/domains.nano" as D
+module "../semantic/func_model/arfa_archive.nano" as ARFA
+module "../semantic/func_model/budget_stats.nano" as STAT
+module "../semantic/func_model/interrupts_dispatch.nano" as IRQ
+module "../semantic/func_model/scheduler_tasks.nano" as SCHED
+module "../semantic/func_model/memory_buffers.nano" as MEM
+module "../semantic/func_model/syscalls_extracodes.nano" as SC
+module "../semantic/func_model/io_devices.nano" as IO
+module "../semantic/func_model/operator_ui.nano" as UI
+module "../semantic/func_model/config_resources.nano" as CFG
+module "../semantic/func_model/diagnostics.nano" as DIAG
+module "../semantic/func_model/boot.nano" as BOOT
+
+fn main() -> int {
+    let mut fails: int = 0
+
+    if (str_equals (D.domain_name D.D6_ARFA) "D6_ARFA_ARCHIVE") {
+        (println "[OK] D6 name")
+    } else {
+        (println "[FAIL] D6 name")
+        set fails (+ fails 1)
+    }
+
+    if (str_contains (D.source_modules D.D7_BUDGET_STATS) "sbor80") {
+        (println "[OK] D7 mapping")
+    } else {
+        (println "[FAIL] D7 mapping")
+        set fails (+ fails 1)
+    }
+
+    let mut areas: array<ARFA.ArfaArea> = []
+    set areas (ARFA.arfa_create areas "A1" "USR" ARFA.AREA_PERM 10 2)
+    set areas (ARFA.arfa_open areas "A1" false)
+    let a: ARFA.ArfaArea = (at areas 0)
+    if a.in_use {
+        (println "[OK] ARFA open")
+    } else {
+        (println "[FAIL] ARFA open")
+        set fails (+ fails 1)
+    }
+
+    let t0: STAT.StatTotals = (STAT.stat_totals_empty)
+    let t1: STAT.StatTotals = (STAT.stat_add t0 (STAT.stat_event 1 10 2 3 0))
+    let t2: STAT.StatTotals = (STAT.stat_add t1 (STAT.stat_event 2 5 1 4 0))
+    if (and (== t2.jobs 2) (== t2.cpu_ms 15)) {
+        (println "[OK] STAT totals")
+    } else {
+        (println "[FAIL] STAT totals")
+        set fails (+ fails 1)
+    }
+
+    let ev: IRQ.IrqEvent = (IRQ.irq_event IRQ.IRQ_INTERNAL 0 1)
+    if (str_equals (IRQ.dispatch_target ev) "extracode_or_monitor") {
+        (println "[OK] IRQ dispatch")
+    } else {
+        (println "[FAIL] IRQ dispatch")
+        set fails (+ fails 1)
+    }
+
+    let r: SC.Syscall = (SC.syscall 70 0 1)
+    if (str_equals (SC.syscall_domain r.code) "D6_ARFA_ARCHIVE") {
+        (println "[OK] syscall e70->ARFA")
+    } else {
+        (println "[FAIL] syscall e70->ARFA")
+        set fails (+ fails 1)
+    }
+
+    let bs: BOOT.BootState = (BOOT.boot_ready (BOOT.boot_loaded (BOOT.boot_start)))
+    if bs.ready {
+        (println "[OK] boot ready")
+    } else {
+        (println "[FAIL] boot ready")
+        set fails (+ fails 1)
+    }
+
+    if (== fails 0) {
+        (println "STAGE_A_PASS")
+        return 0
+    } else {
+        (println (+ "STAGE_A_FAIL " (int_to_string fails)))
+        return 1
+    }
+}
+
+shadow main { assert true }

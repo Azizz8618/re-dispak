@@ -1,0 +1,34 @@
+# Stage C slice: D1 interrupts/dispatch behavior model.
+# Sources: disp70 (ВНУПР/ОБВНП3/ЗАХЗАН/ГАШЗАН/ТУ101), vzu.
+
+pub let IRQ_EXTERNAL: int = 1
+pub let IRQ_INTERNAL: int = 2
+pub let IRQ_SOFTWARE: int = 3
+
+pub struct IrqEvent { kind: int, code: int, task_id: int }
+
+pub fn irq_event(kind: int, code: int, task_id: int) -> IrqEvent {
+    return IrqEvent { kind: kind, code: code, task_id: task_id }
+}
+shadow irq_event { assert (== (irq_event 1 48 0).code 48) }
+
+pub fn dispatch_target(e: IrqEvent) -> string {
+    if (== e.kind IRQ_EXTERNAL) { return "supervisor" }
+    if (== e.kind IRQ_INTERNAL) { return "extracode_or_monitor" }
+    if (== e.kind IRQ_SOFTWARE) { return "supervisor_soft" }
+    return "unknown"
+}
+shadow dispatch_target {
+    assert (str_equals (dispatch_target (irq_event 1 48 0)) "supervisor")
+    assert (str_equals (dispatch_target (irq_event 2 0 1)) "extracode_or_monitor")
+}
+
+pub fn dispatch_domain(e: IrqEvent) -> int {
+    if (== e.kind IRQ_INTERNAL) { return 4 }
+    if (== e.kind IRQ_EXTERNAL) { return 1 }
+    return 1
+}
+shadow dispatch_domain {
+    assert (== (dispatch_domain (irq_event 2 0 1)) 4)
+    assert (== (dispatch_domain (irq_event 1 36 0)) 1)
+}

@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="/home/azizz/Yandex.Disk/re-dispak"
+NANOC="/home/azizz/Yandex.Disk/nanolang/bin/nanoc_c"
+OUT="/tmp/.private/azizz/opencode/funcmodel"
+mkdir -p "$OUT"
+cd "$ROOT"
+
+echo "== Stage A: compile =="
+"$NANOC" nanodisp/tests/func_model_stage_a_scenario.nano -o "$OUT/stage_a.bin"
+echo "== Stage A: run =="
+"$OUT/stage_a.bin"
+
+echo "== Stage B: compile =="
+"$NANOC" nanodisp/tests/func_model_stage_b_bindings.nano -o "$OUT/stage_b.bin"
+echo "== Stage B: run =="
+"$OUT/stage_b.bin"
+
+echo "== Stage C (ARFA+STATS): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_arfa_stats.nano -o "$OUT/stage_c_arfa_stats.bin"
+echo "== Stage C (ARFA+STATS): run =="
+"$OUT/stage_c_arfa_stats.bin"
+
+echo "== Stage C (CORE D1/D2/D4): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_core.nano -o "$OUT/stage_c_core.bin"
+echo "== Stage C (CORE D1/D2/D4): run =="
+"$OUT/stage_c_core.bin"
+
+echo "== Stage C (D3/D5 MEM+IO): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_mem_io.nano -o "$OUT/stage_c_mem_io.bin"
+echo "== Stage C (D3/D5 MEM+IO): run =="
+"$OUT/stage_c_mem_io.bin"
+
+echo "== Stage C (D8-D11 UI/CFG/DIAG/BOOT): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_ui_cfg_diag_boot.nano -o "$OUT/stage_c_uid.bin"
+echo "== Stage C (D8-D11 UI/CFG/DIAG/BOOT): run =="
+"$OUT/stage_c_uid.bin"
+
+echo "== Stage C module-pack D5 (vzu/diski/dmlmb/kanal): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_d5_modules.nano -o "$OUT/stage_c_d5.bin"
+echo "== Stage C module-pack D5 (vzu/diski/dmlmb/kanal): run =="
+"$OUT/stage_c_d5.bin"
+
+echo "== Stage C module-pack D4 (ekst/ek2-7/eko/ekgdr/e64): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_d4_modules.nano -o "$OUT/stage_c_d4.bin"
+echo "== Stage C module-pack D4 (ekst/ek2-7/eko/ekgdr/e64): run =="
+"$OUT/stage_c_d4.bin"
+
+echo "== Stage C module-pack D4 more (e60/e60d/e71tk/spoe67/spe66): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_d4_more.nano -o "$OUT/stage_c_d4_more.bin"
+echo "== Stage C module-pack D4 more (e60/e60d/e71tk/spoe67/spe66): run =="
+"$OUT/stage_c_d4_more.bin"
+
+echo "== Stage C module-pack D2 (disp70/plan/plan2/proces/tupr/visp/kachka/ukachka/upryach/puskach/boek1): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_d2_modules.nano -o "$OUT/stage_c_d2.bin"
+echo "== Stage C module-pack D2 (disp70/plan/plan2/proces/tupr/visp/kachka/ukachka/upryach/puskach/boek1): run =="
+"$OUT/stage_c_d2.bin"
+
+echo "== simh operability check (tmux besm6) =="
+if tmux has-session -t besm6 2>/dev/null; then
+  tmux capture-pane -pt besm6 -S -20 | grep -E "CM1П|ЭBM-3" | tail -3 || echo "NO_CM1P_LINE_FOUND"
+else
+  echo "NO_BESM6_SESSION"
+fi
+
+echo "ALL_FUNC_MODEL_TESTS_PASS"

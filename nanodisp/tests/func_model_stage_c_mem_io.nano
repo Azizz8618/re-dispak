@@ -1,0 +1,30 @@
+# Stage C slice: D3 memory/buffers and D5 I/O devices.
+
+module "../semantic/func_model/memory_buffers.nano" as MEM
+module "../semantic/func_model/io_devices.nano" as IO
+
+fn main() -> int {
+    let mut fails: int = 0
+
+    let p0: MEM.MemPool = (MEM.mem_pool 32)
+    let p1: MEM.MemPool = (MEM.pool_alloc p0 10)
+    if (== p1.free_pages 22) { (println "[OK] mem alloc pages") } else { (println "[FAIL] mem alloc pages") set fails (+ fails 1) }
+    let p2: MEM.MemPool = (MEM.pool_alloc p1 100)
+    if (== p2.free_pages 22) { (println "[OK] mem alloc reject") } else { (println "[FAIL] mem alloc reject") set fails (+ fails 1) }
+    let p3: MEM.MemPool = (MEM.pool_free p1 4)
+    if (== p3.free_pages 26) { (println "[OK] mem free pages") } else { (println "[FAIL] mem free pages") set fails (+ fails 1) }
+
+    let b: MEM.MemBlock = (MEM.mem_alloc (MEM.mem_block 1 0 1024))
+    if (not b.free) { (println "[OK] mem block alloc") } else { (println "[FAIL] mem block alloc") set fails (+ fails 1) }
+
+    let r: IO.IoReq = (IO.io_req IO.DEV_DISK IO.IO_READ 7 4096 1024)
+    if (IO.io_is_valid r) { (println "[OK] io valid") } else { (println "[FAIL] io valid") set fails (+ fails 1) }
+    let done: IO.IoReq = (IO.io_complete r true)
+    if (== done.status IO.IO_DONE) { (println "[OK] io complete") } else { (println "[FAIL] io complete") set fails (+ fails 1) }
+    let bad: IO.IoReq = (IO.io_complete r false)
+    if (== bad.status IO.IO_ERR) { (println "[OK] io error") } else { (println "[FAIL] io error") set fails (+ fails 1) }
+    if (str_equals (IO.io_device_name IO.DEV_TERM) "TERM") { (println "[OK] io device name") } else { (println "[FAIL] io device name") set fails (+ fails 1) }
+
+    if (== fails 0) { (println "STAGE_C_MEM_IO_PASS") return 0 } else { (println (+ "STAGE_C_MEM_IO_FAIL " (int_to_string fails))) return 1 }
+}
+shadow main { assert true }

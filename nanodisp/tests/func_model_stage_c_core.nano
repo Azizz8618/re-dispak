@@ -1,0 +1,31 @@
+# Stage C slice: D1/D2/D4 behavior (dispatch, scheduler, extracodes).
+
+module "../semantic/func_model/interrupts_dispatch.nano" as IRQ
+module "../semantic/func_model/scheduler_tasks.nano" as SCHED
+module "../semantic/func_model/syscalls_extracodes.nano" as SC
+
+fn main() -> int {
+    let mut fails: int = 0
+
+    let e1: IRQ.IrqEvent = (IRQ.irq_event IRQ.IRQ_EXTERNAL 48 0)
+    if (== (IRQ.dispatch_domain e1) 1) { (println "[OK] external->D1") } else { (println "[FAIL] external->D1") set fails (+ fails 1) }
+    let e2: IRQ.IrqEvent = (IRQ.irq_event IRQ.IRQ_INTERNAL 0 3)
+    if (== (IRQ.dispatch_domain e2) 4) { (println "[OK] internal->D4") } else { (println "[FAIL] internal->D4") set fails (+ fails 1) }
+
+    let mut ts: array<SCHED.Task> = []
+    set ts (array_push ts (SCHED.task_activate (SCHED.task_new 1 2)))
+    set ts (array_push ts (SCHED.task_wait (SCHED.task_new 2 99)))
+    set ts (array_push ts (SCHED.task_activate (SCHED.task_new 3 7)))
+    let pick: int = (SCHED.pick_ready ts)
+    if (== pick 2) { (println "[OK] scheduler picks highest ready") } else { (println "[FAIL] scheduler picks highest ready") set fails (+ fails 1) }
+    let t3: SCHED.Task = (SCHED.task_run (at ts pick))
+    if (== t3.state SCHED.TASK_RUN) { (println "[OK] task runs") } else { (println "[FAIL] task runs") set fails (+ fails 1) }
+
+    if (str_equals (SC.syscall_handler 70) "arfa_archive") { (println "[OK] e70 handler") } else { (println "[FAIL] e70 handler") set fails (+ fails 1) }
+    if (str_equals (SC.syscall_handler 64) "e64_print") { (println "[OK] e64 handler") } else { (println "[FAIL] e64 handler") set fails (+ fails 1) }
+    if (str_equals (SC.syscall_handler 66) "spe66_call") { (println "[OK] e66 handler") } else { (println "[FAIL] e66 handler") set fails (+ fails 1) }
+    if (str_equals (SC.syscall_domain 50) "D5_IO_DEVICES") { (println "[OK] e50 domain") } else { (println "[FAIL] e50 domain") set fails (+ fails 1) }
+
+    if (== fails 0) { (println "STAGE_C_CORE_PASS") return 0 } else { (println (+ "STAGE_C_CORE_FAIL " (int_to_string fails))) return 1 }
+}
+shadow main { assert true }

@@ -1,0 +1,168 @@
+# Stage C (slice): D6 ARFA behavior model (no 1:1 BEMSH).
+# Contract source: arfa.be VХОД (ENQ/DEQ/ДАЙ*/ЗАП*/ПРО*/ОШ*),
+# dispak reference: /home/azizz/Yandex.Disk/dispak/dispak/arfa.c.
+
+pub let ARF_OK: int = 0
+pub let ARF_NO_NAME: int = 1
+pub let ARF_BAD_NAME: int = 2
+pub let ARF_EXISTS: int = 6
+pub let ARF_BUSY: int = 8
+pub let ARF_NO_SPACE: int = 18
+pub let ARF_NO_RIGHTS: int = 19
+
+pub let AREA_FREE: int = 0
+pub let AREA_PERM: int = 1
+pub let AREA_TEMP: int = 2
+
+pub struct ArfaArea {
+    name: string,
+    owner: string,
+    kind: int,
+    start_zone: int,
+    size_zones: int,
+    in_use: bool,
+    writer: bool
+}
+
+pub fn arfa_make_area(name: string, owner: string, kind: int, start_zone: int, size_zones: int) -> ArfaArea {
+    return ArfaArea {
+        name: name,
+        owner: owner,
+        kind: kind,
+        start_zone: start_zone,
+        size_zones: size_zones,
+        in_use: false,
+        writer: false
+    }
+}
+shadow arfa_make_area {
+    let a: ArfaArea = (arfa_make_area "A1" "USR" AREA_PERM 10 2)
+    assert (str_equals a.name "A1")
+    assert (== a.start_zone 10)
+    assert (not a.in_use)
+}
+
+pub fn arfa_name_valid(name: string) -> bool {
+    if (str_equals name "") { return false }
+    return true
+}
+shadow arfa_name_valid {
+    assert (arfa_name_valid "A")
+    assert (not (arfa_name_valid ""))
+}
+
+pub fn arfa_find(areas: array<ArfaArea>, name: string) -> int {
+    let mut i: int = 0
+    while (< i (array_length areas)) {
+        let a: ArfaArea = (at areas i)
+        if (str_equals a.name name) { return i }
+        set i (+ i 1)
+    }
+    return -1
+}
+shadow arfa_find {
+    let mut areas: array<ArfaArea> = []
+    set areas (array_push areas (arfa_make_area "A1" "USR" AREA_PERM 10 2))
+    set areas (array_push areas (arfa_make_area "B2" "USR" AREA_PERM 20 1))
+    assert (== (arfa_find areas "B2") 1)
+    assert (== (arfa_find areas "ZZ") -1)
+}
+
+pub fn arfa_create(areas: array<ArfaArea>, name: string, owner: string, kind: int, start_zone: int, size_zones: int) -> array<ArfaArea> {
+    if (not (arfa_name_valid name)) { return areas }
+    if (>= (arfa_find areas name) 0) { return areas }
+    if (<= size_zones 0) { return areas }
+    return (array_push areas (arfa_make_area name owner kind start_zone size_zones))
+}
+shadow arfa_create {
+    let mut areas: array<ArfaArea> = []
+    set areas (arfa_create areas "A1" "USR" AREA_PERM 10 2)
+    set areas (arfa_create areas "A1" "USR" AREA_PERM 12 2)
+    set areas (arfa_create areas "" "USR" AREA_PERM 12 2)
+    assert (== (array_length areas) 1)
+}
+
+pub fn arfa_open(areas: array<ArfaArea>, name: string, want_write: bool) -> array<ArfaArea> {
+    let idx: int = (arfa_find areas name)
+    if (< idx 0) { return areas }
+    let a: ArfaArea = (at areas idx)
+    if (and a.in_use a.writer) { return areas }
+    if (and a.in_use want_write) { return areas }
+    let mut out: array<ArfaArea> = []
+    let mut i: int = 0
+    while (< i (array_length areas)) {
+        let cur: ArfaArea = (at areas i)
+        if (== i idx) {
+            set out (array_push out (ArfaArea { name: cur.name, owner: cur.owner, kind: cur.kind, start_zone: cur.start_zone, size_zones: cur.size_zones, in_use: true, writer: want_write }))
+        } else {
+            set out (array_push out cur)
+        }
+        set i (+ i 1)
+    }
+    return out
+}
+shadow arfa_open {
+    let mut areas: array<ArfaArea> = []
+    set areas (arfa_create areas "A1" "USR" AREA_PERM 10 2)
+    set areas (arfa_open areas "A1" false)
+    let a: ArfaArea = (at areas 0)
+    assert a.in_use
+    assert (not a.writer)
+}
+
+pub fn arfa_close(areas: array<ArfaArea>, name: string) -> array<ArfaArea> {
+    let idx: int = (arfa_find areas name)
+    if (< idx 0) { return areas }
+    let mut out: array<ArfaArea> = []
+    let mut i: int = 0
+    while (< i (array_length areas)) {
+        let cur: ArfaArea = (at areas i)
+        if (== i idx) {
+            set out (array_push out (ArfaArea { name: cur.name, owner: cur.owner, kind: cur.kind, start_zone: cur.start_zone, size_zones: cur.size_zones, in_use: false, writer: false }))
+        } else {
+            set out (array_push out cur)
+        }
+        set i (+ i 1)
+    }
+    return out
+}
+shadow arfa_close {
+    let mut areas: array<ArfaArea> = []
+    set areas (arfa_create areas "A1" "USR" AREA_PERM 10 2)
+    set areas (arfa_open areas "A1" true)
+    set areas (arfa_close areas "A1")
+    let a: ArfaArea = (at areas 0)
+    assert (not a.in_use)
+}
+
+pub fn arfa_enq(areas: array<ArfaArea>, name: string) -> int {
+    let idx: int = (arfa_find areas name)
+    if (< idx 0) { return ARF_NO_NAME }
+    let a: ArfaArea = (at areas idx)
+    if a.writer { return ARF_BUSY }
+    return ARF_OK
+}
+shadow arfa_enq {
+    let mut areas: array<ArfaArea> = []
+    set areas (arfa_create areas "A1" "USR" AREA_PERM 10 2)
+    assert (== (arfa_enq areas "A1") ARF_OK)
+    assert (== (arfa_enq areas "ZZ") ARF_NO_NAME)
+}
+
+pub fn arfa_deq(areas: array<ArfaArea>, name: string) -> int {
+    let idx: int = (arfa_find areas name)
+    if (< idx 0) { return ARF_NO_NAME }
+    return ARF_OK
+}
+shadow arfa_deq {
+    let mut areas: array<ArfaArea> = []
+    set areas (arfa_create areas "A1" "USR" AREA_PERM 10 2)
+    assert (== (arfa_deq areas "A1") ARF_OK)
+}
+
+pub fn arfa_contract_summary() -> string {
+    return "D6 ARFA: catalog/create/open/close/ENQ/DEQ; source arfa.be; ref dispak/arfa.c"
+}
+shadow arfa_contract_summary {
+    assert (str_contains (arfa_contract_summary) "D6 ARFA")
+}
