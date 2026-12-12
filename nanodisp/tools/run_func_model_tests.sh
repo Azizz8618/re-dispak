@@ -306,6 +306,11 @@ echo "== Stage C behavior (E60 from .be): compile =="
 echo "== Stage C behavior (E60 from .be): run =="
 "$OUT/stage_c_e60.bin"
 
+echo "== Stage C behavior (E64 from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_e64_behavior.nano -o "$OUT/stage_c_e64.bin"
+echo "== Stage C behavior (E64 from .be): run =="
+"$OUT/stage_c_e64.bin"
+
 echo "== Stage C behavior (SMENA3 from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_smena3_behavior.nano -o "$OUT/stage_c_smena3.bin"
 echo "== Stage C behavior (SMENA3 from .be): run =="
