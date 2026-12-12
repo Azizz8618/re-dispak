@@ -1,19 +1,36 @@
-# C-level nano (new model): ESPL.
-# Source: espl.be. Facts: .be header.
-# ВХОД: (точки по коду)
-# Роль: ЕСПЛ
+# C-level nano (new model): ESPL - драйвер ЕСПЛ (поведенческая модель).
+# Source: espl.be. Facts: НАЧАЛО ставит флаг работы, пытается получить устройство
+# до 20 попыток (цикл), при успехе фиксирует квит/готовность, иначе стоп/ошибка.
 
 pub fn mod_name() -> string { return "ESPL" }
 pub fn mod_source() -> string { return "espl.be" }
 pub fn mod_domain() -> string { return "D5" }
-pub fn mod_entries() -> string { return "(точки по коду)" }
-pub fn mod_desc() -> string { return "ЕСПЛ" }
+pub fn mod_entries() -> string { return "(см. espl.be)" }
+pub fn mod_desc() -> string { return "ЕСПЛ драйвер" }
 
-pub struct Req { op: int, arg: int, task: int }
-pub fn req(op: int, arg: int, task: int) -> Req { return Req { op: op, arg: arg, task: task } }
-pub fn valid(req0: Req) -> bool { return (>= req0.task 0) }
-shadow valid {
-    assert (valid (req 0 0 0))
-    let n: string = (mod_name)
-    assert (str_equals n "ESPL")
+pub struct Espl { busy: bool, ready: bool, tries: int }
+
+pub fn espl_start() -> Espl { return Espl { busy: true, ready: false, tries: 0 } }
+
+pub fn espl_try(e: Espl, got_device: bool) -> Espl {
+    let t: int = (+ e.tries 1)
+    if got_device { return Espl { busy: true, ready: true, tries: t } }
+    return Espl { busy: e.busy, ready: false, tries: t }
+}
+
+pub fn espl_failed(e: Espl) -> bool {
+    if e.ready { return false }
+    return (>= e.tries 20)
+}
+
+shadow espl_try {
+    let e0: Espl = (espl_start)
+    let e1: Espl = (espl_try e0 false)
+    assert (not e1.ready)
+    let e2: Espl = (espl_try e1 true)
+    assert e2.ready
+    let mut e: Espl = (espl_start)
+    let mut i: int = 0
+    while (< i 20) { set e (espl_try e false) set i (+ i 1) }
+    assert (espl_failed e)
 }

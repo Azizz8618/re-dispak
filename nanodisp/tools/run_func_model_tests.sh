@@ -156,6 +156,11 @@ echo "== Stage C behavior (ESPI80 from .be): compile =="
 echo "== Stage C behavior (ESPI80 from .be): run =="
 "$OUT/stage_c_espi80.bin"
 
+echo "== Stage C behavior (ESPL from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_espl_behavior.nano -o "$OUT/stage_c_espl.bin"
+echo "== Stage C behavior (ESPL from .be): run =="
+"$OUT/stage_c_espl.bin"
+
 echo "== Stage C module-pack MISC6 (remaining be modules): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_misc6.nano -o "$OUT/stage_c_misc6.bin"
 echo "== Stage C module-pack MISC6 (remaining be modules): run =="
