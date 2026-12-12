@@ -136,6 +136,11 @@ echo "== Stage C behavior (PROARX from .be): compile =="
 echo "== Stage C behavior (PROARX from .be): run =="
 "$OUT/stage_c_proarx.bin"
 
+echo "== Stage C behavior (SMENA2 from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_smena2_behavior.nano -o "$OUT/stage_c_smena2.bin"
+echo "== Stage C behavior (SMENA2 from .be): run =="
+"$OUT/stage_c_smena2.bin"
+
 echo "== Stage C module-pack MISC6 (remaining be modules): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_misc6.nano -o "$OUT/stage_c_misc6.bin"
 echo "== Stage C module-pack MISC6 (remaining be modules): run =="

@@ -1,19 +1,38 @@
-# C-level nano (new model): SMENA2.
-# Source: smena2.be. Facts: .be header.
-# ВХОД: (см. smena2.be)
-# Роль: СМЕНА2 смена МЛ
+# C-level nano (new model): SMENA2 - обработка смены магнитных лент.
+# Source: smena2.be. Facts: ДРБ1 проверяет ПРБ и ЯЧВОЗ; ПРБ==0 -> ЗАК5,
+# ЯЧВОЗ==0 -> ВЗВ (возврат), иначе цикл обработки заказов (ЗАК/ЗАК2/ЗАК3/ЗАК4).
 
 pub fn mod_name() -> string { return "SMENA2" }
 pub fn mod_source() -> string { return "smena2.be" }
 pub fn mod_domain() -> string { return "D9/D10" }
 pub fn mod_entries() -> string { return "(см. smena2.be)" }
-pub fn mod_desc() -> string { return "СМЕНА2 смена МЛ" }
+pub fn mod_desc() -> string { return "СМЕНА2 смена МЛ: возврат/заказы/перенос" }
 
-pub struct Req { op: int, arg: int, task: int }
-pub fn req(op: int, arg: int, task: int) -> Req { return Req { op: op, arg: arg, task: task } }
-pub fn valid(req0: Req) -> bool { return (>= req0.task 0) }
-shadow valid {
-    assert (valid (req 0 0 0))
-    let n: string = (mod_name)
-    assert (str_equals n "SMENA2")
+pub let ACT_PROCESS: int = 1
+pub let ACT_RETURN: int = 2
+pub let ACT_ZAK5: int = 3
+
+pub fn drb1_action(prb: int, yachvoz: int) -> int {
+    if (== prb 0) { return ACT_ZAK5 }
+    if (== yachvoz 0) { return ACT_RETURN }
+    return ACT_PROCESS
+}
+
+pub let ZAK5_ZAK1: int = 1
+pub let ZAK5_PML2: int = 2
+pub let ZAK5_CLEAR_SHOCHMG: int = 3
+
+pub fn zak5_action(m13_is_zero: bool, yachvoz: int) -> int {
+    if m13_is_zero { return ZAK5_ZAK1 }
+    if (!= yachvoz 0) { return ZAK5_PML2 }
+    return ZAK5_CLEAR_SHOCHMG
+}
+
+shadow drb1_action {
+    assert (== (drb1_action 0 1) ACT_ZAK5)
+    assert (== (drb1_action 1 0) ACT_RETURN)
+    assert (== (drb1_action 1 5) ACT_PROCESS)
+    assert (== (zak5_action true 0) ZAK5_ZAK1)
+    assert (== (zak5_action false 1) ZAK5_PML2)
+    assert (== (zak5_action false 0) ZAK5_CLEAR_SHOCHMG)
 }
