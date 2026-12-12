@@ -66,6 +66,11 @@ echo "== Stage C module-pack SYSCFG (konfus/svyaz7/esml/osa/avmd/avml/nombob/res
 echo "== Stage C module-pack SYSCFG (konfus/svyaz7/esml/osa/avmd/avml/nombob/resurs/gens/gens1/gens2): run =="
 "$OUT/stage_c_syscfg.bin"
 
+echo "== Stage C module-pack CTRL (prikaz/prik1-8/kz/kz1/pchkz/kch): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_ctrl.nano -o "$OUT/stage_c_ctrl.bin"
+echo "== Stage C module-pack CTRL (prikaz/prik1-8/kz/kz1/pchkz/kch): run =="
+"$OUT/stage_c_ctrl.bin"
+
 echo "== simh operability check (tmux besm6) =="
 if tmux has-session -t besm6 2>/dev/null; then
   tmux capture-pane -pt besm6 -S -20 | grep -E "CM1П|ЭBM-3" | tail -3 || echo "NO_CM1P_LINE_FOUND"
