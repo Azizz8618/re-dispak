@@ -1,19 +1,40 @@
-# C-level nano (new model): IO.
-# Source: io.be. Facts: .be header.
-# ВХОД: OUTPUT,INPUT
-# Роль: IO ввод/вывод
+# C-level nano (new model): IO - ввод/вывод (поведенческая модель).
+# Source: io.be. Facts: ВХОД OUTPUT,INPUT; OUTPUT инициализирует устройство при IO==0,
+# формирует запрос (ДЛЯЭ71), помечает готовность (E2/E19); INPUT -> ВВОД.
 
 pub fn mod_name() -> string { return "IO" }
 pub fn mod_source() -> string { return "io.be" }
 pub fn mod_domain() -> string { return "D5" }
 pub fn mod_entries() -> string { return "OUTPUT,INPUT" }
-pub fn mod_desc() -> string { return "IO ввод/вывод" }
+pub fn mod_desc() -> string { return "IO ввод/вывод (OUTPUT/INPUT)" }
 
-pub struct Req { op: int, arg: int, task: int }
-pub fn req(op: int, arg: int, task: int) -> Req { return Req { op: op, arg: arg, task: task } }
-pub fn valid(req0: Req) -> bool { return (>= req0.task 0) }
-shadow valid {
-    assert (valid (req 0 0 0))
-    let n: string = (mod_name)
-    assert (str_equals n "IO")
+pub let MODE_NONE: int = 0
+pub let MODE_OUTPUT: int = 1
+pub let MODE_INPUT: int = 2
+
+pub struct IoState { io_known: bool, mode: int, ready: bool }
+
+pub fn io_init() -> IoState { return IoState { io_known: false, mode: MODE_NONE, ready: false } }
+
+pub fn do_output(st: IoState) -> IoState {
+    # if device unknown, discovery happens and state becomes known+ready
+    if st.io_known { return IoState { io_known: true, mode: MODE_OUTPUT, ready: st.ready } }
+    return IoState { io_known: true, mode: MODE_OUTPUT, ready: true }
+}
+
+pub fn do_input(st: IoState) -> IoState {
+    return IoState { io_known: st.io_known, mode: MODE_INPUT, ready: st.ready }
+}
+
+pub fn is_ready(st: IoState) -> bool { return st.ready }
+
+shadow do_output {
+    let s0: IoState = (io_init)
+    let s1: IoState = (do_output s0)
+    assert s1.io_known
+    assert (== s1.mode MODE_OUTPUT)
+    assert s1.ready
+    let s2: IoState = (do_input s1)
+    assert (== s2.mode MODE_INPUT)
+    assert s2.io_known
 }

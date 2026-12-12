@@ -116,6 +116,11 @@ echo "== Stage C behavior (OVD from .be): compile =="
 echo "== Stage C behavior (OVD from .be): run =="
 "$OUT/stage_c_ovd.bin"
 
+echo "== Stage C behavior (IO from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_io_behavior.nano -o "$OUT/stage_c_io_behavior.bin"
+echo "== Stage C behavior (IO from .be): run =="
+"$OUT/stage_c_io_behavior.bin"
+
 echo "== Stage C module-pack MISC6 (remaining be modules): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_misc6.nano -o "$OUT/stage_c_misc6.bin"
 echo "== Stage C module-pack MISC6 (remaining be modules): run =="
