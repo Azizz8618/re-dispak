@@ -1,19 +1,56 @@
-# C-level nano (new model): GRUPPA.
-# Source: gruppa.be. Facts: .be header.
+# C-level nano (new model): GRUPPA - группы задач (поведенческая модель).
+# Source: gruppa.be. Facts: Э6200 объявление главной, Э6201 параметры,
+# Э6202 разрешение подключения, Э6203 ожидание/захват.
 # ВХОД: ГЛГРУП,ШКГР,ГЛСОБГ,ЗАГРУП,ШКЗАПР,Е48П33,ВХ31,ШКЖДУ
-# Роль: ГРУППА
 
 pub fn mod_name() -> string { return "GRUPPA" }
 pub fn mod_source() -> string { return "gruppa.be" }
 pub fn mod_domain() -> string { return "D9" }
 pub fn mod_entries() -> string { return "ГЛГРУП,ШКГР,ГЛСОБГ,ЗАГРУП,ШКЗАПР,Е48П33,ВХ31,ШКЖДУ" }
-pub fn mod_desc() -> string { return "ГРУППА" }
+pub fn mod_desc() -> string { return "ГРУППА: управление группами задач (главная/события/запросы)" }
 
-pub struct Req { op: int, arg: int, task: int }
-pub fn req(op: int, arg: int, task: int) -> Req { return Req { op: op, arg: arg, task: task } }
-pub fn valid(req0: Req) -> bool { return (>= req0.task 0) }
-shadow valid {
-    assert (valid (req 0 0 0))
-    let n: string = (mod_name)
-    assert (str_equals n "GRUPPA")
+pub struct Group { leader: int, event: int, wait_mask: int, req_mask: int, allow_mask: int }
+
+pub fn group_empty() -> Group {
+    return Group { leader: -1, event: 0, wait_mask: 0, req_mask: 0, allow_mask: 0 }
+}
+
+# Э6200: объявить главную задачу для группы, если главной нет.
+pub fn declare_leader(g: Group, task: int, event: int) -> Group {
+    if (>= g.leader 0) { return g }
+    if (< event 1) { return g }
+    return Group { leader: task, event: event, wait_mask: g.wait_mask, req_mask: g.req_mask, allow_mask: g.allow_mask }
+}
+
+# Э6203: запрос входа в группу. 0=ждать, 1=нет главной/разрешено, 77=сам главная.
+pub fn request_join(g: Group, task: int) -> int {
+    if (< g.leader 0) { return 1 }
+    if (== g.leader task) { return 77 }
+    # simplified: if task already in allow_mask -> 0 else wait
+    return 0
+}
+
+# mark waiting
+pub fn mark_waiting(g: Group, task_bit: int) -> Group {
+    return Group { leader: g.leader, event: g.event, wait_mask: (+ g.wait_mask task_bit), req_mask: g.req_mask, allow_mask: g.allow_mask }
+}
+
+# leader allows request
+pub fn allow_task(g: Group, task_bit: int) -> Group {
+    return Group { leader: g.leader, event: g.event, wait_mask: g.wait_mask, req_mask: g.req_mask, allow_mask: (+ g.allow_mask task_bit) }
+}
+
+shadow declare_leader {
+    let g0: Group = (group_empty)
+    let g1: Group = (declare_leader g0 5 3)
+    assert (== g1.leader 5)
+    assert (== g1.event 3)
+    let g2: Group = (declare_leader g1 7 2)
+    assert (== g2.leader 5)
+    assert (== (request_join g1 6) 0)
+    assert (== (request_join g1 5) 77)
+    let g3: Group = (mark_waiting g1 1)
+    assert (== g3.wait_mask 1)
+    let g4: Group = (allow_task g1 4)
+    assert (== g4.allow_mask 4)
 }

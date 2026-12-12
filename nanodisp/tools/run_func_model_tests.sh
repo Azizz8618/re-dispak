@@ -106,6 +106,16 @@ echo "== Stage C behavior (PEREKH/PGS from .be): compile =="
 echo "== Stage C behavior (PEREKH/PGS from .be): run =="
 "$OUT/stage_c_perekh_pgs.bin"
 
+echo "== Stage C behavior (GRUPPA from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_gruppa_behavior.nano -o "$OUT/stage_c_gruppa.bin"
+echo "== Stage C behavior (GRUPPA from .be): run =="
+"$OUT/stage_c_gruppa.bin"
+
+echo "== Stage C behavior (OVD from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_ovd_behavior.nano -o "$OUT/stage_c_ovd.bin"
+echo "== Stage C behavior (OVD from .be): run =="
+"$OUT/stage_c_ovd.bin"
+
 echo "== Stage C module-pack MISC6 (remaining be modules): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_misc6.nano -o "$OUT/stage_c_misc6.bin"
 echo "== Stage C module-pack MISC6 (remaining be modules): run =="
