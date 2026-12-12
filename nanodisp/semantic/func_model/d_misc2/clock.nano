@@ -1,19 +1,44 @@
-# C-level nano (new model): CLOCK.
-# Source: clock.be. Facts: .be header.
-# ВХОД: (точки по коду)
-# Роль: ЧАСЫ (clock)
+# C-level nano (new model): CLOCK/ЧАСЫ - чтение времени (поведенческая модель).
+# Source: clock.be. Facts: НАЧАЛО выбирает режим; при аппаратном чтении цикл опроса,
+# при успехе распаковка и запись; при неуспехе -> запасной путь (G50124).
 
 pub fn mod_name() -> string { return "CLOCK" }
 pub fn mod_source() -> string { return "clock.be" }
 pub fn mod_domain() -> string { return "D8/D10" }
-pub fn mod_entries() -> string { return "(точки по коду)" }
-pub fn mod_desc() -> string { return "ЧАСЫ (clock)" }
+pub fn mod_entries() -> string { return "(см. clock.be)" }
+pub fn mod_desc() -> string { return "ЧАСЫ (clock): чтение/установка времени" }
 
-pub struct Req { op: int, arg: int, task: int }
-pub fn req(op: int, arg: int, task: int) -> Req { return Req { op: op, arg: arg, task: task } }
-pub fn valid(req0: Req) -> bool { return (>= req0.task 0) }
-shadow valid {
-    assert (valid (req 0 0 0))
-    let n: string = (mod_name)
-    assert (str_equals n "CLOCK")
+pub let MODE_NONE: int = 0
+pub let MODE_HW: int = 1
+pub let MODE_FALLBACK: int = 2
+
+pub fn select_mode(mode_code: int) -> int {
+    if (== mode_code 5) { return MODE_HW }
+    if (== mode_code 6) { return MODE_FALLBACK }
+    return MODE_NONE
+}
+
+pub struct ClockResult { ok: bool, value: int, retries: int }
+
+pub fn read_clock(hw_ready_on_try: int) -> ClockResult {
+    # emulate up to 8 tries like УИА -7(М14)
+    let mut i: int = 1
+    while (<= i 8) {
+        if (== i hw_ready_on_try) {
+            return ClockResult { ok: true, value: 123456, retries: i }
+        }
+        set i (+ i 1)
+    }
+    return ClockResult { ok: false, value: 0, retries: 8 }
+}
+
+shadow read_clock {
+    assert (== (select_mode 5) MODE_HW)
+    assert (== (select_mode 6) MODE_FALLBACK)
+    let r1: ClockResult = (read_clock 1)
+    assert r1.ok
+    assert (== r1.retries 1)
+    let r2: ClockResult = (read_clock 9)
+    assert (not r2.ok)
+    assert (== r2.value 0)
 }
