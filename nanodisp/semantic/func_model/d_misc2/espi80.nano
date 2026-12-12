@@ -1,19 +1,36 @@
-# C-level nano (new model): ESPI80.
-# Source: espi80.be. Facts: .be header.
-# ВХОД: (точки по коду)
-# Роль: ЕСПИ80
+# C-level nano (new model): ESPI80 - драйвер ЕСПИ-80 (поведенческая модель).
+# Source: espi80.be. Facts: НАЧАЛО ставит флаг работы, пытается получить канал/устройство
+# до 20 попыток, при успехе формирует состояние, при исчерпании -> ошибка/останов.
 
 pub fn mod_name() -> string { return "ESPI80" }
 pub fn mod_source() -> string { return "espi80.be" }
 pub fn mod_domain() -> string { return "D5" }
-pub fn mod_entries() -> string { return "(точки по коду)" }
-pub fn mod_desc() -> string { return "ЕСПИ80" }
+pub fn mod_entries() -> string { return "(см. espi80.be)" }
+pub fn mod_desc() -> string { return "ЕСПИ80 драйвер" }
 
-pub struct Req { op: int, arg: int, task: int }
-pub fn req(op: int, arg: int, task: int) -> Req { return Req { op: op, arg: arg, task: task } }
-pub fn valid(req0: Req) -> bool { return (>= req0.task 0) }
-shadow valid {
-    assert (valid (req 0 0 0))
-    let n: string = (mod_name)
-    assert (str_equals n "ESPI80")
+pub struct Espi { busy: bool, ready: bool, tries: int }
+
+pub fn espi_start() -> Espi { return Espi { busy: true, ready: false, tries: 0 } }
+
+pub fn espi_try(e: Espi, got_device: bool) -> Espi {
+    let t: int = (+ e.tries 1)
+    if got_device { return Espi { busy: true, ready: true, tries: t } }
+    return Espi { busy: e.busy, ready: false, tries: t }
+}
+
+pub fn espi_failed(e: Espi) -> bool {
+    if e.ready { return false }
+    return (>= e.tries 20)
+}
+
+shadow espi_try {
+    let e0: Espi = (espi_start)
+    let e1: Espi = (espi_try e0 false)
+    assert (not e1.ready)
+    let e2: Espi = (espi_try e1 true)
+    assert e2.ready
+    let mut e: Espi = (espi_start)
+    let mut i: int = 0
+    while (< i 20) { set e (espi_try e false) set i (+ i 1) }
+    assert (espi_failed e)
 }
