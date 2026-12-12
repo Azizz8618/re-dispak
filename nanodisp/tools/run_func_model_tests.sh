@@ -171,6 +171,11 @@ echo "== Stage C behavior (NEREZA from .be): compile =="
 echo "== Stage C behavior (NEREZA from .be): run =="
 "$OUT/stage_c_nereza.bin"
 
+echo "== Stage C behavior (ESUVVK from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_esuvvk_behavior.nano -o "$OUT/stage_c_esuvvk.bin"
+echo "== Stage C behavior (ESUVVK from .be): run =="
+"$OUT/stage_c_esuvvk.bin"
+
 echo "== Stage C module-pack MISC6 (remaining be modules): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_misc6.nano -o "$OUT/stage_c_misc6.bin"
 echo "== Stage C module-pack MISC6 (remaining be modules): run =="

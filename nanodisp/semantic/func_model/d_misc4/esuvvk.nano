@@ -1,0 +1,49 @@
+# C-level nano (new model): ESUVVK - вычисление/проверка параметров диска для УВВК.
+# Source: esuvvk.be. Facts: проверка УКАЗД/Е34/диапазона индекса/поля P3;
+# ветка по МДР (З/основная), проверка границ зоны -> ОТЕСУВ или ОШЭК.
+
+pub fn mod_name() -> string { return "ESUVVK" }
+pub fn mod_source() -> string { return "esuvvk.be" }
+pub fn mod_domain() -> string { return "D5" }
+pub fn mod_entries() -> string { return "(см. esuvvk.be)" }
+pub fn mod_desc() -> string { return "ЕСУВВК: проверка/формирование параметров диска" }
+
+pub let RES_OK: int = 1
+pub let RES_ERR: int = 0
+
+pub let ERR_UKAZD: int = 1
+pub let ERR_RANGE: int = 2
+pub let ERR_FIELD: int = 3
+pub let ERR_ZONE: int = 4
+
+pub struct EsuvvkResult { ok: bool, err: int }
+
+pub fn err(code: int) -> EsuvvkResult { return EsuvvkResult { ok: false, err: code } }
+pub fn ok_res() -> EsuvvkResult { return EsuvvkResult { ok: true, err: 0 } }
+
+shadow err { assert (not (err ERR_UKAZD).ok) }
+shadow ok_res { assert (ok_res).ok }
+
+pub fn check_disk(ukazd_ok: bool, idx_gt_14: bool, field_p3_is_zero: bool, mdr_bit: bool, zone_overflow: bool) -> EsuvvkResult {
+    if (not ukazd_ok) { return (err ERR_UKAZD) }
+    if idx_gt_14 { return (err ERR_RANGE) }
+    if field_p3_is_zero { return (err ERR_FIELD) }
+    if mdr_bit {
+        # ветка З: проверка max zone
+        if zone_overflow { return (err ERR_ZONE) }
+        return (ok_res)
+    } else {
+        # основная ветка: проверка границы
+        if zone_overflow { return (err ERR_ZONE) }
+        return (ok_res)
+    }
+}
+
+shadow check_disk {
+    assert (check_disk true false false false false).ok
+    assert (== (check_disk false false false false false).err ERR_UKAZD)
+    assert (== (check_disk true true false false false).err ERR_RANGE)
+    assert (== (check_disk true false true false false).err ERR_FIELD)
+    assert (== (check_disk true false false true true).err ERR_ZONE)
+    assert (check_disk true false false true false).ok
+}
