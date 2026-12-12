@@ -146,6 +146,11 @@ echo "== Stage C behavior (CLOCK from .be): compile =="
 echo "== Stage C behavior (CLOCK from .be): run =="
 "$OUT/stage_c_clock.bin"
 
+echo "== Stage C behavior (DUDKA from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_dudka_behavior.nano -o "$OUT/stage_c_dudka.bin"
+echo "== Stage C behavior (DUDKA from .be): run =="
+"$OUT/stage_c_dudka.bin"
+
 echo "== Stage C module-pack MISC6 (remaining be modules): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_misc6.nano -o "$OUT/stage_c_misc6.bin"
 echo "== Stage C module-pack MISC6 (remaining be modules): run =="

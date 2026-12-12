@@ -1,19 +1,58 @@
-# C-level nano (new model): DUDKA.
-# Source: dudka.be. Facts: .be header.
-# ВХОД: (см. dudka.be)
-# Роль: ДУДКА модуль для графопостроителей РПГ (Бенсон)
+# C-level nano (new model): DUDKA - драйвер графопостроителя РПГ (Бенсон).
+# Source: dudka.be. Facts: выделяются 2 буфера (ТБУФ), формируются 2 КУС (D10164/D10163),
+# инициализация Бенсона через РЕГ '34', подмена вектора обвнп1+30, цикл кадров,
+# по завершении восстановление вектора и возврат буферов.
 
 pub fn mod_name() -> string { return "DUDKA" }
 pub fn mod_source() -> string { return "dudka.be" }
-pub fn mod_domain() -> string { return "D8/D10" }
+pub fn mod_domain() -> string { return "D10" }
 pub fn mod_entries() -> string { return "(см. dudka.be)" }
-pub fn mod_desc() -> string { return "ДУДКА сигнал/обработчик" }
+pub fn mod_desc() -> string { return "ДУДКА модуль для графопостроителей РПГ" }
 
-pub struct Req { op: int, arg: int, task: int }
-pub fn req(op: int, arg: int, task: int) -> Req { return Req { op: op, arg: arg, task: task } }
-pub fn valid(req0: Req) -> bool { return (>= req0.task 0) }
-shadow valid {
-    assert (valid (req 0 0 0))
-    let n: string = (mod_name)
-    assert (str_equals n "DUDKA")
+pub let ST_IDLE: int = 0
+pub let ST_BUFFERS: int = 1
+pub let ST_INIT: int = 2
+pub let ST_RUNNING: int = 3
+pub let ST_DONE: int = 4
+
+pub struct Dudka { state: int, buffers: int, vector_patched: bool, frames_left: int }
+
+pub fn dudka_new(frames: int) -> Dudka {
+    return Dudka { state: ST_IDLE, buffers: 0, vector_patched: false, frames_left: frames }
+}
+
+pub fn alloc_buffers(d: Dudka) -> Dudka {
+    return Dudka { state: ST_BUFFERS, buffers: 2, vector_patched: d.vector_patched, frames_left: d.frames_left }
+}
+
+pub fn init_benson(d: Dudka) -> Dudka {
+    if (< d.buffers 2) { return d }
+    return Dudka { state: ST_INIT, buffers: d.buffers, vector_patched: true, frames_left: d.frames_left }
+}
+
+pub fn step_frame(d: Dudka) -> Dudka {
+    if (<= d.frames_left 0) { return Dudka { state: ST_DONE, buffers: d.buffers, vector_patched: d.vector_patched, frames_left: 0 } }
+    let left: int = (- d.frames_left 1)
+    let mut st: int = ST_RUNNING
+    if (== left 0) { set st ST_DONE }
+    return Dudka { state: st, buffers: d.buffers, vector_patched: d.vector_patched, frames_left: left }
+}
+
+pub fn restore(d: Dudka) -> Dudka {
+    return Dudka { state: ST_DONE, buffers: 0, vector_patched: false, frames_left: 0 }
+}
+
+shadow dudka_new {
+    let d0: Dudka = (dudka_new 2)
+    let d1: Dudka = (alloc_buffers d0)
+    assert (== d1.buffers 2)
+    let d2: Dudka = (init_benson d1)
+    assert d2.vector_patched
+    let d3: Dudka = (step_frame d2)
+    assert (== d3.state ST_RUNNING)
+    let d4: Dudka = (step_frame d3)
+    assert (== d4.state ST_DONE)
+    let d5: Dudka = (restore d4)
+    assert (not d5.vector_patched)
+    assert (== d5.buffers 0)
 }
