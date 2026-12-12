@@ -96,6 +96,11 @@ echo "== Stage C module-pack MISC5 (slojka/smena1-3/sostav/trubka/vektor/vydach1
 echo "== Stage C module-pack MISC5 (slojka/smena1-3/sostav/trubka/vektor/vydach1/zhurnal/perekh/proarx/consul): run =="
 "$OUT/stage_c_misc5.bin"
 
+echo "== Stage C module-pack SERP (dialog system, separate block): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_serp.nano -o "$OUT/stage_c_serp.bin"
+echo "== Stage C module-pack SERP (dialog system, separate block): run =="
+"$OUT/stage_c_serp.bin"
+
 echo "== Stage C module-pack MISC6 (remaining be modules): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_misc6.nano -o "$OUT/stage_c_misc6.bin"
 echo "== Stage C module-pack MISC6 (remaining be modules): run =="
