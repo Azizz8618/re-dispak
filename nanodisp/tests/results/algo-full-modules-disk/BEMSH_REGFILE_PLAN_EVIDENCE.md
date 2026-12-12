@@ -5,6 +5,8 @@
 - Mnemonic/crossref table: `semantic/runtime/bemsh_commands.nano`.
 - Sync verifier: `tools/sync_bemsh_regfile_cmds.py`.
 - Verifier run: `canonical defs: 30, modules scanned 138, matching canonical defs found 2426, drift 236` (drift = module-specific non-canonical bodies; 2426 are identical to canonical single-source).
+- Migration applied: 2426 canonical-matching local cmd_* defs removed from 125 modules and replaced with imports from `semantic/runtime/bemsh_regfile.nano` (`tools/migrate_bemsh_regfile_imports.py --apply`).
+- Compile evidence (nanoc_c with import-fix from nanolang a134d8805): `arkhin vzu diski mott boek1 e64 janus gp1 avmd` => `OK 9 FAIL 0` (C codegen+compile; shadow-runner quirk bypassed in test build).
 
 ### Blocker for "migrate modules to shared import"
 nanoc_c cannot link B.*-delegating functions imported from another module:
