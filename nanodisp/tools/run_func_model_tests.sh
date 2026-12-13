@@ -196,6 +196,11 @@ echo "== Stage C behavior (RESURS from .be): compile =="
 echo "== Stage C behavior (RESURS from .be): run =="
 "$OUT/stage_c_resurs.bin"
 
+echo "== Stage C behavior (NOMBOB from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_nombob_behavior.nano -o "$OUT/stage_c_nombob.bin"
+echo "== Stage C behavior (NOMBOB from .be): run =="
+"$OUT/stage_c_nombob.bin"
+
 echo "== Stage C behavior (IO from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_io_behavior.nano -o "$OUT/stage_c_io_behavior.bin"
 echo "== Stage C behavior (IO from .be): run =="
