@@ -30,3 +30,55 @@ shadow zone545_ready {
     assert (not (zone545_ready true true))
     assert (zone545_ready true false)
 }
+
+# Behavioral facts from plan.be (НЕТВР): проверка "ЖДУ ВРЕМЯ" включается при достижении порога МИН20.
+pub fn wait_time_check_enabled(delta_reached_min20: bool) -> bool { return delta_reached_min20 }
+
+# Ц546: E31 (в решении) -> пропуск; иначе ЕГЛАВ==0 -> НГЛАВ, иначе путь ожидания главной.
+pub let CAT545_SKIP: int = 0
+pub let CAT545_NGLAV: int = 1
+pub let CAT545_MAIN_WAIT: int = 2
+pub fn cat545_route(e31_in_solution: bool, eglav_wait_main: bool) -> int {
+    if e31_in_solution { return CAT545_SKIP }
+    if (not eglav_wait_main) { return CAT545_NGLAV }
+    return CAT545_MAIN_WAIT
+}
+
+# НГЛАВ: сравнение времени возможно только при E32 && M10 && time_word!=0 && !E48P25.
+pub fn nglav_can_compare(e32: bool, m10_check: bool, time_word_nonzero: bool, e48p25: bool) -> bool {
+    if (not e32) { return false }
+    if (not m10_check) { return false }
+    if (not time_word_nonzero) { return false }
+    if e48p25 { return false }
+    return true
+}
+
+# НУС2/НУС3: запись очистки МД только при EОТМД && E40(post-mask) && !E48P42.
+pub fn md_cleanup_store(eotmd: bool, e40_after_mask: bool, e48p42: bool) -> bool {
+    if (not eotmd) { return false }
+    if (not e40_after_mask) { return false }
+    if e48p42 { return false }
+    return true
+}
+
+# ШКОР: E11 в ШКИВ выставляется только когда ШКОР != 0.
+pub fn should_signal_shkiv_e11(shkor_nonzero: bool) -> bool { return shkor_nonzero }
+
+shadow wait_time_check_enabled {
+    assert (wait_time_check_enabled true)
+    assert (not (wait_time_check_enabled false))
+    assert (== (cat545_route true false) CAT545_SKIP)
+    assert (== (cat545_route false false) CAT545_NGLAV)
+    assert (== (cat545_route false true) CAT545_MAIN_WAIT)
+    assert (nglav_can_compare true true true false)
+    assert (not (nglav_can_compare false true true false))
+    assert (not (nglav_can_compare true false true false))
+    assert (not (nglav_can_compare true true false false))
+    assert (not (nglav_can_compare true true true true))
+    assert (md_cleanup_store true true false)
+    assert (not (md_cleanup_store false true false))
+    assert (not (md_cleanup_store true false false))
+    assert (not (md_cleanup_store true true true))
+    assert (should_signal_shkiv_e11 true)
+    assert (not (should_signal_shkiv_e11 false))
+}
