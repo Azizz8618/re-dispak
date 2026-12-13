@@ -34,3 +34,63 @@ shadow visp_snapshot {
     assert (has_requests 1)
     assert (not (has_requests 0))
 }
+
+# Behavioral facts from visp.be (ВИСП2Б/ВИСП4Е/ВИСП4А):
+# не помечен в ШКАЛА8 -> ВИСП4У; помечен и E8 занят -> отказ; помечен, E8 свободен, слота нет -> отказ;
+# помечен, E8 свободен, слот есть -> занять E8 и к ВИСП4У.
+pub let VISP_E8_TO_VISP4U: int = 0
+pub let VISP_E8_REFUSE: int = 1
+pub let VISP_E8_OCCUPY: int = 2
+pub fn e8_gate(marked_e8: bool, e8_busy: bool, has_slot: bool) -> int {
+    if (not marked_e8) { return VISP_E8_TO_VISP4U }
+    if e8_busy { return VISP_E8_REFUSE }
+    if (not has_slot) { return VISP_E8_REFUSE }
+    return VISP_E8_OCCUPY
+}
+
+# ВИС95: уже в ШКНП -> ВИСП8А; иначе есть ШКСВМ -> ВИСП11; иначе ШКНП пуст -> отказ; иначе вытеснить слот ШКНП.
+pub let VIS95_TO_VISP8A: int = 0
+pub let VIS95_TO_VISP11: int = 1
+pub let VIS95_REFUSE: int = 2
+pub let VIS95_EVICT_SHKNP: int = 3
+pub fn vis95_route(ner_in_shknp: bool, shksvm_nonzero: bool, shknp_nonzero: bool) -> int {
+    if ner_in_shknp { return VIS95_TO_VISP8A }
+    if shksvm_nonzero { return VIS95_TO_VISP11 }
+    if (not shknp_nonzero) { return VIS95_REFUSE }
+    return VIS95_EVICT_SHKNP
+}
+
+# ВИСП10: M14 == 0 -> ВИСП13 (финал), иначе следующий проход по типу к ВИСП2.
+pub fn visp10_to_finalize(m14: int) -> bool { return (== m14 0) }
+
+# ВИСП13/РОК: если объединённая шкала отличается от резерва -> повторить ВИСП1, иначе к ВИСП16.
+pub fn visp13_need_rescan(merged0: int, merged1: int, rsv0: int, rsv1: int) -> bool {
+    if (!= merged0 rsv0) { return true }
+    if (!= merged1 rsv1) { return true }
+    return false
+}
+
+# ВИС1/ВИ1: M4!=0 -> 0; иначе M14!=0 -> M1; иначе M1|EZP.
+pub fn order_tag(m4: int, m14: int, m1: int, ezp_bit: int) -> int {
+    if (!= m4 0) { return 0 }
+    if (!= m14 0) { return m1 }
+    return (+ m1 ezp_bit)
+}
+
+shadow e8_gate {
+    assert (== (e8_gate false false false) VISP_E8_TO_VISP4U)
+    assert (== (e8_gate true true true) VISP_E8_REFUSE)
+    assert (== (e8_gate true false false) VISP_E8_REFUSE)
+    assert (== (e8_gate true false true) VISP_E8_OCCUPY)
+    assert (== (vis95_route true true true) VIS95_TO_VISP8A)
+    assert (== (vis95_route false true false) VIS95_TO_VISP11)
+    assert (== (vis95_route false false false) VIS95_REFUSE)
+    assert (== (vis95_route false false true) VIS95_EVICT_SHKNP)
+    assert (visp10_to_finalize 0)
+    assert (not (visp10_to_finalize 1))
+    assert (visp13_need_rescan 1 0 0 0)
+    assert (not (visp13_need_rescan 1 2 1 2))
+    assert (== (order_tag 1 0 5 8) 0)
+    assert (== (order_tag 0 2 5 8) 5)
+    assert (== (order_tag 0 0 5 8) 13)
+}
