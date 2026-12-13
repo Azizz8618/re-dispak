@@ -1,19 +1,61 @@
 # C-level nano (new model): NROT.
-# Source: nrot.be. Facts: .be header.
+# Source: nrot.be. Facts: .be header + НАЧАЛО/ИС1/АШТО/АШТО1/ЗАРЕШ/ЗР.
 # ВХОД: ОТК2,ОШ,ОТКПР,ИСКМ,НЗ,НТ,КТУС,РИПО1,Э64,NОSТОР
-# Роль: имя/шифр/рот
+# Роль: НРОТ отладчик
 
 pub fn mod_name() -> string { return "NROT" }
 pub fn mod_source() -> string { return "nrot.be" }
 pub fn mod_domain() -> string { return "D2" }
 pub fn mod_entries() -> string { return "ОТК2,ОШ,ОТКПР,ИСКМ,НЗ,НТ,КТУС,РИПО1,Э64,NОSТОР" }
-pub fn mod_desc() -> string { return "имя/шифр/рот" }
+pub fn mod_desc() -> string { return "НРОТ отладчик" }
 
 pub struct Req { op: int, arg: int, task: int }
 pub fn req(op: int, arg: int, task: int) -> Req { return Req { op: op, arg: arg, task: task } }
 pub fn valid(req0: Req) -> bool { return (>= req0.task 0) }
+
+# НАЧАЛО: ШКОТ == 0 -> АШТО (нет новых задач), иначе обработка новой задачи.
+pub fn has_new_task(shkot_nonzero: bool) -> bool { return shkot_nonzero }
+
+# ИС1: бит задачи в ШКОТ == 0 -> ОТКПР, иначе снять бит и продолжить.
+pub fn task_in_shkot(bit_present: bool) -> bool { return bit_present }
+
+# АШТО: ШТО == 0 -> ЗР (нет работы по терминалам), иначе выбрать терминал.
+pub fn has_terminal_work(shto_nonzero: bool) -> bool { return shto_nonzero }
+
+# АШТО1: (ТСЛ & КОТ) == КОТ -> обрыв/особый путь, иначе ПРИЕМ (директива).
+pub fn tsl_is_break(masked_eq_kot: bool) -> bool { return masked_eq_kot }
+
+# ЗАРЕШ: команда не СТОП -> ОШ; команда СТОП и (E27 или П7) -> NОSТОР; иначе принять СТОП.
+pub let ZR_OSH: int = 0
+pub let ZR_NOSTOR: int = 1
+pub let ZR_ACCEPT: int = 2
+pub fn zaresh_route(is_stop: bool, exchange_blocked: bool) -> int {
+    if (not is_stop) { return ZR_OSH }
+    if exchange_blocked { return ZR_NOSTOR }
+    return ZR_ACCEPT
+}
+
+# ЗР: возврат буфера только если ПРОВД != 0; АВОСТА только если M2 != 0.
+pub fn need_provd_return(provd_nonzero: bool) -> bool { return provd_nonzero }
+pub fn need_avosta(m2_nonzero: bool) -> bool { return m2_nonzero }
+
 shadow valid {
     assert (valid (req 0 0 0))
     let n: string = (mod_name)
     assert (str_equals n "NROT")
+    assert (has_new_task true)
+    assert (not (has_new_task false))
+    assert (task_in_shkot true)
+    assert (not (task_in_shkot false))
+    assert (has_terminal_work true)
+    assert (not (has_terminal_work false))
+    assert (tsl_is_break true)
+    assert (not (tsl_is_break false))
+    assert (== (zaresh_route false false) ZR_OSH)
+    assert (== (zaresh_route true true) ZR_NOSTOR)
+    assert (== (zaresh_route true false) ZR_ACCEPT)
+    assert (need_provd_return true)
+    assert (not (need_provd_return false))
+    assert (need_avosta true)
+    assert (not (need_avosta false))
 }
