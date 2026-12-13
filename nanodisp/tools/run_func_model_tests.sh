@@ -166,6 +166,16 @@ echo "== Stage C behavior (OVD from .be): compile =="
 echo "== Stage C behavior (OVD from .be): run =="
 "$OUT/stage_c_ovd.bin"
 
+echo "== Stage C behavior (OSANER from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_osaner_behavior.nano -o "$OUT/stage_c_osaner.bin"
+echo "== Stage C behavior (OSANER from .be): run =="
+"$OUT/stage_c_osaner.bin"
+
+echo "== Stage C behavior (SKOR1 from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_skor1_behavior.nano -o "$OUT/stage_c_skor1.bin"
+echo "== Stage C behavior (SKOR1 from .be): run =="
+"$OUT/stage_c_skor1.bin"
+
 echo "== Stage C behavior (PGS from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_pgs_behavior.nano -o "$OUT/stage_c_pgs.bin"
 echo "== Stage C behavior (PGS from .be): run =="
