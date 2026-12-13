@@ -66,6 +66,11 @@ echo "== Stage C behavior (PLAN2 from .be): compile =="
 echo "== Stage C behavior (PLAN2 from .be): run =="
 "$OUT/stage_c_plan2.bin"
 
+echo "== Stage C behavior (TUPR from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_tupr_behavior.nano -o "$OUT/stage_c_tupr.bin"
+echo "== Stage C behavior (TUPR from .be): run =="
+"$OUT/stage_c_tupr.bin"
+
 echo "== Stage C module-pack TERM/STATS/ARFA (mott/term/kit/ekvvod/termas/sbor80/nakzad/stat1s/stat2s/uchet/arfa): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_term_stats.nano -o "$OUT/stage_c_term_stats.bin"
 echo "== Stage C module-pack TERM/STATS/ARFA (mott/term/kit/ekvvod/termas/sbor80/nakzad/stat1s/stat2s/uchet/arfa): run =="
