@@ -81,6 +81,11 @@ echo "== Stage C behavior (KACHKA from .be): compile =="
 echo "== Stage C behavior (KACHKA from .be): run =="
 "$OUT/stage_c_kachka.bin"
 
+echo "== Stage C behavior (UKACHKA from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_ukachka_behavior.nano -o "$OUT/stage_c_ukachka.bin"
+echo "== Stage C behavior (UKACHKA from .be): run =="
+"$OUT/stage_c_ukachka.bin"
+
 echo "== Stage C behavior (UPRYACH from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_upryach_behavior.nano -o "$OUT/stage_c_upryach.bin"
 echo "== Stage C behavior (UPRYACH from .be): run =="
