@@ -176,6 +176,16 @@ echo "== Stage C behavior (SKOR1 from .be): compile =="
 echo "== Stage C behavior (SKOR1 from .be): run =="
 "$OUT/stage_c_skor1.bin"
 
+echo "== Stage C behavior (PROROK from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_prorok_behavior.nano -o "$OUT/stage_c_prorok.bin"
+echo "== Stage C behavior (PROROK from .be): run =="
+"$OUT/stage_c_prorok.bin"
+
+echo "== Stage C behavior (SKOR2 from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_skor2_behavior.nano -o "$OUT/stage_c_skor2.bin"
+echo "== Stage C behavior (SKOR2 from .be): run =="
+"$OUT/stage_c_skor2.bin"
+
 echo "== Stage C behavior (PGS from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_pgs_behavior.nano -o "$OUT/stage_c_pgs.bin"
 echo "== Stage C behavior (PGS from .be): run =="
