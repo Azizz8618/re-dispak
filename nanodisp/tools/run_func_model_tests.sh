@@ -76,6 +76,11 @@ echo "== Stage C behavior (VISP from .be): compile =="
 echo "== Stage C behavior (VISP from .be): run =="
 "$OUT/stage_c_visp.bin"
 
+echo "== Stage C behavior (KACHKA from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_kachka_behavior.nano -o "$OUT/stage_c_kachka.bin"
+echo "== Stage C behavior (KACHKA from .be): run =="
+"$OUT/stage_c_kachka.bin"
+
 echo "== Stage C module-pack TERM/STATS/ARFA (mott/term/kit/ekvvod/termas/sbor80/nakzad/stat1s/stat2s/uchet/arfa): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_term_stats.nano -o "$OUT/stage_c_term_stats.bin"
 echo "== Stage C module-pack TERM/STATS/ARFA (mott/term/kit/ekvvod/termas/sbor80/nakzad/stat1s/stat2s/uchet/arfa): run =="
