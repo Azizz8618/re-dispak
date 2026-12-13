@@ -206,6 +206,11 @@ echo "== Stage C behavior (NOMBOB from .be): compile =="
 echo "== Stage C behavior (NOMBOB from .be): run =="
 "$OUT/stage_c_nombob.bin"
 
+echo "== Stage C behavior (GENS from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_gens_behavior.nano -o "$OUT/stage_c_gens.bin"
+echo "== Stage C behavior (GENS from .be): run =="
+"$OUT/stage_c_gens.bin"
+
 echo "== Stage C behavior (IO from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_io_behavior.nano -o "$OUT/stage_c_io_behavior.bin"
 echo "== Stage C behavior (IO from .be): run =="
