@@ -221,6 +221,16 @@ echo "== Stage C behavior (GENS2 from .be): compile =="
 echo "== Stage C behavior (GENS2 from .be): run =="
 "$OUT/stage_c_gens2.bin"
 
+echo "== Stage C behavior (ESML from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_esml_behavior.nano -o "$OUT/stage_c_esml.bin"
+echo "== Stage C behavior (ESML from .be): run =="
+"$OUT/stage_c_esml.bin"
+
+echo "== Stage C behavior (OSA from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_osa_behavior.nano -o "$OUT/stage_c_osa.bin"
+echo "== Stage C behavior (OSA from .be): run =="
+"$OUT/stage_c_osa.bin"
+
 echo "== Stage C behavior (IO from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_io_behavior.nano -o "$OUT/stage_c_io_behavior.bin"
 echo "== Stage C behavior (IO from .be): run =="
