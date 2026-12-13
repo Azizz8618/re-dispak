@@ -266,6 +266,16 @@ echo "== Stage C behavior (SERP5 from .be): compile =="
 echo "== Stage C behavior (SERP5 from .be): run =="
 "$OUT/stage_c_serp5.bin"
 
+echo "== Stage C behavior (CONSUL from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_consul_behavior.nano -o "$OUT/stage_c_consul.bin"
+echo "== Stage C behavior (CONSUL from .be): run =="
+"$OUT/stage_c_consul.bin"
+
+echo "== Stage C behavior (TRUBKA from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_trubka_behavior.nano -o "$OUT/stage_c_trubka.bin"
+echo "== Stage C behavior (TRUBKA from .be): run =="
+"$OUT/stage_c_trubka.bin"
+
 echo "== Stage C behavior (IO from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_io_behavior.nano -o "$OUT/stage_c_io_behavior.bin"
 echo "== Stage C behavior (IO from .be): run =="
