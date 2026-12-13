@@ -231,6 +231,11 @@ echo "== Stage C behavior (OSA from .be): compile =="
 echo "== Stage C behavior (OSA from .be): run =="
 "$OUT/stage_c_osa.bin"
 
+echo "== Stage C behavior (AVML from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_avml_behavior.nano -o "$OUT/stage_c_avml.bin"
+echo "== Stage C behavior (AVML from .be): run =="
+"$OUT/stage_c_avml.bin"
+
 echo "== Stage C behavior (IO from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_io_behavior.nano -o "$OUT/stage_c_io_behavior.bin"
 echo "== Stage C behavior (IO from .be): run =="
