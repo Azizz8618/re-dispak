@@ -351,6 +351,11 @@ echo "== Stage C module-pack MISC6 (remaining be modules): compile =="
 echo "== Stage C module-pack MISC6 (remaining be modules): run =="
 "$OUT/stage_c_misc6.bin"
 
+echo "== Stage C behavior (DMLMB from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_dmlmb_behavior.nano -o "$OUT/stage_c_dmlmb.bin"
+echo "== Stage C behavior (DMLMB from .be): run =="
+"$OUT/stage_c_dmlmb.bin"
+
 echo "== simh operability check (tmux besm6) =="
 if tmux has-session -t besm6 2>/dev/null; then
   tmux capture-pane -pt besm6 -S -20 | grep -E "CM1П|ЭBM-3" | tail -3 || echo "NO_CM1P_LINE_FOUND"
