@@ -61,6 +61,11 @@ echo "== Stage C behavior (DISP70 from .be): compile =="
 echo "== Stage C behavior (DISP70 from .be): run =="
 "$OUT/stage_c_disp70.bin"
 
+echo "== Stage C behavior (PLAN from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_plan_behavior.nano -o "$OUT/stage_c_plan.bin"
+echo "== Stage C behavior (PLAN from .be): run =="
+"$OUT/stage_c_plan.bin"
+
 echo "== Stage C behavior (PLAN2 from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_plan2_behavior.nano -o "$OUT/stage_c_plan2.bin"
 echo "== Stage C behavior (PLAN2 from .be): run =="
