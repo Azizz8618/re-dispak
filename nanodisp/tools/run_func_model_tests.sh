@@ -356,6 +356,11 @@ echo "== Stage C behavior (VZU from .be): compile =="
 echo "== Stage C behavior (VZU from .be): run =="
 "$OUT/stage_c_vzu.bin"
 
+echo "== Stage C behavior (DISKI from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_diski_behavior.nano -o "$OUT/stage_c_diski.bin"
+echo "== Stage C behavior (DISKI from .be): run =="
+"$OUT/stage_c_diski.bin"
+
 echo "== Stage C behavior (DMLMB from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_dmlmb_behavior.nano -o "$OUT/stage_c_dmlmb.bin"
 echo "== Stage C behavior (DMLMB from .be): run =="

@@ -27,3 +27,34 @@ shadow enq {
     let d3: Disk = (deq d1)
     assert (not d3.busy)
 }
+
+# Behavioral facts from diski.be (ФЗ15/Д/Д1):
+# направление занято другой машиной (E48 в ЗАНКМД) -> ожидание/запрос;
+# совпадение линии и заказ в очереди + устройство свободно -> можно выдать;
+# устройство занято или линия не совпала -> выход/блокировка.
+pub let DSK_READY: int = 0
+pub let DSK_DIR_BUSY: int = 1
+pub let DSK_LINE_MISMATCH: int = 2
+pub let DSK_DEV_BUSY: int = 3
+pub let DSK_WAIT_PENDING: int = 4
+
+pub fn check_request(dir_busy_other: bool, line_match: bool, already_wait: bool, in_queue: bool, dev_busy: bool) -> int {
+    if dir_busy_other {
+        if already_wait { return DSK_WAIT_PENDING }
+        return DSK_DIR_BUSY
+    }
+    if (not line_match) { return DSK_LINE_MISMATCH }
+    if in_queue {
+        if dev_busy { return DSK_DEV_BUSY }
+        return DSK_READY
+    }
+    return DSK_LINE_MISMATCH
+}
+
+shadow check_request {
+    assert (== (check_request true false false false false) DSK_DIR_BUSY)
+    assert (== (check_request true false true false false) DSK_WAIT_PENDING)
+    assert (== (check_request false false false false false) DSK_LINE_MISMATCH)
+    assert (== (check_request false true false true false) DSK_READY)
+    assert (== (check_request false true false true true) DSK_DEV_BUSY)
+}
