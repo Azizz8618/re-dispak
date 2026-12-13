@@ -35,3 +35,41 @@ shadow m16_out_of_range {
     assert (== (bit45_to_m16 true) 1)
     assert (== (bit45_to_m16 false) 0)
 }
+
+# Behavioral facts from apunkt.be (G10114/G10120/G10132):
+# uvv != 0 -> обработка (G10120); иначе если БУФЕР+1 == 0 -> выход (G10132), иначе обработка.
+pub fn should_process_uvv_word(uvv_nonzero: bool, buf1_nonzero: bool) -> bool {
+    if uvv_nonzero { return true }
+    return buf1_nonzero
+}
+
+# индекс буфера == D10141 (в'1375') -> выход БМВ (G10120: нтж D10141 / по БМВ).
+pub fn reached_buf_limit(index_eq_limit: bool) -> bool { return index_eq_limit }
+
+# G10120: D10134 += E4; если стало == П60 -> D10134=0, D10140 += E1; иначе оставить.
+pub struct BitPosState { bitpos: int, word_index: int }
+pub fn step_bitpos(bitpos: int, word_index: int, step: int, wrap: int, inc: int) -> BitPosState {
+    let next: int = (+ bitpos step)
+    if (== next wrap) { return BitPosState { bitpos: 0, word_index: (+ word_index inc) } }
+    return BitPosState { bitpos: next, word_index: word_index }
+}
+
+# GUS&E48 предикат (используется в нескольких точках: возврат/ветвление).
+pub fn gus_e48_set(e48_set: bool) -> bool { return e48_set }
+
+shadow should_process_uvv_word {
+    assert (should_process_uvv_word true false)
+    assert (should_process_uvv_word true true)
+    assert (not (should_process_uvv_word false false))
+    assert (should_process_uvv_word false true)
+    assert (reached_buf_limit true)
+    assert (not (reached_buf_limit false))
+    let a: BitPosState = (step_bitpos 0 10 4 60 1)
+    assert (== a.bitpos 4)
+    assert (== a.word_index 10)
+    let b: BitPosState = (step_bitpos 56 10 4 60 1)
+    assert (== b.bitpos 0)
+    assert (== b.word_index 11)
+    assert (gus_e48_set true)
+    assert (not (gus_e48_set false))
+}
