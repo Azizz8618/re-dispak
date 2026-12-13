@@ -1,19 +1,52 @@
 # C-level nano (new model): GP2.
-# Source: gp2.be. Facts: .be header.
+# Source: gp2.be. Facts: .be header + проверки/ветки.
 # ВХОД: (точки по коду)
-# Роль: ГП2
+# Роль: ГП2 (графопостроитель/ТРУБКА)
 
 pub fn mod_name() -> string { return "GP2" }
 pub fn mod_source() -> string { return "gp2.be" }
 pub fn mod_domain() -> string { return "D10" }
-pub fn mod_entries() -> string { return "(точки по коду)" }
+pub fn mod_entries() -> string { return "(см. gp2.be)" }
 pub fn mod_desc() -> string { return "ГП2" }
 
 pub struct Req { op: int, arg: int, task: int }
 pub fn req(op: int, arg: int, task: int) -> Req { return Req { op: op, arg: arg, task: task } }
 pub fn valid(req0: Req) -> bool { return (>= req0.task 0) }
+
+# Behavioral facts from gp2.be:
+# (word ^ Е48П25) сдвиг на 15 != 0 -> ОБМЕН с кодом 1.
+# МГРП & E21 != 0 -> ОБМЕН с кодом 5.
+# совпадение ТУСП по '77'(М16)==вхгп2е не найдено -> код 2.
+# найдено совпадение -> установить вхгп2в=E48 и перейти к вхгп2а.
+# при ПРЕДЕЛ&E28 == 0 -> G10045 (код ГП2), иначе путь ФИЗОБМ и код -1.
+pub let GP2_CODE_1: int = 1
+pub let GP2_CODE_2: int = 2
+pub let GP2_CODE_5: int = 5
+pub let GP2_CODE_M1: int = -1
+pub let GP2_CODE_OK: int = 0
+
+pub fn header_bad(header_mismatch: bool) -> bool { return header_mismatch }
+pub fn mgrp_blocked(e21_set: bool) -> bool { return e21_set }
+pub fn tusp_match(found: bool) -> bool { return found }
+pub fn predel_e28_set(setv: bool) -> bool { return setv }
+
+pub fn early_code(header_mismatch: bool, e21_set: bool) -> int {
+    if header_mismatch { return GP2_CODE_1 }
+    if e21_set { return GP2_CODE_5 }
+    return GP2_CODE_OK
+}
+
 shadow valid {
     assert (valid (req 0 0 0))
     let n: string = (mod_name)
     assert (str_equals n "GP2")
+    assert (header_bad true)
+    assert (not (header_bad false))
+    assert (mgrp_blocked true)
+    assert (tusp_match true)
+    assert (not (tusp_match false))
+    assert (== (early_code true false) GP2_CODE_1)
+    assert (== (early_code false true) GP2_CODE_5)
+    assert (== (early_code false false) GP2_CODE_OK)
+    assert (predel_e28_set true)
 }
