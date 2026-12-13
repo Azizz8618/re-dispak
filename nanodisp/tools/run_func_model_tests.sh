@@ -351,6 +351,11 @@ echo "== Stage C module-pack MISC6 (remaining be modules): compile =="
 echo "== Stage C module-pack MISC6 (remaining be modules): run =="
 "$OUT/stage_c_misc6.bin"
 
+echo "== Stage C behavior (VZU from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_vzu_behavior.nano -o "$OUT/stage_c_vzu.bin"
+echo "== Stage C behavior (VZU from .be): run =="
+"$OUT/stage_c_vzu.bin"
+
 echo "== Stage C behavior (DMLMB from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_dmlmb_behavior.nano -o "$OUT/stage_c_dmlmb.bin"
 echo "== Stage C behavior (DMLMB from .be): run =="
