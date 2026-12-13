@@ -44,3 +44,75 @@ shadow ek4_has_special_m12 {
     assert (not (ek4_has_special_m12 4 false))
     assert (not (ek4_has_special_m12 0 true))
 }
+
+# Behavioral facts from ek4.be (G11450/G11452):
+# E47 -> КОНЕЦ; иначе E46 -> КНЦ; иначе продвижение/цикл.
+pub let EK4_ROUTE_KONEC: int = 0
+pub let EK4_ROUTE_KNC: int = 1
+pub let EK4_ROUTE_ADVANCE: int = 2
+pub fn ek4_entry_route(has_e47: bool, has_e46: bool) -> int {
+    if has_e47 { return EK4_ROUTE_KONEC }
+    if has_e46 { return EK4_ROUTE_KNC }
+    return EK4_ROUTE_ADVANCE
+}
+
+shadow ek4_entry_route {
+    assert (== (ek4_entry_route true false) EK4_ROUTE_KONEC)
+    assert (== (ek4_entry_route true true) EK4_ROUTE_KONEC)
+    assert (== (ek4_entry_route false true) EK4_ROUTE_KNC)
+    assert (== (ek4_entry_route false false) EK4_ROUTE_ADVANCE)
+}
+
+# Behavioral facts from ek4.be (Э120/ЭК121/Э123):
+# Э123: M11=1, R7=0, переход к Э120А. ЭК121: M11=1, R7=П1777, к Э120Б. Э120: M11=0, R7=П1777, к Э120Б.
+pub struct E120Mode { m11: int, r7: int, to_a: bool }
+pub fn ek4_e120_mode(entry: int) -> E120Mode {
+    if (== entry 123) { return E120Mode { m11: 1, r7: 0, to_a: true } }
+    if (== entry 121) { return E120Mode { m11: 1, r7: 511, to_a: false } }
+    return E120Mode { m11: 0, r7: 511, to_a: false }
+}
+
+shadow ek4_e120_mode {
+    let a: E120Mode = (ek4_e120_mode 123)
+    assert (== a.m11 1)
+    assert (== a.r7 0)
+    assert a.to_a
+    let b: E120Mode = (ek4_e120_mode 121)
+    assert (== b.m11 1)
+    assert (== b.r7 511)
+    assert (not b.to_a)
+    let c: E120Mode = (ek4_e120_mode 120)
+    assert (== c.m11 0)
+    assert (== c.r7 511)
+    assert (not c.to_a)
+}
+
+# Behavioral facts from ek4.be (ЗАЩ1/ЗАЩ):
+# если M5 == 0 -> M6 без коррекции; иначе M6 = M6 - 1024.
+pub fn ek4_adjust_m6(base_m6: int, m5_is_zero: bool) -> int {
+    if m5_is_zero { return base_m6 }
+    return (- base_m6 1024)
+}
+
+shadow ek4_adjust_m6 {
+    assert (== (ek4_adjust_m6 2048 true) 2048)
+    assert (== (ek4_adjust_m6 2048 false) 1024)
+}
+
+# Behavioral facts from ek4.be (ЭК144):
+# не владелец -> АВОС; владелец и ключ!=0 -> УСТКТ; владелец и ключ==0 -> НАРХ/НОРВ.
+pub let EK144_AVOS: int = 0
+pub let EK144_SET_CHECKPOINT: int = 1
+pub let EK144_ARCHIVE_FLAG: int = 2
+pub fn ek4_ek144_route(is_owner: bool, key_nonzero: bool) -> int {
+    if (not is_owner) { return EK144_AVOS }
+    if key_nonzero { return EK144_SET_CHECKPOINT }
+    return EK144_ARCHIVE_FLAG
+}
+
+shadow ek4_ek144_route {
+    assert (== (ek4_ek144_route false false) EK144_AVOS)
+    assert (== (ek4_ek144_route false true) EK144_AVOS)
+    assert (== (ek4_ek144_route true true) EK144_SET_CHECKPOINT)
+    assert (== (ek4_ek144_route true false) EK144_ARCHIVE_FLAG)
+}
