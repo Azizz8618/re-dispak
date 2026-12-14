@@ -17,3 +17,83 @@ shadow valid {
     let n: string = (mod_name)
     assert (str_equals n "VYZOVD")
 }
+
+# Behavioral facts from vyzovd.be:
+# сумма ИНФО (3 слова) == 0 -> путь СПК (инициализация), иначе сразу ПОИСК1.
+pub let VYZOVD_SPK_INIT: int = 0
+pub let VYZOVD_DIRECT_POISK1: int = 1
+pub fn init_route_by_info_checksum(sum_is_zero: bool) -> int {
+    if sum_is_zero { return VYZOVD_SPK_INIT }
+    return VYZOVD_DIRECT_POISK1
+}
+pub fn m13_after_init(sum_is_zero: bool) -> int {
+    if sum_is_zero { return 1 }
+    return 0
+}
+
+# поиск МД: проход 0 (напр.3) промах -> повтор напр.4; проход 1 промах -> НЕТД.
+pub let VYZOVD_ACCEPT: int = 0
+pub let VYZOVD_RETRY_DIR4: int = 1
+pub let VYZOVD_NO_DISK: int = 2
+pub fn md_search_next_step(pass: int, found: bool) -> int {
+    if found { return VYZOVD_ACCEPT }
+    if (== pass 0) { return VYZOVD_RETRY_DIR4 }
+    return VYZOVD_NO_DISK
+}
+
+# АНАШЛИ: TR4 == 0 -> принять (НАШЛИ), иначе TR4-1 и продолжить (ОПР2).
+pub let VYZOVD_MATCH_ACCEPT: int = 0
+pub let VYZOVD_MATCH_DEFER: int = 1
+pub fn match_accept_or_defer(tr4: int) -> int {
+    if (== tr4 0) { return VYZOVD_MATCH_ACCEPT }
+    return VYZOVD_MATCH_DEFER
+}
+pub fn tr4_after_candidate(tr4: int) -> int {
+    if (<= tr4 0) { return 0 }
+    return (- tr4 1)
+}
+
+# выбор формата сравнения ключа по E40 (РЯ1).
+pub let VYZOVD_KEY_OLD: int = 0
+pub let VYZOVD_KEY_NEW_SHIFT12: int = 1
+pub fn key_compare_mode(e40_set: bool) -> int {
+    if e40_set { return VYZOVD_KEY_NEW_SHIFT12 }
+    return VYZOVD_KEY_OLD
+}
+
+# КУСД E5: можно повторить на следующем устройстве; иначе фатальная ошибка.
+pub fn kusd_e5_recoverable(kusd_has_e5: bool) -> bool { return kusd_has_e5 }
+pub fn oshg_route(kusd_has_e5: bool) -> int {
+    if kusd_has_e5 { return VYZOVD_RETRY_DIR4 }
+    return VYZOVD_NO_DISK
+}
+
+# НЕТ ГД (E9==0): E10==0 -> фатально (ОШ), иначе сброс на 0-й цилиндр и повтор.
+pub let VYZOVD_FATAL_NO_GD: int = 0
+pub let VYZOVD_RESET_CYL0_RETRY: int = 1
+pub fn no_gd_route(rs_has_e10: bool) -> int {
+    if rs_has_e10 { return VYZOVD_RESET_CYL0_RETRY }
+    return VYZOVD_FATAL_NO_GD
+}
+
+shadow init_route_by_info_checksum {
+    assert (== (init_route_by_info_checksum true) VYZOVD_SPK_INIT)
+    assert (== (init_route_by_info_checksum false) VYZOVD_DIRECT_POISK1)
+    assert (== (m13_after_init true) 1)
+    assert (== (m13_after_init false) 0)
+    assert (== (md_search_next_step 0 true) VYZOVD_ACCEPT)
+    assert (== (md_search_next_step 0 false) VYZOVD_RETRY_DIR4)
+    assert (== (md_search_next_step 1 false) VYZOVD_NO_DISK)
+    assert (== (match_accept_or_defer 0) VYZOVD_MATCH_ACCEPT)
+    assert (== (match_accept_or_defer 2) VYZOVD_MATCH_DEFER)
+    assert (== (tr4_after_candidate 2) 1)
+    assert (== (tr4_after_candidate 0) 0)
+    assert (== (key_compare_mode false) VYZOVD_KEY_OLD)
+    assert (== (key_compare_mode true) VYZOVD_KEY_NEW_SHIFT12)
+    assert (kusd_e5_recoverable true)
+    assert (not (kusd_e5_recoverable false))
+    assert (== (oshg_route true) VYZOVD_RETRY_DIR4)
+    assert (== (oshg_route false) VYZOVD_NO_DISK)
+    assert (== (no_gd_route true) VYZOVD_RESET_CYL0_RETRY)
+    assert (== (no_gd_route false) VYZOVD_FATAL_NO_GD)
+}
