@@ -1,19 +1,67 @@
 # C-level nano (new model): V1K.
 # Source: v1k.be. Facts: .be header.
-# ВХОД: (точки по коду, см. v1k.be)
-# Роль: ввод/вывод задач В1К
+# ВХОД: (см. v1k.be)
+# Роль: В1К (ввод-1)
 
 pub fn mod_name() -> string { return "V1K" }
 pub fn mod_source() -> string { return "v1k.be" }
-pub fn mod_domain() -> string { return "D2/D5" }
-pub fn mod_entries() -> string { return "(точки по коду, см. v1k.be)" }
-pub fn mod_desc() -> string { return "ввод/вывод задач В1К" }
+pub fn mod_domain() -> string { return "D8" }
+pub fn mod_entries() -> string { return "(см. v1k.be)" }
+pub fn mod_desc() -> string { return "В1К" }
 
 pub struct Req { op: int, arg: int, task: int }
 pub fn req(op: int, arg: int, task: int) -> Req { return Req { op: op, arg: arg, task: task } }
 pub fn valid(req0: Req) -> bool { return (>= req0.task 0) }
+
+# Behavioral facts from v1k.be:
+# ОТКРМП: ТИПУСТ == 0 -> ФСМ3, иначе УВВК.
+pub let V1K_OPEN_FSM: int = 0
+pub let V1K_OPEN_UVVK: int = 1
+pub fn open_route(tipust_zero: bool) -> int {
+    if tipust_zero { return V1K_OPEN_FSM }
+    return V1K_OPEN_UVVK
+}
+
+# ВЫБСИМ: (СТВУ>>16 & П17) != 0 -> ВЫБ1 (есть символы), иначе НЕАС.
+pub fn has_symbols(symbols_field_nonzero: bool) -> bool { return symbols_field_nonzero }
+
+# НЕАС (когда символов нет):
+# E27==0 -> НЕОСТА; E27!=0 -> сброс E27 и возврат на ОТКРМП.
+pub let V1K_NEAS_NEOSTA: int = 0
+pub let V1K_NEAS_REOPEN: int = 1
+pub fn neas_stop_route(has_e27: bool) -> int {
+    if has_e27 { return V1K_NEAS_REOPEN }
+    return V1K_NEAS_NEOSTA
+}
+
+# НЕОСТА: E24!=0 -> ВЫЗВ6 (конец/вызов В6), иначе проверка E23.
+pub let V1K_NEOSTA_CALL_V6: int = 0
+pub let V1K_NEOSTA_CHECK_E23: int = 1
+pub fn neosta_route(has_e24: bool) -> int {
+    if has_e24 { return V1K_NEOSTA_CALL_V6 }
+    return V1K_NEOSTA_CHECK_E23
+}
+
+# после НЕОСТА при E24==0: E23==0 -> ЗАКРВ2 (ожидание), иначе учёт сбоя и ВЫЗВ6.
+pub let V1K_WAIT: int = 0
+pub let V1K_FAIL_CALL_V6: int = 1
+pub fn wait_or_fail_route(has_e23: bool) -> int {
+    if has_e23 { return V1K_FAIL_CALL_V6 }
+    return V1K_WAIT
+}
+
 shadow valid {
     assert (valid (req 0 0 0))
     let n: string = (mod_name)
     assert (str_equals n "V1K")
+    assert (== (open_route true) V1K_OPEN_FSM)
+    assert (== (open_route false) V1K_OPEN_UVVK)
+    assert (has_symbols true)
+    assert (not (has_symbols false))
+    assert (== (neas_stop_route false) V1K_NEAS_NEOSTA)
+    assert (== (neas_stop_route true) V1K_NEAS_REOPEN)
+    assert (== (neosta_route true) V1K_NEOSTA_CALL_V6)
+    assert (== (neosta_route false) V1K_NEOSTA_CHECK_E23)
+    assert (== (wait_or_fail_route false) V1K_WAIT)
+    assert (== (wait_or_fail_route true) V1K_FAIL_CALL_V6)
 }
