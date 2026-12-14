@@ -12,8 +12,66 @@ pub fn mod_desc() -> string { return "экстракодный ввод" }
 pub struct Req { op: int, arg: int, task: int }
 pub fn req(op: int, arg: int, task: int) -> Req { return Req { op: op, arg: arg, task: task } }
 pub fn valid(req0: Req) -> bool { return (>= req0.task 0) }
+
+# Behavioral facts from ekvvod.be:
+# SM & П77 == 0 -> КОН1 (пустая команда), иначе принять команду.
+pub let EKVVOD_EMPTY: int = 0
+pub let EKVVOD_ACCEPT: int = 1
+pub fn ekvvod_cmd_route(cmd_is_zero: bool) -> int {
+    if cmd_is_zero { return EKVVOD_EMPTY }
+    return EKVVOD_ACCEPT
+}
+
+# ПРОВАР: метка архива -> ДЛЯАРХ; Е16П1!=0 -> ИЗ10В8; M12==0 -> КОНЕЦ1; иначе Э105Г(ошибка 5).
+pub let EKVVOD_PROVAR_DLYAARX: int = 0
+pub let EKVVOD_PROVAR_IZ10V8: int = 1
+pub let EKVVOD_PROVAR_KONEC1: int = 2
+pub let EKVVOD_PROVAR_E105G: int = 3
+pub fn ekvvod_provar_route(is_archive_mark: bool, e16p1_nonzero: bool, m12_is_zero: bool) -> int {
+    if is_archive_mark { return EKVVOD_PROVAR_DLYAARX }
+    if e16p1_nonzero { return EKVVOD_PROVAR_IZ10V8 }
+    if m12_is_zero { return EKVVOD_PROVAR_KONEC1 }
+    return EKVVOD_PROVAR_E105G
+}
+
+# НЕТ: M4!=0 -> возврат по M4 (дельту не занесли), иначе Э105Г.
+pub fn ekvvod_net_route(m4_nonzero: bool) -> int {
+    if m4_nonzero { return 0 }
+    return 1
+}
+
+# АРХЕNQ: владелец отсутствует -> EQ; тот же ключ -> КОНЕЦ1; другой -> АВОС.
+pub let EKVVOD_ARX_EQ: int = 0
+pub let EKVVOD_ARX_KONEC1: int = 1
+pub let EKVVOD_ARX_AVOS: int = 2
+pub fn ekvvod_arx_enq_owner_route(owner_absent: bool, same_key: bool) -> int {
+    if owner_absent { return EKVVOD_ARX_EQ }
+    if same_key { return EKVVOD_ARX_KONEC1 }
+    return EKVVOD_ARX_AVOS
+}
+
+# Э217: захват НОМАРС только если x==ВСЕ6 и НОМАРС==0.
+pub fn e217_capture_nomars(x_eq_vse6: bool, nomars_is_zero: bool) -> bool {
+    if (not x_eq_vse6) { return false }
+    return nomars_is_zero
+}
+
 shadow valid {
     assert (valid (req 0 0 0))
     let n: string = (mod_name)
     assert (str_equals n "EKVVOD")
+    assert (== (ekvvod_cmd_route true) EKVVOD_EMPTY)
+    assert (== (ekvvod_cmd_route false) EKVVOD_ACCEPT)
+    assert (== (ekvvod_provar_route true false false) EKVVOD_PROVAR_DLYAARX)
+    assert (== (ekvvod_provar_route false true false) EKVVOD_PROVAR_IZ10V8)
+    assert (== (ekvvod_provar_route false false true) EKVVOD_PROVAR_KONEC1)
+    assert (== (ekvvod_provar_route false false false) EKVVOD_PROVAR_E105G)
+    assert (== (ekvvod_net_route true) 0)
+    assert (== (ekvvod_net_route false) 1)
+    assert (== (ekvvod_arx_enq_owner_route true false) EKVVOD_ARX_EQ)
+    assert (== (ekvvod_arx_enq_owner_route false true) EKVVOD_ARX_KONEC1)
+    assert (== (ekvvod_arx_enq_owner_route false false) EKVVOD_ARX_AVOS)
+    assert (e217_capture_nomars true true)
+    assert (not (e217_capture_nomars true false))
+    assert (not (e217_capture_nomars false true))
 }
