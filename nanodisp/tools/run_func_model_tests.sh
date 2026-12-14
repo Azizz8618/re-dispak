@@ -1096,6 +1096,11 @@ echo "== Stage C behavior (V3V4 from .be): compile =="
 echo "== Stage C behavior (V3V4 from .be): run =="
 "$OUT/stage_c_v3v4.bin"
 
+echo "== Stage C behavior (V6V7 from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_v6v7_behavior.nano -o "$OUT/stage_c_v6v7.bin"
+echo "== Stage C behavior (V6V7 from .be): run =="
+"$OUT/stage_c_v6v7.bin"
+
 echo "== Stage C behavior (KANAL from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_kanal_behavior.nano -o "$OUT/stage_c_kanal.bin"
 echo "== Stage C behavior (KANAL from .be): run =="
