@@ -1106,6 +1106,11 @@ echo "== Stage C behavior (NRKOD from .be): compile =="
 echo "== Stage C behavior (NRKOD from .be): run =="
 "$OUT/stage_c_nrkod.bin"
 
+echo "== Stage C behavior (KHLAM from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_khlam_behavior.nano -o "$OUT/stage_c_khlam.bin"
+echo "== Stage C behavior (KHLAM from .be): run =="
+"$OUT/stage_c_khlam.bin"
+
 echo "== Stage C behavior (KANAL from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_kanal_behavior.nano -o "$OUT/stage_c_kanal.bin"
 echo "== Stage C behavior (KANAL from .be): run =="
