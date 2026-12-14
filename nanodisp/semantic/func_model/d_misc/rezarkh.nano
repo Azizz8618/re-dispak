@@ -1,19 +1,51 @@
 # C-level nano (new model): REZARKH.
 # Source: rezarkh.be. Facts: .be header.
-# ВХОД: Э70АРХ,СЕМАРХ,ШКЭ70А,ИПЗРЭ,ВХ220,МАСКАН
-# Роль: резерв/архив
+# ВХОД: (см. rezarkh.be)
+# Роль: РЕЗАРХ (работа с архивом)
 
 pub fn mod_name() -> string { return "REZARKH" }
 pub fn mod_source() -> string { return "rezarkh.be" }
-pub fn mod_domain() -> string { return "D6/D2" }
-pub fn mod_entries() -> string { return "Э70АРХ,СЕМАРХ,ШКЭ70А,ИПЗРЭ,ВХ220,МАСКАН" }
-pub fn mod_desc() -> string { return "резерв/архив" }
+pub fn mod_domain() -> string { return "D6" }
+pub fn mod_entries() -> string { return "Э70АРХ (см. rezarkh.be)" }
+pub fn mod_desc() -> string { return "РЕЗАРХ" }
 
 pub struct Req { op: int, arg: int, task: int }
 pub fn req(op: int, arg: int, task: int) -> Req { return Req { op: op, arg: arg, task: task } }
 pub fn valid(req0: Req) -> bool { return (>= req0.task 0) }
+
+# Behavioral facts from rezarkh.be:
+# СЕМАРХ != 0 -> ЖДЕМАР (ждать освобождение семафора архива)
+pub let REZ_WAIT_SEMARX: int = 0
+pub let REZ_CONTINUE: int = 1
+pub fn semarx_route(semaphore_busy: bool) -> int {
+    if semaphore_busy { return REZ_WAIT_SEMARX }
+    return REZ_CONTINUE
+}
+
+# ИНФСЛП & Е37Е36 == 0 -> НЕТЕСТ (без тестовой корректировки зоны)
+pub fn test_adjust_needed(has_e37e36: bool) -> bool { return has_e37e36 }
+
+# (ИНФСЛП & Е12П1) - 3 < 0 -> ОШЭК
+pub fn zone_num_bad(zone_num: int) -> bool { return (< zone_num 3) }
+
+# после СЛЦ Е16; И Е18: ненулевой результат -> Э70А (пропуск физобмена)
+pub let REZ_SKIP_PHYS: int = 0
+pub let REZ_DO_PHYS: int = 1
+pub fn phys_exchange_route(and_e18_nonzero: bool) -> int {
+    if and_e18_nonzero { return REZ_SKIP_PHYS }
+    return REZ_DO_PHYS
+}
+
 shadow valid {
     assert (valid (req 0 0 0))
     let n: string = (mod_name)
     assert (str_equals n "REZARKH")
+    assert (== (semarx_route true) REZ_WAIT_SEMARX)
+    assert (== (semarx_route false) REZ_CONTINUE)
+    assert (test_adjust_needed true)
+    assert (not (test_adjust_needed false))
+    assert (zone_num_bad 2)
+    assert (not (zone_num_bad 3))
+    assert (== (phys_exchange_route true) REZ_SKIP_PHYS)
+    assert (== (phys_exchange_route false) REZ_DO_PHYS)
 }

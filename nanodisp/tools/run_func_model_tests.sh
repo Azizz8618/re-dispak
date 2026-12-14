@@ -1081,6 +1081,11 @@ echo "== Stage C behavior (DMLMB from .be): compile =="
 echo "== Stage C behavior (DMLMB from .be): run =="
 "$OUT/stage_c_dmlmb.bin"
 
+echo "== Stage C behavior (REZARKH from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_rezarkh_behavior.nano -o "$OUT/stage_c_rezarkh.bin"
+echo "== Stage C behavior (REZARKH from .be): run =="
+"$OUT/stage_c_rezarkh.bin"
+
 echo "== Stage C behavior (KANAL from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_kanal_behavior.nano -o "$OUT/stage_c_kanal.bin"
 echo "== Stage C behavior (KANAL from .be): run =="
