@@ -49,3 +49,77 @@ shadow ek204_action {
     assert (not (ek205_channel_ok 0 1 10))
     assert (not (ek205_channel_ok 11 1 10))
 }
+
+# Behavioral facts from ek6.be (Э205, L66-119):
+# bounds: (М3)-МИНЗ < 0 -> ЧЛ-Э (L75-76); (М3-МИНЗ)-МАКЗ <= 0 -> ЧЛ-Э (L77-78).
+# stopped/owned: ОСПОД&E48-1(M5)==0 -> НЕОСТ2/E2 (L79-82); &ПОДЧ(M3)==0 -> НЕОСТ2/E2 (L83-85).
+# ЗАПВЫХ handler set to НЕОСТ3/E3 (L86-92); normal completion -> НОРМА-Э (L113).
+pub fn ek205_direct_outcome(channel_ok: bool, stopped: bool, owned: bool) -> string {
+    if (not channel_ok) { return "CHL" }
+    if (not stopped) { return "E2_NOT_STOPPED" }
+    if (not owned) { return "E2_NOT_OWNED" }
+    return "NORMA"
+}
+
+pub fn ek205_exception_exit() -> string {
+    # ЗАПВЫХ exit target: НЕОСТ3 -> E3 (L86-92, L118-119)
+    return "E3"
+}
+
+shadow ek205_direct_outcome {
+    assert (str_equals (ek205_direct_outcome false true true) "CHL")
+    assert (str_equals (ek205_direct_outcome true false true) "E2_NOT_STOPPED")
+    assert (str_equals (ek205_direct_outcome true true false) "E2_NOT_OWNED")
+    assert (str_equals (ek205_direct_outcome true true true) "NORMA")
+    assert (str_equals (ek205_exception_exit) "E3")
+}
+
+# Behavioral facts from ek6.be (Э206, L121-141):
+# R1(ШКРЗ)==0 -> Э105Г-Э (L126-128). Match by ШИФРМ(ТУСП) НТЖ (М3) -> НАШ (L133-135).
+# Match returns task no M16 via Э105Г-Э (L139-141); else clear bit and continue (L136-138).
+pub fn ek206_step_result(mask_empty: bool, cipher_match: bool) -> string {
+    if mask_empty { return "E105G_EMPTY_MASK" }
+    if cipher_match { return "TASK_NO" }
+    return "CONTINUE"
+}
+
+pub fn ek206_task_no_or_neg1(mask_empty: bool, cipher_match: bool, task_no: int) -> int {
+    if mask_empty { return -1 }
+    if cipher_match { return task_no }
+    return -1
+}
+
+shadow ek206_step_result {
+    assert (str_equals (ek206_step_result true false) "E105G_EMPTY_MASK")
+    assert (str_equals (ek206_step_result false true) "TASK_NO")
+    assert (str_equals (ek206_step_result false false) "CONTINUE")
+    assert (== (ek206_task_no_or_neg1 true false 7) -1)
+    assert (== (ek206_task_no_or_neg1 false true 7) 7)
+    assert (== (ek206_task_no_or_neg1 false false 7) -1)
+}
+
+# Behavioral facts from ek6.be (Э212, L254-265):
+# ПРЕДЕЛ&E16==0 -> Э105Г-Э "НЕТ АРХ" (L255-257).
+# ПРЕДЕЛ&E20 set (НТЖ E20 -> 0) -> Э105Г-Э "ПРИК:НЕТ АРХ" (L258-261).
+# Else ШКРЗ СБР Е17 СДА 64+47 -> count, returned via Э105Г-Э (L262-265).
+pub fn ek212_status(has_arch: bool, arch_forbidden: bool) -> string {
+    if (not has_arch) { return "E105G_NO_ARCH" }
+    if arch_forbidden { return "E105G_FORBIDDEN" }
+    return "COUNT"
+}
+
+pub fn ek212_count_or_neg1(has_arch: bool, arch_forbidden: bool, count: int) -> int {
+    if (not has_arch) { return -1 }
+    if arch_forbidden { return -1 }
+    return count
+}
+
+shadow ek212_status {
+    assert (str_equals (ek212_status false false) "E105G_NO_ARCH")
+    assert (str_equals (ek212_status true true) "E105G_FORBIDDEN")
+    assert (str_equals (ek212_status true false) "COUNT")
+    assert (== (ek212_count_or_neg1 false false 1) -1)
+    assert (== (ek212_count_or_neg1 true true 1) -1)
+    assert (== (ek212_count_or_neg1 true false 0) 0)
+    assert (== (ek212_count_or_neg1 true false 1) 1)
+}
