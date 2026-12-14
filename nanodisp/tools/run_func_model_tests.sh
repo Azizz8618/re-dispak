@@ -251,6 +251,11 @@ echo "== Stage C behavior (KONFUS from .be): compile =="
 echo "== Stage C behavior (KONFUS from .be): run =="
 "$OUT/stage_c_konfus.bin"
 
+echo "== Stage C behavior (SERP from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_serp_behavior.nano -o "$OUT/stage_c_serp.bin"
+echo "== Stage C behavior (SERP from .be): run =="
+"$OUT/stage_c_serp.bin"
+
 echo "== Stage C behavior (SERP2 from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_serp2_behavior.nano -o "$OUT/stage_c_serp2.bin"
 echo "== Stage C behavior (SERP2 from .be): run =="
