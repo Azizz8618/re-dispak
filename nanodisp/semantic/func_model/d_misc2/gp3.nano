@@ -37,3 +37,40 @@ shadow gp3_entry_route {
     assert (== (gp3_entry_route false true) GP3_E48)
     assert (== (gp3_entry_route false false) GP3_WORK)
 }
+
+# Behavioral facts from gp3.be (L42-44):
+# сч 0(М2); и E40; по G10062 -> выходной путь; иначе входной G10023.
+pub let GP3_DIR_OUT: int = 0
+pub let GP3_DIR_IN: int = 1
+
+pub fn gp3_dir_by_e40(e40_set: bool) -> int {
+    if e40_set { return GP3_DIR_IN }
+    return GP3_DIR_OUT
+}
+
+# Behavioral facts from gp3.be (G10023 L47-55, G10063 L100-109):
+# ready (E41/E15 set) -> обработка; not ready && retries_left>0 -> цикл;
+# not ready && retries_left<=0 -> таймаут (слиа -1(М16); счИ М16; зп 0(М2)).
+pub let GP3_WAIT_READY: int = 0
+pub let GP3_WAIT_RETRY: int = 1
+pub let GP3_WAIT_TIMEOUT: int = 2
+
+pub fn gp3_wait_step(ready: bool, retries_left: int) -> int {
+    if ready { return GP3_WAIT_READY }
+    if (> retries_left 0) { return GP3_WAIT_RETRY }
+    return GP3_WAIT_TIMEOUT
+}
+
+pub fn gp3_timeout_clears_word(step: int) -> bool {
+    return (== step GP3_WAIT_TIMEOUT)
+}
+
+shadow gp3_dir_by_e40 {
+    assert (== (gp3_dir_by_e40 true) GP3_DIR_IN)
+    assert (== (gp3_dir_by_e40 false) GP3_DIR_OUT)
+    assert (== (gp3_wait_step true 5) GP3_WAIT_READY)
+    assert (== (gp3_wait_step false 5) GP3_WAIT_RETRY)
+    assert (== (gp3_wait_step false 0) GP3_WAIT_TIMEOUT)
+    assert (gp3_timeout_clears_word (gp3_wait_step false 0))
+    assert (not (gp3_timeout_clears_word (gp3_wait_step false 1)))
+}
