@@ -17,3 +17,70 @@ shadow valid {
     let n: string = (mod_name)
     assert (str_equals n "UCHET")
 }
+
+# Behavioral facts from uchet.be (G10023, выбор индекса по сравнению слов):
+# L28: "G10023  сч  '2123' 2124 - ДИСП70 ТУС+1"
+# L29: "        нтж '2143' 2173 - Э67 отладка?"
+# L30-32: "уиа 0(М2) ... пе G10026 ... уиа 1(М2)"; L33: "G10026 сч '72247'(М2)"
+# равенство (нтж==0) -> M2=1, различие (пе) -> M2=0.
+pub fn debug_slot_index(words_equal: bool) -> int {
+    if words_equal { return 1 }
+    return 0
+}
+
+# Behavioral fact from uchet.be (L50-54, fallback D10002):
+# L50-53: "сч D10171 ... пе G10041 ... сч D10170 ... зп D10002"
+# при нулевом D10171 D10002 берётся из D10170 (L211: в'0300601403006142').
+pub fn use_d10002_fallback(d10171_is_zero: bool) -> bool {
+    return d10171_is_zero
+}
+
+# Behavioral fact from uchet.be (G10047/G10022, L26-27,65-68):
+# L65-68: "зп '1761'(М16) ... зп D10154 ... и Е13 ... пе G10022"
+# L26-27: "G10022 сч Е1 ... пб G10047"
+# бит E13 установлен -> путь сброса/перезаписи через E1.
+pub fn needs_e13_reset(e13_set: bool) -> bool {
+    return e13_set
+}
+
+# Behavioral fact from uchet.be (L139-140):
+# L139-140: "сч УЧЕТ ... по G10127"
+# нулевой УЧЕТ выбирает финальный путь G10127.
+pub fn uchet_final_path(uchet_is_zero: bool) -> bool {
+    return uchet_is_zero
+}
+
+# Behavioral fact from uchet.be (L142-159, ветка УЧЕТ!=0):
+# L142-143: "нтж Е1 ... пе G10124"
+# L144-145: "сч D10156 ... пе G10122"
+# L146-150: D10155==E1 и D10156==0 -> "зп D10156 ... слиа 1(М2) ... пб G10126"
+# L151-159: иначе G10122/G10124 -> очистка и "слиа 5(М2) ... G10126".
+pub fn uchet_print_offset(d10155_is_e1: bool, d10156_is_zero: bool) -> int {
+    if d10155_is_e1 {
+        if d10156_is_zero { return 1 }
+    }
+    return 5
+}
+
+shadow debug_slot_index {
+    assert (== (debug_slot_index true) 1)
+    assert (== (debug_slot_index false) 0)
+}
+shadow use_d10002_fallback {
+    assert (use_d10002_fallback true)
+    assert (not (use_d10002_fallback false))
+}
+shadow needs_e13_reset {
+    assert (needs_e13_reset true)
+    assert (not (needs_e13_reset false))
+}
+shadow uchet_final_path {
+    assert (uchet_final_path true)
+    assert (not (uchet_final_path false))
+}
+shadow uchet_print_offset {
+    assert (== (uchet_print_offset true true) 1)
+    assert (== (uchet_print_offset true false) 5)
+    assert (== (uchet_print_offset false true) 5)
+    assert (== (uchet_print_offset false false) 5)
+}
