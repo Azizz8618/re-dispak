@@ -44,3 +44,45 @@ shadow can_hide {
     assert (== (can_hide false false true false true) UPR_ARX_SELF)
     assert (== (can_hide false false true false false) UPR_OK)
 }
+
+# Behavioral facts from upryach.be (L34-46): выбор режима.
+# ЭТУПР==0 -> НУЛЭТ (упрятывание).
+# ЭТУПР!=0 и (ЭТУПР == E3-код) -> восстановление через ШКВОС/НОМУС.
+# иначе -> восстановление по номеру задачи.
+pub let MODE_HIDE: int = 0
+pub let MODE_RESTORE_SHKVOS: int = 1
+pub let MODE_RESTORE_BY_NUM: int = 2
+
+pub fn entry_mode(etupr_zero: bool, etupr_is_e3: bool) -> int {
+    if etupr_zero { return MODE_HIDE }
+    if etupr_is_e3 { return MODE_RESTORE_SHKVOS }
+    return MODE_RESTORE_BY_NUM
+}
+
+shadow entry_mode {
+    assert (== (entry_mode true false) MODE_HIDE)
+    assert (== (entry_mode true true) MODE_HIDE)
+    assert (== (entry_mode false true) MODE_RESTORE_SHKVOS)
+    assert (== (entry_mode false false) MODE_RESTORE_BY_NUM)
+}
+
+# Behavioral facts from upryach.be (L95-101):
+# ТЕРЕЗА(М2) != 0 -> НЕТ (ТЕЛЗАД).
+# 25(М2)&Е27 != 0 -> ПОВТОР (захват ENQ).
+pub let UPR_TELREZ: int = 6
+pub let UPR_ENQ: int = 7
+
+pub fn can_hide_ext(bud_fired: bool, is_razmetka: bool, has_arx: bool, has_child: bool, is_arx_self: bool, has_telrez: bool, has_enq: bool) -> int {
+    let base: int = (can_hide bud_fired is_razmetka has_arx has_child is_arx_self)
+    if (!= base UPR_OK) { return base }
+    if has_telrez { return UPR_TELREZ }
+    if has_enq { return UPR_ENQ }
+    return UPR_OK
+}
+
+shadow can_hide_ext {
+    assert (== (can_hide_ext false false true false false false false) UPR_OK)
+    assert (== (can_hide_ext false false true false false true false) UPR_TELREZ)
+    assert (== (can_hide_ext false false true false false false true) UPR_ENQ)
+    assert (== (can_hide_ext true false true false false true true) UPR_BUD)
+}
