@@ -266,6 +266,11 @@ echo "== Stage C behavior (SERP3 from .be): compile =="
 echo "== Stage C behavior (SERP3 from .be): run =="
 "$OUT/stage_c_serp3.bin"
 
+echo "== Stage C behavior (SERP4 from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_serp4_behavior.nano -o "$OUT/stage_c_serp4.bin"
+echo "== Stage C behavior (SERP4 from .be): run =="
+"$OUT/stage_c_serp4.bin"
+
 echo "== Stage C behavior (SERP5 from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_serp5_behavior.nano -o "$OUT/stage_c_serp5.bin"
 echo "== Stage C behavior (SERP5 from .be): run =="
