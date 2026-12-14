@@ -40,3 +40,80 @@ shadow eko_zone_from_arg {
     assert (== (eko_zone_from_arg (* 5 4096)) 5)
     assert (== (eko_zone_from_arg (+ (* 7 4096) 3)) 7)
 }
+
+# Behavioral facts from eko.be (прцс1а guard, L84-100):
+# 5(М15) & К2013 != 0 -> трмдкс (задача упакована/упрятана, выход).
+# (СОБЫТ(М15)<<9 ^ УКАЗД(М15)) & E34 != 0 -> трмдкс (уже установлен).
+pub fn eko_should_exit_packed(k2013_set: bool, e34_already_set: bool) -> bool {
+    if k2013_set { return true }
+    return e34_already_set
+}
+
+shadow eko_should_exit_packed {
+    assert (eko_should_exit_packed true false)
+    assert (eko_should_exit_packed false true)
+    assert (not (eko_should_exit_packed false false))
+}
+
+# Behavioral facts from eko.be (э1в dispatcher, L152-176):
+# после сдвига/слиа -6: 0 -> режим1 (код 6)
+# затем -1: 0 -> режим2 (код 7)
+# затем +6: 0 -> режим3 (код 1)
+# затем -4: 0 -> режим4 (код 5)
+# иначе G10076 -> УИА '42'(М16) / ПБ ЗАПЭКС.
+pub let EKO_MODE1: int = 1
+pub let EKO_MODE2: int = 2
+pub let EKO_MODE3: int = 3
+pub let EKO_MODE4: int = 4
+pub let EKO_ILLEGAL_42: int = 42
+
+pub fn eko_dispatch_code(code: int) -> int {
+    if (== code 6) { return EKO_MODE1 }
+    if (== code 7) { return EKO_MODE2 }
+    if (== code 1) { return EKO_MODE3 }
+    if (== code 5) { return EKO_MODE4 }
+    return EKO_ILLEGAL_42
+}
+
+shadow eko_dispatch_code {
+    assert (== (eko_dispatch_code 6) EKO_MODE1)
+    assert (== (eko_dispatch_code 7) EKO_MODE2)
+    assert (== (eko_dispatch_code 1) EKO_MODE3)
+    assert (== (eko_dispatch_code 5) EKO_MODE4)
+    assert (== (eko_dispatch_code 0) EKO_ILLEGAL_42)
+    assert (== (eko_dispatch_code 2) EKO_ILLEGAL_42)
+}
+
+# Behavioral facts from eko.be (режим4, L204-220):
+# ГУС & E48 != 0 (пользовательская задача) -> G10123 (пропуск установки M27=К2013).
+# иначе M27 := К2013.
+pub fn eko_mode4_sets_k2013(user_task_e48: bool) -> bool {
+    return (not user_task_e48)
+}
+
+shadow eko_mode4_sets_k2013 {
+    assert (not (eko_mode4_sets_k2013 true))
+    assert (eko_mode4_sets_k2013 false)
+}
+
+# Behavioral facts from eko.be (режим1, L221-236):
+# подрежим = СМ & П3; 0 -> G10076; 1 (НТЖ E1 == 0) -> G10076; 2/3 -> продолжение.
+# для 2/3: если (5(М17) >> 15) == 0 -> G10076, иначе общая обработка.
+pub fn eko_mode1_submode_allowed(submode: int) -> bool {
+    if (== submode 0) { return false }
+    if (== submode 1) { return false }
+    return true
+}
+
+pub fn eko_mode1_m27_lowbits_nonzero(lowbits_nonzero: bool) -> bool {
+    return lowbits_nonzero
+}
+
+shadow eko_mode1_submode_allowed {
+    assert (not (eko_mode1_submode_allowed 0))
+    assert (not (eko_mode1_submode_allowed 1))
+    assert (eko_mode1_submode_allowed 2)
+    assert (eko_mode1_submode_allowed 3)
+    assert (eko_mode1_m27_lowbits_nonzero true)
+    assert (not (eko_mode1_m27_lowbits_nonzero false))
+}
