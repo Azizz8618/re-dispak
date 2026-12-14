@@ -1116,6 +1116,11 @@ echo "== Stage C behavior (TERM from .be): compile =="
 echo "== Stage C behavior (TERM from .be): run =="
 "$OUT/stage_c_term.bin"
 
+echo "== Stage C behavior (SBOR80 from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_sbor80_behavior.nano -o "$OUT/stage_c_sbor80.bin"
+echo "== Stage C behavior (SBOR80 from .be): run =="
+"$OUT/stage_c_sbor80.bin"
+
 echo "== Stage C behavior (KANAL from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_kanal_behavior.nano -o "$OUT/stage_c_kanal.bin"
 echo "== Stage C behavior (KANAL from .be): run =="
