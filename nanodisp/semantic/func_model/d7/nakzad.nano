@@ -17,3 +17,56 @@ shadow valid {
     let n: string = (mod_name)
     assert (str_equals n "NAKZAD")
 }
+
+# Behavioral facts from nakzad.be (G03051/G03071/G03074, 660-694):
+# Pure decision block: no Эxx/ФИЗОБМ/печать, only comparisons/branches.
+# Inputs modeled as observable comparison outcomes (conservative).
+
+pub let NAKZAD_SEL_29: int = 29
+pub let NAKZAD_SEL_30: int = 30
+pub let NAKZAD_SEL_31: int = 31
+
+# Guard (nakzad.be:660-668):
+#   '74012'(M4) сдвиг 64+29, вчоб D03763, пе G03075
+#   СМ вч Е1, пе G03075
+# Proceed only when both comparisons are equal/zero.
+pub fn selector_guard(word12_shift_eq_d03763: bool, sm_eq_e1: bool) -> bool {
+    if (not word12_shift_eq_d03763) { return false }
+    return sm_eq_e1
+}
+
+# Selector (nakzad.be:669-694):
+#   РЯ = '74006'(M4) & D03764; default M16=29
+#   РЯ == D03765 -> 29                                (669-674)
+#   (РЯ>>37 - Е4) <= 0 -> G03071                      (675-678, по)
+#   >E4: РЯ==D03766 -> 31; (РЯ & E38)!=0 -> 30; else 31 (679-688)
+#   G03071 (<=E4): (РЯ & E38)!=0 -> 31; else 30      (689-693)
+pub fn selector_m16(ry_eq_d03765: bool, ry_shr37_le_e4: bool, ry_eq_d03766: bool, ry_has_e38: bool) -> int {
+    if ry_eq_d03765 { return NAKZAD_SEL_29 }
+    if ry_shr37_le_e4 {
+        if ry_has_e38 { return NAKZAD_SEL_31 }
+        return NAKZAD_SEL_30
+    }
+    if ry_eq_d03766 { return NAKZAD_SEL_31 }
+    if ry_has_e38 { return NAKZAD_SEL_30 }
+    return NAKZAD_SEL_31
+}
+
+shadow selector_m16 {
+    # guard
+    assert (selector_guard true true)
+    assert (not (selector_guard false true))
+    assert (not (selector_guard true false))
+    assert (not (selector_guard false false))
+    # 669-674: exact match D03765 wins -> 29
+    assert (== (selector_m16 true true true true) NAKZAD_SEL_29)
+    assert (== (selector_m16 true false false false) NAKZAD_SEL_29)
+    # 675-678 + 689-693: <=E4 branch
+    assert (== (selector_m16 false true false true) NAKZAD_SEL_31)
+    assert (== (selector_m16 false true false false) NAKZAD_SEL_30)
+    # 675-678 + 679-688: >E4 branch
+    assert (== (selector_m16 false false true true) NAKZAD_SEL_31)
+    assert (== (selector_m16 false false true false) NAKZAD_SEL_31)
+    assert (== (selector_m16 false false false true) NAKZAD_SEL_30)
+    assert (== (selector_m16 false false false false) NAKZAD_SEL_31)
+}

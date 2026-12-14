@@ -391,6 +391,11 @@ echo "== Stage C behavior (UCHET from .be): compile =="
 echo "== Stage C behavior (UCHET from .be): run =="
 "$OUT/stage_c_uchet.bin"
 
+echo "== Stage C behavior (NAKZAD selector from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_nakzad_behavior.nano -o "$OUT/stage_c_nakzad_behavior.bin"
+echo "== Stage C behavior (NAKZAD selector from .be): run =="
+"$OUT/stage_c_nakzad_behavior.bin"
+
 echo "== Stage C behavior (DNEPR from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_dnepr_behavior.nano -o "$OUT/stage_c_dnepr.bin"
 echo "== Stage C behavior (DNEPR from .be): run =="
