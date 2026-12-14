@@ -34,3 +34,35 @@ shadow espi_try {
     while (< i 20) { set e (espi_try e false) set i (+ i 1) }
     assert (espi_failed e)
 }
+
+# Behavioral facts from espi80.be:
+# старт: если (ЕСАЦ1 & 077600000o) != 0 -> сразу G10072 (пропуск опроса).
+pub fn start_skip_acquire(config_busy: bool) -> bool { return config_busy }
+
+# G10160: нет устройства; E14 в ШИФРАЦ -> G10072, иначе сообщение "НЕТ ЕСПИ"/ВЫДОПТ.
+pub let ESPI_NO_DEV_CONTINUE: int = 0
+pub let ESPI_NO_DEV_REPORT: int = 1
+pub fn no_device_route(e14_set: bool) -> int {
+    if e14_set { return ESPI_NO_DEV_CONTINUE }
+    return ESPI_NO_DEV_REPORT
+}
+
+# ГЛЦИКЛ/КОНТРА: конец передачи при совпадении младших битов M13 и ПРДЛИН (по маске Е10П1).
+pub fn transfer_done(low_bits_equal: bool) -> bool { return low_bits_equal }
+
+# G10125/G10130: сброс при M12!=0; финальный маршрут по E48 ПРДЛИН.
+pub fn need_final_flush(m12_nonzero: bool) -> bool { return m12_nonzero }
+pub fn end_goes_to_daibuf(e48_last_track: bool) -> bool { return (not e48_last_track) }
+
+shadow start_skip_acquire {
+    assert (start_skip_acquire true)
+    assert (not (start_skip_acquire false))
+    assert (== (no_device_route true) ESPI_NO_DEV_CONTINUE)
+    assert (== (no_device_route false) ESPI_NO_DEV_REPORT)
+    assert (transfer_done true)
+    assert (not (transfer_done false))
+    assert (need_final_flush true)
+    assert (not (need_final_flush false))
+    assert (end_goes_to_daibuf false)
+    assert (not (end_goes_to_daibuf true))
+}
