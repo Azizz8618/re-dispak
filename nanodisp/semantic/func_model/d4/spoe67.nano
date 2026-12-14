@@ -37,3 +37,62 @@ shadow from_spo {
     assert (from_spo true)
     assert (not (from_spo false))
 }
+
+# Behavioral facts (pure SPO-path dispatch), spoe67.be:
+# Э67: ПО ЗАНЧИС (word==0) (36-37);
+# СДА 64+16 / ПО Б "ЕСЛИ БЫЛ АДРЕС ВХОДА В СПО" (39-40);
+# И Е37 / ПО ОШИБКА (43-44); ПИНО (М4) "ЭТО БЫЛ ВХОД В ПРОГР. МАТЕМ." -> АБ1 (45-46);
+# else fallthrough to В5 (KRA/RW setup, 47-48).
+pub let SPO_ENTRY_ZANCHIS: int = 1
+pub let SPO_ENTRY_B: int = 2
+pub let SPO_ENTRY_ERROR: int = 3
+pub let SPO_ENTRY_AB1: int = 4
+pub let SPO_ENTRY_KRA_RW: int = 5
+
+pub fn spo_entry_branch(word_zero: bool, addr16_zero: bool, e37_set: bool, m4_nonzero: bool) -> int {
+    if word_zero { return SPO_ENTRY_ZANCHIS }
+    if addr16_zero { return SPO_ENTRY_B }
+    if (not e37_set) { return SPO_ENTRY_ERROR }
+    if m4_nonzero { return SPO_ENTRY_AB1 }
+    return SPO_ENTRY_KRA_RW
+}
+
+shadow spo_entry_branch {
+    assert (== (spo_entry_branch true false true false) SPO_ENTRY_ZANCHIS)
+    assert (== (spo_entry_branch false true true false) SPO_ENTRY_B)
+    assert (== (spo_entry_branch false false false false) SPO_ENTRY_ERROR)
+    assert (== (spo_entry_branch false false true true) SPO_ENTRY_AB1)
+    assert (== (spo_entry_branch false false true false) SPO_ENTRY_KRA_RW)
+    # priority: word_zero wins over other fields
+    assert (== (spo_entry_branch true true false true) SPO_ENTRY_ZANCHIS)
+}
+
+# В5/В3: ПИО (М6) "ЕСЛИ ЭТО КРА." (53-54); M6 starts at -1 (47), ЦИКЛ (М6) (70-71).
+pub fn is_kra_step(m6_is_zero: bool) -> bool {
+    return m6_is_zero
+}
+
+shadow is_kra_step {
+    assert (is_kra_step true)
+    assert (not (is_kra_step false))
+}
+
+# АБ5/A3: ПИО (М4) "ЕСЛИ ПРОДОЛЖ. ЗАДАЧУ" (165-166).
+pub fn continue_after_ab5(m4_is_zero: bool) -> bool {
+    return m4_is_zero
+}
+
+shadow continue_after_ab5 {
+    assert (continue_after_ab5 true)
+    assert (not (continue_after_ab5 false))
+}
+
+# АБ (not-from-SPO path): И Е37 / ПЕ ОШИБКА (125-126) — opposite polarity to spoe67_e37_ok.
+pub fn ab_e37_rejected(e37_set: bool) -> bool {
+    return e37_set
+}
+
+shadow ab_e37_rejected {
+    assert (ab_e37_rejected true)
+    assert (not (ab_e37_rejected false))
+}
