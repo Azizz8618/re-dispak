@@ -43,3 +43,86 @@ shadow prik8_e48p17_busy {
     assert (prik8_e48p17_busy true)
     assert (not (prik8_e48p17_busy false))
 }
+
+# Behavioral facts from prik8.be (range/reserved/busy reject, pure decisions):
+# 6-12: M2=TR5&077; d=M2>>3; по ПНЕТ if d==0; вч П3; по ПНЕТ if (d-3)==0.
+# Exact source reject: d==0 or d==3. (Existing prik8_num_ok is stricter; keep it.)
+pub fn prik8_num_reject_zero_or_three(m2: int) -> bool {
+    let d: int = (/ m2 8)
+    if (== d 0) { return true }
+    if (== (- d 3) 0) { return true }
+    return false
+}
+
+shadow prik8_num_reject_zero_or_three {
+    assert (prik8_num_reject_zero_or_three 0)    # d==0
+    assert (not (prik8_num_reject_zero_or_three 8))   # d==1
+    assert (not (prik8_num_reject_zero_or_three 16))  # d==2
+    assert (prik8_num_reject_zero_or_three 24)   # d==3
+    assert (not (prik8_num_reject_zero_or_three 32))  # d==4
+    assert (not (prik8_num_reject_zero_or_three 63))  # d==7
+}
+
+# 13-21: D11515 computed from M2; нтж НОММБ / по ПНЕТ; нтж НОММБ1 / по ПНЕТ.
+pub fn prik8_reserved_nomb_reject(eq_nomb: bool, eq_nomb1: bool) -> bool {
+    if eq_nomb { return true }
+    if eq_nomb1 { return true }
+    return false
+}
+
+shadow prik8_reserved_nomb_reject {
+    assert (prik8_reserved_nomb_reject true false)
+    assert (prik8_reserved_nomb_reject false true)
+    assert (prik8_reserved_nomb_reject true true)
+    assert (not (prik8_reserved_nomb_reject false false))
+}
+
+# Behavioral facts from prik8.be (verify compare / next action):
+# 76-78: сч '501'(М3); нтж 0(М4); пе G11504 on mismatch.
+pub fn prik8_verify_words_match(expected: int, actual: int) -> bool {
+    return (== expected actual)
+}
+
+# 79-80: цикл 0(М3) -> G11430 when more compare words remain.
+# 136-138: G11502 цикл 0(М6) -> G11430 retry; else пб G11447 advance.
+pub fn prik8_has_more_cycles(counter_nonzero_after_cycle: bool) -> bool {
+    return counter_nonzero_after_cycle
+}
+
+# 139-145: G11504 нтж '501'(М3) restores; пе G11502 if restored nonzero;
+# else слиа 28(М5); по G11452 if M5+28==0; else слиа -28(М5); пб G11502.
+pub fn prik8_mismatch_to_g11502(restored_nonzero: bool, m5_plus_28_is_zero: bool) -> bool {
+    if restored_nonzero { return true }
+    if m5_plus_28_is_zero { return false }
+    return true
+}
+
+pub fn prik8_mismatch_to_g11452(restored_nonzero: bool, m5_plus_28_is_zero: bool) -> bool {
+    if restored_nonzero { return false }
+    return m5_plus_28_is_zero
+}
+
+shadow prik8_verify_words_match {
+    assert (prik8_verify_words_match 123 123)
+    assert (not (prik8_verify_words_match 123 124))
+    assert (prik8_has_more_cycles true)
+    assert (not (prik8_has_more_cycles false))
+    assert (prik8_mismatch_to_g11502 true false)
+    assert (not (prik8_mismatch_to_g11502 false true))
+    assert (prik8_mismatch_to_g11502 false false)
+    assert (not (prik8_mismatch_to_g11452 true false))
+    assert (prik8_mismatch_to_g11452 false true)
+    assert (not (prik8_mismatch_to_g11452 false false))
+}
+
+# Behavioral facts from prik8.be (mark bit):
+# 81-83: сч E17(М5); или D11516; зп D11516.
+# Pure model for disjoint bit-mask addition (E17(M5) bit supplied by caller).
+pub fn prik8_mark_bit(old_d11516: int, e17_m5_bit: int) -> int {
+    return (+ old_d11516 e17_m5_bit)
+}
+
+shadow prik8_mark_bit {
+    assert (== (prik8_mark_bit 0 4) 4)
+    assert (== (prik8_mark_bit 1 4) 5)
+}
