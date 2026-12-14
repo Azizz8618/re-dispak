@@ -30,3 +30,56 @@ shadow clear_d10037 {
     assert (setup_path true)
     assert (not (setup_path false))
 }
+
+# G10076 (стр. 82-86): compare gate по E47.
+# "сда 64-28" / "или D10044" / "и E47" / "пе G10117"
+# ненулевая маска => сравнение пропускается (переход на G10117).
+pub fn compare_blocked_by_e47(masked_nonzero: bool) -> bool { return masked_nonzero }
+
+# G10076 compare/mismatch (стр. 96-115):
+# первое слово: "нед 0" / "пе G10115" -> mismatch action.
+# второе слово: "нед 0" / "по G10117" -> match/skip;
+# иначе "слц П50" (accum step) и общий G10115.
+# G10115: "вч E4" / "зп G10142" / "сч E44" / "зп D10037".
+pub let CMP_SKIP: int = 0
+pub let CMP_MATCH: int = 1
+pub let CMP_MISMATCH_FIRST: int = 2
+pub let CMP_MISMATCH_SECOND: int = 3
+
+pub fn compare_path(e47_masked_nonzero: bool, first_mismatch: bool, second_mismatch: bool) -> int {
+    if e47_masked_nonzero { return CMP_SKIP }
+    if first_mismatch { return CMP_MISMATCH_FIRST }
+    if second_mismatch { return CMP_MISMATCH_SECOND }
+    return CMP_MATCH
+}
+
+pub fn mismatch_action(path: int) -> bool {
+    if (== path CMP_MISMATCH_FIRST) { return true }
+    return (== path CMP_MISMATCH_SECOND)
+}
+
+pub fn accum_step_p50(path: int) -> bool { return (== path CMP_MISMATCH_SECOND) }
+
+pub fn mismatch_marks_d10037(path: int) -> bool {
+    if (== path CMP_MISMATCH_FIRST) { return true }
+    return (== path CMP_MISMATCH_SECOND)
+}
+
+shadow compare_path {
+    assert (compare_blocked_by_e47 true)
+    assert (not (compare_blocked_by_e47 false))
+    assert (== (compare_path true false false) CMP_SKIP)
+    assert (== (compare_path false false false) CMP_MATCH)
+    assert (== (compare_path false true false) CMP_MISMATCH_FIRST)
+    assert (== (compare_path false false true) CMP_MISMATCH_SECOND)
+    assert (== (compare_path false true true) CMP_MISMATCH_FIRST)
+    assert (not (mismatch_action CMP_SKIP))
+    assert (not (mismatch_action CMP_MATCH))
+    assert (mismatch_action CMP_MISMATCH_FIRST)
+    assert (mismatch_action CMP_MISMATCH_SECOND)
+    assert (not (accum_step_p50 CMP_MISMATCH_FIRST))
+    assert (accum_step_p50 CMP_MISMATCH_SECOND)
+    assert (mismatch_marks_d10037 CMP_MISMATCH_FIRST)
+    assert (mismatch_marks_d10037 CMP_MISMATCH_SECOND)
+    assert (not (mismatch_marks_d10037 CMP_MATCH))
+}
