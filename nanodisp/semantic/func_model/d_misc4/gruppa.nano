@@ -61,3 +61,69 @@ shadow declare_leader {
     let g4: Group = (allow_task g1 4)
     assert (== g4.allow_mask 4)
 }
+
+# Behavioral facts from gruppa.be (Э6200, L74-95):
+# ГЛГРУП(М16) != 0 -> главная уже есть (путь "ГЛАВНАЯ УЖЕ ЕСТЬ").
+# Событие: 0 или >30 -> НЕТСОБ (код П77). Иначе СОБР (установка).
+pub let E6200_OK: int = 0
+pub let E6200_ALREADY: int = 1
+pub let E6200_BAD_EVENT: int = 77
+
+pub fn e6200_result(leader_exists: bool, event: int) -> int {
+    if leader_exists { return E6200_ALREADY }
+    if (not (event_valid event)) { return E6200_BAD_EVENT }
+    return E6200_OK
+}
+
+shadow e6200_result {
+    assert (== (e6200_result true 5) E6200_ALREADY)
+    assert (== (e6200_result false 0) E6200_BAD_EVENT)
+    assert (== (e6200_result false 31) E6200_BAD_EVENT)
+    assert (== (e6200_result false 1) E6200_OK)
+    assert (== (e6200_result false 30) E6200_OK)
+}
+
+# Behavioral facts from gruppa.be (Э6202, L124-135):
+# номер 0 или >П60 -> ММ (код П60). Не главная -> Е2.
+pub let E6202_OK: int = 0
+pub let E6202_BAD_RANGE: int = 60
+pub let E6202_NOT_LEADER: int = 2
+
+pub fn e6202_check(arg_is_zero: bool, arg_gt_60: bool, is_leader: bool) -> int {
+    if arg_is_zero { return E6202_BAD_RANGE }
+    if arg_gt_60 { return E6202_BAD_RANGE }
+    if (not is_leader) { return E6202_NOT_LEADER }
+    return E6202_OK
+}
+
+shadow e6202_check {
+    assert (== (e6202_check true false true) E6202_BAD_RANGE)
+    assert (== (e6202_check false true true) E6202_BAD_RANGE)
+    assert (== (e6202_check false false false) E6202_NOT_LEADER)
+    assert (== (e6202_check false false true) E6202_OK)
+}
+
+# Behavioral facts from gruppa.be (Э6203, L176-195):
+# ГЛГРУП == 0 и бит E48 в СМ не установлен -> ЖДИ (ожидание).
+# ГЛГРУП == 0 и E48 установлен -> Е1 (нет главной).
+# ГЛГРУП != 0 и сам главная -> П77.
+pub let E6203_WAIT: int = 0
+pub let E6203_NO_LEADER: int = 1
+pub let E6203_SELF_LEADER: int = 77
+pub let E6203_NORMAL: int = 2
+
+pub fn e6203_join(leader_exists: bool, wait_flag_e48: bool, is_self_leader: bool) -> int {
+    if (not leader_exists) {
+        if wait_flag_e48 { return E6203_NO_LEADER }
+        return E6203_WAIT
+    }
+    if is_self_leader { return E6203_SELF_LEADER }
+    return E6203_NORMAL
+}
+
+shadow e6203_join {
+    assert (== (e6203_join false false false) E6203_WAIT)
+    assert (== (e6203_join false true false) E6203_NO_LEADER)
+    assert (== (e6203_join true false true) E6203_SELF_LEADER)
+    assert (== (e6203_join true false false) E6203_NORMAL)
+}
