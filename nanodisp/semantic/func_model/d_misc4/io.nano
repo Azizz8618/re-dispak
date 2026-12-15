@@ -38,3 +38,71 @@ shadow do_output {
     assert (== s2.mode MODE_INPUT)
     assert s2.io_known
 }
+
+# Behavioral facts from io.be (L63-80):
+# IO unknown -> discovery/init, sets E2/E19 => ready. Known -> skip discovery.
+pub let OUT_DISCOVER: int = 0
+pub let OUT_KNOWN: int = 1
+
+pub fn output_init_action(io_known: bool) -> int {
+    if io_known { return OUT_KNOWN }
+    return OUT_DISCOVER
+}
+
+shadow output_init_action {
+    assert (== (output_init_action false) OUT_DISCOVER)
+    assert (== (output_init_action true) OUT_KNOWN)
+}
+
+# Known device: if E2 bit absent -> НЕЭКР (no output body); else proceed.
+pub fn output_body_allowed(io_has_e2: bool) -> bool { return io_has_e2 }
+
+shadow output_body_allowed {
+    assert (output_body_allowed true)
+    assert (not (output_body_allowed false))
+}
+
+# Scan (L92-99): ETX -> ПОЕТХ; D01610(space marker) -> ПОПРОБ; else record position.
+pub let SCAN_ETX: int = 0
+pub let SCAN_SPACE: int = 1
+pub let SCAN_CHAR: int = 2
+
+pub fn scan_action(is_etx: bool, is_space: bool) -> int {
+    if is_etx { return SCAN_ETX }
+    if is_space { return SCAN_SPACE }
+    return SCAN_CHAR
+}
+
+shadow scan_action {
+    assert (== (scan_action true false) SCAN_ETX)
+    assert (== (scan_action false true) SCAN_SPACE)
+    assert (== (scan_action false false) SCAN_CHAR)
+}
+
+# Completion (L129-147): E25 => exit; else count++.
+# if count != ДЛИНА => normal (НЕЭКР). if == ДЛИНА => prompt; answer ETX => normal else stop(M15=1).
+pub let DONE_EXIT_E25: int = 0
+pub let DONE_NORMAL: int = 1
+pub let DONE_PROMPT_STOP: int = 2
+
+pub fn output_done_action(e25: bool, reached_len: bool, answer_is_etx: bool) -> int {
+    if e25 { return DONE_EXIT_E25 }
+    if (not reached_len) { return DONE_NORMAL }
+    if answer_is_etx { return DONE_NORMAL }
+    return DONE_PROMPT_STOP
+}
+
+shadow output_done_action {
+    assert (== (output_done_action true false false) DONE_EXIT_E25)
+    assert (== (output_done_action false false false) DONE_NORMAL)
+    assert (== (output_done_action false true true) DONE_NORMAL)
+    assert (== (output_done_action false true false) DONE_PROMPT_STOP)
+}
+
+# НЕЭКР (L145-150): if (E1|E19)&IO != 0 do Э64.
+pub fn need_e64(io_has_e1_or_e19: bool) -> bool { return io_has_e1_or_e19 }
+
+shadow need_e64 {
+    assert (need_e64 true)
+    assert (not (need_e64 false))
+}
