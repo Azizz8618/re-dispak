@@ -56,3 +56,40 @@ shadow dudka_new {
     assert (not d5.vector_patched)
     assert (== d5.buffers 0)
 }
+
+# Behavioral facts from dudka.be (L198-208):
+# word2&E48 != 0 -> G10072 (завершение).
+# else if D10114 == 0 -> G10054 (повторить вдудку).
+# else -> G10056 (следующий кадр).
+pub let FRAME_FINISH: int = 0
+pub let FRAME_CALL_VDUDKU: int = 1
+pub let FRAME_NEXT: int = 2
+
+pub fn frame_loop_action(stop_bit_e48: bool, data_ready_d10114: bool) -> int {
+    if stop_bit_e48 { return FRAME_FINISH }
+    if (not data_ready_d10114) { return FRAME_CALL_VDUDKU }
+    return FRAME_NEXT
+}
+
+shadow frame_loop_action {
+    assert (== (frame_loop_action true false) FRAME_FINISH)
+    assert (== (frame_loop_action true true) FRAME_FINISH)
+    assert (== (frame_loop_action false false) FRAME_CALL_VDUDKU)
+    assert (== (frame_loop_action false true) FRAME_NEXT)
+}
+
+# Behavioral facts from dudka.be (ВХОД, L297-320):
+# page ended (цикл закончился) -> завершение страницы: D10114:=1, toggle буфера, ready.
+# mid-page -> сохранить счётчик, toggle направление, выход в БМВ1.
+pub let IRQ_PAGE_END: int = 0
+pub let IRQ_MID_PAGE: int = 1
+
+pub fn irq_action(page_ended: bool) -> int {
+    if page_ended { return IRQ_PAGE_END }
+    return IRQ_MID_PAGE
+}
+
+shadow irq_action {
+    assert (== (irq_action true) IRQ_PAGE_END)
+    assert (== (irq_action false) IRQ_MID_PAGE)
+}
