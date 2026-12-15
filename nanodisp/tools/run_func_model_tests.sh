@@ -831,6 +831,11 @@ echo "== Stage C behavior (BAC from .be): compile =="
 echo "== Stage C behavior (BAC from .be): run =="
 "$OUT/stage_c_bac.bin"
 
+echo "== Stage C behavior (FMT from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_fmt_behavior.nano -o "$OUT/stage_c_fmt.bin"
+echo "== Stage C behavior (FMT from .be): run =="
+"$OUT/stage_c_fmt.bin"
+
 echo "== Stage C behavior (VYDINS from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_vydins_behavior.nano -o "$OUT/stage_c_vydins.bin"
 echo "== Stage C behavior (VYDINS from .be): run =="
