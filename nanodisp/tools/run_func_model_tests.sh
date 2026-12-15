@@ -841,6 +841,11 @@ echo "== Stage C behavior (OBRAZ from .be): compile =="
 echo "== Stage C behavior (OBRAZ from .be): run =="
 "$OUT/stage_c_obraz.bin"
 
+echo "== Stage C behavior (METKI from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_metki_behavior.nano -o "$OUT/stage_c_metki.bin"
+echo "== Stage C behavior (METKI from .be): run =="
+"$OUT/stage_c_metki.bin"
+
 echo "== Stage C behavior (VYDINS from .be): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_vydins_behavior.nano -o "$OUT/stage_c_vydins.bin"
 echo "== Stage C behavior (VYDINS from .be): run =="
