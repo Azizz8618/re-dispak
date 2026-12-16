@@ -116,6 +116,11 @@ echo "== Stage C module-pack TERM/STATS/ARFA (mott/term/kit/ekvvod/termas/sbor80
 echo "== Stage C module-pack TERM/STATS/ARFA (mott/term/kit/ekvvod/termas/sbor80/nakzad/stat1s/stat2s/uchet/arfa): run =="
 "$OUT/stage_c_term_stats.bin"
 
+echo "== Stage C behavior (MOTT from .be): compile =="
+"$NANOC" nanodisp/tests/func_model_stage_c_mott_behavior.nano -o "$OUT/stage_c_mott.bin"
+echo "== Stage C behavior (MOTT from .be): run =="
+"$OUT/stage_c_mott.bin"
+
 echo "== Stage C module-pack SYSCFG (konfus/svyaz7/esml/osa/avmd/avml/nombob/resurs/gens/gens1/gens2): compile =="
 "$NANOC" nanodisp/tests/func_model_stage_c_syscfg.nano -o "$OUT/stage_c_syscfg.bin"
 echo "== Stage C module-pack SYSCFG (konfus/svyaz7/esml/osa/avmd/avml/nombob/resurs/gens/gens1/gens2): run =="
