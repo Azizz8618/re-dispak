@@ -41,3 +41,83 @@ shadow disp70_entry_kind {
     assert (str_equals (disp70_entry_kind "АВОСТА") "AVOST")
     assert (str_equals (disp70_entry_kind "ЭКВВ") "EXIT")
 }
+
+# Behavioral facts from disp70.be (START/внешпр, L222-225):
+# вектор 500 -> ВНУПР (внутреннее прерывание), 501 -> ОБВНПР (внешнее).
+pub let TRAP_INTERNAL: int = 500
+pub let TRAP_EXTERNAL: int = 501
+
+pub fn trap_target(trap: int) -> string {
+    if (== trap 500) { return "ВНУПР" }
+    if (== trap 501) { return "ОБВНПР" }
+    return "UNKNOWN"
+}
+
+pub fn trap_stores_sm(trap: int) -> bool {
+    if (== trap 500) { return true }
+    if (== trap 501) { return true }
+    return false
+}
+
+shadow trap_target {
+    assert (str_equals (trap_target 500) "ВНУПР")
+    assert (str_equals (trap_target 501) "ОБВНПР")
+    assert (str_equals (trap_target 0) "UNKNOWN")
+    assert (trap_stores_sm 500)
+    assert (trap_stores_sm 501)
+    assert (not (trap_stores_sm 7))
+}
+
+# Behavioral facts from disp70.be (БЖТ/бжт1, L2190-2206):
+# продвижение клиентов качки в поднос только если есть клиенты и поднос свободен.
+pub let BJT_SKIP_EMPTY: int = 0
+pub let BJT_SKIP_BUSY: int = 1
+pub let BJT_PROMOTE: int = 2
+
+pub fn bjt_promote_action(klient: int, klienp: int, podnos: int, podp: int) -> int {
+    let pending: bool = (or (!= klient 0) (!= klienp 0))
+    if (not pending) { return BJT_SKIP_EMPTY }
+    let tray_busy: bool = (or (!= podnos 0) (!= podp 0))
+    if tray_busy { return BJT_SKIP_BUSY }
+    return BJT_PROMOTE
+}
+
+shadow bjt_promote_action {
+    assert (== (bjt_promote_action 0 0 0 0) BJT_SKIP_EMPTY)
+    assert (== (bjt_promote_action 1 0 1 0) BJT_SKIP_BUSY)
+    assert (== (bjt_promote_action 0 2 0 1) BJT_SKIP_BUSY)
+    assert (== (bjt_promote_action 1 0 0 0) BJT_PROMOTE)
+    assert (== (bjt_promote_action 0 1 0 0) BJT_PROMOTE)
+}
+
+# Behavioral facts from disp70.be (кцжт, L2208-2218):
+# ожидание продолжается только если нет готовых ни в ШГ&МШГ, ни в ШГП&МШГП.
+pub let BJT_WAIT_CONTINUE: int = 0
+pub let BJT_WAKE: int = 1
+
+pub fn bjt_wait_poll(shg_ready: bool, shgp_ready: bool) -> int {
+    if shg_ready { return BJT_WAKE }
+    if shgp_ready { return BJT_WAKE }
+    return BJT_WAIT_CONTINUE
+}
+
+shadow bjt_wait_poll {
+    assert (== (bjt_wait_poll false false) BJT_WAIT_CONTINUE)
+    assert (== (bjt_wait_poll true false) BJT_WAKE)
+    assert (== (bjt_wait_poll false true) BJT_WAKE)
+    assert (== (bjt_wait_poll true true) BJT_WAKE)
+}
+
+# Behavioral facts from disp70.be (кцжта/.ДА0В/.ОБЩ0В, L2207-2228):
+# внешний цикл -15; внутренний лимит задержки зависит от К71.
+pub fn bjt_outer_iters() -> int { return 15 }
+pub fn bjt_delay_limit(is_k71: bool) -> int {
+    if is_k71 { return 100 }
+    return 89
+}
+
+shadow bjt_delay_limit {
+    assert (== (bjt_outer_iters) 15)
+    assert (== (bjt_delay_limit true) 100)
+    assert (== (bjt_delay_limit false) 89)
+}
