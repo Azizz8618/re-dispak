@@ -121,3 +121,58 @@ shadow bjt_delay_limit {
     assert (== (bjt_delay_limit true) 100)
     assert (== (bjt_delay_limit false) 89)
 }
+
+# Behavioral facts from disp70.be (ВНУПР, L1012-1017):
+# РЭ2 == 0 -> БМВ (ложное внутреннее прерывание), иначе диспетчеризация по старшему биту.
+pub fn vnupr_route(has_masked_grp: bool) -> string {
+    if has_masked_grp { return "DISPATCH" }
+    return "BMV"
+}
+
+shadow vnupr_route {
+    assert (str_equals (vnupr_route true) "DISPATCH")
+    assert (str_equals (vnupr_route false) "BMV")
+}
+
+# Behavioral facts from disp70.be (ТУ101, L1218-1222):
+# (РМЛ + E42) == 0 -> квант истёк, переход к БУДИЛ; иначе сохранить РМЛ и продолжить.
+pub fn tu101_quantum_expired(expired: bool) -> string {
+    if expired { return "BUDIL" }
+    return "CONTINUE_SCAN"
+}
+
+shadow tu101_quantum_expired {
+    assert (str_equals (tu101_quantum_expired true) "BUDIL")
+    assert (str_equals (tu101_quantum_expired false) "CONTINUE_SCAN")
+}
+
+# Behavioral facts from disp70.be (ЗАХЗАН, L2557-2575):
+# если ресурс свободен -> захват и возврат; иначе постановка в ШКЗАН и ТБУФ13.
+pub fn zahzan_route(resource_free: bool) -> string {
+    if resource_free { return "SEIZE_RETURN" }
+    return "WAIT_TBUF13"
+}
+
+# ГУС bit47: 0 -> служебная очередь (ШКЗАН[0]), 1 -> пользовательская (ШКЗАН[1]).
+pub fn zahzan_queue_is_user(gus_bit47: bool) -> bool { return gus_bit47 }
+
+shadow zahzan_route {
+    assert (str_equals (zahzan_route true) "SEIZE_RETURN")
+    assert (str_equals (zahzan_route false) "WAIT_TBUF13")
+    assert (not (zahzan_queue_is_user false))
+    assert (zahzan_queue_is_user true)
+}
+
+# Behavioral facts from disp70.be (ГАШЗАН, L2524-2535):
+# при освобождении с E5 и непустом ШКОМБ активируется отложенный обмен МБ.
+pub fn gashzan_activate_mb(release_has_e5: bool, shkomb_nonzero: bool) -> bool {
+    if (not release_has_e5) { return false }
+    return shkomb_nonzero
+}
+
+shadow gashzan_activate_mb {
+    assert (not (gashzan_activate_mb false false))
+    assert (not (gashzan_activate_mb false true))
+    assert (not (gashzan_activate_mb true false))
+    assert (gashzan_activate_mb true true)
+}
