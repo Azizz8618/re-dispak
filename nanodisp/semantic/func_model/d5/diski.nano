@@ -58,3 +58,47 @@ shadow check_request {
     assert (== (check_request false true false true false) DSK_READY)
     assert (== (check_request false true false true true) DSK_DEV_BUSY)
 }
+
+# Behavioral facts from diski.be (D4A, L620-622):
+# ШЗПОМД & Е44Е43 == 0 -> ДОС, иначе выбор направления и обработка.
+pub fn d4a_route(has_podv_or_exch: bool) -> string {
+    if has_podv_or_exch { return "PRPO" }
+    return "DOS"
+}
+
+shadow d4a_route {
+    assert (str_equals (d4a_route true) "PRPO")
+    assert (str_equals (d4a_route false) "DOS")
+}
+
+# Behavioral facts from diski.be (Д5, L191-196):
+# если направление не занято (E24P17==0) -> Д5Д.
+# если занято: есть завершённый подвод ( (СОД>>16) & ЯПРМД !=0 ) -> Д5Д, иначе Д8А.
+pub fn d5_route(dir_busy: bool, podvod_completed: bool) -> string {
+    if (not dir_busy) { return "D5D" }
+    if podvod_completed { return "D5D" }
+    return "D8A"
+}
+
+shadow d5_route {
+    assert (str_equals (d5_route false false) "D5D")
+    assert (str_equals (d5_route true true) "D5D")
+    assert (str_equals (d5_route true false) "D8A")
+}
+
+# Behavioral facts from diski.be (Д5Д, L197-214):
+# ЯПРМД==0 -> Д7; иначе по типош: 0 -> успешное завершение (д5в/ВЫБРЗК->Д7),
+# E1 -> повторить заказ (д5г/ПОДОБМ->Д5), иначе обрнев.
+pub fn d5d_route(has_interrupt: bool, tiposh_zero: bool, tiposh_e1: bool) -> string {
+    if (not has_interrupt) { return "D7" }
+    if tiposh_zero { return "D5V_SUCCESS" }
+    if tiposh_e1 { return "D5G_RETRY" }
+    return "OBRNEV"
+}
+
+shadow d5d_route {
+    assert (str_equals (d5d_route false false false) "D7")
+    assert (str_equals (d5d_route true true false) "D5V_SUCCESS")
+    assert (str_equals (d5d_route true false true) "D5G_RETRY")
+    assert (str_equals (d5d_route true false false) "OBRNEV")
+}
