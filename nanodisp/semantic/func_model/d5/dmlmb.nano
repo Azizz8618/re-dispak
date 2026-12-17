@@ -503,3 +503,116 @@ shadow prlscha_route {
 # E13 (ES-лента) -> БЛИСХ1, иначе ОБХОД1.
 pub fn prp2_es_tape(e13_set: bool) -> bool { return e13_set }
 shadow prp2_es_tape { assert (prp2_es_tape true) assert (not (prp2_es_tape false)) }
+
+# Behavioral facts from dmlmb.be (ДИСП1, L836-842): код возврата ПОДОБМ -> маршрут.
+pub fn disp1_route(is_eject: bool, is_issued_busy: bool) -> string {
+    if is_eject { return "DISP1A" }
+    if is_issued_busy { return "DISP1B" }
+    return "AVD"
+}
+shadow disp1_route {
+    assert (str_equals (disp1_route true false) "DISP1A")
+    assert (str_equals (disp1_route false true) "DISP1B")
+    assert (str_equals (disp1_route false false) "AVD")
+}
+
+# Behavioral facts from dmlmb.be (Д76, L856-861): E32 движения выполнен -> установить E40 в СОЛ-3.
+pub fn d76_set_e40(e32_motion_done: bool) -> bool { return e32_motion_done }
+shadow d76_set_e40 { assert (d76_set_e40 true) assert (not (d76_set_e40 false)) }
+
+# Behavioral facts from dmlmb.be (ПРЛ2К, L1026-1028): бит готовности/ошибки нулевой -> ПРЛЕН.
+pub fn prl2k_to_prlen(e16_zero: bool) -> bool { return e16_zero }
+shadow prl2k_to_prlen { assert (prl2k_to_prlen true) assert (not (prl2k_to_prlen false)) }
+
+# Behavioral facts from dmlmb.be (ПР10, L1044-1048): младшие биты КУС не нулевые -> ПРЛЕН.
+pub fn pr10_skip(low_bits_nonzero: bool) -> bool { return low_bits_nonzero }
+shadow pr10_skip { assert (pr10_skip true) assert (not (pr10_skip false)) }
+
+# Behavioral facts from dmlmb.be (ПР1, L1050-1060): не в очереди -> ДИСП5Б; ЕС5017 -> ПРЕС5; иначе ДИСП5Б.
+pub fn pr1_route(queued: bool, is_es5017: bool) -> string {
+    if (not queued) { return "DISP5B" }
+    if is_es5017 { return "PRES5" }
+    return "DISP5B"
+}
+shadow pr1_route {
+    assert (str_equals (pr1_route false false) "DISP5B")
+    assert (str_equals (pr1_route true true) "PRES5")
+    assert (str_equals (pr1_route true false) "DISP5B")
+}
+
+# Behavioral facts from dmlmb.be (ПРЛ2А/ДИСП5, L1072-1080): диспетчеризация результата.
+pub fn prl2a_route(is_zero: bool, is_2or3: bool, bit0_clear: bool) -> string {
+    if is_zero { return "DISP5B" }
+    if is_2or3 { return "PRL2G" }
+    if bit0_clear { return "DISP5A" }
+    return "AVD"
+}
+shadow prl2a_route {
+    assert (str_equals (prl2a_route true false false) "DISP5B")
+    assert (str_equals (prl2a_route false true false) "PRL2G")
+    assert (str_equals (prl2a_route false false true) "DISP5A")
+    assert (str_equals (prl2a_route false false false) "AVD")
+}
+
+# Behavioral facts from dmlmb.be (ПРЛ2Г, L1081-1087): ЕС5017 -> ПРЛ2Б; КУС2 пуст -> ДИСП5Б; иначе ПРЛ2Б.
+pub fn prl2g_route(is_es5017: bool, kus2_empty: bool) -> string {
+    if is_es5017 { return "PRL2B" }
+    if kus2_empty { return "DISP5B" }
+    return "PRL2B"
+}
+shadow prl2g_route {
+    assert (str_equals (prl2g_route true false) "PRL2B")
+    assert (str_equals (prl2g_route false true) "DISP5B")
+    assert (str_equals (prl2g_route false false) "PRL2B")
+}
+
+# Behavioral facts from dmlmb.be (ДИСП5В, L1100-1104): очередь МГ непуста -> повтор ПОДОБМ.
+pub fn disp5v_has_queue(queue_nonempty: bool) -> bool { return queue_nonempty }
+shadow disp5v_has_queue { assert (disp5v_has_queue true) assert (not (disp5v_has_queue false)) }
+
+# Behavioral facts from dmlmb.be (ДИСП7А, L1139-1144): код 0 -> ДИСП7Б; код 2/3 -> ДИСП7В; иначе АВД.
+pub fn disp7a_route(is_zero: bool, is_2or3: bool) -> string {
+    if is_zero { return "DISP7B" }
+    if is_2or3 { return "DISP7V" }
+    return "AVD"
+}
+shadow disp7a_route {
+    assert (str_equals (disp7a_route true false) "DISP7B")
+    assert (str_equals (disp7a_route false true) "DISP7V")
+    assert (str_equals (disp7a_route false false) "AVD")
+}
+
+# Behavioral facts from dmlmb.be (ВЫХОД1, L1298-1302): ПР14 установлен -> ОБХОДР, иначе ОБХОД2.
+pub fn vyhod1_route(pr14_set: bool) -> string {
+    if pr14_set { return "OBHODR" }
+    return "OBHOD2"
+}
+shadow vyhod1_route {
+    assert (str_equals (vyhod1_route true) "OBHODR")
+    assert (str_equals (vyhod1_route false) "OBHOD2")
+}
+
+# Behavioral facts from dmlmb.be (ЗКМЛ, L1315-1324): спецпуть по E39/E40/NOMBOB.
+pub fn zkml_prequest_route(e39_set: bool, e40_set: bool, nombob_e5: bool) -> string {
+    if e39_set { return "ZKMLOCH" }
+    if (not e40_set) { return "ZKMLOCH" }
+    if (not nombob_e5) { return "VYH0" }
+    return "ZKMLOCH"
+}
+shadow zkml_prequest_route {
+    assert (str_equals (zkml_prequest_route true true true) "ZKMLOCH")
+    assert (str_equals (zkml_prequest_route false false true) "ZKMLOCH")
+    assert (str_equals (zkml_prequest_route false true false) "VYH0")
+    assert (str_equals (zkml_prequest_route false true true) "ZKMLOCH")
+}
+
+# Behavioral facts from dmlmb.be (зкн/ЗКМЛА, L1338-1349): допуск в очередь/разметку.
+pub fn zkn_admit(kus2_empty: bool, busy_markup: bool) -> bool {
+    if kus2_empty { return true }
+    return busy_markup
+}
+shadow zkn_admit {
+    assert (zkn_admit true false)
+    assert (not (zkn_admit false false))
+    assert (zkn_admit false true)
+}
