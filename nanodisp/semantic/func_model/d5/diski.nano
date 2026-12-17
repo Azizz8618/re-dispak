@@ -505,3 +505,125 @@ shadow obmd_not_ready_route {
     assert (str_equals (obmd_not_ready_route true) "OBNB")
     assert (str_equals (obmd_not_ready_route false) "MARK_E40_OPR")
 }
+
+# Behavioral facts from diski.be (дк, L733-743): блоз!=0 -> ВИСП16, иначе БВЗ.
+pub fn dk_route_blocked(bloz_nonzero: bool) -> string {
+    if bloz_nonzero { return "VISP16" }
+    return "BVZ"
+}
+shadow dk_route_blocked {
+    assert (str_equals (dk_route_blocked true) "VISP16")
+    assert (str_equals (dk_route_blocked false) "BVZ")
+}
+
+# Behavioral facts from diski.be (ОСВМД, L780-788): обмен активен -> ОСВ1; нет заказов -> ос1; РАЗЛ -> освру; иначе осе.
+pub fn osvmd_route(exchange_active: bool, no_orders: bool, razl_set: bool) -> string {
+    if exchange_active { return "OSV1" }
+    if no_orders { return "OS1" }
+    if razl_set { return "OSVRU" }
+    return "OSE"
+}
+shadow osvmd_route {
+    assert (str_equals (osvmd_route true false false) "OSV1")
+    assert (str_equals (osvmd_route false true false) "OS1")
+    assert (str_equals (osvmd_route false false true) "OSVRU")
+    assert (str_equals (osvmd_route false false false) "OSE")
+}
+
+# Behavioral facts from diski.be (ТОТМД, L1036-1043): типком==0 -> обма; типком==7 -> обм1 (с пометкой); иначе обм1.
+pub fn totmd_route(tipkom_zero: bool, tipkom_seven: bool) -> string {
+    if tipkom_zero { return "OBMA" }
+    if tipkom_seven { return "OBM1_MARK" }
+    return "OBM1"
+}
+shadow totmd_route {
+    assert (str_equals (totmd_route true false) "OBMA")
+    assert (str_equals (totmd_route false true) "OBM1_MARK")
+    assert (str_equals (totmd_route false false) "OBM1")
+}
+
+# Behavioral facts from diski.be (обма, L1044-1051): E6==0 -> обмб; КУСКИ!=0 -> обми; иначе E18 и обмб.
+pub fn obma_route(e6_sector: bool, kuski_nonzero: bool) -> string {
+    if (not e6_sector) { return "OBMB" }
+    if kuski_nonzero { return "OBMI" }
+    return "SET_E18_OBMB"
+}
+shadow obma_route {
+    assert (str_equals (obma_route false false) "OBMB")
+    assert (str_equals (obma_route true true) "OBMI")
+    assert (str_equals (obma_route true false) "SET_E18_OBMB")
+}
+
+# Behavioral facts from diski.be (обм1, L1056-1063): очистка E19 только при маркере и не 29МГБ.
+pub fn obm1_clear_e19(marker_set: bool, is_29mgb: bool) -> bool {
+    if (not marker_set) { return false }
+    return (not is_29mgb)
+}
+shadow obm1_clear_e19 {
+    assert (not (obm1_clear_e19 false false))
+    assert (not (obm1_clear_e19 true true))
+    assert (obm1_clear_e19 true false)
+}
+
+# Behavioral facts from diski.be (обм2, L1064-1075): E21 -> об2б; нет дефекта -> об1а; есть замена -> обвз; иначе вычисление.
+pub fn obm2_route(e21_service: bool, e39_defect: bool, repl_track_nonzero: bool) -> string {
+    if e21_service { return "OB2B" }
+    if (not e39_defect) { return "OB1A" }
+    if repl_track_nonzero { return "OBVZ" }
+    return "COMPUTE"
+}
+shadow obm2_route {
+    assert (str_equals (obm2_route true false false) "OB2B")
+    assert (str_equals (obm2_route false false false) "OB1A")
+    assert (str_equals (obm2_route false true true) "OBVZ")
+    assert (str_equals (obm2_route false true false) "COMPUTE")
+}
+
+# Behavioral facts from diski.be (обм, L1093-1102): секторный обмен (E6) -> подготовка буфера/МДНАП.
+pub fn obm_sector_setup(e6_sector: bool) -> bool { return e6_sector }
+shadow obm_sector_setup { assert (obm_sector_setup true) assert (not (obm_sector_setup false)) }
+
+# Behavioral facts from diski.be (ПОДОБМ, L883-890): подвод активен или устройство занято -> возврат.
+pub fn podobm_busy(podvod_active: bool, device_busy: bool) -> bool {
+    if podvod_active { return true }
+    return device_busy
+}
+shadow podobm_busy {
+    assert (podobm_busy true false)
+    assert (podobm_busy false true)
+    assert (not (podobm_busy false false))
+}
+
+# Behavioral facts from diski.be (ПОДОБМ, L894-899): 29МБ -> M5=1, иначе 0.
+pub fn podobm_is_29mb(is_29mb: bool) -> bool { return is_29mb }
+shadow podobm_is_29mb { assert (podobm_is_29mb true) assert (not (podobm_is_29mb false)) }
+
+# Behavioral facts from diski.be (подвод, L923-932): нет маркеров -> под; замена без пред.дефекта -> по; команда P6 -> по; иначе пометка и под.
+pub fn podvod_route(no_defect_markers: bool, repl_no_prior: bool, cmd_p6: bool) -> string {
+    if no_defect_markers { return "POD" }
+    if repl_no_prior { return "PO" }
+    if cmd_p6 { return "PO" }
+    return "MARK_POD"
+}
+shadow podvod_route {
+    assert (str_equals (podvod_route true false false) "POD")
+    assert (str_equals (podvod_route false true false) "PO")
+    assert (str_equals (podvod_route false false true) "PO")
+    assert (str_equals (podvod_route false false false) "MARK_POD")
+}
+
+# Behavioral facts from diski.be (под, L943-955): известна замена/дефектная дорожка -> по, иначе вычислить.
+pub fn pod_route(repl_track_known: bool, defect_track: bool) -> string {
+    if repl_track_known { return "PO" }
+    if defect_track { return "PO" }
+    return "COMPUTE"
+}
+shadow pod_route {
+    assert (str_equals (pod_route true false) "PO")
+    assert (str_equals (pod_route false true) "PO")
+    assert (str_equals (pod_route false false) "COMPUTE")
+}
+
+# Behavioral facts from diski.be (ВЫБРЗК, L1694-1703): системный маркер E17 -> ОБРФ, иначе СНЗЩД.
+pub fn vybrzk_system_task(e17_set: bool) -> bool { return e17_set }
+shadow vybrzk_system_task { assert (vybrzk_system_task true) assert (not (vybrzk_system_task false)) }
