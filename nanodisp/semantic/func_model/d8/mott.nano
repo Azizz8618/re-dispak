@@ -320,3 +320,88 @@ shadow otpr_route {
     assert (str_equals (otpr_route false true) "Q1_DIRECT_ZT2A")
     assert (str_equals (otpr_route false false) "VYXOD")
 }
+
+# Behavioral facts from mott.be (аск71, L189-199): нет активной DKS-работы -> ВЫХМОН, иначе выбор терминала.
+pub fn ask71_route(has_dks_work: bool) -> string { if has_dks_work { return "POLL" } return "VYXMON" }
+shadow ask71_route { assert (str_equals (ask71_route true) "POLL") assert (str_equals (ask71_route false) "VYXMON") }
+
+# Behavioral facts from mott.be (З2, L528-540): есть следующая запись -> перейти, иначе КПФШ.
+pub fn z2_has_next_record(next_exists: bool) -> bool { return next_exists }
+shadow z2_has_next_record { assert (z2_has_next_record true) assert (not (z2_has_next_record false)) }
+
+# Behavioral facts from mott.be (КВ2, L1315-1330): ЕПРИГ установлен -> КВ4 (без отметки КОКВД), иначе КВ3.
+pub fn kv2_need_kv3(eprig_set: bool) -> bool { return (not eprig_set) }
+shadow kv2_need_kv3 { assert (not (kv2_need_kv3 true)) assert (kv2_need_kv3 false) }
+
+# Behavioral facts from mott.be (орс2, L1193-1195): ШСЕРАС не 0 -> ЗАПВХО, иначе орс3.
+pub fn ors2_route(series_not_done: bool) -> string { if series_not_done { return "ZAPVXO" } return "ORS3" }
+shadow ors2_route { assert (str_equals (ors2_route true) "ZAPVXO") assert (str_equals (ors2_route false) "ORS3") }
+
+# Behavioral facts from mott.be (орс3, L1196-1207): TT включается в серию только при шксин!=0 и счётчик обнулился.
+pub fn ors3_include_tt(shksin_nonzero: bool, counter_wrapped: bool) -> bool {
+    if (not shksin_nonzero) { return false }
+    return counter_wrapped
+}
+shadow ors3_include_tt {
+    assert (not (ors3_include_tt false false))
+    assert (not (ors3_include_tt true false))
+    assert (ors3_include_tt true true)
+}
+
+# Behavioral facts from mott.be (ВАС3В, L1154-1165): слово не готово -> продолжить; готово и запись не кончилась -> продолжить; иначе завершить.
+pub fn vas3v_route(word_not_ready: bool, record_done: bool) -> string {
+    if word_not_ready { return "CONTINUE" }
+    if record_done { return "FINISH" }
+    return "CONTINUE"
+}
+shadow vas3v_route {
+    assert (str_equals (vas3v_route true false) "CONTINUE")
+    assert (str_equals (vas3v_route false false) "CONTINUE")
+    assert (str_equals (vas3v_route false true) "FINISH")
+}
+
+# Behavioral facts from mott.be (ГМВМПД, L1220-1227): ТАС!=0 -> sos, иначе гашение ПРП6.
+pub fn gmvmmpd_route(tas_nonzero: bool) -> string { if tas_nonzero { return "SOS" } return "CLEAR_PRP6" }
+shadow gmvmmpd_route { assert (str_equals (gmvmmpd_route true) "SOS") assert (str_equals (gmvmmpd_route false) "CLEAR_PRP6") }
+
+# Behavioral facts from mott.be (АС1, L931-941): нет инфо -> АС9; линия не отключена -> АС7; нет свободного номера -> АС9; иначе выделить.
+pub fn as1_route(no_line_info: bool, line_not_disabled: bool, no_free_number: bool) -> string {
+    if no_line_info { return "AS9" }
+    if line_not_disabled { return "AS7" }
+    if no_free_number { return "AS9" }
+    return "ALLOCATE"
+}
+shadow as1_route {
+    assert (str_equals (as1_route true false false) "AS9")
+    assert (str_equals (as1_route false true false) "AS7")
+    assert (str_equals (as1_route false false true) "AS9")
+    assert (str_equals (as1_route false false false) "ALLOCATE")
+}
+
+# Behavioral facts from mott.be (АС76А/АС76В, L1047-1066): несовпадение БЭСМ+E4 -> ВЫКЛБ2; несовпадение без E4 -> повтор; совпадение -> приём.
+pub fn as76_route(besm_match: bool, switch_e4: bool) -> string {
+    if besm_match { return "ACCEPT_AS76V" }
+    if switch_e4 { return "VYKLB2" }
+    return "RETRY_ARM"
+}
+shadow as76_route {
+    assert (str_equals (as76_route true false) "ACCEPT_AS76V")
+    assert (str_equals (as76_route false true) "VYKLB2")
+    assert (str_equals (as76_route false false) "RETRY_ARM")
+}
+
+# Behavioral facts from mott.be (СООБАС, L892-915): диспетчеризация класса/состояния сообщения.
+pub fn soobas_route(bad_line: bool, new_request: bool, auto_connect: bool, poll_response: bool) -> string {
+    if bad_line { return "KCHS2" }
+    if new_request { return "AS1" }
+    if auto_connect { return "AS1" }
+    if poll_response { return "AS76A" }
+    return "ERROR_PATH"
+}
+shadow soobas_route {
+    assert (str_equals (soobas_route true false false false) "KCHS2")
+    assert (str_equals (soobas_route false true false false) "AS1")
+    assert (str_equals (soobas_route false false true false) "AS1")
+    assert (str_equals (soobas_route false false false true) "AS76A")
+    assert (str_equals (soobas_route false false false false) "ERROR_PATH")
+}
