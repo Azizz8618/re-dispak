@@ -1793,3 +1793,86 @@ shadow vzu_nt_route {
     assert (str_equals (vzu_nt_route true true false true 2) "NT1")
     assert (str_equals (vzu_nt_route true true false false 0) "NT1")
 }
+
+# Behavioral facts from vzu.be (УЗЩ8В/УЗЩ8, L997-L1076):
+# Access check uses IPZ word28 shifted by delta and masked by E2(M13); if zero -> зщ.
+# If allowed: compute physical list (RYO/M14) from word57 shift; if ЕС5017 -> УЗ8Е.
+# UZSH8: compute M13/M7/M10/M4/M12 from INFСЛЭ and IPZ word24; if M17!=0 skip E13 check.
+# If TZNML E13 set (ES tape) -> лес; else update IPZ24 mask, form RYO1, call prip1l, fall to лес.
+pub struct UzshState {
+    access_ok: bool,
+    es5017: bool,
+    m17_nonzero: bool,
+    es_tape_e13: bool,
+    target: string,
+    ipz24_updated: bool,
+    prip1l_called: bool,
+}
+
+pub fn uzsh8v_route(access_ok: bool, es5017: bool) -> string {
+    # L1007-L1020
+    if (not access_ok) { return "ZSH" }
+    else {
+        if es5017 { return "UZ8E" } else { return "UZSH8" }
+    }
+}
+shadow uzsh8v_route {
+    assert (str_equals (uzsh8v_route false false) "ZSH")
+    assert (str_equals (uzsh8v_route true true) "UZ8E")
+    assert (str_equals (uzsh8v_route true false) "UZSH8")
+}
+
+pub fn uzsh8_route(m17_nonzero: bool, es_tape_e13: bool) -> string {
+    # L1044-L1051
+    if m17_nonzero {
+        # L1044: пино узщ8г(М17) -> skip E13 check, go to uzsh8g path
+        return "UZSH8G"
+    } else {
+        if es_tape_e13 { return "LES" } else { return "UZSH8G" }
+    }
+}
+shadow uzsh8_route {
+    assert (str_equals (uzsh8_route true false) "UZSH8G")
+    assert (str_equals (uzsh8_route false true) "LES")
+    assert (str_equals (uzsh8_route false false) "UZSH8G")
+}
+
+pub fn uzsh8_state(access_ok: bool, es5017: bool, m17_nonzero: bool, es_tape_e13: bool) -> UzshState {
+    let target_v: string = (uzsh8v_route access_ok es5017)
+    let mut final_target: string = target_v
+    let mut ipz24: bool = false
+    let mut prip1l: bool = false
+    if (str_equals target_v "UZSH8") {
+        let t2: string = (uzsh8_route m17_nonzero es_tape_e13)
+        if (str_equals t2 "LES") {
+            set final_target "LES"
+            set ipz24 false
+            set prip1l false
+        } else {
+            # uzsh8g: update IPZ24, form RYO1, call prip1l, then fall to les
+            set final_target "LES_AFTER_UZSH8G"
+            set ipz24 true
+            set prip1l true
+        }
+    } else {
+        set final_target target_v
+    }
+    return UzshState { access_ok: access_ok, es5017: es5017, m17_nonzero: m17_nonzero, es_tape_e13: es_tape_e13, target: final_target, ipz24_updated: ipz24, prip1l_called: prip1l }
+}
+shadow uzsh8_state {
+    let a: UzshState = (uzsh8_state false false false false)
+    assert (str_equals a.target "ZSH")
+    assert (not a.ipz24_updated)
+    let b: UzshState = (uzsh8_state true true false false)
+    assert (str_equals b.target "UZ8E")
+    let c: UzshState = (uzsh8_state true false false true)
+    assert (str_equals c.target "LES")
+    assert (not c.prip1l_called)
+    let d: UzshState = (uzsh8_state true false false false)
+    assert (str_equals d.target "LES_AFTER_UZSH8G")
+    assert d.ipz24_updated
+    assert d.prip1l_called
+    let e: UzshState = (uzsh8_state true false true false)
+    assert (str_equals e.target "LES_AFTER_UZSH8G")
+    assert e.ipz24_updated
+}

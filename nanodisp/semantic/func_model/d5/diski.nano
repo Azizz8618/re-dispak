@@ -1966,3 +1966,62 @@ shadow diski_d102_step {
     assert b.device_bit_cleared
     assert b.returns_m10
 }
+
+# Behavioral facts from diski.be (прос2, L473-L494): line/canal selection path.
+# Adjusts M3 by direction parity, sets rad |= E5(M16).
+# If channel busy (ZANKMD & E48 != 0) -> пс.
+# Else if line not open ((M3<<3) ^ ZANKMD != 0) -> ПС1 (RAZL -> D3A1).
+# Else calls zss1, blocks interrupts, SHZPOMD := (RAZL ^ SHZPOMD) | E40, goto зс100.
+pub struct Pros2State {
+    rad_updated: bool,
+    called_zss1: bool,
+    interrupts_blocked: bool,
+    shzpomd_set_e40: bool,
+    target: string,
+}
+
+pub fn diski_pros2_route(channel_busy: bool, line_open: bool) -> string {
+    # L481-L487,494
+    if channel_busy { return "PS" }
+    else {
+        if line_open { return "ZS100" } else { return "PS1" }
+    }
+}
+shadow diski_pros2_route {
+    assert (str_equals (diski_pros2_route true true) "PS")
+    assert (str_equals (diski_pros2_route false false) "PS1")
+    assert (str_equals (diski_pros2_route false true) "ZS100")
+}
+
+pub fn diski_pros2_state(channel_busy: bool, line_open: bool) -> Pros2State {
+    # L478-L494: rad updated before branch
+    let rad_upd: bool = true
+    let mut zss1: bool = false
+    let mut blk: bool = false
+    let mut e40: bool = false
+    let tgt: string = (diski_pros2_route channel_busy line_open)
+    if (str_equals tgt "ZS100") {
+        set zss1 true
+        set blk true
+        set e40 true
+    } else {
+        set zss1 false
+        set blk false
+        set e40 false
+    }
+    return Pros2State { rad_updated: rad_upd, called_zss1: zss1, interrupts_blocked: blk, shzpomd_set_e40: e40, target: tgt }
+}
+shadow diski_pros2_state {
+    let a: Pros2State = (diski_pros2_state true true)
+    assert a.rad_updated
+    assert (not a.called_zss1)
+    assert (str_equals a.target "PS")
+    let b: Pros2State = (diski_pros2_state false false)
+    assert (str_equals b.target "PS1")
+    assert (not b.shzpomd_set_e40)
+    let c: Pros2State = (diski_pros2_state false true)
+    assert (str_equals c.target "ZS100")
+    assert c.called_zss1
+    assert c.interrupts_blocked
+    assert c.shzpomd_set_e40
+}
