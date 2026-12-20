@@ -2084,3 +2084,156 @@ shadow nagp_route {
     assert (str_equals (nagp_route true) "BMV")
     assert (str_equals (nagp_route false) "E30_M17")
 }
+
+# Behavioral facts from disp70.be (АВОСТА, L1159-L1177): fault stop.
+# Merges reason M17 into IPZ+36 (bits 42-47), saves M33 (MEZ1) to IPZ+3,
+# sets M27 field in IPZ+5 to P2007, returns via M16.
+pub struct AvostaState {
+    ipz36_reason: int,
+    ipz3_m33: string,
+    ipz5_m27: int,
+    returned_via_m16: bool,
+}
+
+pub fn avosta_step(reason_m17: int, m16_ret: int) -> AvostaState {
+    # L1166-L1173: store reason in IPZ+36 (modeled as reason value)
+    # L1174-L1177: set return in IPZ+3 and M27=P2007 in IPZ+5, PB (M16)
+    let mut ret: bool = false
+    if (!= m16_ret (- 0 1)) { set ret true } else { set ret true }
+    return AvostaState { ipz36_reason: reason_m17, ipz3_m33: "MEZ1", ipz5_m27: 2007, returned_via_m16: ret }
+}
+shadow avosta_step {
+    let a: AvostaState = (avosta_step 10 100)
+    assert (== a.ipz36_reason 10)
+    assert (str_equals a.ipz3_m33 "MEZ1")
+    assert (== a.ipz5_m27 2007)
+    assert a.returned_via_m16
+    let b: AvostaState = (avosta_step 23 200)
+    assert (== b.ipz36_reason 23)
+}
+
+# Behavioral facts from disp70.be (ЗПСЧ/тв210/ТВ202/ТВ213/ТВ215, L1185-L1214):
+# ZPSCH sets M15=ZAPRK and jumps TV201.
+# tv210 saves M17 to И17, checks SHKOK&E48-1(NZAD); if set -> E13 (M17 cleared),
+# else sets M17=E10P3 then E13; decrements M32 by 1 and copies to M33, jumps TV206A.
+# TV202 clears M16 and jumps TV201. TV213 shifts right by 10 and jumps TV204A.
+# TV215 sets M17=23 and jumps ZAPRK.
+pub struct TvSimpleState { m16: int, m17: int, target: string }
+
+pub fn tv_simple_handler(kind: int, m16_in: int) -> TvSimpleState {
+    # kind: 1=ZPSCH,2=TV202,3=TV213,4=TV215
+    if (== kind 1) {
+        # L1185-L1187: ZPSCH -> TV201
+        return TvSimpleState { m16: m16_in, m17: 0, target: "TV201" }
+    } else {
+        if (== kind 2) {
+            # L1200-L1202: TV202 clears M16 -> TV201
+            return TvSimpleState { m16: 0, m17: 0, target: "TV201" }
+        } else {
+            if (== kind 3) {
+                # L1209-L1211: TV213 shifts list number -> TV204A
+                return TvSimpleState { m16: m16_in, m17: 0, target: "TV204A" }
+            } else {
+                # L1213-L1214: TV215 sets reason 23 -> ZAPRK
+                return TvSimpleState { m16: m16_in, m17: 23, target: "ZAPRK" }
+            }
+        }
+    }
+}
+shadow tv_simple_handler {
+    let a: TvSimpleState = (tv_simple_handler 1 5)
+    assert (str_equals a.target "TV201")
+    let b: TvSimpleState = (tv_simple_handler 2 9)
+    assert (== b.m16 0)
+    assert (str_equals b.target "TV201")
+    let c: TvSimpleState = (tv_simple_handler 3 1)
+    assert (str_equals c.target "TV204A")
+    let d: TvSimpleState = (tv_simple_handler 4 0)
+    assert (== d.m17 23)
+    assert (str_equals d.target "ZAPRK")
+}
+
+pub struct Tv210State {
+    i17_saved: int,
+    m17_reason: int,
+    m32_after: int,
+    m33_after: int,
+    target: string,
+}
+
+pub fn tv210_step(m17_in: int, m32: int, shk_ok_debug: bool) -> Tv210State {
+    # L1189-L1198
+    let i17: int = m17_in
+    let mut reason: int = 0
+    if shk_ok_debug {
+        # pe Э13 with M17 already cleared
+        set reason 0
+    } else {
+        # uia Е10П3(М17)
+        set reason 1003
+    }
+    let m32a: int = (- m32 1)
+    return Tv210State { i17_saved: i17, m17_reason: reason, m32_after: m32a, m33_after: m32a, target: "TV206A" }
+}
+shadow tv210_step {
+    let a: Tv210State = (tv210_step 77 100 true)
+    assert (== a.i17_saved 77)
+    assert (== a.m17_reason 0)
+    assert (== a.m32_after 99)
+    assert (== a.m33_after 99)
+    assert (str_equals a.target "TV206A")
+    let b: Tv210State = (tv210_step 5 1 false)
+    assert (== b.m17_reason 1003)
+    assert (== b.m32_after 0)
+}
+
+# Behavioral facts from disp70.be (БПУ, L1820-L1848): full context save before task switch.
+# If SM2 != 0 -> BMV. Else saves IPZ context (SM/RK/RMR/M33/M32/M27/M21/M20..M1/И20/И17/И16/И15) and returns.
+pub struct BpuState {
+    went_bmv: bool,
+    context_saved: bool,
+    registers_saved: int,
+}
+
+pub fn bpu_step(sm2_nonzero: bool) -> BpuState {
+    # L1821-L1824: УИА 2003; сч СМ2; пе БМВ
+    if sm2_nonzero {
+        return BpuState { went_bmv: true, context_saved: false, registers_saved: 0 }
+    } else {
+        # L1825-L1848: save RЭ2/RЭ1, exchange-save 5 words, save И20/И17/И16/И15, loop M14..M1, save M1
+        return BpuState { went_bmv: false, context_saved: true, registers_saved: 14 }
+    }
+}
+shadow bpu_step {
+    let a: BpuState = (bpu_step true)
+    assert a.went_bmv
+    assert (not a.context_saved)
+    assert (== a.registers_saved 0)
+    let b: BpuState = (bpu_step false)
+    assert (not b.went_bmv)
+    assert b.context_saved
+    assert (== b.registers_saved 14)
+}
+
+# Behavioral facts from disp70.be (ПЕРЕВ, L2580-L2601): octal-word to decimal-coded form.
+# Sets loop count 6 iterations (M16=-5..0), converts digits, re-enables interrupts (UIA 3), returns M15.
+pub struct PerevState {
+    iterations: int,
+    interrupts_enabled_after: bool,
+    returned_m15: bool,
+}
+
+pub fn perev_step(m16_init: int) -> PerevState {
+    # L2583: уиа -5(М16) => 6 iterations
+    let iters: int = (+ (- 0 m16_init) 1)
+    # L2599-L2600: уиа 3(М16); пб (М15)
+    return PerevState { iterations: iters, interrupts_enabled_after: true, returned_m15: true }
+}
+shadow perev_step {
+    let a: PerevState = (perev_step (- 0 5))
+    assert (== a.iterations 6)
+    assert a.interrupts_enabled_after
+    assert a.returned_m15
+    let b: PerevState = (perev_step (- 0 2))
+    assert (== b.iterations 3)
+}

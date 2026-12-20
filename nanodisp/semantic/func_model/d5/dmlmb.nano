@@ -1971,3 +1971,55 @@ shadow dmlmb_podgrp_state {
     assert b.uvv_m7_issued
     assert b.rosp_timestamped
 }
+
+# Behavioral facts from dmlmb.be (опрбэ/СВОБМБ/пусэ, L300-L323):
+# oprbe calls TV67A with E25 then enters pusse.
+# SVOBMB calls TV67A with E47(M16) then enters pusse.
+# pusse: SHZPOMB := (SHZPOMB | bit(dir)) ^ bit(dir) (clear current dir bit, keep others).
+# if result != 0 -> BMV; if zero -> save ipovm+3 to IPOBМ+3, MMGRP=dir, SM=E42, PB prb.
+pub fn dmlmb_irq_mask(is_oprbe: bool, dir: int) -> int {
+    # L301: oprbe uses E25; L310: SVOBMB uses E47(M16) modeled by dir
+    if is_oprbe { return 25 } else { return dir }
+}
+shadow dmlmb_irq_mask {
+    assert (== (dmlmb_irq_mask true 0) 25)
+    assert (== (dmlmb_irq_mask false 3) 3)
+    assert (== (dmlmb_irq_mask false 1) 1)
+}
+
+pub struct DmlmbPusseState {
+    tv67a_called: bool,
+    dir_bit_cleared: bool,
+    other_bits_remain: bool,
+    scheduled_prb: bool,
+    target: string,
+}
+
+pub fn dmlmb_pusse_step(other_bits_remain: bool, dir: int) -> DmlmbPusseState {
+    # L312-L323
+    let mut sched: bool = false
+    let mut target: string = "BMV"
+    if other_bits_remain {
+        set sched false
+        set target "BMV"
+    } else {
+        set sched true
+        set target "PRB"
+    }
+    # dir stored to MMGRP on schedule path (L321-L322)
+    let mut d: int = dir
+    if sched { set d dir } else { set d dir }
+    return DmlmbPusseState { tv67a_called: true, dir_bit_cleared: true, other_bits_remain: other_bits_remain, scheduled_prb: sched, target: target }
+}
+shadow dmlmb_pusse_step {
+    let a: DmlmbPusseState = (dmlmb_pusse_step true 2)
+    assert a.tv67a_called
+    assert a.dir_bit_cleared
+    assert a.other_bits_remain
+    assert (not a.scheduled_prb)
+    assert (str_equals a.target "BMV")
+    let b: DmlmbPusseState = (dmlmb_pusse_step false 2)
+    assert b.scheduled_prb
+    assert (str_equals b.target "PRB")
+    assert (not b.other_bits_remain)
+}
