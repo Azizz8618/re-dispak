@@ -1917,3 +1917,78 @@ shadow fizo_dispatch_route {
     assert (str_equals (fizo_dispatch_route false false false false) "FIZMB")
     assert (str_equals (fizo_dispatch_route false false false true) "VHMLE")
 }
+
+# Behavioral facts from vzu.be (СИСВХ/РАЗРЕ, L809-L838): system entry selects RMR source and dispatch.
+pub fn vzu_sisvh_uses_rmr_word2(waiting_shfzobm: bool) -> bool {
+    # L819-L824
+    if waiting_shfzobm { return true } else { return false }
+}
+shadow vzu_sisvh_uses_rmr_word2 {
+    assert (vzu_sisvh_uses_rmr_word2 true)
+    assert (not (vzu_sisvh_uses_rmr_word2 false))
+}
+
+pub fn vzu_razre_route(m16_is_zero: bool, bit36_set: bool) -> string {
+    # L831-L838
+    if m16_is_zero {
+        return "SISVH"
+    } else {
+        if bit36_set { return "NACHACHU" } else { return "NAMB" }
+    }
+}
+shadow vzu_razre_route {
+    assert (str_equals (vzu_razre_route true false) "SISVH")
+    assert (str_equals (vzu_razre_route false true) "NACHACHU")
+    assert (str_equals (vzu_razre_route false false) "NAMB")
+}
+
+# Behavioral facts from vzu.be (ФТН, L845-L882): unload allowed only when ACPУ list bit not active.
+pub struct FtnState {
+    exchange_started: bool,
+    av_called: bool,
+    unload_allowed: bool,
+    cleared_acpu_bit: bool,
+    woke_user: bool,
+    target: string,
+}
+
+pub fn vzu_ftn_step(exchange_started: bool, acpu_busy_on_list: bool) -> FtnState {
+    # L845-L882
+    let mut av: bool = false
+    let mut allow: bool = false
+    let mut cleared: bool = false
+    if (not exchange_started) {
+        # VYHOTV path (по ВЫХОТВ at L856)
+        set av false
+    } else {
+        # L860-L865: writes code, calls AV
+        set av true
+    }
+    if acpu_busy_on_list {
+        # L873-L876: clear bit in word32
+        set allow false
+        set cleared true
+    } else {
+        # obh
+        set allow true
+        set cleared false
+    }
+    # L877-L881: load 2(M17), PV VSHGP, PB (M1)
+    return FtnState { exchange_started: exchange_started, av_called: av, unload_allowed: allow, cleared_acpu_bit: cleared, woke_user: true, target: "DISPMB" }
+}
+shadow vzu_ftn_step {
+    let a: FtnState = (vzu_ftn_step false false)
+    assert (not a.av_called)
+    assert a.unload_allowed
+    assert (not a.cleared_acpu_bit)
+    assert a.woke_user
+    assert (str_equals a.target "DISPMB")
+    let b: FtnState = (vzu_ftn_step true true)
+    assert b.av_called
+    assert (not b.unload_allowed)
+    assert b.cleared_acpu_bit
+    let c: FtnState = (vzu_ftn_step true false)
+    assert b.av_called
+    assert c.unload_allowed
+    assert (not c.cleared_acpu_bit)
+}

@@ -2373,3 +2373,172 @@ shadow vresob_step {
     assert c.timer_updated
     assert (not c.system_class)
 }
+
+# Behavioral facts from disp70.be (вводп1, L1686-L1705): periodic counter; every 5th tick processes 2 devices.
+pub struct Vvodp1State {
+    counter: int,
+    returned_bmv: bool,
+    device0_cmd: bool,
+    device1_cmd: bool,
+}
+
+pub fn vvodp1_step(counter_in: int, dev0_pending: bool, dev1_pending: bool) -> Vvodp1State {
+    # L1686-L1699
+    let c: int = (+ counter_in 1)
+    let mut ret: bool = false
+    let mut d0: bool = false
+    let mut d1: bool = false
+    let mut c_out: int = c
+    if (!= c 5) {
+        set ret true
+        set c_out c
+    } else {
+        set c_out 0
+        # вводп2 loop M15=-1..0 (two devices)
+        if dev0_pending { set d0 true } else { set d0 false }
+        if dev1_pending { set d1 true } else { set d1 false }
+        set ret false
+    }
+    return Vvodp1State { counter: c_out, returned_bmv: ret, device0_cmd: d0, device1_cmd: d1 }
+}
+shadow vvodp1_step {
+    let a: Vvodp1State = (vvodp1_step 0 false false)
+    assert (== a.counter 1)
+    assert a.returned_bmv
+    let b: Vvodp1State = (vvodp1_step 4 true false)
+    assert (== b.counter 0)
+    assert (not b.returned_bmv)
+    assert b.device0_cmd
+    assert (not b.device1_cmd)
+    let c: Vvodp1State = (vvodp1_step 4 true true)
+    assert c.device0_cmd
+    assert c.device1_cmd
+}
+
+# Behavioral facts from disp70.be (ПРДЕЛ/ПЕРЕП, L1797-L1811): user => ZAPRK reason; system => ST175/AVARIA.
+pub fn prdel_reason(user_task: bool) -> string {
+    # L1797-L1800
+    if user_task { return "ZAPRK_14" } else { return "ST175" }
+}
+shadow prdel_reason {
+    assert (str_equals (prdel_reason true) "ZAPRK_14")
+    assert (str_equals (prdel_reason false) "ST175")
+}
+
+pub fn perep_reason(user_task: bool) -> string {
+    # L1808-L1811
+    if user_task { return "ZAPRK_15" } else { return "AVARIA" }
+}
+shadow perep_reason {
+    assert (str_equals (perep_reason true) "ZAPRK_15")
+    assert (str_equals (perep_reason false) "AVARIA")
+}
+
+# Behavioral facts from disp70.be (ГАШИ13/диалс, L1812-L1816): clear PRP bit 13 then request dialog (E19 -> TV41).
+pub struct Gasi13State {
+    prp13_cleared: bool,
+    dialog_requested: bool,
+    target: string,
+}
+pub fn gasi13_step(prp13_set: bool) -> Gasi13State {
+    # L1812-L1816: GASHPRP clears bit 13; then E19 -> TV41
+    let mut cleared: bool = false
+    if prp13_set { set cleared true } else { set cleared false }
+    return Gasi13State { prp13_cleared: cleared, dialog_requested: true, target: "TV41" }
+}
+shadow gasi13_step {
+    let a: Gasi13State = (gasi13_step true)
+    assert a.prp13_cleared
+    assert a.dialog_requested
+    assert (str_equals a.target "TV41")
+    let b: Gasi13State = (gasi13_step false)
+    assert (not b.prp13_cleared)
+    assert b.dialog_requested
+}
+
+# Behavioral facts from disp70.be (ТИВ, L2269-L2295): marks resident busy in ШЗН and activates VISP.
+pub struct TivState {
+    is_user: bool,
+    m16_after_check: int,
+    shzn_marked: bool,
+    target: string,
+}
+pub fn tiv_step(is_user_gus_e48: bool, visp_busy: bool) -> TivState {
+    # L2269-L2295
+    let mut m16: int = 0
+    let mut user: bool = false
+    if is_user_gus_e48 {
+        set user true
+        set m16 0
+    } else {
+        set user false
+        set m16 1
+    }
+    # ШЗН(M16) |= E48-1(NZAD) always
+    let marked: bool = true
+    let mut target: string = "VISP15"
+    if visp_busy { set target "VISP3" } else { set target "VISP15" }
+    return TivState { is_user: user, m16_after_check: m16, shzn_marked: marked, target: target }
+}
+shadow tiv_step {
+    let a: TivState = (tiv_step true false)
+    assert a.is_user
+    assert (== a.m16_after_check 0)
+    assert a.shzn_marked
+    assert (str_equals a.target "VISP15")
+    let b: TivState = (tiv_step false true)
+    assert (not b.is_user)
+    assert (== b.m16_after_check 1)
+    assert (str_equals b.target "VISP3")
+}
+
+# Behavioral facts from disp70.be (ЗАПР1, L2301-L2306): copy TR3..TR7 then request E25 -> TV41.
+pub struct Zapr1State {
+    regs_copied: int,
+    target: string,
+}
+pub fn zapr1_step(regs_count: int) -> Zapr1State {
+    # L2301-L2306: cycle 5 regs, then E25 -> TV41
+    let mut n: int = regs_count
+    if (< n 0) { set n 0 } else { set n regs_count }
+    return Zapr1State { regs_copied: n, target: "TV41" }
+}
+shadow zapr1_step {
+    let a: Zapr1State = (zapr1_step 5)
+    assert (== a.regs_copied 5)
+    assert (str_equals a.target "TV41")
+    let b: Zapr1State = (zapr1_step 0)
+    assert (== b.regs_copied 0)
+    assert (str_equals b.target "TV41")
+}
+
+# Behavioral facts from disp70.be (НСОБ/ОБСО1, L1728-L1742): iterate expired system alarm bits.
+pub fn nsob_dispatch(predel_e31: bool, is_e24: bool) -> string {
+    # L1735-L1741
+    if predel_e31 {
+        if is_e24 { return "ESACPU" } else { return "VSHG" }
+    } else {
+        return "VSHG"
+    }
+}
+shadow nsob_dispatch {
+    assert (str_equals (nsob_dispatch false false) "VSHG")
+    assert (str_equals (nsob_dispatch true false) "VSHG")
+    assert (str_equals (nsob_dispatch true true) "ESACPU")
+}
+
+# Behavioral facts from disp70.be (НЕСОБ/метр/НЕТСО, L1760-L1790): expired user alarms.
+pub fn netsob_dispatch(ekbud_set: bool, sobyt_e25: bool) -> string {
+    # L1760-L1790
+    if ekbud_set {
+        return "VSHGP"
+    } else {
+        if sobyt_e25 { return "ZAPVET_E25" } else { return "MSHGP" }
+    }
+}
+shadow netsob_dispatch {
+    assert (str_equals (netsob_dispatch true false) "VSHGP")
+    assert (str_equals (netsob_dispatch true true) "VSHGP")
+    assert (str_equals (netsob_dispatch false true) "ZAPVET_E25")
+    assert (str_equals (netsob_dispatch false false) "MSHGP")
+}
