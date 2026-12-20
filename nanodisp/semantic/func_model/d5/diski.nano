@@ -2202,3 +2202,108 @@ shadow diski_zs1_route {
     assert (str_equals (diski_zs1_route false true) "ZS13")
     assert (str_equals (diski_zs1_route false false) "ZS11")
 }
+
+# Behavioral facts from diski.be (д7а/д7б/Д7В, L277-L340): device readiness scan result routing.
+pub fn diski_d7b_ready_route(ready_bit_e9: bool) -> string {
+    # L299-L306
+    if ready_bit_e9 { return "MARK_READY_CLEAR_RMD" } else { return "D7B_NEXT" }
+}
+shadow diski_d7b_ready_route {
+    assert (str_equals (diski_d7b_ready_route true) "MARK_READY_CLEAR_RMD")
+    assert (str_equals (diski_d7b_ready_route false) "D7B_NEXT")
+}
+
+pub struct DiskiD7VState {
+    updates_daigot1: bool,
+    target: string,
+}
+
+pub fn diski_d7v_postscan_route(changes_detected: bool, zav_nonzero: bool, dir_m16_is_3: bool, has_orders: bool) -> DiskiD7VState {
+    # L316-L340
+    if changes_detected {
+        return DiskiD7VState { updates_daigot1: false, target: "VYZAV" }
+    } else {
+        if zav_nonzero {
+            return DiskiD7VState { updates_daigot1: false, target: "NOVD" }
+        } else {
+            let mut upd: bool = false
+            if dir_m16_is_3 {
+                # M16==3: set DAIGOT+1 then go to OPI
+                set upd true
+            } else {
+                # M16==4: go directly to OPI
+                set upd false
+            }
+            if has_orders {
+                return DiskiD7VState { updates_daigot1: upd, target: "OPS1" }
+            } else {
+                return DiskiD7VState { updates_daigot1: upd, target: "D7V_FREE" }
+            }
+        }
+    }
+}
+shadow diski_d7v_postscan_route {
+    let a: DiskiD7VState = (diski_d7v_postscan_route true false false false)
+    assert (str_equals a.target "VYZAV")
+    assert (not a.updates_daigot1)
+    let b: DiskiD7VState = (diski_d7v_postscan_route false true false false)
+    assert (str_equals b.target "NOVD")
+    let c: DiskiD7VState = (diski_d7v_postscan_route false false true true)
+    assert c.updates_daigot1
+    assert (str_equals c.target "OPS1")
+    let d: DiskiD7VState = (diski_d7v_postscan_route false false false false)
+    assert (not d.updates_daigot1)
+    assert (str_equals d.target "D7V_FREE")
+}
+
+# Behavioral facts from diski.be (Д73/дси/МДНАП, L348-L390): select queued order for freed direction.
+pub fn diski_d73_route(queue_empty: bool, has_system_order: bool) -> string {
+    # L366-L390
+    if queue_empty { return "D9" } else {
+        if has_system_order { return "DSI_SYSTEM" } else { return "DSI_ANY" }
+    }
+}
+shadow diski_d73_route {
+    assert (str_equals (diski_d73_route true false) "D9")
+    assert (str_equals (diski_d73_route false true) "DSI_SYSTEM")
+    assert (str_equals (diski_d73_route false false) "DSI_ANY")
+}
+
+# Behavioral facts from diski.be (D8/D8A/D9/ДВ, L396-L425): open mask / latch YMGRP and clear MGRP40.
+pub struct DiskiD8State {
+    opened_mask: bool,
+    ymgrp_latched: bool,
+    target: string,
+}
+pub fn diski_d8_step(dir_busy_e24p17: bool) -> DiskiD8State {
+    # L396-L410
+    if dir_busy_e24p17 {
+        # D8A: latch E32 into YMGRP, then DV
+        return DiskiD8State { opened_mask: false, ymgrp_latched: true, target: "DV_USTSHZ" }
+    } else {
+        # open mask via OTKRMD, then D8A/D9/DV
+        return DiskiD8State { opened_mask: true, ymgrp_latched: true, target: "DV_USTSHZ" }
+    }
+}
+shadow diski_d8_step {
+    let a: DiskiD8State = (diski_d8_step true)
+    assert (not a.opened_mask)
+    assert a.ymgrp_latched
+    assert (str_equals a.target "DV_USTSHZ")
+    let b: DiskiD8State = (diski_d8_step false)
+    assert b.opened_mask
+    assert b.ymgrp_latched
+}
+
+# Behavioral facts from diski.be (прб, L426-L440): delayed-interrupt timer tick / budilnik.
+pub fn diski_prb_route(has_typecmd: bool, timer_became_zero: bool) -> string {
+    # L426-L440
+    if (not has_typecmd) { return "NEXT_DIR" } else {
+        if timer_became_zero { return "PRB1_BUDILNIK" } else { return "STORE_TIMER_NEXT_DIR" }
+    }
+}
+shadow diski_prb_route {
+    assert (str_equals (diski_prb_route false false) "NEXT_DIR")
+    assert (str_equals (diski_prb_route true true) "PRB1_BUDILNIK")
+    assert (str_equals (diski_prb_route true false) "STORE_TIMER_NEXT_DIR")
+}
