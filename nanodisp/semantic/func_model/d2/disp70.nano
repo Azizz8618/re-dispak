@@ -2542,3 +2542,175 @@ shadow netsob_dispatch {
     assert (str_equals (netsob_dispatch false true) "ZAPVET_E25")
     assert (str_equals (netsob_dispatch false false) "MSHGP")
 }
+
+# Behavioral facts from disp70.be (бинот1, L2312-L2335): exclude resident, free OZU channel; PLAN -> GASHZAN.
+pub struct Binot1State {
+    shksvn_marked: bool,
+    shksvm_freed: bool,
+    is_plan: bool,
+    target: string,
+}
+
+pub fn binot1_step(is_plan: bool) -> Binot1State {
+    # L2312-L2335
+    if is_plan {
+        return Binot1State { shksvn_marked: true, shksvm_freed: true, is_plan: true, target: "GASHZAN" }
+    } else {
+        return Binot1State { shksvn_marked: true, shksvm_freed: true, is_plan: false, target: "RETURN_M17" }
+    }
+}
+shadow binot1_step {
+    let a: Binot1State = (binot1_step false)
+    assert a.shksvn_marked
+    assert a.shksvm_freed
+    assert (not a.is_plan)
+    assert (str_equals a.target "RETURN_M17")
+    let b: Binot1State = (binot1_step true)
+    assert b.is_plan
+    assert (str_equals b.target "GASHZAN")
+}
+
+# Behavioral facts from disp70.be (БИНОТ2, L2344-L2355): maybe activate VISP, then go to BVZ.
+pub struct Binot2State {
+    visp_busy: bool,
+    has_pending: bool,
+    visp15_called: bool,
+    target: string,
+}
+
+pub fn binot2_step(visp_busy: bool, has_pending: bool) -> Binot2State {
+    # L2344-L2355
+    let mut call: bool = false
+    if visp_busy {
+        set call false
+    } else {
+        if has_pending { set call true } else { set call false }
+    }
+    return Binot2State { visp_busy: visp_busy, has_pending: has_pending, visp15_called: call, target: "BVZ" }
+}
+shadow binot2_step {
+    let a: Binot2State = (binot2_step true true)
+    assert (not a.visp15_called)
+    assert (str_equals a.target "BVZ")
+    let b: Binot2State = (binot2_step false false)
+    assert (not b.visp15_called)
+    let c: Binot2State = (binot2_step false true)
+    assert c.visp15_called
+    assert (str_equals c.target "BVZ")
+}
+
+# Behavioral facts from disp70.be (тв16/тв16а, L2356-L2363): remove current task from SHG or SHGP.
+pub fn tv16_route(is_user: bool) -> string {
+    # L2356-L2363
+    if is_user { return "IZSHGP" } else { return "IZSHG" }
+}
+shadow tv16_route {
+    assert (str_equals (tv16_route false) "IZSHG")
+    assert (str_equals (tv16_route true) "IZSHGP")
+}
+
+# Behavioral facts from disp70.be (БЛИСКН/БЛИСКВ, L2372-L2399): full/soft resident exclusion.
+pub struct BliskState {
+    full_exclude: bool,
+    shknp_marked: bool,
+    target: string,
+}
+pub fn blisk_step(full_exclude: bool, found_resident: bool) -> BliskState {
+    # L2372-L2399
+    if full_exclude {
+        # БЛИСКН: M17=BINOT2, PB binot1
+        return BliskState { full_exclude: true, shknp_marked: false, target: "BINOT1" }
+    } else {
+        # БЛИСКВ: mark SHKSVN+SHKNP, PB BINOT2
+        if found_resident {
+            return BliskState { full_exclude: false, shknp_marked: true, target: "BINOT2" }
+        } else {
+            return BliskState { full_exclude: false, shknp_marked: false, target: "BINOT2" }
+        }
+    }
+}
+shadow blisk_step {
+    let a: BliskState = (blisk_step true true)
+    assert a.full_exclude
+    assert (str_equals a.target "BINOT1")
+    assert (not a.shknp_marked)
+    let b: BliskState = (blisk_step false true)
+    assert (not b.full_exclude)
+    assert b.shknp_marked
+    assert (str_equals b.target "BINOT2")
+    let c: BliskState = (blisk_step false false)
+    assert (not c.shknp_marked)
+}
+
+# Behavioral facts from disp70.be (ТВ41/ВИСП15, L1259-L1278): enqueue initiator and activate VISP.
+pub struct Tv41State {
+    shkiv_set: bool,
+    visp_busy: bool,
+    went_bmv: bool,
+    visp_activated: bool,
+}
+pub fn tv41_step(visp_busy: bool) -> Tv41State {
+    # L1259-L1278
+    if visp_busy {
+        return Tv41State { shkiv_set: true, visp_busy: true, went_bmv: true, visp_activated: false }
+    } else {
+        return Tv41State { shkiv_set: true, visp_busy: false, went_bmv: false, visp_activated: true }
+    }
+}
+shadow tv41_step {
+    let a: Tv41State = (tv41_step true)
+    assert a.shkiv_set
+    assert a.went_bmv
+    assert (not a.visp_activated)
+    let b: Tv41State = (tv41_step false)
+    assert (not b.went_bmv)
+    assert b.visp_activated
+}
+
+# Behavioral facts from disp70.be (ПРОУПР, L1284-L1301): wake task for swap-out if ready.
+pub fn proupr_step(waiting_unpack: bool, m27_e3_ready: bool, visp_busy: bool) -> string {
+    # L1284-L1301
+    if waiting_unpack {
+        return "POGRUP"
+    } else {
+        if m27_e3_ready {
+            return "POGRUP"
+        } else {
+            if visp_busy { return "BVZ1" } else { return "VISP15" }
+        }
+    }
+}
+shadow proupr_step {
+    assert (str_equals (proupr_step true false false) "POGRUP")
+    assert (str_equals (proupr_step false true false) "POGRUP")
+    assert (str_equals (proupr_step false false true) "BVZ1")
+    assert (str_equals (proupr_step false false false) "VISP15")
+}
+
+# Behavioral facts from disp70.be (ВЫЗРЕЗ, L1303-L1305): reset counter and jump to прб.
+pub fn vyzrez_step(counter: int) -> string {
+    # L1303-L1305: uia -1(M16); pb прб
+    let mut c: int = counter
+    set c (- 0 1)
+    if (== c (- 0 1)) { return "PRB" } else { return "PRB" }
+}
+shadow vyzrez_step {
+    assert (str_equals (vyzrez_step 0) "PRB")
+    assert (str_equals (vyzrez_step 5) "PRB")
+}
+
+# Behavioral facts from disp70.be (врзад, L1343-L1363): increment OS/task time; overflow -> будил1, else may stop by ШЗАПОС.
+pub fn vrzad_step(task_time_overflow: bool, time_limit_reached: bool) -> string {
+    # L1343-L1363
+    let mut overflow: bool = task_time_overflow
+    if overflow {
+        return "BUDIL1"
+    } else {
+        if time_limit_reached { return "TV217" } else { return "BUDIL1" }
+    }
+}
+shadow vrzad_step {
+    assert (str_equals (vrzad_step true false) "BUDIL1")
+    assert (str_equals (vrzad_step false true) "TV217")
+    assert (str_equals (vrzad_step false false) "BUDIL1")
+}
