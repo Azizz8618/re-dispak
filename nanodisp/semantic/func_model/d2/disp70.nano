@@ -1904,3 +1904,76 @@ shadow zanpr_chain {
     assert (== b.ipz_cleared_words 7)
     assert (== b.prip_words_copied 8)
 }
+
+# Behavioral facts from disp70.be (БВЗ21, L1970-L1971): no suitable task restore entry.
+# Sets M15=БВЗ32 and jumps to БИЗОН1.
+pub struct Bvz21State { m15_target: string, jumped_to: string }
+pub fn bvz21_entry(from_bvz: bool) -> Bvz21State {
+    # L1970: уиа БВЗ32(М15), L1971: пб БИЗОН1
+    if from_bvz {
+        return Bvz21State { m15_target: "БВЗ32", jumped_to: "БИЗОН1" }
+    } else {
+        return Bvz21State { m15_target: "БВЗ32", jumped_to: "БИЗОН1" }
+    }
+}
+shadow bvz21_entry {
+    let a: Bvz21State = (bvz21_entry true)
+    assert (str_equals a.m15_target "БВЗ32")
+    assert (str_equals a.jumped_to "БИЗОН1")
+    let b: Bvz21State = (bvz21_entry false)
+    assert (str_equals b.jumped_to "БИЗОН1")
+}
+
+# Behavioral facts from disp70.be (ВВЕРХ, L1985-L1997): promote task bit (DГРУП)
+# upward by one priority level across 2 list levels (M16=-2,-1).
+# For each: clear bit in ЛЕСТ+3(M16), set bit in ЛЕСТ+2(M16), цикл; ends M16=-1.
+pub struct VverhState {
+    l0_has: bool,
+    l1_has: bool,
+    l2_has: bool,
+    m16_after: int,
+}
+
+pub fn vverh_promote(l0_has: bool, l1_has: bool, l2_has: bool, dgrup: bool) -> VverhState {
+    # Model only task-bit presence for DГРУП bit.
+    let mut r0: bool = l0_has
+    let mut r1: bool = l1_has
+    let mut r2: bool = l2_has
+    if dgrup {
+        # iteration M16=-2: affects LЕСТ+1 (lower) and LЕСТ+0 (upper)
+        let bit1: bool = r1
+        if bit1 {
+            set r1 false
+            set r0 true
+        } else {
+            set r1 false
+        }
+        # iteration M16=-1: affects LЕСТ+2 and LЕСТ+1
+        let bit2: bool = r2
+        if bit2 {
+            set r2 false
+            set r1 true
+        } else {
+            set r2 r2
+        }
+    } else {
+        # no bit to promote
+        set r0 r0
+    }
+    return VverhState { l0_has: r0, l1_has: r1, l2_has: r2, m16_after: (- 0 1) }
+}
+shadow vverh_promote {
+    let a: VverhState = (vverh_promote false true false true)
+    assert a.l0_has
+    assert (not a.l1_has)
+    assert (not a.l2_has)
+    assert (== a.m16_after (- 0 1))
+    let b: VverhState = (vverh_promote false true true true)
+    assert b.l0_has
+    assert b.l1_has
+    assert (not b.l2_has)
+    let c: VverhState = (vverh_promote false false false true)
+    assert (not c.l0_has)
+    assert (not c.l1_has)
+    assert (not c.l2_has)
+}

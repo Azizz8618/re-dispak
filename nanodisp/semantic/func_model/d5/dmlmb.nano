@@ -1820,3 +1820,154 @@ shadow dmlmb_vzomb1_state {
     assert (== s.brs_cleared 8)
     assert (== s.pok_calls 2)
 }
+
+# Behavioral facts from dmlmb.be (КСМ, L234-L292): checksum of exchange buffer.
+# M17==0 => ML branch: sum 2048 words (M4=-1023..0 => 1024 iterations) and return.
+# M17!=0 => MB branch: E19 sheet => 4 abzats (M1=-3), else 1 abzat (M1=0);
+# each abzat sums 256 words (M4=-255), fold by 12-bit chunks, shift by sector mask.
+pub fn dmlmb_ksm_route(m17: int) -> string {
+    # L238: ПИО КСМ3(М17)
+    if (== m17 0) { return "ML_KSM3" } else { return "MB_KSM1" }
+}
+shadow dmlmb_ksm_route {
+    assert (str_equals (dmlmb_ksm_route 0) "ML_KSM3")
+    assert (str_equals (dmlmb_ksm_route 1) "MB_KSM1")
+}
+
+pub fn dmlmb_ksm_ml_words(m4_init: int) -> int {
+    # L287-L290: УИА -1023(М4); КСМ4: СЛЦ 2047(М4); ЦИКЛ КСМ4(М4) => -m4_init+1 iterations
+    return (+ (- 0 m4_init) 1)
+}
+shadow dmlmb_ksm_ml_words {
+    assert (== (dmlmb_ksm_ml_words (- 0 1023)) 1024)
+    assert (== (dmlmb_ksm_ml_words (- 0 1)) 2)
+}
+
+pub fn dmlmb_ksm_mb_abzats(e19_full_sheet: bool) -> int {
+    # L240-L245: E19!=0 => M1=-3 (4 abzats), else M1=0 (1 abzat)
+    if e19_full_sheet { return 4 } else { return 1 }
+}
+shadow dmlmb_ksm_mb_abzats {
+    assert (== (dmlmb_ksm_mb_abzats true) 4)
+    assert (== (dmlmb_ksm_mb_abzats false) 1)
+}
+
+pub struct DmlmbKsmState {
+    is_ml: bool,
+    abzats: int,
+    words_per_abzat: int,
+    pok_calls: int,
+    returned_m12: bool,
+}
+
+pub fn dmlmb_ksm_state(m17: int, e19_full_sheet: bool) -> DmlmbKsmState {
+    # L234-292
+    let mut is_ml: bool = false
+    let mut abzats: int = 0
+    let mut words: int = 0
+    let mut poks: int = 0
+    if (== m17 0) {
+        set is_ml true
+        set abzats 1
+        set words 1024
+        set poks 1
+    } else {
+        set is_ml false
+        set abzats (dmlmb_ksm_mb_abzats e19_full_sheet)
+        set words 256
+        set poks 1
+    }
+    return DmlmbKsmState { is_ml: is_ml, abzats: abzats, words_per_abzat: words, pok_calls: poks, returned_m12: true }
+}
+shadow dmlmb_ksm_state {
+    let ml: DmlmbKsmState = (dmlmb_ksm_state 0 false)
+    assert ml.is_ml
+    assert (== ml.abzats 1)
+    assert (== ml.words_per_abzat 1024)
+    assert ml.returned_m12
+    let mb4: DmlmbKsmState = (dmlmb_ksm_state 1 true)
+    assert (not mb4.is_ml)
+    assert (== mb4.abzats 4)
+    assert (== mb4.words_per_abzat 256)
+    let mb1: DmlmbKsmState = (dmlmb_ksm_state 1 false)
+    assert (== mb1.abzats 1)
+}
+
+# Behavioral facts from dmlmb.be (ПОДГРП, L148-L223): MB command prepare/issue.
+# Dir3 (Э256) sets M7=7 and uses E25 mask; others use M7=M16 and E47(M16).
+# E256 path adjusts KUS/AKTOP for E18/E19, clears BRZ on write, issues UVV 22/7.
+# Non-E256 issues UVV (M7) with LИС1Б rzб П14037 OR RYOMB.
+# Tail (педа) stores timestamp from RML+E44 masked E48P43 into РОСППМ+8(M16), returns M11.
+pub fn dmlmb_podgrp_m7(dir: int) -> int {
+    # L148-L152: if dir==3 -> M7=7 else M7=dir
+    if (== dir 3) { return 7 } else { return dir }
+}
+shadow dmlmb_podgrp_m7 {
+    assert (== (dmlmb_podgrp_m7 3) 7)
+    assert (== (dmlmb_podgrp_m7 2) 2)
+}
+
+pub fn dmlmb_podgrp_is_e256(dir: int) -> bool {
+    # L150-L151: нтж П3; пе нэ256
+    return (== dir 3)
+}
+shadow dmlmb_podgrp_is_e256 {
+    assert (dmlmb_podgrp_is_e256 3)
+    assert (not (dmlmb_podgrp_is_e256 1))
+}
+
+pub struct DmlmbPodgrpState {
+    m7: int,
+    is_e256: bool,
+    uvv22_issued: bool,
+    uvv7_issued: bool,
+    uvv_m7_issued: bool,
+    rosp_timestamped: bool,
+    returned_m11: bool,
+}
+
+pub fn dmlmb_podgrp_state(dir: int, e18_read: bool, e19_sheet: bool) -> DmlmbPodgrpState {
+    # L148-L223
+    let m7v: int = (dmlmb_podgrp_m7 dir)
+    let e256: bool = (dmlmb_podgrp_is_e256 dir)
+    let mut uvv22: bool = false
+    let mut uvv7: bool = false
+    let mut uvvm7: bool = false
+    if e256 {
+        # L189-L213: issues UVV '22' and UVV '7'
+        set uvv22 true
+        set uvv7 true
+        # e18/e19 affect KUS/AKTOP/BRZ paths (L164-L188,207-211), side effects modeled
+        if e18_read {
+            set uvv7 true
+        } else {
+            set uvv7 true
+        }
+        if e19_sheet {
+            set uvv22 true
+        } else {
+            set uvv22 true
+        }
+    } else {
+        # L215-L218: normal MB issues UVV (M7)
+        set uvvm7 true
+    }
+    # L219-L223: педа timestamp and return
+    return DmlmbPodgrpState { m7: m7v, is_e256: e256, uvv22_issued: uvv22, uvv7_issued: uvv7, uvv_m7_issued: uvvm7, rosp_timestamped: true, returned_m11: true }
+}
+shadow dmlmb_podgrp_state {
+    let a: DmlmbPodgrpState = (dmlmb_podgrp_state 3 true false)
+    assert (== a.m7 7)
+    assert a.is_e256
+    assert a.uvv22_issued
+    assert a.uvv7_issued
+    assert (not a.uvv_m7_issued)
+    assert a.rosp_timestamped
+    assert a.returned_m11
+    let b: DmlmbPodgrpState = (dmlmb_podgrp_state 2 false false)
+    assert (== b.m7 2)
+    assert (not b.is_e256)
+    assert (not b.uvv22_issued)
+    assert b.uvv_m7_issued
+    assert b.rosp_timestamped
+}

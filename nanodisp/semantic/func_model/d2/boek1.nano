@@ -1364,3 +1364,56 @@ shadow boek1_netch1_reclaim {
     assert s2.tract_bit_set
     assert s2.gashzan_called
 }
+
+# Behavioral facts from boek1.be (ПОЧВСЕ/КОНЗАК/ДАЛИ/ОТКР, L1059-L1104):
+# Always releases E5 via GAШЗАН. If NЛИСТА is buffer-sheet (RЖА '13' -> PO ДАЛИ) skips IPZ update.
+# Else computes indices and updates IPZ words 32/22/24. Then clears TUS-1(M6) via KОНСТ
+# and wakes task M12 via ВШГ (M10==0, system) or ВШГП (user).
+pub struct PochvseState {
+    gashzan_e5: bool,
+    ipz_updated: bool,
+    tus_cleared: bool,
+    woke_vshg: bool,
+    woke_vshgp: bool,
+}
+
+pub fn boek1_pochvse_state(buffer_sheet: bool, m10_system: bool) -> PochvseState {
+    # L1059-L1061: сч E5; пв ГАШЗАН
+    let gash: bool = true
+    # L1063-L1065: NЛИСТА; РЖА '13'; ПО ДАЛИ
+    let mut ipz: bool = false
+    if buffer_sheet {
+        set ipz false
+    } else {
+        # L1066-L1095: update IPZ 32/22/24
+        set ipz true
+    }
+    # L1097-L1099: clear TUS-1(M6) by KОНСТ
+    let tus: bool = true
+    # L1100-L1103: wake task via VSHG/VSHGP
+    let mut w_vshg: bool = false
+    let mut w_vshgp: bool = false
+    if m10_system {
+        set w_vshg true
+        set w_vshgp false
+    } else {
+        set w_vshg false
+        set w_vshgp true
+    }
+    return PochvseState { gashzan_e5: gash, ipz_updated: ipz, tus_cleared: tus, woke_vshg: w_vshg, woke_vshgp: w_vshgp }
+}
+shadow boek1_pochvse_state {
+    let a: PochvseState = (boek1_pochvse_state true true)
+    assert a.gashzan_e5
+    assert (not a.ipz_updated)
+    assert a.tus_cleared
+    assert a.woke_vshg
+    assert (not a.woke_vshgp)
+    let b: PochvseState = (boek1_pochvse_state false false)
+    assert b.ipz_updated
+    assert b.woke_vshgp
+    assert (not b.woke_vshg)
+    let c: PochvseState = (boek1_pochvse_state false true)
+    assert c.ipz_updated
+    assert c.woke_vshg
+}
