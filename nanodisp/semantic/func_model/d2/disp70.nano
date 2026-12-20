@@ -1792,3 +1792,115 @@ shadow trap_entry_target {
     assert (str_equals (trap_entry_target "START" 1) "ВНУПР")
     assert (str_equals (trap_entry_target "внешпр" 1) "ОБВНПР")
 }
+
+# Behavioral facts from disp70.be (грп11, L1557-L1558): unused GRP bit 11 handler.
+# Executes СТОП then ПБ обвнп1+37 (hang/loop), does not fall through to грп10.
+pub struct Grp11State { stopped: bool, target: string }
+pub fn grp11_step(bit11_active: bool) -> Grp11State {
+    # L1557: стоп; L1558: пб обвнп1+37
+    if bit11_active {
+        return Grp11State { stopped: true, target: "OBVNP1_37" }
+    } else {
+        return Grp11State { stopped: false, target: "NONE" }
+    }
+}
+shadow grp11_step {
+    let a: Grp11State = (grp11_step true)
+    assert a.stopped
+    assert (str_equals a.target "OBVNP1_37")
+    let b: Grp11State = (grp11_step false)
+    assert (not b.stopped)
+    assert (str_equals b.target "NONE")
+}
+
+# Behavioral facts from disp70.be (ЗАНПРП/ЗАНПР/БИЗОН1/бизон/бвз3, L2019-2056):
+# ZANPRP adds 64 to M17 then enters ZANPR.
+# ZANPR blocks interrupts, clears task field in GUS (AND KROME), inserts task number
+# from M17 (shifted to bits 1-15), loads IPZ address from TUS-1(M17) into M17.
+# BIZON1 clears 7 IPZ words (1..7), loads protection word 32 into regs 30-33 via shifts,
+# then copies 8 prip words from IPZ+32 into RP regs 27(M16) loop and returns via M15.
+pub struct ZanprState {
+    m17_after_offset: int,
+    gus_task_field: int,
+    ipz_cleared_words: int,
+    prot_regs_loaded: int,
+    prip_words_copied: int,
+    returns_via_m15: bool,
+}
+
+pub fn zanprp_offset(m17: int) -> int {
+    # L2019: слиа 64(М17)
+    return (+ m17 64)
+}
+shadow zanprp_offset {
+    assert (== (zanprp_offset 1) 65)
+    assert (== (zanprp_offset 0) 64)
+}
+
+pub fn zanpr_gus_task_field(m17_task: int) -> int {
+    # L2025-L2028: task number inserted into GUS (modeled as field value)
+    return m17_task
+}
+shadow zanpr_gus_task_field {
+    assert (== (zanpr_gus_task_field 5) 5)
+    assert (== (zanpr_gus_task_field 0) 0)
+}
+
+pub fn bizon1_clear_count(m16_init: int) -> int {
+    # L2037-L2039: уиа -6(М16); зп 1; цикл бизон(М16) => count = -m16_init + 1
+    return (+ (- 0 m16_init) 1)
+}
+shadow bizon1_clear_count {
+    assert (== (bizon1_clear_count (- 0 6)) 7)
+    assert (== (bizon1_clear_count (- 0 1)) 2)
+}
+
+pub fn bizon_prot_regs_loaded(words_loaded: int) -> int {
+    # L2040-L2048: 32(М17) unpacked by 4 shifts into regs 30-33 => 4 registers
+    if (> words_loaded 0) {
+        return 4
+    } else {
+        return 0
+    }
+}
+shadow bizon_prot_regs_loaded {
+    assert (== (bizon_prot_regs_loaded 1) 4)
+    assert (== (bizon_prot_regs_loaded 0) 0)
+}
+
+pub fn bvz3_prip_words_copied(m16_init: int) -> int {
+    # L2049-L2056: уиа -7(М16); copy loop with цикл => count = -m16_init + 1
+    return (+ (- 0 m16_init) 1)
+}
+shadow bvz3_prip_words_copied {
+    assert (== (bvz3_prip_words_copied (- 0 7)) 8)
+    assert (== (bvz3_prip_words_copied (- 0 2)) 3)
+}
+
+pub fn zanpr_chain(m17: int, via_zanprp: bool) -> ZanprState {
+    let mut m17_work: int = m17
+    if via_zanprp {
+        set m17_work (zanprp_offset m17_work)
+    } else {
+        set m17_work m17_work
+    }
+    let gus_task: int = (zanpr_gus_task_field m17_work)
+    let cleared: int = (bizon1_clear_count (- 0 6))
+    let prot: int = (bizon_prot_regs_loaded 1)
+    let copied: int = (bvz3_prip_words_copied (- 0 7))
+    return ZanprState { m17_after_offset: m17_work, gus_task_field: gus_task, ipz_cleared_words: cleared, prot_regs_loaded: prot, prip_words_copied: copied, returns_via_m15: true }
+}
+shadow zanpr_chain {
+    let a: ZanprState = (zanpr_chain 2 false)
+    assert (== a.m17_after_offset 2)
+    assert (== a.gus_task_field 2)
+    assert (== a.ipz_cleared_words 7)
+    assert (== a.prot_regs_loaded 4)
+    assert (== a.prip_words_copied 8)
+    assert a.returns_via_m15
+    let b: ZanprState = (zanpr_chain 2 true)
+    assert (== b.m17_after_offset 66)
+    assert (== b.gus_task_field 66)
+    assert (== b.ipz_cleared_words 7)
+    assert (== b.prip_words_copied 8)
+}

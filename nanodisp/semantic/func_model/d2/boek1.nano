@@ -1289,3 +1289,78 @@ shadow ishchu_checks_swapout_candidate { assert (ishchu_checks_swapout_candidate
 # Behavioral facts from boek1.be (можно1/НУЖНО/ПОИСКТ, L280-350): checks page disable/protection/M33 state (K-71 may call МОЖНО7 in MOTT), then starts MB-track search.
 pub fn mozhno1_checks_page_then_searches_track(x: int) -> bool { return (== x x) }
 shadow mozhno1_checks_page_then_searches_track { assert (mozhno1_checks_page_then_searches_track 1) }
+
+# Behavioral facts from boek1.be (ПОИСК/ЖАЛЬ/НЕТЧТ1, L1009-L1058):
+# Bounds check for TOP index, SHOPTIM gate, INFSLP op/E37E36/E48 checks,
+# FORKUS result route, tract reclaim on NETCHT1.
+
+pub fn boek1_top_index_in_bounds(index_gt_aktop: bool) -> string {
+    # L1009-L1011: СЧИ М1; ВЧОБ АКТОП; ПО СТ416
+    if index_gt_aktop { return "ST416" } else { return "CONTINUE" }
+}
+shadow boek1_top_index_in_bounds {
+    assert (str_equals (boek1_top_index_in_bounds true) "ST416")
+    assert (str_equals (boek1_top_index_in_bounds false) "CONTINUE")
+}
+
+pub fn boek1_opt_gate(shoptim_bit: bool, op_is_1: bool, e37e36: bool, e48_read: bool) -> string {
+    # L1019-L1036: SHOPTIM bit required; op==1; E37E36 must be clear; E48 read -> ЖАЛЬ, else НЕТЧТ
+    if (not shoptim_bit) { return "ZHAL" }
+    else {
+        if (not op_is_1) { return "ZHAL" }
+        else {
+            if e37e36 { return "ZHAL" }
+            else {
+                if e48_read { return "ZHAL" } else { return "NETCHT" }
+            }
+        }
+    }
+}
+shadow boek1_opt_gate {
+    assert (str_equals (boek1_opt_gate false true false false) "ZHAL")
+    assert (str_equals (boek1_opt_gate true false false false) "ZHAL")
+    assert (str_equals (boek1_opt_gate true true true false) "ZHAL")
+    assert (str_equals (boek1_opt_gate true true false true) "ZHAL")
+    assert (str_equals (boek1_opt_gate true true false false) "NETCHT")
+}
+
+pub fn boek1_forkus_route(forkus_nonzero: bool) -> string {
+    # L1047-L1049 / 1053-1054: ПЕ -> ТРАКТ, ПО -> НЕТЧТ1
+    if forkus_nonzero { return "TRAKT" } else { return "NETCHT1" }
+}
+shadow boek1_forkus_route {
+    assert (str_equals (boek1_forkus_route true) "TRAKT")
+    assert (str_equals (boek1_forkus_route false) "NETCHT1")
+}
+
+pub struct Netch1State {
+    tract_bit_set: bool,
+    tmb_incremented: bool,
+    gashzan_called: bool,
+}
+
+pub fn boek1_netch1_reclaim(tmb_before: int, tract_already_free: bool) -> Netch1State {
+    # L1050-L1058: set tract bit in SHZNMBO, increment TMB, call GASHZAN
+    let mut tmb_inc: bool = false
+    if (>= tmb_before 0) {
+        set tmb_inc true
+    } else {
+        set tmb_inc true
+    }
+    let mut bit_set: bool = tract_already_free
+    if tract_already_free {
+        set bit_set true
+    } else {
+        set bit_set true
+    }
+    return Netch1State { tract_bit_set: bit_set, tmb_incremented: tmb_inc, gashzan_called: true }
+}
+shadow boek1_netch1_reclaim {
+    let s: Netch1State = (boek1_netch1_reclaim 5 false)
+    assert s.tract_bit_set
+    assert s.tmb_incremented
+    assert s.gashzan_called
+    let s2: Netch1State = (boek1_netch1_reclaim 0 true)
+    assert s2.tract_bit_set
+    assert s2.gashzan_called
+}

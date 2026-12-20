@@ -1759,3 +1759,64 @@ shadow gashschk_clears_counter_and_shift { assert (gashschk_clears_counter_and_s
 # Behavioral facts from dmlmb.be (ПОВКСМ/ПСЧБО start, L2315-2335): on checksum error repeats exchange for read or recomputes checksum for write.
 pub fn povksm_repeats_or_recomputes_on_error() -> bool { return true }
 shadow povksm_repeats_or_recomputes_on_error { assert (povksm_repeats_or_recomputes_on_error) }
+
+# Behavioral facts from dmlmb.be (взомб3/ВЗОМБ4/ВЗОМБ1/ВЗОМБ6/ВЫЗ/ВЗОМБ7, L96-L141):
+# Direction 3 normalized to M7=7. Dispatch by E29 (sheet exchange) or E18==0 (write)
+# to clear 8 service words then VYZ; else compute checksum and build 4 sector pairs.
+
+pub fn dmlmb_vzomb3_m7(dir: int) -> int {
+    # L96-L101: if dir==3 (Э256 case) -> M7=7 else M7=dir
+    if (== dir 3) { return 7 } else { return dir }
+}
+shadow dmlmb_vzomb3_m7 {
+    assert (== (dmlmb_vzomb3_m7 3) 7)
+    assert (== (dmlmb_vzomb3_m7 2) 2)
+    assert (== (dmlmb_vzomb3_m7 0) 0)
+}
+
+pub fn dmlmb_vzomb3_route(e29_sheet: bool, e18_read: bool) -> string {
+    # L102-L108: E29 -> VZOMB4 (clear service words); else if !E18 (write) -> VZOMB4; else -> VZOMB1
+    if e29_sheet { return "VZOMB4_CLEAR_SERVICE" }
+    else {
+        if (not e18_read) { return "VZOMB4_CLEAR_SERVICE" } else { return "VZOMB1_BUILD_TABLE" }
+    }
+}
+shadow dmlmb_vzomb3_route {
+    assert (str_equals (dmlmb_vzomb3_route true true) "VZOMB4_CLEAR_SERVICE")
+    assert (str_equals (dmlmb_vzomb3_route true false) "VZOMB4_CLEAR_SERVICE")
+    assert (str_equals (dmlmb_vzomb3_route false false) "VZOMB4_CLEAR_SERVICE")
+    assert (str_equals (dmlmb_vzomb3_route false true) "VZOMB1_BUILD_TABLE")
+}
+
+pub struct DmlmbVzombState {
+    service_words_cleared: int,
+    checksum_stored: bool,
+    sector_pairs_built: int,
+    brs_cleared: int,
+    pok_calls: int,
+}
+
+pub fn dmlmb_vzomb4_state(m2_init: int) -> DmlmbVzombState {
+    # L109-L112: clear 8 service words (cycle M2=-7..0) then go to VYZ
+    let cleared: int = (+ (- 0 m2_init) 1)
+    return DmlmbVzombState { service_words_cleared: cleared, checksum_stored: false, sector_pairs_built: 0, brs_cleared: 0, pok_calls: 0 }
+}
+shadow dmlmb_vzomb4_state {
+    let s: DmlmbVzombState = (dmlmb_vzomb4_state (- 0 7))
+    assert (== s.service_words_cleared 8)
+    assert (not s.checksum_stored)
+    assert (== s.sector_pairs_built 0)
+}
+
+pub fn dmlmb_vzomb1_state(m2_init: int) -> DmlmbVzombState {
+    # L113-L140: POK(P3), KSM, store checksum, build 4 sector pairs (M2=-8 step2), POK(PR13), clear 8 BRS
+    let pairs: int = (/ (+ (- 0 m2_init) 1) 2)
+    return DmlmbVzombState { service_words_cleared: 0, checksum_stored: true, sector_pairs_built: pairs, brs_cleared: 8, pok_calls: 2 }
+}
+shadow dmlmb_vzomb1_state {
+    let s: DmlmbVzombState = (dmlmb_vzomb1_state (- 0 8))
+    assert s.checksum_stored
+    assert (== s.sector_pairs_built 4)
+    assert (== s.brs_cleared 8)
+    assert (== s.pok_calls 2)
+}

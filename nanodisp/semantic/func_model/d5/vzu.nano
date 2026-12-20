@@ -1745,3 +1745,51 @@ shadow zkoch1a_pok_updates_queue_and_psw { assert (zkoch1a_pok_updates_queue_and
 # Behavioral facts from vzu.be (НЕЛЬ/АНВО9Б/АНДИ/ОТКМД/ФИЗОБД/ВХМД, L1675-1745): removes task from ready scale on wait, marks MD wait/request, enters MD request scan.
 pub fn nel_andi_otkmd_vhmd_handle_md_wait(x: int) -> bool { return (== x x) }
 shadow nel_andi_otkmd_vhmd_handle_md_wait { assert (nel_andi_otkmd_vhmd_handle_md_wait 1) }
+
+# Behavioral facts from vzu.be (НТ/НТ1/НЭ/ММАРС/ДДСЛ, L1955-L1986):
+# Dispatch by key/m16/nzad/soba40/nomars/sm_low3.
+# L1957-L1961: if m16 masked field != 0 -> NT path else return GUS via EKVYH1 (m16=70000).
+# L1962-L1967: NT compares with 1777; if equal -> NE else NT1; NT1 returns NT8 if m16!=0 else GUS.
+# L1968-L1974: NE compares nzad with soba40 (&377); equal -> DDSL (to AE), else MMARS.
+# L1975-L1986: MMARS compares nomars1 with nzad (&377); mismatch -> NT1; else low3 0/1/5 -> DDSL, other -> NT1.
+pub fn vzu_nt_route(m16_nonzero: bool, key_is_1777: bool, nzad_matches_soba40: bool, nomars_matches_nzad: bool, sm_low3: int) -> string {
+    if (not m16_nonzero) {
+        # L1959-L1961: special m16==0 case -> set 70000 and exit via GUS
+        return "GUS_EKVYH1"
+    } else {
+        if key_is_1777 {
+            # L1962-L1963: key==1777 -> NE
+            if nzad_matches_soba40 {
+                # L1968-L1974: DDSL -> AE
+                return "DDSL_AE"
+            } else {
+                # L1971 -> MMARS
+                if nomars_matches_nzad {
+                    if (== sm_low3 0) { return "DDSL_AE" }
+                    else {
+                        if (== sm_low3 1) { return "DDSL_AE" }
+                        else {
+                            if (== sm_low3 5) { return "DDSL_AE" }
+                            else { return "NT1" }
+                        }
+                    }
+                } else {
+                    return "NT1"
+                }
+            }
+        } else {
+            # L1964-L1967: NT1
+            return "NT8"
+        }
+    }
+}
+shadow vzu_nt_route {
+    assert (str_equals (vzu_nt_route false false false false 0) "GUS_EKVYH1")
+    assert (str_equals (vzu_nt_route true false false false 0) "NT8")
+    assert (str_equals (vzu_nt_route true true true false 0) "DDSL_AE")
+    assert (str_equals (vzu_nt_route true true false true 0) "DDSL_AE")
+    assert (str_equals (vzu_nt_route true true false true 1) "DDSL_AE")
+    assert (str_equals (vzu_nt_route true true false true 5) "DDSL_AE")
+    assert (str_equals (vzu_nt_route true true false true 2) "NT1")
+    assert (str_equals (vzu_nt_route true true false false 0) "NT1")
+}

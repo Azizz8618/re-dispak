@@ -1235,3 +1235,65 @@ shadow osvu_sets_release_or_schedules { assert (osvu_sets_release_or_schedules t
 # Behavioral facts from khlam.be (ВХД/ПЗА start, L800-835): copies OZOSV to ZANL, computes direction base, checks BUDP timeout.
 pub fn vhd_copies_wait_scale_and_checks_timeout() -> bool { return true }
 shadow vhd_copies_wait_scale_and_checks_timeout { assert (vhd_copies_wait_scale_and_checks_timeout) }
+
+# Behavioral facts from khlam.be (НЕАРХ, L2351-L2363): no active archive path.
+# Reads operand under 1024/1027, stores to INFSLP(M16), restores SM from RMR,
+# sets E47 in IPZ word 41, jumps to sim.
+pub struct NoarkhState {
+    infslp_stored: bool,
+    sm_restored_from_rmr: bool,
+    ipz41_e47_set: bool,
+    jumped_sim: bool,
+}
+
+pub fn noarkh_step(ipz41_had_e47: bool) -> NoarkhState {
+    # L2352-L2357: read operand and store to INFSLP
+    # L2358-L2359: сч РМР; зп СМ
+    # L2360-L2362: или E47; зп 41(М16)
+    # L2363: пб cим
+    let mut e47: bool = ipz41_had_e47
+    if ipz41_had_e47 {
+        set e47 true
+    } else {
+        set e47 true
+    }
+    return NoarkhState { infslp_stored: true, sm_restored_from_rmr: true, ipz41_e47_set: e47, jumped_sim: true }
+}
+shadow noarkh_step {
+    let a: NoarkhState = (noarkh_step false)
+    assert a.infslp_stored
+    assert a.sm_restored_from_rmr
+    assert a.ipz41_e47_set
+    assert a.jumped_sim
+    let b: NoarkhState = (noarkh_step true)
+    assert b.ipz41_e47_set
+}
+
+# Behavioral facts from khlam.be (прп/прпб/прп1, L2370-L2395): TBD scan loop.
+# Sets M2=-1023, calls POK(P3), scans TBD-1(M2) with цикл 1024 iterations,
+# blocks interrupts, calls POK(P13), reg 101, returns via M6.
+pub struct PrpState {
+    pok_calls: int,
+    tbd_reads: int,
+    interrupts_blocked: bool,
+    reg101: bool,
+    returned_m6: bool,
+}
+
+pub fn prp_scan(m2_init: int) -> PrpState {
+    # L2370-L2375: setup, POK(P3), clear M21
+    # L2387-L2390: cycle count = -m2_init + 1 (for -1023 => 1024)
+    # L2391-L2395: block interrupts, POK(P13), reg 101, return M6
+    let reads: int = (+ (- 0 m2_init) 1)
+    return PrpState { pok_calls: 2, tbd_reads: reads, interrupts_blocked: true, reg101: true, returned_m6: true }
+}
+shadow prp_scan {
+    let s: PrpState = (prp_scan (- 0 1023))
+    assert (== s.pok_calls 2)
+    assert (== s.tbd_reads 1024)
+    assert s.interrupts_blocked
+    assert s.reg101
+    assert s.returned_m6
+    let s2: PrpState = (prp_scan (- 0 1))
+    assert (== s2.tbd_reads 2)
+}

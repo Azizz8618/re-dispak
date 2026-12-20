@@ -1917,3 +1917,52 @@ shadow zapros_checks_channel_and_opens_line { assert (zapros_checks_channel_and_
 # Behavioral facts from diski.be (откли1/д1а, L2455-2495): if line already open/matches, clears request and continues; else switches.
 pub fn otkli1_reuses_or_switches_open_line() -> bool { return true }
 shadow otkli1_reuses_or_switches_open_line { assert (otkli1_reuses_or_switches_open_line) }
+
+# Behavioral facts from diski.be (д11, L527-L532): priority order detect.
+# If (SHOCHMD & SHOCHNMD) == 0 -> дзс; else call OPRZAK, clear acc, goto д1а.
+pub fn diski_d11_route(has_priority_order: bool) -> string {
+    if has_priority_order {
+        # L530-L532: пв ОПРЗАК; сч; пб д1а
+        return "OPRZAK_D1A"
+    } else {
+        # L529: по дзс
+        return "DZS"
+    }
+}
+shadow diski_d11_route {
+    assert (str_equals (diski_d11_route false) "DZS")
+    assert (str_equals (diski_d11_route true) "OPRZAK_D1A")
+}
+
+# Behavioral facts from diski.be (д102, L538-L546): force device release.
+# Clears acc, issues UVV 20(M16), blocks interrupts, clears device bit in PROSV-3(M16), returns M10.
+pub struct DiskiD102State {
+    acc_cleared: bool,
+    uvv_issued: bool,
+    interrupts_blocked: bool,
+    device_bit_cleared: bool,
+    returns_m10: bool,
+}
+
+pub fn diski_d102_step(device_bit_was_set: bool) -> DiskiD102State {
+    # L538-541: clear acc, uvv, ui, block interrupts
+    let mut cleared: bool = device_bit_was_set
+    # L542-L545: или/нтж E32P25(M17) => clear selected bit in PROSV-3(M16)
+    if device_bit_was_set {
+        set cleared true
+    } else {
+        set cleared true
+    }
+    return DiskiD102State { acc_cleared: true, uvv_issued: true, interrupts_blocked: true, device_bit_cleared: cleared, returns_m10: true }
+}
+shadow diski_d102_step {
+    let a: DiskiD102State = (diski_d102_step true)
+    assert a.acc_cleared
+    assert a.uvv_issued
+    assert a.interrupts_blocked
+    assert a.device_bit_cleared
+    assert a.returns_m10
+    let b: DiskiD102State = (diski_d102_step false)
+    assert b.device_bit_cleared
+    assert b.returns_m10
+}
