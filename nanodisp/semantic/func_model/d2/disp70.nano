@@ -2714,3 +2714,111 @@ shadow vrzad_step {
     assert (str_equals (vrzad_step false true) "TV217")
     assert (str_equals (vrzad_step false false) "BUDIL1")
 }
+
+# Behavioral facts from disp70.be (ТВ201/tv203/подад, L1019-L1050): correct M27/M33 on interrupt return.
+pub struct Tv201State {
+    m33_decremented: bool,
+    returned_m15: bool,
+}
+
+pub fn tv201_step(m16_nonzero: bool, e9_set: bool) -> Tv201State {
+    # L1019-L1050
+    let mut dec: bool = false
+    if m16_nonzero {
+        # tv203 path
+        if e9_set { set dec false } else { set dec true }
+    } else {
+        # M16==0 path also reaches tv203
+        if e9_set { set dec false } else { set dec true }
+    }
+    return Tv201State { m33_decremented: dec, returned_m15: true }
+}
+shadow tv201_step {
+    let a: Tv201State = (tv201_step true true)
+    assert (not a.m33_decremented)
+    assert a.returned_m15
+    let b: Tv201State = (tv201_step true false)
+    assert b.m33_decremented
+    let c: Tv201State = (tv201_step false false)
+    assert c.m33_decremented
+}
+
+# Behavioral facts from disp70.be (чисчжл/ТВ204А/мет/АВДРУГ/КЛИН, L1051-L1095): list ownership/fault routing.
+pub fn tv204a_access_route(sheet_closed_for_task: bool, phys_list_present: bool, is_user: bool) -> string {
+    # L1051-L1095
+    if sheet_closed_for_task {
+        return "AVDRUG"
+    } else {
+        if (not phys_list_present) {
+            return "ST175"
+        } else {
+            if is_user {
+                return "VISP3"
+            } else {
+                return "KLIN"
+            }
+        }
+    }
+}
+shadow tv204a_access_route {
+    assert (str_equals (tv204a_access_route true true true) "AVDRUG")
+    assert (str_equals (tv204a_access_route false false true) "ST175")
+    assert (str_equals (tv204a_access_route false true true) "VISP3")
+    assert (str_equals (tv204a_access_route false true false) "KLIN")
+}
+
+# Behavioral facts from disp70.be (TV206А/МЕЖ1/ЭК74/АВРАСП, L1122-L1154): write reason into IPZ and dispatch.
+pub fn tv206a_route(debug_task: bool, reason_zero: bool, pripiska_e22: bool) -> string {
+    # L1122-L1154
+    if debug_task {
+        if reason_zero { return "EK74" } else { return "F4" }
+    } else {
+        if pripiska_e22 { return "EK74" } else { return "F4" }
+    }
+}
+shadow tv206a_route {
+    assert (str_equals (tv206a_route true true false) "EK74")
+    assert (str_equals (tv206a_route true false false) "F4")
+    assert (str_equals (tv206a_route false false true) "EK74")
+    assert (str_equals (tv206a_route false false false) "F4")
+}
+
+# Behavioral facts from disp70.be (tv217, L1386-L1388): time expired -> ZAPRK reason 38.
+pub fn tv217_step(time_expired: bool) -> string {
+    # L1386-L1388: uia 38(M17); pb ZAPRK
+    if time_expired { return "ZAPRK_38" } else { return "NOOP" }
+}
+shadow tv217_step {
+    assert (str_equals (tv217_step true) "ZAPRK_38")
+    assert (str_equals (tv217_step false) "NOOP")
+}
+
+# Behavioral facts from disp70.be (tv218/tv219, L1394-L1412): select PRP bit and dispatch via OBVNP3.
+pub struct Tv218State {
+    has_active: bool,
+    dispatched: bool,
+    target: string,
+}
+
+pub fn tv218_step(has_active_prp: bool, bit8_selected: bool) -> Tv218State {
+    # L1394-L1412
+    if (not has_active_prp) {
+        return Tv218State { has_active: false, dispatched: false, target: "BMV" }
+    } else {
+        # tv219: find bit, clear PRP/GRP37, PB OBVNP3(M17)
+        let mut b8: bool = bit8_selected
+        if b8 { set b8 true } else { set b8 false }
+        return Tv218State { has_active: true, dispatched: true, target: "OBVNP3" }
+    }
+}
+shadow tv218_step {
+    let a: Tv218State = (tv218_step false false)
+    assert (not a.has_active)
+    assert (str_equals a.target "BMV")
+    let b: Tv218State = (tv218_step true true)
+    assert b.dispatched
+    assert (str_equals b.target "OBVNP3")
+    let c: Tv218State = (tv218_step true false)
+    assert b.has_active
+    assert c.dispatched
+}
