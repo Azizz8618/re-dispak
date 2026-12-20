@@ -2822,3 +2822,67 @@ shadow tv218_step {
     assert b.has_active
     assert c.dispatched
 }
+
+# Behavioral facts from disp70.be (ПОЛЕСТ/БВЗС/БВЗ2/БВЗА/БИЗ, L1906-L1945): select task and prepare context.
+pub fn disp70_polest_found(found: bool) -> string {
+    # L1906-L1911: if match found -> BVZ2, else continue loop then BVZS
+    if found { return "BVZ2" } else { return "BVZS" }
+}
+shadow disp70_polest_found {
+    assert (str_equals (disp70_polest_found true) "BVZ2")
+    assert (str_equals (disp70_polest_found false) "BVZS")
+}
+
+pub fn disp70_bvz_user_path(is_user: bool) -> string {
+    # L1920-L1929: user path sets E48 and calls PROVL
+    if is_user { return "BVZ2_USER" } else { return "BVZS_SYS" }
+}
+shadow disp70_bvz_user_path {
+    assert (str_equals (disp70_bvz_user_path true) "BVZ2_USER")
+    assert (str_equals (disp70_bvz_user_path false) "BVZS_SYS")
+}
+
+pub fn disp70_biz_route(is_user: bool, postponed: bool) -> string {
+    # L1938-L1945
+    if (not is_user) { return "BVZ20" } else {
+        if postponed { return "BVZ20" } else { return "LOAD_QUANT" }
+    }
+}
+shadow disp70_biz_route {
+    assert (str_equals (disp70_biz_route false false) "BVZ20")
+    assert (str_equals (disp70_biz_route true true) "BVZ20")
+    assert (str_equals (disp70_biz_route true false) "LOAD_QUANT")
+}
+
+# Behavioral facts from disp70.be (БВЗ32/BВЗ4/КИК1, L2063-L2125): restore context and exit.
+pub struct Bvz32State {
+    restores_regs: bool,
+    exit_supervisor: bool,
+    target: string,
+}
+
+pub fn disp70_bvz32_route(need_supervisor_entry: bool, eco_active: bool) -> Bvz32State {
+    # L2063-L2125
+    let mut target: string = "KIK1"
+    if eco_active { set target "ESE" } else { set target "KIK1" }
+    return Bvz32State { restores_regs: true, exit_supervisor: (not need_supervisor_entry), target: target }
+}
+shadow disp70_bvz32_route {
+    let a: Bvz32State = (disp70_bvz32_route false false)
+    assert a.restores_regs
+    assert a.exit_supervisor
+    assert (str_equals a.target "KIK1")
+    let b: Bvz32State = (disp70_bvz32_route true true)
+    assert (not b.exit_supervisor)
+    assert (str_equals b.target "ESE")
+}
+
+# Behavioral facts from disp70.be (УСТПРП, L2131-L2151): set PRP mask and ensure MGRP bit 37.
+pub fn disp70_ustprp_need_e37(mgrp_has_e37: bool) -> bool {
+    # L2143-L2146
+    if mgrp_has_e37 { return false } else { return true }
+}
+shadow disp70_ustprp_need_e37 {
+    assert (not (disp70_ustprp_need_e37 true))
+    assert (disp70_ustprp_need_e37 false)
+}
