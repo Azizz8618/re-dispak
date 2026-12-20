@@ -2025,3 +2025,114 @@ shadow diski_pros2_state {
     assert c.interrupts_blocked
     assert c.shzpomd_set_e40
 }
+
+# Behavioral facts from diski.be (ФЗ15/Д/пс/дс/Д1/Д3/Д3А1/Д33, L120-L185):
+# Clears md fault bit for device, then routes by channel/line/queue/device state.
+# External side effects (ZAPROS/MDNAP/PODOBM/TV67/reg36/uvv etc) represented as flags.
+pub struct Fz15State {
+    mdneis_cleared: bool,
+    ozosv_written: bool,
+    zapros_called: bool,
+    mgrp_set: bool,
+    mdnap_called: bool,
+    podobm_called: bool,
+    tv67_called: bool,
+    yamgrp_cleared: bool,
+    bloz_cleared: bool,
+    shzpomd_e40_cleared: bool,
+    target: string,
+}
+
+pub fn diski_fz15_step(channel_busy_e48: bool, line_matches: bool, ozosv_pending: bool, order_in_queue: bool, device_busy: bool, shzpomd_e48e47: bool) -> Fz15State {
+    # L120-L185
+    let mdclr: bool = true
+    let mut oz_wr: bool = false
+    let mut zap: bool = false
+    let mut mgrp: bool = false
+    let mut mdnap: bool = false
+    let mut podobm: bool = false
+    let mut tv67: bool = false
+    let mut yamclr: bool = false
+    let mut bloz: bool = false
+    let mut e40clr: bool = false
+    let mut target: string = "D4A"
+
+    if channel_busy_e48 {
+        # L133-L136
+        if ozosv_pending {
+            # D -> D3
+            set target "D3"
+        } else {
+            # D -> ds
+            set oz_wr true
+            set zap true
+            set mgrp true
+            set target "D3"
+        }
+    } else {
+        if line_matches {
+            # D1 L157-L168
+            if (not order_in_queue) {
+                set target "DI"
+                return Fz15State { mdneis_cleared: mdclr, ozosv_written: oz_wr, zapros_called: zap, mgrp_set: mgrp, mdnap_called: mdnap, podobm_called: podobm, tv67_called: tv67, yamgrp_cleared: yamclr, bloz_cleared: bloz, shzpomd_e40_cleared: e40clr, target: target }
+            } else {
+                set mdnap true
+                if device_busy {
+                    set target "D3"
+                } else {
+                    set podobm true
+                    set tv67 true
+                    set yamclr true
+                    set target "D3"
+                }
+            }
+        } else {
+            # line mismatch -> D3
+            set target "D3"
+        }
+    }
+
+    # D3/D3A1/D33 common when target == D3
+    if (str_equals target "D3") {
+        set bloz true
+        set e40clr true
+        if shzpomd_e48e47 {
+            set target "VHD"
+        } else {
+            set target "D4A"
+        }
+    } else {
+        set bloz false
+        set e40clr false
+    }
+
+    return Fz15State { mdneis_cleared: mdclr, ozosv_written: oz_wr, zapros_called: zap, mgrp_set: mgrp, mdnap_called: mdnap, podobm_called: podobm, tv67_called: tv67, yamgrp_cleared: yamclr, bloz_cleared: bloz, shzpomd_e40_cleared: e40clr, target: target }
+}
+shadow diski_fz15_step {
+    let a: Fz15State = (diski_fz15_step true false false false false false)
+    assert a.mdneis_cleared
+    assert a.ozosv_written
+    assert a.zapros_called
+    assert a.mgrp_set
+    assert (str_equals a.target "D4A")
+    let b: Fz15State = (diski_fz15_step true false true false false true)
+    assert (not b.ozosv_written)
+    assert (not b.zapros_called)
+    assert (str_equals b.target "VHD")
+    let c: Fz15State = (diski_fz15_step false true false false false false)
+    assert (str_equals c.target "DI")
+    assert (not c.bloz_cleared)
+    let d: Fz15State = (diski_fz15_step false true false true true false)
+    assert d.mdnap_called
+    assert (not d.podobm_called)
+    assert (str_equals d.target "D4A")
+    let e: Fz15State = (diski_fz15_step false true false true false false)
+    assert e.podobm_called
+    assert e.tv67_called
+    assert e.yamgrp_cleared
+    assert e.bloz_cleared
+    assert e.shzpomd_e40_cleared
+    let f: Fz15State = (diski_fz15_step false false false false false false)
+    assert (str_equals f.target "D4A")
+    assert f.bloz_cleared
+}

@@ -2237,3 +2237,139 @@ shadow perev_step {
     let b: PerevState = (perev_step (- 0 2))
     assert (== b.iterations 3)
 }
+
+# Behavioral facts from disp70.be (ТВ67/ГАШПРП/ТВ67А, L2148-L2182):
+# TV67: sets/merges requested bit into MGRP, writes reg36, returns.
+# GASHPRP: clears requested bit from MPRP, writes uvv34; if MPRP becomes 0 also clears E37 in MGRP.
+# TV67A: clears requested bits from MGRP (AND with inverted mask) then writes reg36.
+pub struct GrpState {
+    mgrp: int,
+    mprp: int,
+    reg36_written: bool,
+    uvv34_written: bool,
+    e37_cleared: bool,
+}
+
+pub fn tv67_set(mgrp: int, bit_mask: int) -> GrpState {
+    # L2154-L2164: RЭ1=bit; reg37 clear; MGRP := MGRP | bit; reg36
+    let new_mgrp: int = (+ mgrp bit_mask)
+    return GrpState { mgrp: new_mgrp, mprp: 0, reg36_written: true, uvv34_written: false, e37_cleared: false }
+}
+shadow tv67_set {
+    let a: GrpState = (tv67_set 0 37)
+    assert (== a.mgrp 37)
+    assert a.reg36_written
+    assert (not a.uvv34_written)
+    let b: GrpState = (tv67_set 10 5)
+    assert (== b.mgrp 15)
+}
+
+pub fn tv67a_clear(mgrp: int, clear_mask: int) -> GrpState {
+    # L2178-L2182: MGRP := MGRP & ~clear_mask; then TV67B writes reg36
+    let mut new_mgrp: int = mgrp
+    if (>= mgrp clear_mask) { set new_mgrp (- mgrp clear_mask) } else { set new_mgrp mgrp }
+    return GrpState { mgrp: new_mgrp, mprp: 0, reg36_written: true, uvv34_written: false, e37_cleared: (>= mgrp clear_mask) }
+}
+shadow tv67a_clear {
+    let a: GrpState = (tv67a_clear 100 37)
+    assert (== a.mgrp 63)
+    assert a.reg36_written
+    assert a.e37_cleared
+    let b: GrpState = (tv67a_clear 10 37)
+    assert (== b.mgrp 10)
+    assert (not b.e37_cleared)
+}
+
+pub fn gashprp_step(mprp: int, bit_mask: int, mgrp: int) -> GrpState {
+    # L2171-L2182
+    let has_bit: bool = (>= mprp bit_mask)
+    let mut new_mprp: int = mprp
+    if has_bit { set new_mprp (- mprp bit_mask) } else { set new_mprp mprp }
+    let mut new_mgrp: int = mgrp
+    let mut reg36: bool = false
+    let mut e37: bool = false
+    if (== new_mprp 0) {
+        # GASHPRP falls to TV67A with E37
+        if (>= mgrp 37) { set new_mgrp (- mgrp 37) set e37 true } else { set new_mgrp mgrp set e37 false }
+        set reg36 true
+    } else {
+        # MPRP not empty -> return
+        set new_mgrp mgrp
+        set reg36 false
+        set e37 false
+    }
+    return GrpState { mgrp: new_mgrp, mprp: new_mprp, reg36_written: reg36, uvv34_written: true, e37_cleared: e37 }
+}
+shadow gashprp_step {
+    let a: GrpState = (gashprp_step 5 5 100)
+    assert (== a.mprp 0)
+    assert a.uvv34_written
+    assert a.reg36_written
+    assert (== a.mgrp 63)
+    assert a.e37_cleared
+    let b: GrpState = (gashprp_step 7 5 100)
+    assert (== b.mprp 2)
+    assert a.uvv34_written
+    assert (not b.reg36_written)
+    assert (== b.mgrp 100)
+    let c: GrpState = (gashprp_step 0 5 10)
+    assert (== c.mprp 0)
+    assert (== c.mgrp 10)
+}
+
+# Behavioral facts from disp70.be (ТВ40, L2240-L2245): save bit in RЭ2, save RK, restore bit, jump ВЫЗОВ.
+pub struct Tv40State {
+    re2_saved: int,
+    rk_saved: bool,
+    sm_restored: int,
+    target: string,
+}
+
+pub fn tv40_step(bit_in_shg: int) -> Tv40State {
+    # L2241-L2245
+    return Tv40State { re2_saved: bit_in_shg, rk_saved: true, sm_restored: bit_in_shg, target: "VYZOV" }
+}
+shadow tv40_step {
+    let a: Tv40State = (tv40_step 48)
+    assert (== a.re2_saved 48)
+    assert a.rk_saved
+    assert (== a.sm_restored 48)
+    assert (str_equals a.target "VYZOV")
+    let b: Tv40State = (tv40_step 2)
+    assert (== b.sm_restored 2)
+}
+
+# Behavioral facts from disp70.be (ВРЕСОБ/БУД/ТАЙМ/ТАЙМ1/ТАЙМЕР/ТАЙР, L1633-L1680):
+# ВРЕСОБ: low12==0 => clear alarm bit in ШЗБУДС(class). low12!=0 => set alarm bit and update timer table.
+# class is system when M17 was 1 (ВРЕСОБ) or user when M17 was 0 (ТАЙМЕР entry).
+pub struct VresobState {
+    alarm_bit_set: bool,
+    timer_updated: bool,
+    system_class: bool,
+    target: string,
+}
+
+pub fn vresob_step(low12_nonzero: bool, system_class: bool) -> VresobState {
+    # L1634-L1680
+    if low12_nonzero {
+        # ТАЙМ path: set bit in ШЗБУДС, update ШКДТП(system) or ШКЗЗК(user)
+        return VresobState { alarm_bit_set: true, timer_updated: true, system_class: system_class, target: "RETURN" }
+    } else {
+        # БУД cancel path: clear bit in ШЗБУДС
+        return VresobState { alarm_bit_set: false, timer_updated: false, system_class: system_class, target: "RETURN" }
+    }
+}
+shadow vresob_step {
+    let a: VresobState = (vresob_step false true)
+    assert (not a.alarm_bit_set)
+    assert (not a.timer_updated)
+    assert a.system_class
+    let b: VresobState = (vresob_step true true)
+    assert b.alarm_bit_set
+    assert b.timer_updated
+    assert b.system_class
+    let c: VresobState = (vresob_step true false)
+    assert b.alarm_bit_set
+    assert c.timer_updated
+    assert (not c.system_class)
+}

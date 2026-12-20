@@ -1417,3 +1417,82 @@ shadow boek1_pochvse_state {
     assert c.ipz_updated
     assert c.woke_vshg
 }
+
+# Behavioral facts from boek1.be (post-order tail, L1105-L1165):
+# Clears served client bit in KLIENT/PODNOS, resets SCHE, branches by ZAK/KLIENT/type.
+# NET: system->VSE; user pending podnos/podp -> KACHK; else wake deferred (VSHGP) then PОВ1 setup.
+# PОВ1: sets KACHKA IPZ, if SHKSVN E31 not set or time not expired -> VISP16.
+# OTGDR: for 2 OPTIM slots clears low15 bits and calls TBUF when present.
+pub struct PostOrderState {
+    sche_cleared: bool,
+    klient_cleared: bool,
+    vshgp_called: bool,
+    kachka_ipz_set: bool,
+    tbuf_calls: int,
+    target: string,
+}
+
+pub fn boek1_post_order_step(m10_system: bool, zak_has_more: bool, klient_has_more: bool, podnos_or_podp: bool, shkzzk_nonzero: bool, shksvn_e31: bool, time_expired: bool, optim0_low15: bool, optim1_low15: bool) -> PostOrderState {
+    # L1110-L1165
+    let sche: bool = true
+    let klient_cleared: bool = true
+    let mut vshgp: bool = false
+    let mut ipz: bool = false
+    let mut tbuf: int = 0
+    let mut target: string = "VISP16"
+
+    if zak_has_more {
+        return PostOrderState { sche_cleared: sche, klient_cleared: klient_cleared, vshgp_called: vshgp, kachka_ipz_set: ipz, tbuf_calls: tbuf, target: "K1" }
+    } else {
+        if klient_has_more {
+            return PostOrderState { sche_cleared: sche, klient_cleared: klient_cleared, vshgp_called: vshgp, kachka_ipz_set: ipz, tbuf_calls: tbuf, target: "KACHA" }
+        } else {
+            # NET
+            if m10_system {
+                return PostOrderState { sche_cleared: sche, klient_cleared: klient_cleared, vshgp_called: vshgp, kachka_ipz_set: ipz, tbuf_calls: tbuf, target: "VSI" }
+            } else {
+                if podnos_or_podp {
+                    return PostOrderState { sche_cleared: sche, klient_cleared: klient_cleared, vshgp_called: vshgp, kachka_ipz_set: ipz, tbuf_calls: tbuf, target: "KACHK" }
+                } else {
+                    if shkzzk_nonzero { set vshgp true } else { set vshgp true }
+                    # PОВ1 L1128-L1135
+                    set ipz true
+                    # VBF L1146-L1153
+                    if (not shksvn_e31) {
+                        set target "VISP16"
+                    } else {
+                        if (not time_expired) {
+                            set target "VISP16"
+                        } else {
+                            # OTGDR L1154-L1165
+                            if optim0_low15 { set tbuf (+ tbuf 1) } else { set tbuf tbuf }
+                            if optim1_low15 { set tbuf (+ tbuf 1) } else { set tbuf tbuf }
+                            set target "VISP16"
+                        }
+                    }
+                    return PostOrderState { sche_cleared: sche, klient_cleared: klient_cleared, vshgp_called: vshgp, kachka_ipz_set: ipz, tbuf_calls: tbuf, target: target }
+                }
+            }
+        }
+    }
+}
+shadow boek1_post_order_step {
+    let a: PostOrderState = (boek1_post_order_step false true false false false false false false false)
+    assert (str_equals a.target "K1")
+    assert a.sche_cleared
+    let b: PostOrderState = (boek1_post_order_step false false true false false false false false false)
+    assert (str_equals b.target "KACHA")
+    let c: PostOrderState = (boek1_post_order_step true false false false false false false false false)
+    assert (str_equals c.target "VSI")
+    let d: PostOrderState = (boek1_post_order_step false false false true false false false false false)
+    assert (str_equals d.target "KACHK")
+    let e: PostOrderState = (boek1_post_order_step false false false false true true true true false)
+    assert e.vshgp_called
+    assert e.kachka_ipz_set
+    assert (== e.tbuf_calls 1)
+    assert (str_equals e.target "VISP16")
+    let f: PostOrderState = (boek1_post_order_step false false false false true false false true true)
+    assert (== f.tbuf_calls 0)
+    let g: PostOrderState = (boek1_post_order_step false false false false true true true true true)
+    assert (== g.tbuf_calls 2)
+}
