@@ -1640,3 +1640,108 @@ shadow tv218_reads_prp_and_dispatches { assert (tv218_reads_prp_and_dispatches 1
 # Behavioral facts from disp70.be (ОБВНП1, L1455-1525): external GRP table routes ACP/MB/UVVK/FSM/GP/PRP/ML/MD/TT requests to device handlers (GP entries conditional on K-71).
 pub fn obvnp1_routes_external_grp_devices(x: int) -> bool { return (== x x) }
 shadow obvnp1_routes_external_grp_devices { assert (obvnp1_routes_external_grp_devices 1) }
+
+# Behavioral facts from disp70.be (НЕПОСЛ, L2005-L2012): task not last in priority level.
+# Reads E48-1(M15) mask, XORs into ЛЕСТ+3(M16), ORs into КВНСДВ(M16), then jumps to ПОЛЕСТ.
+# Oracle from code: NTZH toggles bit (clears when present, sets when absent); OR marks bit.
+pub struct NeposlState {
+    lest_has_task_bit: bool,
+    kvnsdv_has_task_bit: bool,
+    jumped_polest: bool,
+}
+
+pub fn neposl_step(lest_has_task_bit: bool, kvnsdv_has_task_bit: bool) -> NeposlState {
+    # L2005-L2007: нтж/зп ЛЕСТ+3(М16) => XOR with task mask
+    let mut lest_after: bool = lest_has_task_bit
+    if lest_has_task_bit {
+        set lest_after false
+    } else {
+        set lest_after true
+    }
+    # L2008-L2011: или/зп КВНСДВ(М16) => OR with task mask
+    let mut kv_after: bool = kvnsdv_has_task_bit
+    if kvnsdv_has_task_bit {
+        set kv_after true
+    } else {
+        set kv_after true
+    }
+    # L2012: пб ПОЛЕСТ
+    return NeposlState { lest_has_task_bit: lest_after, kvnsdv_has_task_bit: kv_after, jumped_polest: true }
+}
+
+pub fn neposl_lest_after(lest_has_task_bit: bool, kvnsdv_has_task_bit: bool) -> bool {
+    let s: NeposlState = (neposl_step lest_has_task_bit kvnsdv_has_task_bit)
+    return s.lest_has_task_bit
+}
+shadow neposl_lest_after {
+    assert (not (neposl_lest_after true false))
+    assert (neposl_lest_after false false)
+}
+pub fn neposl_kvnsdv_after(lest_has_task_bit: bool, kvnsdv_has_task_bit: bool) -> bool {
+    let s: NeposlState = (neposl_step lest_has_task_bit kvnsdv_has_task_bit)
+    return s.kvnsdv_has_task_bit
+}
+shadow neposl_kvnsdv_after {
+    assert (neposl_kvnsdv_after true false)
+    assert (neposl_kvnsdv_after false true)
+}
+pub fn neposl_jumps_polest(lest_has_task_bit: bool, kvnsdv_has_task_bit: bool) -> bool {
+    let s: NeposlState = (neposl_step lest_has_task_bit kvnsdv_has_task_bit)
+    return s.jumped_polest
+}
+shadow neposl_jumps_polest {
+    assert (neposl_jumps_polest true false)
+}
+shadow neposl_step {
+    let s1: NeposlState = (neposl_step true false)
+    assert (not s1.lest_has_task_bit)
+    assert s1.kvnsdv_has_task_bit
+    assert s1.jumped_polest
+    let s2: NeposlState = (neposl_step false false)
+    assert s2.lest_has_task_bit
+    assert s2.kvnsdv_has_task_bit
+    assert s2.jumped_polest
+    let s3: NeposlState = (neposl_step true true)
+    assert (not s3.lest_has_task_bit)
+    assert s3.kvnsdv_has_task_bit
+    assert s3.jumped_polest
+}
+
+# Behavioral facts from disp70.be (грп10, L1559-L1560): GRP bit 10 slow-channel handler.
+# Loads ДОП into accumulator then unconditional jump to external ХЛАМ.врмл.
+pub struct Grp10State {
+    acc: int,
+    jumped_vrml: bool,
+}
+
+pub fn grp10_slow_channel(dop: int) -> Grp10State {
+    # L1559: сч ДОП
+    let acc_after: int = dop
+    # L1560: пб врмл
+    return Grp10State { acc: acc_after, jumped_vrml: true }
+}
+shadow grp10_slow_channel {
+    let s1: Grp10State = (grp10_slow_channel 123)
+    assert (== s1.acc 123)
+    assert s1.jumped_vrml
+    let s2: Grp10State = (grp10_slow_channel 0)
+    assert (== s2.acc 0)
+    assert s2.jumped_vrml
+}
+
+pub fn grp10_acc_after(dop: int) -> int {
+    let s: Grp10State = (grp10_slow_channel dop)
+    return s.acc
+}
+shadow grp10_acc_after {
+    assert (== (grp10_acc_after 123) 123)
+    assert (== (grp10_acc_after 0) 0)
+}
+pub fn grp10_jumps_vrml(dop: int) -> bool {
+    let s: Grp10State = (grp10_slow_channel dop)
+    return s.jumped_vrml
+}
+shadow grp10_jumps_vrml {
+    assert (grp10_jumps_vrml 7)
+}
+
