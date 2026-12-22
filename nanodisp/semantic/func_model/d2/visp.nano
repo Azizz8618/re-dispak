@@ -94,3 +94,108 @@ shadow e8_gate {
     assert (== (order_tag 0 2 5 8) 5)
     assert (== (order_tag 0 0 5 8) 13)
 }
+
+# Behavioral facts from visp.be (ВИСП4У, L128-L147): проверка шкал/листов перед загрузкой.
+# L128-131: ШКСВН бит отсутствует -> ВИСП4А.
+# L131-132: есть свободные листы -> неф0.
+# L133-135: бит в ШКНПП -> ВП9.
+# L136-138: нет бита в ШКПЛАВ -> ВИС3.
+# L139-141: ШКСВН&E48П37 пусто -> ВИС3.
+# L142-147: лишних листов плавания != 1 -> ВИСП4А, иначе продолжение к ВИС3.
+pub let V4U_VSP4A: int = 0
+pub let V4U_NEF0: int = 1
+pub let V4U_VP9: int = 2
+pub let V4U_VIS3: int = 3
+pub fn visp4u_route(shksvn_bit: bool, has_free_lists: bool, in_shknpp: bool, in_shkplav: bool, shksvn_e48p37_empty: bool, shkplav_diff_count_one: bool) -> int {
+    if (not shksvn_bit) { return V4U_VSP4A }
+    if has_free_lists { return V4U_NEF0 }
+    if in_shknpp { return V4U_VP9 }
+    if (not in_shkplav) { return V4U_VIS3 }
+    if shksvn_e48p37_empty { return V4U_VIS3 }
+    if (not shkplav_diff_count_one) { return V4U_VSP4A }
+    return V4U_VIS3
+}
+shadow visp4u_route {
+    assert (== (visp4u_route false false false false false false) V4U_VSP4A)
+    assert (== (visp4u_route true true false false false false) V4U_NEF0)
+    assert (== (visp4u_route true false true false false false) V4U_VP9)
+    assert (== (visp4u_route true false false false false false) V4U_VIS3)
+    assert (== (visp4u_route true false false true true false) V4U_VIS3)
+    assert (== (visp4u_route true false false true false false) V4U_VSP4A)
+    assert (== (visp4u_route true false false true false true) V4U_VIS3)
+}
+
+# Behavioral facts from visp.be (ВИС3, L154-L164): проверка ШКОД/листов.
+# L154-156: ШКОД бит отсутствует -> ВИС95.
+# L157-159: ШКСВН&E48П37 пусто -> ВИС95.
+# L160-163: (ШКСВН^ШКОД)&ШКОД != 0 -> ВИСП4А, иначе ВИС95.
+pub let VIS3_VIS95: int = 0
+pub let VIS3_VSP4A: int = 1
+pub fn vis3_route(shkod_bit: bool, shksvn_e48p37_empty: bool, shkod_mismatch: bool) -> int {
+    if (not shkod_bit) { return VIS3_VIS95 }
+    if shksvn_e48p37_empty { return VIS3_VIS95 }
+    if shkod_mismatch { return VIS3_VSP4A }
+    return VIS3_VIS95
+}
+shadow vis3_route {
+    assert (== (vis3_route false false false) VIS3_VIS95)
+    assert (== (vis3_route true true false) VIS3_VIS95)
+    assert (== (vis3_route true false true) VIS3_VSP4A)
+    assert (== (vis3_route true false false) VIS3_VIS95)
+}
+
+# Behavioral facts from visp.be (неф0, L319-L329): проверка шкалы ограничений перед выделением листа.
+# L319-321: ШКОГ бит отсутствует -> НЕФ.
+# L322-324: ШКСВН&E48П37 пусто -> НЕФ.
+# L325-328: (ШКСВН^ШКОГ)&ШКОГ != 0 -> ВИСП4А, иначе НЕФ.
+pub let NEF0_NEF: int = 0
+pub let NEF0_VSP4A: int = 1
+pub fn nef0_route(shkog_bit: bool, shksvn_e48p37_empty: bool, shkog_mismatch: bool) -> int {
+    if (not shkog_bit) { return NEF0_NEF }
+    if shksvn_e48p37_empty { return NEF0_NEF }
+    if shkog_mismatch { return NEF0_VSP4A }
+    return NEF0_NEF
+}
+shadow nef0_route {
+    assert (== (nef0_route false false false) NEF0_NEF)
+    assert (== (nef0_route true true false) NEF0_NEF)
+    assert (== (nef0_route true false true) NEF0_VSP4A)
+    assert (== (nef0_route true false false) NEF0_NEF)
+}
+
+# Behavioral facts from visp.be (НЕФ, L330-L340): ТБУФ вернул 0 -> ВИСП4А, иначе продолжение к проверке ШКЧТЕН.
+pub fn nef_tbuf_no_mem(tbuf_zero: bool) -> bool { return tbuf_zero }
+shadow nef_tbuf_no_mem { assert (nef_tbuf_no_mem true) assert (not (nef_tbuf_no_mem false)) }
+
+# Behavioral facts from visp.be (ВИСП8А/ВП9/ВП, L271-L276): при найденном месте в ШКНП снимаем бит и идём к ВИСП8.
+pub fn visp8a_goes_to_visp8(found_in_shknp: bool) -> bool { return found_in_shknp }
+shadow visp8a_goes_to_visp8 { assert (visp8a_goes_to_visp8 true) assert (not (visp8a_goes_to_visp8 false)) }
+
+# Behavioral facts from visp.be (ВИСП11, L283-L292): свободный слот в ШКСВМ найден -> формирование адреса и переход к ВИСП12.
+pub fn visp11_has_slot(shksvm_nonzero: bool) -> bool { return shksvm_nonzero }
+shadow visp11_has_slot { assert (visp11_has_slot true) assert (not (visp11_has_slot false)) }
+
+# Behavioral facts from visp.be (ВИСП10, L260-L264): выбор следующей шкалы или завершение.
+# M14==0 -> ВИСП13, иначе сброс М4, М14--, загрузка РШЗН и возврат к ВИСП2.
+pub let V10_VISp13: int = 0
+pub let V10_NEXT_QUEUE: int = 1
+pub fn visp10_route(m14_zero: bool) -> int {
+    if m14_zero { return V10_VISp13 }
+    return V10_NEXT_QUEUE
+}
+shadow visp10_route {
+    assert (== (visp10_route true) V10_VISp13)
+    assert (== (visp10_route false) V10_NEXT_QUEUE)
+}
+
+# Behavioral facts from visp.be (ВИСП13/РОК, L299-L311): объединение шкал и повтор при изменении.
+# Если любая шкала изменилась относительно резервной -> ВИСП1, иначе очистка ВИГ11 и ВИСП16.
+pub fn visp13_repeat_needed(changed0: bool, changed1: bool) -> bool {
+    if changed0 { return true }
+    return changed1
+}
+shadow visp13_repeat_needed {
+    assert (visp13_repeat_needed true false)
+    assert (visp13_repeat_needed false true)
+    assert (not (visp13_repeat_needed false false))
+}
