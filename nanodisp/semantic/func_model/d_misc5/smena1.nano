@@ -145,3 +145,134 @@ shadow ml1a_markup_forbidden { assert (ml1a_markup_forbidden true) assert (not (
 # Behavioral facts from smena1.be (РАЗЛ, L264-268): запись занята -> МГЗАН.
 pub fn razl_occupied(occupied: bool) -> bool { return occupied }
 shadow razl_occupied { assert (razl_occupied true) assert (not (razl_occupied false)) }
+
+# Behavioral facts from smena1.be (ВМЛ, L227-L232): бит готовности МЛ не установлен -> вмл1б.
+pub fn vml_ready_bit_missing(bit_missing: bool) -> bool { return bit_missing }
+shadow vml_ready_bit_missing { assert (vml_ready_bit_missing true) assert (not (vml_ready_bit_missing false)) }
+
+# Behavioral facts from smena1.be (МЛ1А, L258-L263): номер бобины вне диапазона (VCHOB NBL <= 0) -> РАЗЛ без установки EЛЕН.
+pub fn razl_bob_out_of_range(out_of_range: bool) -> bool { return out_of_range }
+shadow razl_bob_out_of_range { assert (razl_bob_out_of_range true) assert (not (razl_bob_out_of_range false)) }
+
+# Behavioral facts from smena1.be (ссс/сов, L348-L350): контрольное слово совпало (NTZ E16P32 == 0) -> сов.
+pub fn sss_ctrl_word_ok(ctrl_ok: bool) -> bool { return ctrl_ok }
+shadow sss_ctrl_word_ok { assert (sss_ctrl_word_ok true) assert (not (sss_ctrl_word_ok false)) }
+
+# Behavioral facts from smena1.be (сов, L360-L363): ЗАНЯТА&Е47 != 0 -> выход (ПЛЕН по М11), иначе общ1.
+pub let SSS_ZANYATA_BUSY: int = 0
+pub let SSS_TO_OBSH1: int = 1
+pub fn sss_route_after_ctrl(zanyata_e47_busy: bool) -> int {
+    if zanyata_e47_busy { return SSS_ZANYATA_BUSY }
+    return SSS_TO_OBSH1
+}
+shadow sss_route_after_ctrl {
+    assert (== (sss_route_after_ctrl true) SSS_ZANYATA_BUSY)
+    assert (== (sss_route_after_ctrl false) SSS_TO_OBSH1)
+}
+
+# Behavioral facts from smena1.be (ПМЛ1, L390-L391): общ==0 -> нетобщ.
+pub fn pml1_no_common(no_common: bool) -> bool { return no_common }
+shadow pml1_no_common { assert (pml1_no_common true) assert (not (pml1_no_common false)) }
+
+# Behavioral facts from smena1.be (ПЛ, L402-L403): НМЛ == 0 -> НВМЛ3.
+pub fn pl_noml_empty(empty: bool) -> bool { return empty }
+shadow pl_noml_empty { assert (pl_noml_empty true) assert (not (pl_noml_empty false)) }
+
+# Behavioral facts from smena1.be (ПЛ, L408-L412): ПРОМ!=0 -> ДРМЛ; иначе если ДРЛ имеет бит МЛ -> НВМЛ1.
+pub let PL_TO_DRML: int = 0
+pub let PL_TO_NVML1: int = 1
+pub let PL_TO_SEARCH: int = 2
+pub fn pl_route(prom_set: bool, drl_has_bit: bool) -> int {
+    if prom_set { return PL_TO_DRML }
+    if drl_has_bit { return PL_TO_NVML1 }
+    return PL_TO_SEARCH
+}
+shadow pl_route {
+    assert (== (pl_route true false) PL_TO_DRML)
+    assert (== (pl_route false true) PL_TO_NVML1)
+    assert (== (pl_route false false) PL_TO_SEARCH)
+}
+
+# Behavioral facts from smena1.be (ПЛ/НВМЛ, L414-L415): общ==0 -> НВМЛ (без обнуления маски общих).
+pub fn pl_common_zero(common_zero: bool) -> bool { return common_zero }
+shadow pl_common_zero { assert (pl_common_zero true) assert (not (pl_common_zero false)) }
+
+# Behavioral facts from smena1.be (НВМЛ, L424-L431): номер бобины == 0 -> НВМЛ1; совпадение с общей -> ЕСТЬМЛ; иначе поиск дальше.
+pub let NVML_TO_NVML1: int = 0
+pub let NVML_TO_ESTML: int = 1
+pub let NVML_CONTINUE: int = 2
+pub fn nvml_match_route(bob_zero: bool, matches_common: bool) -> int {
+    if bob_zero { return NVML_TO_NVML1 }
+    if matches_common { return NVML_TO_ESTML }
+    return NVML_CONTINUE
+}
+shadow nvml_match_route {
+    assert (== (nvml_match_route true false) NVML_TO_NVML1)
+    assert (== (nvml_match_route false true) NVML_TO_ESTML)
+    assert (== (nvml_match_route false false) NVML_CONTINUE)
+}
+
+# Behavioral facts from smena1.be (ВКЛМЛ, L433-L436): M11==0 -> ВС, иначе dec M11 и повтор НВМЛ.
+pub fn vklml_reached_end(m11_zero: bool) -> bool { return m11_zero }
+shadow vklml_reached_end { assert (vklml_reached_end true) assert (not (vklml_reached_end false)) }
+
+# Behavioral facts from smena1.be (ВС, L438-L453): ПРЛ имеет бит -> НВМЛ1; иначе M13!=0 -> ПЕМ; иначе очистка+ШКИВ E6 -> НВМЛ1.
+pub let VS_TO_NVML1_PRL: int = 0
+pub let VS_TO_PEM: int = 1
+pub let VS_CLEAR_TO_NVML1: int = 2
+pub fn vs_route(prl_has_bit: bool, m13_nonzero: bool) -> int {
+    if prl_has_bit { return VS_TO_NVML1_PRL }
+    if m13_nonzero { return VS_TO_PEM }
+    return VS_CLEAR_TO_NVML1
+}
+shadow vs_route {
+    assert (== (vs_route true false) VS_TO_NVML1_PRL)
+    assert (== (vs_route false true) VS_TO_PEM)
+    assert (== (vs_route false false) VS_CLEAR_TO_NVML1)
+}
+
+# Behavioral facts from smena1.be (НВМЛ3, L455-L465): ПРОМ!=0 -> НВМЛ4А, иначе переключение на НТЗНМЛ и возврат к ПМЛ1.
+pub fn nvml3_prom_nonzero(prom_nonzero: bool) -> bool { return prom_nonzero }
+shadow nvml3_prom_nonzero { assert (nvml3_prom_nonzero true) assert (not (nvml3_prom_nonzero false)) }
+
+# Behavioral facts from smena1.be (ДРМЛ, L467-L474): номер бобины == 0 -> НВМЛ; иначе установить ПЕРЕ2 и НВМЛ.
+pub fn drml_bob_zero(bob_zero: bool) -> bool { return bob_zero }
+shadow drml_bob_zero { assert (drml_bob_zero true) assert (not (drml_bob_zero false)) }
+
+# Behavioral facts from smena1.be (ЕСТЬМЛ, L476-L486): совпадение номера разметки с общей -> ВКЛМЛ; иначе при общ!=0 перейти к Е.
+pub let ESTML_TO_VKLML: int = 0
+pub let ESTML_TO_E: int = 1
+pub fn estml_route(markup_matches_common: bool, common_nonzero: bool) -> int {
+    if markup_matches_common { return ESTML_TO_VKLML }
+    if common_nonzero { return ESTML_TO_E }
+    return ESTML_TO_VKLML
+}
+shadow estml_route {
+    assert (== (estml_route true true) ESTML_TO_VKLML)
+    assert (== (estml_route false true) ESTML_TO_E)
+    assert (== (estml_route false false) ESTML_TO_VKLML)
+}
+
+# Behavioral facts from smena1.be (Е, L503-L520): проверка соответствия машины и состояния РМЛ.
+# Mismatch (НОВД+2 != НОВД) -> ОБЩСТО. Иначе M13!=0 -> ПЕРЕМЛ. Иначе DRL имеет устройство -> АС762.
+# Иначе если РМЛ бит M17 выключен -> ВКЛМЛ; если РМЛ бит M16 включен -> ВКЛМЛ; иначе -> АС762.
+pub let E_TO_OBSHSTO: int = 0
+pub let E_TO_PEREML: int = 1
+pub let E_TO_AS762: int = 2
+pub let E_TO_VKLML: int = 3
+pub fn e_route(machine_mismatch: bool, m13_nonzero: bool, drl_has_dev: bool, rml_m17_on: bool, rml_m16_on: bool) -> int {
+    if machine_mismatch { return E_TO_OBSHSTO }
+    if m13_nonzero { return E_TO_PEREML }
+    if drl_has_dev { return E_TO_AS762 }
+    if not rml_m17_on { return E_TO_VKLML }
+    if rml_m16_on { return E_TO_VKLML }
+    return E_TO_AS762
+}
+shadow e_route {
+    assert (== (e_route true false false false false) E_TO_OBSHSTO)
+    assert (== (e_route false true false false false) E_TO_PEREML)
+    assert (== (e_route false false true false false) E_TO_AS762)
+    assert (== (e_route false false false false false) E_TO_VKLML)
+    assert (== (e_route false false false true true) E_TO_VKLML)
+    assert (== (e_route false false false true false) E_TO_AS762)
+}
