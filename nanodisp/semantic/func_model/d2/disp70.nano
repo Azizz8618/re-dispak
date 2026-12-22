@@ -4407,3 +4407,199 @@ shadow disp70_e77_kvm {
     assert (str_equals (disp70_e77_kvm true) "КВМ")
     assert (str_equals (disp70_e77_kvm false) "КВМ")
 }
+
+
+# Behavioral facts from disp70.be (внупр, L982-L1018): internal interrupt entry.
+# Saves RK/M17/RMR/M16/M15/M20, reads GRP, masks internal bits, dispatches or BMV.
+pub fn disp70_vnupr_dispatch(has_internal: bool) -> string {
+    # L1006-L1018: if no internal bits -> BMV, else NED dispatch by highest bit
+    if has_internal {
+        return "DISPATCH"
+    } else {
+        return "BMV"
+    }
+}
+shadow disp70_vnupr_dispatch {
+    assert (str_equals (disp70_vnupr_dispatch true) "DISPATCH")
+    assert (str_equals (disp70_vnupr_dispatch false) "BMV")
+}
+
+# Behavioral facts from disp70.be (ТВ201, L1025-L1055): M33 return-address correction.
+# E9 controls extra correction: if E9==0 decrement M33 by 1, else keep.
+pub fn disp70_tv201_adjust(e9: bool) -> string {
+    # L1047-L1052
+    if e9 {
+        return "KEEP_M33"
+    } else {
+        return "DEC_M33"
+    }
+}
+shadow disp70_tv201_adjust {
+    assert (str_equals (disp70_tv201_adjust false) "DEC_M33")
+    assert (str_equals (disp70_tv201_adjust true) "KEEP_M33")
+}
+
+# Behavioral facts from disp70.be (чисчжл/ТВ204А, L1056-L1095): page ownership check.
+# Extracts closed-page number from GRP; checks pripiska and physical page.
+pub fn disp70_tv204a_page_check(is_user: bool, pripiska_closed: bool, phys_present: bool) -> string {
+    # L1075-L1095
+    if pripiska_closed {
+        return "AVDRUG"
+    } else {
+        if not phys_present {
+            return "ST175"
+        } else {
+            if is_user {
+                return "VISP3_USER"
+            } else {
+                return "KLIN_SYS"
+            }
+        }
+    }
+}
+shadow disp70_tv204a_page_check {
+    assert (str_equals (disp70_tv204a_page_check true true true) "AVDRUG")
+    assert (str_equals (disp70_tv204a_page_check true false false) "ST175")
+    assert (str_equals (disp70_tv204a_page_check true false true) "VISP3_USER")
+    assert (str_equals (disp70_tv204a_page_check false false true) "KLIN_SYS")
+}
+
+# Behavioral facts from disp70.be (КЛИН/ЗАКЛИ/ВИСП3, L1096-L1115): non-user page fault.
+# Removes task from optimization, sets page-in-exchange flag, goes to BPU/VISP3.
+pub fn disp70_klin_route(zapvet_woke: bool) -> string {
+    # L1105-L1115
+    if zapvet_woke {
+        return "BPU"
+    } else {
+        return "ZAKLI_VISP3"
+    }
+}
+shadow disp70_klin_route {
+    assert (str_equals (disp70_klin_route true) "BPU")
+    assert (str_equals (disp70_klin_route false) "ZAKLI_VISP3")
+}
+
+# Behavioral facts from disp70.be (КОНКОМ/ЗАПРК, L1123-L1134): stop reason selection.
+# KK fault from machine fault (M27 bit E13) -> ST175; else reason 20 (KK).
+pub fn disp70_konkom_reason(machine_fault: bool) -> string {
+    # L1126-L1130
+    if machine_fault {
+        return "ST175"
+    } else {
+        return "REASON_20"
+    }
+}
+shadow disp70_konkom_reason {
+    assert (str_equals (disp70_konkom_reason true) "ST175")
+    assert (str_equals (disp70_konkom_reason false) "REASON_20")
+}
+
+# Behavioral facts from disp70.be (ТВ206А/МЕЖ1/ЭК74, L1135-L1160): write reason to IPZ.
+# If debug mode and reason==0 -> EK74; else continue to МЕЖ1.
+pub fn disp70_tv206a_route(debug: bool, reason_zero: bool) -> string {
+    # L1147-L1160
+    if debug {
+        if reason_zero {
+            return "EK74"
+        } else {
+            return "MEJ1"
+        }
+    } else {
+        return "MEJ1"
+    }
+}
+shadow disp70_tv206a_route {
+    assert (str_equals (disp70_tv206a_route true true) "EK74")
+    assert (str_equals (disp70_tv206a_route true false) "MEJ1")
+    assert (str_equals (disp70_tv206a_route false false) "MEJ1")
+}
+
+# Behavioral facts from disp70.be (МЕЖ1 after route, L1153-L1160): post-reason branch.
+pub fn disp70_mej1_route(e22_set: bool) -> string {
+    # L1153-L1160
+    if e22_set {
+        return "AVRASP"
+    } else {
+        return "F4"
+    }
+}
+shadow disp70_mej1_route {
+    assert (str_equals (disp70_mej1_route true) "AVRASP")
+    assert (str_equals (disp70_mej1_route false) "F4")
+}
+
+# Behavioral facts from disp70.be (АВОСТА, L1161-L1179): emergency stop writes reason.
+# Clears reason field, inserts new reason code, stores M33 and sets M27 supervisor.
+pub fn disp70_avosta_m27_result(flag: bool) -> string {
+    # L1173-L1178: M27 field cleared then P2007 (supervisor) inserted.
+    return "SUPERVISOR_P2007"
+}
+shadow disp70_avosta_m27_result {
+    assert (str_equals (disp70_avosta_m27_result true) "SUPERVISOR_P2007")
+    assert (str_equals (disp70_avosta_m27_result false) "SUPERVISOR_P2007")
+}
+
+# Behavioral facts from disp70.be (ЗПСЧ/тв210/ТВ202/ТВ213/ТВ215, L1180-L1215): stop handlers.
+pub fn disp70_zpsch_route(flag: bool) -> string {
+    # L1184-L1186: ZPSCH sets return to ZAPRK then goes to TV201.
+    return "TV201_TO_ZAPRK"
+}
+shadow disp70_zpsch_route {
+    assert (str_equals (disp70_zpsch_route true) "TV201_TO_ZAPRK")
+    assert (str_equals (disp70_zpsch_route false) "TV201_TO_ZAPRK")
+}
+
+pub fn disp70_tv210_route(debug: bool) -> string {
+    # L1188-L1200: debug -> E13 path; else sets E10P3 reason code.
+    if debug {
+        return "E13"
+    } else {
+        return "E10P3"
+    }
+}
+shadow disp70_tv210_route {
+    assert (str_equals (disp70_tv210_route true) "E13")
+    assert (str_equals (disp70_tv210_route false) "E10P3")
+}
+
+pub fn disp70_tv215_reason(flag: bool) -> int {
+    # L1212-L1215: KRA stop reason = 23.
+    return 23
+}
+shadow disp70_tv215_reason {
+    assert (== (disp70_tv215_reason true) 23)
+    assert (== (disp70_tv215_reason false) 23)
+}
+
+# Behavioral facts from disp70.be (ТУ101, L1216-L1235): timer quantum / MB readiness.
+# If quantum expired -> BUDIL; else poll MB directions.
+pub fn disp70_tu101_quantum(expired: bool) -> string {
+    # L1220-L1224
+    if expired {
+        return "BUDIL"
+    } else {
+        return "POLL_MB"
+    }
+}
+shadow disp70_tu101_quantum {
+    assert (str_equals (disp70_tu101_quantum true) "BUDIL")
+    assert (str_equals (disp70_tu101_quantum false) "POLL_MB")
+}
+
+pub fn disp70_tu101_mb_action(busy_match: bool, mgr_ready: bool) -> string {
+    # L1226-L1238
+    if not busy_match {
+        return "NEXT_DIR"
+    } else {
+        if not mgr_ready {
+            return "NEXT_DIR"
+        } else {
+            return "SIGNAL_GRP"
+        }
+    }
+}
+shadow disp70_tu101_mb_action {
+    assert (str_equals (disp70_tu101_mb_action false false) "NEXT_DIR")
+    assert (str_equals (disp70_tu101_mb_action true false) "NEXT_DIR")
+    assert (str_equals (disp70_tu101_mb_action true true) "SIGNAL_GRP")
+}
