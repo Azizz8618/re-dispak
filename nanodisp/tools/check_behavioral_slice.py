@@ -165,6 +165,39 @@ def main() -> int:
         items = load_map(mod)
         if not items:
             report['warnings'].append(f".localdocs/coverage_map_{mod}.json missing or empty (map binding required for behavioral status)")
+            continue
+        # Step 6: map-binding gate. If map exists, staged test/model should reference at least one mapped window.
+        anchors = set()
+        for f in model_files + test_files:
+            if mod not in f.lower():
+                continue
+            p = ROOT / f
+            content = p.read_text(encoding='utf-8', errors='ignore') if p.exists() else ''
+            anchors.update(int(x) for x in re.findall(r'\bL(\d+)\b', content))
+        bound = False
+        for it in items:
+            lo = int(it.get('line_from', 0) or 0)
+            hi = int(it.get('line_to', 0) or 0)
+            ev = str(it.get('evidence', ''))
+            tname = str(it.get('test_name', ''))
+            if any(lo <= a <= hi for a in anchors):
+                bound = True
+                break
+            if anchors and any(str(a) in ev for a in anchors):
+                bound = True
+                break
+            # also accept explicit test_name binding for module
+            if tname and mod in tname.lower():
+                # only counts if there is some anchor overlap evidence
+                pass
+        if anchors and not bound:
+            msg = f".localdocs/coverage_map_{mod}.json exists but no staged L-anchor binds to any map window (step 6 gate)"
+            if args.strict:
+                report['errors'].append(msg)
+            else:
+                report['warnings'].append(msg)
+        elif not anchors:
+            report['warnings'].append(f"no L-anchors found in staged files for module {mod}; cannot verify map binding")
 
     ok = len(report['errors']) == 0
     report['ok'] = ok
