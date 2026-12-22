@@ -44,3 +44,83 @@ shadow e52777_route {
     assert (== (e52777_route true true true) E52_CONT)
     assert (== (e52777_success_code) 5)
 }
+
+# Behavioral facts from konfus.be (Э52777/Nнмл7, L51-L82): поиск устройства в ТЗНМЛ/ИПЗ.
+# Не найдено совпадение по 12 битам -> ошибка E2. Найдено, но состояние занято (E1 после сдвига) -> E4.
+# Найдено, состояние свободно -> продолжение (комнд7). Иное состояние -> ошибка E3.
+pub let E52_NOT_FOUND: int = 2
+pub let E52_BUSY: int = 4
+pub let E52_BAD_STATE: int = 3
+pub let E52_FREE: int = 0
+pub fn e52777_match_state(found: bool, free: bool, busy_e1: bool) -> int {
+    if (not found) { return E52_NOT_FOUND }
+    if free { return E52_FREE }
+    if busy_e1 { return E52_BUSY }
+    return E52_BAD_STATE
+}
+shadow e52777_match_state {
+    assert (== (e52777_match_state false false false) E52_NOT_FOUND)
+    assert (== (e52777_match_state true true false) E52_FREE)
+    assert (== (e52777_match_state true false true) E52_BUSY)
+    assert (== (e52777_match_state true false false) E52_BAD_STATE)
+}
+
+# Behavioral facts from konfus.be (комнд7, L96-L100): код команды == 0 -> выход (успех/ничего), иначе захват/изменение.
+pub fn e52777_cmd_zero(cmd_zero: bool) -> bool { return cmd_zero }
+shadow e52777_cmd_zero { assert (e52777_cmd_zero true) assert (not (e52777_cmd_zero false)) }
+
+# Behavioral facts from konfus.be (захмл7/принуд, L123-L128,L164-L166): E37 установлен -> принудительный поиск.
+# В принудительном режиме при текущем МГ!=0 -> занят1 (E1). В обычном режиме МГ==0 -> занят1.
+pub let E52_TO_PRINUD: int = 0
+pub let E52_TO_ZANYAT1: int = 1
+pub let E52_TO_NORMAL: int = 2
+pub fn e52777_mode_route(e37_set: bool, mg_zero: bool) -> int {
+    if e37_set {
+        if (not mg_zero) { return E52_TO_ZANYAT1 }
+        return E52_TO_PRINUD
+    }
+    if mg_zero { return E52_TO_ZANYAT1 }
+    return E52_TO_NORMAL
+}
+shadow e52777_mode_route {
+    assert (== (e52777_mode_route true false) E52_TO_ZANYAT1)
+    assert (== (e52777_mode_route true true) E52_TO_PRINUD)
+    assert (== (e52777_mode_route false true) E52_TO_ZANYAT1)
+    assert (== (e52777_mode_route false false) E52_TO_NORMAL)
+}
+
+# Behavioral facts from konfus.be (Nнмлсп/захспе, L166-L178): поиск свободного поля в 60(М15).
+# Свободное поле найдено -> захспе; иначе ошибка E6.
+pub let E52_SLOT_FOUND: int = 0
+pub let E52_ALL_BUSY_E6: int = 6
+pub fn e52777_force_search(found_slot: bool) -> int {
+    if found_slot { return E52_SLOT_FOUND }
+    return E52_ALL_BUSY_E6
+}
+shadow e52777_force_search {
+    assert (== (e52777_force_search true) E52_SLOT_FOUND)
+    assert (== (e52777_force_search false) E52_ALL_BUSY_E6)
+}
+
+# Behavioral facts from konfus.be (успех5/занят4/занят1/сбрмл7, L86-L161): коды результата в СМ.
+pub let E52_RC_SUCCESS: int = 5
+pub let E52_RC_BUSY: int = 4
+pub let E52_RC_OCCUPIED: int = 1
+pub fn e52777_result_code(kind: int) -> int {
+    if (== kind E52_RC_SUCCESS) { return E52_RC_SUCCESS }
+    if (== kind E52_RC_BUSY) { return E52_RC_BUSY }
+    return E52_RC_OCCUPIED
+}
+shadow e52777_result_code {
+    assert (== (e52777_result_code E52_RC_SUCCESS) 5)
+    assert (== (e52777_result_code E52_RC_BUSY) 4)
+    assert (== (e52777_result_code E52_RC_OCCUPIED) 1)
+}
+
+# Behavioral facts from konfus.be (нет032, L201-L220): младший бит команды определяет смещение/признак.
+# bit1==0 -> обычный режим (нет032), bit1!=0 -> коррекция M17 и сброс M15.
+pub fn e52777_cmd_bit1_sets_offset(bit1: bool) -> bool { return bit1 }
+shadow e52777_cmd_bit1_sets_offset {
+    assert (e52777_cmd_bit1_sets_offset true)
+    assert (not (e52777_cmd_bit1_sets_offset false))
+}
