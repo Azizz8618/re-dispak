@@ -2269,3 +2269,80 @@ shadow provl_deferred { assert (provl_deferred true) assert (not (provl_deferred
 # Behavioral facts from boek1.be (ПБСМ, L3818-L3820): адрес/номер нулевой -> СТ175 (фатальный останов), иначе продолжение.
 pub fn pbsm_fatal(addr_zero: bool) -> bool { return addr_zero }
 shadow pbsm_fatal { assert (pbsm_fatal true) assert (not (pbsm_fatal false)) }
+
+# === LARGE SLICE: BOEK1 консул/ИМИТАЦ окно (L3260-L3389) ===
+
+# Behavioral facts from boek1.be (О3/О2, L3260-L3274): отмена символа.
+# ссылка на предыдущий рекорд нулевая -> весь буфер отменён (ВЫХОД); иначе перейти на предыдущий рекорд и сдвинуть слово.
+pub let B1_O3_BUF_CANCEL: int = 0
+pub let B1_O3_TRIM_PREV: int = 1
+pub fn o3_backspace_route(link_zero: bool) -> int {
+    if link_zero { return B1_O3_BUF_CANCEL }
+    return B1_O3_TRIM_PREV
+}
+shadow o3_backspace_route {
+    assert (== (o3_backspace_route true) B1_O3_BUF_CANCEL)
+    assert (== (o3_backspace_route false) B1_O3_TRIM_PREV)
+}
+
+# Behavioral facts from boek1.be (прсn, L3284-L3290): приём с прямого терминала.
+# терминал не прямой или приём запрещён -> БМВ (выход); иначе чтение байта из УВВ.
+pub let B1_PRSN_EXIT: int = 0
+pub let B1_PRSN_ACCEPT: int = 1
+pub fn prsn_accept_route(is_direct: bool, recv_forbidden: bool) -> int {
+    if (not is_direct) { return B1_PRSN_EXIT }
+    if recv_forbidden { return B1_PRSN_EXIT }
+    return B1_PRSN_ACCEPT
+}
+shadow prsn_accept_route {
+    assert (== (prsn_accept_route false false) B1_PRSN_EXIT)
+    assert (== (prsn_accept_route true true) B1_PRSN_EXIT)
+    assert (== (prsn_accept_route true false) B1_PRSN_ACCEPT)
+}
+
+# Behavioral facts from boek1.be (прсn/прсn2, L3295-L3311): контроль чётности.
+# modem_active=false: нечёт -> ошибка (кчс3), чёт -> ok(0). modem_active=true: нечёт -> ошибка, чёт -> ok(E8).
+pub let B1_PARITY_ERR: int = 0
+pub let B1_PARITY_OK0: int = 1
+pub let B1_PARITY_OK_E8: int = 2
+pub fn prsn_parity_route(modem_active: bool, parity_odd: bool) -> int {
+    if parity_odd { return B1_PARITY_ERR }
+    if modem_active { return B1_PARITY_OK_E8 }
+    return B1_PARITY_OK0
+}
+shadow prsn_parity_route {
+    assert (== (prsn_parity_route false true) B1_PARITY_ERR)
+    assert (== (prsn_parity_route true true) B1_PARITY_ERR)
+    assert (== (prsn_parity_route false false) B1_PARITY_OK0)
+    assert (== (prsn_parity_route true false) B1_PARITY_OK_E8)
+}
+
+# Behavioral facts from boek1.be (кчс3, L3363-L3377): обработка ошибки/секретного эха.
+# нулевой байт -> симвг; иначе если тайна и нет выдачи -> гасить маску и эхо в консул; иначе только отметить/симвг.
+pub let B1_KCHS3_SKIP: int = 0
+pub let B1_KCHS3_ECHO: int = 1
+pub let B1_KCHS3_MARK: int = 2
+pub fn kchs3_route(byte_zero: bool, secret: bool, output_active: bool) -> int {
+    if byte_zero { return B1_KCHS3_SKIP }
+    if (and secret (not output_active)) { return B1_KCHS3_ECHO }
+    return B1_KCHS3_MARK
+}
+shadow kchs3_route {
+    assert (== (kchs3_route true false false) B1_KCHS3_SKIP)
+    assert (== (kchs3_route false true false) B1_KCHS3_ECHO)
+    assert (== (kchs3_route false true true) B1_KCHS3_MARK)
+    assert (== (kchs3_route false false false) B1_KCHS3_MARK)
+}
+
+# Behavioral facts from boek1.be (симвг, L3384-L3389): активация МОТТ.
+# МОТТ уже активен (E45 в ШГ) -> БМВ; иначе активировать через ВШГ.
+pub let B1_SIMVG_BMV: int = 0
+pub let B1_SIMVG_ACTIVATE: int = 1
+pub fn simvg_route(mott_active: bool) -> int {
+    if mott_active { return B1_SIMVG_BMV }
+    return B1_SIMVG_ACTIVATE
+}
+shadow simvg_route {
+    assert (== (simvg_route true) B1_SIMVG_BMV)
+    assert (== (simvg_route false) B1_SIMVG_ACTIVATE)
+}
