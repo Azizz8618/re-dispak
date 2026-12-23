@@ -345,3 +345,104 @@ shadow e133_group_route {
     assert (== (e133_group_route 1712) SV7_E133_IZSV7)
     assert (== (e133_group_route 8) SV7_E133_ERR)
 }
+
+# === LARGE SLICE: SVYAZ7 Э50'133 dispatch/issue (L1048-L1217) ===
+
+# Behavioral facts from svyaz7.be (диспет, L1050-L1056): группа==1?
+# не группа 1 -> не7701; группа 1 и E24 в аргументе -> успрп8; группа 1 без E24 -> проверка шкалы ошибок.
+pub let SV7_E133_G1_NOT: int = 0
+pub let SV7_E133_G1_USTPRP8: int = 1
+pub let SV7_E133_G1_CHECK_ERR: int = 2
+pub fn e133_group1_route(is_group1: bool, arg_e24: bool) -> int {
+    if (not is_group1) { return SV7_E133_G1_NOT }
+    if arg_e24 { return SV7_E133_G1_USTPRP8 }
+    return SV7_E133_G1_CHECK_ERR
+}
+shadow e133_group1_route {
+    assert (== (e133_group1_route false false) SV7_E133_G1_NOT)
+    assert (== (e133_group1_route false true) SV7_E133_G1_NOT)
+    assert (== (e133_group1_route true true) SV7_E133_G1_USTPRP8)
+    assert (== (e133_group1_route true false) SV7_E133_G1_CHECK_ERR)
+}
+
+# Behavioral facts from svyaz7.be (L1057-L1067): шкала ошибок ДКС.
+# пуста -> зпошиб (записать бит); непуста но бит абонента не совпал -> э133ош; совпал -> записать во второе слово и зпошиб.
+pub let SV7_E133_ERR_EMPTY: int = 0
+pub let SV7_E133_ERR_MISMATCH: int = 1
+pub let SV7_E133_ERR_MATCH: int = 2
+pub fn e133_err_scale_route(shkoshib_empty: bool, abonent_bit_matches: bool) -> int {
+    if shkoshib_empty { return SV7_E133_ERR_EMPTY }
+    if (not abonent_bit_matches) { return SV7_E133_ERR_MISMATCH }
+    return SV7_E133_ERR_MATCH
+}
+shadow e133_err_scale_route {
+    assert (== (e133_err_scale_route true false) SV7_E133_ERR_EMPTY)
+    assert (== (e133_err_scale_route true true) SV7_E133_ERR_EMPTY)
+    assert (== (e133_err_scale_route false false) SV7_E133_ERR_MISMATCH)
+    assert (== (e133_err_scale_route false true) SV7_E133_ERR_MATCH)
+}
+
+# Behavioral facts from svyaz7.be (не7701/успрп8, L1068-L1079): занятость/МПРП.
+# бит задержки задачи установлен -> занят7; иначе если бит 8 МПРП уже установлен -> обм133; иначе УСТПРП.
+pub let SV7_E133_BUSY: int = 0
+pub let SV7_E133_OBM: int = 1
+pub let SV7_E133_USTPRP: int = 2
+pub fn e133_busy_mprp_route(delay_busy: bool, mprp_bit8: bool) -> int {
+    if delay_busy { return SV7_E133_BUSY }
+    if mprp_bit8 { return SV7_E133_OBM }
+    return SV7_E133_USTPRP
+}
+shadow e133_busy_mprp_route {
+    assert (== (e133_busy_mprp_route true false) SV7_E133_BUSY)
+    assert (== (e133_busy_mprp_route true true) SV7_E133_BUSY)
+    assert (== (e133_busy_mprp_route false true) SV7_E133_OBM)
+    assert (== (e133_busy_mprp_route false false) SV7_E133_USTPRP)
+}
+
+# Behavioral facts from svyaz7.be (занят7, L1206-L1208): код ошибки 3.
+pub let SV7_E133_BUSY_CODE: int = 3
+
+# Behavioral facts from svyaz7.be (об133б/о133б1, L1193-L1205): завершение отложенного режима.
+# E24 в аргументе -> успех; иначе если бита задачи не было в режим7 -> успех; иначе ошибка (бит+E48).
+pub let SV7_E133_OB133B_OK: int = 0
+pub let SV7_E133_OB133B_ERR: int = 1
+pub fn e133_ob133b_result(arg_e24: bool, task_in_regim7: bool) -> int {
+    if arg_e24 { return SV7_E133_OB133B_OK }
+    if (not task_in_regim7) { return SV7_E133_OB133B_OK }
+    return SV7_E133_OB133B_ERR
+}
+shadow e133_ob133b_result {
+    assert (== (e133_ob133b_result true false) SV7_E133_OB133B_OK)
+    assert (== (e133_ob133b_result true true) SV7_E133_OB133B_OK)
+    assert (== (e133_ob133b_result false false) SV7_E133_OB133B_OK)
+    assert (== (e133_ob133b_result false true) SV7_E133_OB133B_ERR)
+}
+
+# Behavioral facts from svyaz7.be (гшпрп, L1209-L1217): сброс ПРП по биту 8.
+# бит 8 установлен в МПРП -> ГАШПРП; иначе очистить бит задачи в шзагс7+1 и выход.
+pub let SV7_E133_GSH_GASH: int = 0
+pub let SV7_E133_GSH_CLEAR: int = 1
+pub fn e133_gshprp_route(mprp_bit8: bool) -> int {
+    if mprp_bit8 { return SV7_E133_GSH_GASH }
+    return SV7_E133_GSH_CLEAR
+}
+shadow e133_gshprp_route {
+    assert (== (e133_gshprp_route true) SV7_E133_GSH_GASH)
+    assert (== (e133_gshprp_route false) SV7_E133_GSH_CLEAR)
+}
+
+# Behavioral facts from svyaz7.be (L1133-L1141): выбор об133б/прямой команды.
+# E24 аргумента или E23 группы -> об133б; иначе прямая запись команды в КАДОПАМ.
+pub let SV7_E133_DIRECT: int = 0
+pub let SV7_E133_DEFER: int = 1
+pub fn e133_issue_route(arg_e24: bool, group_e23: bool) -> int {
+    if arg_e24 { return SV7_E133_DEFER }
+    if group_e23 { return SV7_E133_DEFER }
+    return SV7_E133_DIRECT
+}
+shadow e133_issue_route {
+    assert (== (e133_issue_route false false) SV7_E133_DIRECT)
+    assert (== (e133_issue_route true false) SV7_E133_DEFER)
+    assert (== (e133_issue_route false true) SV7_E133_DEFER)
+    assert (== (e133_issue_route true true) SV7_E133_DEFER)
+}
