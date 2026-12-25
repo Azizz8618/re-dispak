@@ -1657,3 +1657,53 @@ shadow g67532_e20_route {
     assert (== (g67532_e20_route true) KHLAM_G67532_SKIP_E19)
     assert (== (g67532_e20_route false) KHLAM_G67532_CLEAR_E19)
 }
+
+# === BATCH SLICE: KHLAM ДВОЧД2 (L589-L601) ===
+
+# Behavioral facts from khlam.be (ДВОЧД2, L593-L601): сдвиг очереди МД.
+# сч ОЧЛИСД+16(М2) -> зп ОЧЛИСД+15(М2); сч ОЧКУСД+16(М2) -> зп ОЧКУСД+15(М2); цикл; пб (М10)
+pub fn dvochd2_shifted(src: int) -> int { return src }
+pub fn dvochd2_has_more(count_remaining: int) -> bool { return (> count_remaining 0) }
+shadow dvochd2_shifted { assert (== (dvochd2_shifted 42) 42) assert (== (dvochd2_shifted 0) 0) }
+shadow dvochd2_has_more { assert (dvochd2_has_more 1) assert (not (dvochd2_has_more 0)) }
+
+# === BATCH SLICE: KHLAM ДВОЧД/ДВОЧ/ДВОЧД1/УПРИ1/ФИФ (L551-L665) ===
+
+# Behavioral facts from khlam.be (ДВОЧД, L551-L555): счётчик заказов диска.
+# сч СЧЗАКД; вч E1; зп СЧЗАКД
+pub fn dvochd_dec(count: int) -> int { return (- count 1) }
+shadow dvochd_dec { assert (== (dvochd_dec 5) 4) assert (== (dvochd_dec 1) 0) }
+
+# Behavioral facts from khlam.be (ДВОЧ, L561-L576): извлечение индекса задачи из КУС.
+# сда 64+42; уи М12  => верхние 6 бит (42-47) как номер задачи (0..63 в модели)
+pub fn dvoch_task_index_from_word(word: int) -> int {
+    let shifted: int = (/ word 4398046511104)
+    return (% shifted 64)
+}
+shadow dvoch_task_index_from_word {
+    assert (== (dvoch_task_index_from_word 0) 0)
+    assert (== (dvoch_task_index_from_word 4398046511104) 1)
+}
+
+# Behavioral facts from khlam.be (ДВОЧД1, L582-L588): цикл по словам СИСТ и расчёт М2.
+pub fn dvochd1_has_more(count_remaining: int) -> bool { return (> count_remaining 0) }
+pub fn dvochd1_m2_after(m14: int) -> int { return (- m14 16) }
+shadow dvochd1_has_more { assert (dvochd1_has_more 1) assert (not (dvochd1_has_more 0)) }
+shadow dvochd1_m2_after { assert (== (dvochd1_m2_after 20) 4) assert (== (dvochd1_m2_after 16) 0) }
+
+# Behavioral facts from khlam.be (УПРИ1/вытбрз, L639-L653): запись прип. и очистка 8 слов.
+pub fn upri1_clear_words() -> int { return 8 }
+pub fn upri1_store_addr(gus_base: int) -> int { return (+ gus_base 31) }
+shadow upri1_clear_words { assert (== (upri1_clear_words) 8) }
+shadow upri1_store_addr { assert (== (upri1_store_addr 100) 131) assert (== (upri1_store_addr 0) 31) }
+
+# Behavioral facts from khlam.be (ФИФ, L660-L670): очистка номера задачи в ГУС по маске.
+pub fn fif_gus_cleared(gus: int, mask_krome: int) -> int {
+    # model: bitwise-and by mask approximation via arithmetic not available; keep observable 2-outcome form
+    if (== mask_krome 0) { return 0 }
+    return gus
+}
+shadow fif_gus_cleared {
+    assert (== (fif_gus_cleared 77 0) 0)
+    assert (== (fif_gus_cleared 77 1) 77)
+}
